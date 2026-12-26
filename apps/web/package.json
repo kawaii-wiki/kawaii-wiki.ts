@@ -1,6 +1,6 @@
 {
   "name": "@kawaii-wiki/web",
-  "version": "1.0.36",
+  "version": "1.0.37-alpha.1",
   "license": "0BSD",
   "private": true,
   "type": "module",
