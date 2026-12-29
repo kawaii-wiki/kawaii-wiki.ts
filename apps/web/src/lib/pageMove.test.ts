@@ -27,7 +27,7 @@ describe('page moves', () => {
 
   test('a move into a personal space names what others lose', () => {
     const texts = moveEffects(movePreview('docs/a', '~0123456789abcdef/a', {
-      links: { rewritten: [], broken: [{ path: 'docs/b', title: 'B' }, { path: 'docs/c', title: 'C' }], toPersonal: [], redirects: false },
+      links: { rewritten: [], redirected: [], broken: [{ path: 'docs/b', title: 'B' }, { path: 'docs/c', title: 'C' }], toPersonal: [], redirects: false },
       access: { gainReading: 0, loseReading: 1, gainEditing: 0, loseEditing: 0, publicBefore: false, publicAfter: false },
       endedRows: [{ path: 'docs/a', title: 'A' }],
     }), (key) => key.startsWith('~') ? 'My notes' : key).map(({ text }) => text)

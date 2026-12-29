@@ -1455,6 +1455,7 @@ export const ja = {
   moveLinksToPersonal: { other: '{count}ページに個人スペースへのリンクがあります。ほかの人はそのリンクを開けません。' },
   moveHidesHistory: '移動前の版は、{name} を開ける人だけが見られます。',
   moveRewritesLinks: { other: 'ほかの{count}ページにあるリンクは、新しいアドレスに直します。' },
+  moveKeepsLinks: { other: 'ほかの{count}ページにあるリンクは古いアドレスのままです。新しい場所を開ける人は、そのリンクからも移動できます。' },
   moveKeepsRedirects: '古いアドレスを開くと、新しいアドレスに移ります。',
   moveLeavesNoRedirects: '古いアドレスは使えなくなります。',
   andMore: 'ほか{count}件',

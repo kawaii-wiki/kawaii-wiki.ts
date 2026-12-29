@@ -57,6 +57,8 @@ export interface MovePreview {
   readonly links: {
     /** Other pages whose links will follow. */
     readonly rewritten: readonly MovePreviewPage[]
+    /** Other pages whose links keep the old path, which leads everybody to the new one who can open it. */
+    readonly redirected: readonly MovePreviewPage[]
     /** Other pages whose links will lead nowhere. */
     readonly broken: readonly MovePreviewPage[]
     /** Pages of this move that link into a personal space, where nobody else can follow. */
@@ -127,6 +129,8 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
       const others = (await access.visible(principal, await pages.allActive())).filter(({ id }) => !moving.has(id))
       const following = new Set(relinked.map(({ page }) => page.id))
       const linking = others.filter((page) => linkedPaths(page).some((path) => oldPaths.has(path)))
+      const [rewritten, left] = [linking.filter(({ id }) => following.has(id)), linking.filter(({ id }) => !following.has(id))]
+      const redirects = !(fromSpace !== toSpace && isPersonalSpaceKey(toSpace))
       const shared = await Promise.all(moves.map(async ({ page }) => await shares.findActiveForPath(page.path, Date.now()) ? [page] : []))
       return ok({
         from,
@@ -139,12 +143,13 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
         conflicts: conflicts.map(obstacleOf),
         refused: refused.map(summary),
         links: {
-          rewritten: linking.filter(({ id }) => following.has(id)).map(summary),
-          broken: linking.filter(({ id }) => !following.has(id)).map(summary),
+          rewritten: rewritten.map(summary),
+          redirected: redirects ? left.map(summary) : [],
+          broken: redirects ? [] : left.map(summary),
           toPersonal: isPersonalSpaceKey(toSpace) ? [] : moves
             .filter(({ page }) => linkedPaths(page).some((path) => isPersonalPath(path) && !oldPaths.has(path)))
             .map(({ page }) => summary(page)),
-          redirects: !(fromSpace !== toSpace && isPersonalSpaceKey(toSpace)),
+          redirects,
         },
         access: await accessEffect(moves),
         shares: shared.flat().map(summary),

@@ -71,7 +71,7 @@ describe('MovePageDialog', () => {
   test('shows what the move does to readers, links and public links before anything happens', async () => {
     api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to, {
       access: { gainReading: 0, loseReading: 3, gainEditing: 0, loseEditing: 1, publicBefore: true, publicAfter: false },
-      links: { rewritten: [{ path: 'docs/a', title: 'Page A' }], broken: [], toPersonal: [], redirects: true },
+      links: { rewritten: [], redirected: [{ path: 'docs/a', title: 'Page A' }], broken: [], toPersonal: [], redirects: true },
       shares: [{ path: from, title: 'Setup' }],
       historyHidden: true,
     }))
@@ -88,6 +88,7 @@ describe('MovePageDialog', () => {
     expect(text).toContain('1 person can no longer edit it.')
     expect(text).toContain('People who are not signed in can no longer read it.')
     expect(text).toContain('The public link of 1 page stops working.')
+    expect(text).toContain('The links in 1 other page keep the old address.')
     expect(text).toContain('Page A')
     expect(text).toContain('Versions from before the move stay visible only to people who can open Handbook.')
     expect(api.movePage).not.toHaveBeenCalled()

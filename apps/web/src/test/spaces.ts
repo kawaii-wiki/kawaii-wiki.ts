@@ -31,7 +31,7 @@ export const movePreview = (from: string, to: string, changes: Partial<MovePrevi
   subpages: 0,
   conflicts: [],
   refused: [],
-  links: { rewritten: [], broken: [], toPersonal: [], redirects: true },
+  links: { rewritten: [], redirected: [], broken: [], toPersonal: [], redirects: true },
   access: { gainReading: 0, loseReading: 0, gainEditing: 0, loseEditing: 0, publicBefore: false, publicAfter: false },
   shares: [],
   endedRows: [],

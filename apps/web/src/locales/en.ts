@@ -1456,6 +1456,7 @@ export const en = {
   moveLinksToPersonal: { one: '{count} of the pages links to a personal space, where others cannot follow.', other: '{count} of the pages link to a personal space, where others cannot follow.' },
   moveHidesHistory: 'Versions from before the move stay visible only to people who can open {name}.',
   moveRewritesLinks: { one: 'The links in {count} other page follow.', other: 'The links in {count} other pages follow.' },
+  moveKeepsLinks: { one: 'The links in {count} other page keep the old address. It leads everybody there who can open the new one.', other: 'The links in {count} other pages keep the old address. It leads everybody there who can open the new one.' },
   moveKeepsRedirects: 'The old address leads to the new one.',
   moveLeavesNoRedirects: 'The old address stops working.',
   andMore: 'and {count} more',

@@ -300,7 +300,7 @@ describe('moves and copies between spaces', () => {
       pages: [{ from: 'docs/guide', to: 'team/guide' }, { from: 'docs/guide/setup', to: 'team/guide/setup' }],
       conflicts: [],
       refused: [],
-      links: { rewritten: [{ path: 'docs/index' }], broken: [], toPersonal: [], redirects: true },
+      links: { rewritten: [], redirected: [{ path: 'docs/index' }], broken: [], toPersonal: [], redirects: true },
       // The viewer loses reading, the editor editing. The administrator keeps both.
       access: { gainReading: 0, loseReading: 1, gainEditing: 0, loseEditing: 1, publicBefore: true, publicAfter: false },
       shares: [{ path: 'docs/guide' }],
@@ -311,10 +311,36 @@ describe('moves and copies between spaces', () => {
     expect((await wiki.request('POST', '/api/page/move', editor.token, move)).status).toBe(403)
     const moved = await wiki.must('POST', '/api/page/move', admin.token, move)
     expect((moved.pages as Json[]).map(({ path, spaceKey }) => [path, spaceKey])).toEqual([['team/guide', 'team'], ['team/guide/setup', 'team']])
-    expect(((await wiki.must('GET', '/api/page?path=docs/index', admin.token)).page as Json).content).toBe('Read [[team/guide]]')
+    expect(((await wiki.must('GET', '/api/page?path=docs/index', admin.token)).page as Json).content).toBe('Read [[docs/guide]]')
     expect(((await wiki.must('GET', '/api/page?path=team/guide', admin.token)).page as Json).content).toBe('See [[team/guide/setup]]')
     expect(((await wiki.must('GET', '/api/page?path=docs/guide/setup', editor.token)).page as Json).path).toBe('team/guide/setup')
     for (const path of ['/api/page?path=docs/guide', '/api/page?path=team/guide', `/api/shared/${share.token}`]) expect(await statusOf(wiki, path)).toBe(404)
+  }, TIMEOUT_MS)
+
+  test('links in other pages follow, but not in an archived space, and not where others would read a closed path', async () => {
+    const { wiki, admin, addPage, addSpace } = await setUp()
+    for (const path of ['docs/a', 'docs/b', 'docs/c']) await addPage(path)
+    for (const path of ['docs/index', 'old/index', 'hr/index']) await addPage(path, { content: '[[docs/a]] [[docs/b]] [[docs/c]]' })
+    await addSpace('empty')
+    await wiki.must('POST', '/api/spaces/old/archive', admin.token)
+    await wiki.must('PATCH', '/api/spaces/hr', admin.token, { access: 'members' })
+    const contentOf = async (path: string) => ((await wiki.must('GET', `/api/page?path=${path}`, admin.token)).page as Json).content
+    const move = async (oldPath: string, newPath: string) => {
+      const { links } = (await wiki.must('POST', '/api/page/move/preview', admin.token, { oldPath, newPath })).preview as { links: Record<string, Json[]> }
+      await wiki.must('POST', '/api/page/move', admin.token, { oldPath, newPath })
+      return [links.rewritten!.map(({ path }) => path), links.redirected!.map(({ path }) => path)]
+    }
+
+    expect(await move('docs/a', 'empty/a')).toEqual([['docs/index', 'hr/index'], ['old/index']])
+    expect(await move('docs/b', 'hr/layoffs')).toEqual([['hr/index'], ['docs/index', 'old/index']])
+    // The new address within the closed space is as secret as the first one.
+    expect(await move('hr/layoffs', 'hr/layoffs-in-may')).toEqual([['hr/index'], []])
+    expect(await contentOf('old/index')).toBe('[[docs/a]] [[docs/b]] [[docs/c]]')
+    expect(await contentOf('docs/index')).toBe('[[empty/a]] [[docs/b]] [[docs/c]]')
+    expect(await contentOf('hr/index')).toBe('[[empty/a]] [[hr/layoffs-in-may]] [[docs/c]]')
+    // For those who may open the page the old address still leads there.
+    expect(((await wiki.must('GET', '/api/page?path=docs/b', admin.token)).page as Json).path).toBe('hr/layoffs-in-may')
+    expect(await statusOf(wiki, '/api/page?path=docs/b')).toBe(404)
   }, TIMEOUT_MS)
 
   test('all pages move or none, and the preview names what stands in the way', async () => {

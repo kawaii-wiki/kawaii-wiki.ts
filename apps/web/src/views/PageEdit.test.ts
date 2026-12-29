@@ -276,7 +276,7 @@ describe('PageEdit', () => {
 
   test('asks before moving a page with inbound links and cancels without saving', async () => {
     api.previewMove.mockResolvedValue(movePreview('docs/source', 'docs/moved', {
-      links: { rewritten: [{ path: 'docs/other', title: 'Other' }], broken: [], toPersonal: [], redirects: true },
+      links: { rewritten: [{ path: 'docs/other', title: 'Other' }], redirected: [], broken: [], toPersonal: [], redirects: true },
     }))
     const confirm = vi.fn(() => false)
     vi.stubGlobal('confirm', confirm)

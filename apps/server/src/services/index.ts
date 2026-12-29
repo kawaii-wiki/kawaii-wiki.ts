@@ -202,6 +202,7 @@ export const createServiceLayer = (
     renderMarkdown: (content) => rendererForSettings().renderMarkdown(content),
     defaultLocale: () => settings.public().defaultLocale,
     hides: authz.hides,
+    policy: authz.policy,
     partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
   })
   const pageAccess = createPageAccessService({

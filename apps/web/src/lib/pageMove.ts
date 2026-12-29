@@ -42,6 +42,7 @@ export const moveEffects = (preview: MovePreview, nameOf: (spaceKey: string) => 
     ...when(links.broken.length, () => ({ text: t('moveBreaksLinks', { count: links.broken.length }), pages: links.broken })),
     ...when(links.toPersonal.length, () => ({ text: t('moveLinksToPersonal', { count: links.toPersonal.length }), pages: links.toPersonal })),
     ...when(preview.historyHidden, () => ({ text: t('moveHidesHistory', { name: nameOf(preview.fromSpace) }) })),
+    ...when(links.redirected.length, () => ({ text: t('moveKeepsLinks', { count: links.redirected.length }), pages: links.redirected })),
     ...when(links.rewritten.length, () => ({ text: t('moveRewritesLinks', { count: links.rewritten.length }), pages: links.rewritten })),
     { text: t(links.redirects ? 'moveKeepsRedirects' : 'moveLeavesNoRedirects') },
   ]

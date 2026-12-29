@@ -30,9 +30,12 @@ import {
   normalizeLabels,
   parseJsonStringArray,
   can,
+  canOnSite,
+  isClosedSpace,
   isHiddenBySpace,
   isPersonalPath,
   isPersonalSpaceKey,
+  isReadOnlySpace,
   normalizeLinkPath,
   redirectPageLinks,
   requirePermission,
@@ -313,6 +316,8 @@ export interface PageServiceOptions {
   readonly defaultLocale?: () => string
   /** Whether a reader must not learn about a path. Defaults to the principal's own rules. */
   readonly hides?: (principal: Principal | null, path: string) => Promise<boolean>
+  /** The spaces, for what a move may write into other pages. Defaults to the principal's own rules. */
+  readonly policy?: () => Promise<PermissionPolicy>
   /** The rows that a move takes away from their Base, see `rowsPartedBy`. */
   readonly partedRows?: (moves: readonly PageMove[]) => Promise<readonly BaseRowEntry[]>
 }
@@ -642,11 +647,13 @@ export const createPageService = (
     const leaving = new Set(pages.map(({ page }) => page.path))
     const { conflicts, blocked } = await obstaclesOf(principal, pages, leaving)
 
-    // The path of a personal space must not appear in pages that others can read.
-    const targetKey = spaceKeyOf(to)
-    const mayLinkThere = (page: PageRecord): boolean =>
-      !isPersonalSpaceKey(targetKey) || spaceKeyOf(newPaths.get(normalizeLinkPath(page.path)) ?? page.path) === targetKey
-    const relinked = active.filter(mayLinkThere)
+    // Others would read a path of a closed space in the pages outside of it, and nothing changes in an archived space.
+    const policy = await options.policy?.() ?? principal?.policy
+    const isTargetClosed = isClosedSpace(to, policy)
+    const keyAfterwards = ({ path }: PageRecord): string => spaceKeyOf(newPaths.get(normalizeLinkPath(path)) ?? path)
+    const mayFollow = (page: PageRecord): boolean =>
+      !isReadOnlySpace(page.path, policy) && (!isTargetClosed || keyAfterwards(page) === spaceKeyOf(to))
+    const relinked = active.filter(mayFollow)
       .map((page) => ({ page, content: redirectPageLinks(page.content, (path) => newPaths.get(path)) }))
       .filter(({ page, content }) => content !== page.content)
 
