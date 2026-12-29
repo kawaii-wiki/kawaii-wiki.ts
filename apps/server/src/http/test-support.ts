@@ -36,6 +36,11 @@ export const testEnv = (dataDir: string, cors: Env['cors'] = { origins: null }):
   assetUpload: {
     maxBytes: ASSET_MAX_BYTES,
   },
+  attachmentText: {
+    enabled: true,
+    timeoutMs: 30_000,
+    memoryBytes: 512 * 1024 * 1024,
+  },
   webhooks: {
     allowPrivateTargets: false,
     maxAttempts: 3,

@@ -4,6 +4,8 @@ import type { ApiKeyRepository } from './api-keys.ts'
 import type { PersonalApiKeyRepository } from './personal-api-keys.ts'
 import type { IdempotencyKeyRepository } from './idempotency-keys.ts'
 import type { AssetRepository } from './assets.ts'
+import type { AssetTextRepository } from './asset-texts.ts'
+import type { AttachmentSearchRepository } from './attachment-search.ts'
 import type { AuthAccountRepository } from './auth-accounts.ts'
 import type { AuthRecoveryRepository } from './auth-recovery.ts'
 import type { AuthzRepository } from './authz.ts'
@@ -46,6 +48,8 @@ export interface ServiceRepositories {
   readonly webhookDeliveries: WebhookDeliveryRepository
   readonly webhookAutomation: WebhookAutomationRepository
   readonly assets: AssetRepository
+  readonly assetTexts: AssetTextRepository
+  readonly attachmentSearch: AttachmentSearchRepository
   readonly settings: SettingsRepository
   readonly pageReads: PageReadRepository
   readonly bases: BaseRepository

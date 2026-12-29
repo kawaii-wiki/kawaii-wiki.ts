@@ -21,6 +21,8 @@ import { createPostgresWebhookSubscriptionRepository } from './webhook-subscript
 import { createPostgresWebhookDeliveryRepository } from './webhook-deliveries.ts'
 import { createPostgresWebhookAutomationRepository } from './webhook-automation.ts'
 import { createPostgresAssetRepository } from './assets.ts'
+import { createPostgresAssetTextRepository } from './asset-texts.ts'
+import { createPostgresAttachmentSearchRepository } from './attachment-search.ts'
 import { createPostgresSettingsRepository } from './settings.ts'
 import { createPostgresPageTemplateRepository } from './page-templates.ts'
 import { createPostgresBaseRepository } from './bases.ts'
@@ -50,6 +52,8 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   webhookDeliveries: createPostgresWebhookDeliveryRepository(db),
   webhookAutomation: createPostgresWebhookAutomationRepository(db),
   assets: createPostgresAssetRepository(db),
+  assetTexts: createPostgresAssetTextRepository(db),
+  attachmentSearch: createPostgresAttachmentSearchRepository(db),
   settings: createPostgresSettingsRepository(db),
   pageReads: createPostgresPageReadRepository(db),
   bases: createPostgresBaseRepository(db),

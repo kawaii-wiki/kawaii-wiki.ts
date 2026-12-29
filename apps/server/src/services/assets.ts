@@ -16,6 +16,7 @@ import {
   validationError,
 } from '@kawaii-wiki/core'
 import type { AssetRecord, AssetRepository } from '../repositories/assets.ts'
+import type { AssetTextRepository } from '../repositories/asset-texts.ts'
 import type { PageVisibility } from './page-access.ts'
 import type { SearchIndexer } from './search.ts'
 import { assetStorageNamesFromContent } from './asset-references.ts'
@@ -215,6 +216,8 @@ export interface AssetService {
 export interface AssetServiceOptions {
   readonly urlForStorageName?: (storageName: string) => string
   readonly searchIndexer?: SearchIndexer
+  /** Text that was read from assets, deleted together with them. */
+  readonly texts?: Pick<AssetTextRepository, 'remove'>
   /** Page visibility for listings. Defaults to the principal's own path rules. */
   readonly canSeePage?: (principal: Principal | null, page: PageVisibility) => Promise<boolean>
 }
@@ -222,7 +225,7 @@ export interface AssetServiceOptions {
 const encodeAssetPath = (storageName: string): string =>
   storageName.split('/').map(encodeURIComponent).join('/')
 
-const defaultAssetUrl = (storageName: string): string => `/assets/${encodeAssetPath(storageName)}`
+export const defaultAssetUrl = (storageName: string): string => `/assets/${encodeAssetPath(storageName)}`
 
 export const isImageAssetMime = (mime: string): boolean => normalizeAssetMime(mime).startsWith('image/')
 
@@ -408,6 +411,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       const asset = await findDeleted(id)
       if (!asset) return ok(null)
       await repository.update(id, { deletedAt: null })
+      await attachExistingPages(asset)
       await refreshPagesForAsset({ ...asset, deletedAt: null })
       return ok(toView({ ...asset, deletedAt: null }, urlForStorageName))
     },
@@ -417,6 +421,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       const asset = await findDeleted(id)
       if (!asset) return ok(null)
       await repository.delete(id)
+      await options.texts?.remove(id)
       await refreshPagesForAsset({ ...asset, deletedAt: null })
       return ok(toView(asset, urlForStorageName))
     },

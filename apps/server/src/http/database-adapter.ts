@@ -10,6 +10,7 @@
 import type { DatabaseDriver } from '../db/config.ts'
 import type { DB } from '../db/client.ts'
 import { createServices } from '../db/services.ts'
+import { createSqliteAssetTextRepository } from '../db/repositories/asset-texts.ts'
 import { createSqliteAuditLogRepository } from '../db/repositories/audit-log.ts'
 import { createSqliteCollabStore } from '../db/repositories/collab.ts'
 import { createSqliteRealtimeTicketRepository } from '../db/repositories/realtime-tickets.ts'
@@ -17,6 +18,7 @@ import type { Services, ServiceOptions } from '../services/index.ts'
 import { createRealtimeBus } from '../realtime/runtime.ts'
 import type { EventBus } from '../realtime/bus.ts'
 import type { RealtimeEnv } from '../env.ts'
+import type { AssetTextRepository } from '../repositories/asset-texts.ts'
 import type { AuditLogRepository } from '../repositories/audit-log.ts'
 import type { CollabStore } from '../repositories/collab.ts'
 import type { RealtimeTicketRepository } from '../repositories/realtime-tickets.ts'
@@ -36,6 +38,8 @@ export interface DatabaseAdapter {
    * a remote database would block the server while people type.
    */
   createCollabStore(realtime: RealtimeEnv): CollabStore | null
+  /** The queue of attachments whose text is still to be read, for the background worker. */
+  readonly assetTexts: AssetTextRepository
   readonly auditLogRepo: AuditLogRepository
   readonly realtimeTicketRepo: RealtimeTicketRepository
   /** Driver-specific page/outbox access used only by the optional ES runtime. */
@@ -55,6 +59,7 @@ export const createSqliteDatabaseAdapter = (db: DB): DatabaseAdapter => ({
   createServices: (options) => createServices(db, options),
   createRealtimeBus: (realtime) => createRealtimeBus(db, realtime),
   createCollabStore: (realtime) => (realtime.eventBus === 'db' && db.$driver === 'sqlite' ? createSqliteCollabStore(db) : null),
+  assetTexts: createSqliteAssetTextRepository(db),
   auditLogRepo: createSqliteAuditLogRepository(db),
   realtimeTicketRepo: createSqliteRealtimeTicketRepository(db),
   elasticsearch: createSqliteElasticsearchDataSource(db),
