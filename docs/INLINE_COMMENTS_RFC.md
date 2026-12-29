@@ -3,9 +3,10 @@
 
 # Inline Anchored Comments RFC
 
-Status: go for block/heading anchored comments; defer arbitrary text ranges.
+Status: implemented, including words inside a block. See
+[As built](#as-built) for what differs from the proposal below.
 
-Related issue: #258.
+Related issues: #258, #479.
 
 ## Problem
 
@@ -74,3 +75,51 @@ Go for the block/heading version because it fits the current Markdown canonical
 model and reuses the existing comment service. No-go for arbitrary ranges until
 the editor has a proven stable mapping between Markdown source positions and
 rendered preview nodes.
+
+## As built
+
+`packages/core/src/anchors/` reads the blocks of rendered HTML, finds an anchor on
+them, and carries anchors over an edit. Server and browser use the same code.
+
+**Selected words are supported.** The reason to defer them was that offsets in the
+Markdown source shift. An anchor holds no offsets. It holds the words, 60
+characters around them, and the text of their block, all as a reader sees them.
+
+**Following an edit.** After each change of a page's text the server has the blocks
+from before and after, and moves the anchors with them:
+
+1. Blocks that did not change keep their anchors, also at another position.
+2. Between blocks that stayed, a changed block is matched with the most similar
+   one. A heading that was replaced at its place counts as renamed.
+3. In a matched block, the words are followed character by character. When the
+   block was split, they are looked for in its other part.
+4. When the block is gone, its words are looked for elsewhere together with what
+   stood around them. If they are not there, the anchor is marked as lost, and only
+   the very same text brings it back.
+
+**Finding a place without the text from before**, as after an import or in an open
+browser, uses what the anchor holds. When two blocks are about equally similar, none
+is taken: a detached comment can be attached again, but one at a wrong place
+misleads. The anchor keeps its first `quote`, so that `changed` can be told from
+`attached`.
+
+**Differences from the data model above.** `page_comment_anchors` has no `path`,
+because the page id survives a move. It has the words, their surroundings, the
+beginning of the block, its position, a flag for a place that was removed, and a
+version that keeps two edits at once from overwriting each other's result.
+`page_comment_replies` holds which thread a reply belongs to, and
+`page_comment_sources` who wrote an imported comment. `page_comments` is unchanged.
+
+**Other differences**
+
+- The id of a fence without `id:` is a hash of what it shows, not of its source, so
+  that it can be computed from stored HTML too.
+- `id:` is a setting in callouts and other fences with fields. Before, a callout
+  showed the line as text.
+- A comment without a place is listed under "Text no longer on the page", apart
+  from comments on the page as a whole.
+- A selection over several blocks becomes a comment on its part in the first one.
+
+**Confluence.** `readInlineCommentMarkers` reads `ac:inline-comment-marker` from
+Confluence's storage format, and `confluenceCommentAnchors` finds the same places
+on the imported page. The importer (#487) can store the result as it is.

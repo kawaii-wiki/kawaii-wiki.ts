@@ -78,6 +78,9 @@ that the key allows, with a description of their arguments.
   therefore does not see drafts, not even those of its owner.
 - `search` looks in titles, summaries and text. Comments and attachments have
   their own scopes and tools.
+- `list_comments` returns threads with the words they are about (`anchor.quote`)
+  and whether that text is still on the page. `add_comment` answers a thread with
+  `threadId`, or comments on words of the page with `quote`.
 - `list_attachments` lists files that are used in pages the key can read.
 - `list_members` lists the authors and owners of those pages by name, without
   e-mail addresses.

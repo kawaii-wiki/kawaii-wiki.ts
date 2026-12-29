@@ -165,7 +165,7 @@ SQLite + FTS5 と現在のストレージモデルはシンプルに保ち、wik
 
 **大規模 / 後回し**
 - [x] OAuth/OIDC戦略 — 汎用かつ複数プロバイダのOIDC設定、ログイン開始/コールバック、アカウント連携、登録制御、ドメイン許可リストを実装済み。
-- [x] コメント — ページコメント（メンション、解決/更新/削除）、Webhookイベントを実装済み。
+- [x] コメント — ページ、ブロック、選択した語句へのスレッド（返信、人とページへのメンション、解決/再開/付け直し）、Webhookイベントを実装済み（`INLINE_COMMENTS_RFC.ja.md`）。
 - [x] 画面の言語 — 英語と日本語のカタログが `apps/web/src/locales` にある。言語を足すときは `ja.ts` と `serverErrors/ja.ts` を複製して翻訳し、`index.ts` に登録する。
 - [ ] タグ、多サイト、SSR。
 - [ ] **Rustバックエンド検索アダプター。** SQLite FTS5をデフォルトの埋め込みエンジンとして維持。
@@ -244,7 +244,7 @@ apps/web/src/
 
 docs/
   KAWAII_WIKI_DESIGN_RFC.md   kawaii/pop/game-wikiの製品/デザイン方針
-  INLINE_COMMENTS_RFC.md      ブロック/見出しアンカー付きコメントの決定
+  INLINE_COMMENTS_RFC.md      アンカー付きコメントの決定と実装
   LIVE_PREVIEW_EDITOR_SPIKE.md オプションのCodeMirrorライブプレビューエディタ試作
 ```
 
