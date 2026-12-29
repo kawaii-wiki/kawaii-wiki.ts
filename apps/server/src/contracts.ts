@@ -40,6 +40,7 @@ export type {
 export type { AuthzGroupView } from './services/authz.ts'
 export type { ApiKeyView } from './services/api-keys.ts'
 export type {
+  AutomationTrigger,
   WebhookSubscriptionView,
   WebhookDeliveryView,
   AutomationRuleView,

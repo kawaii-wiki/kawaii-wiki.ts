@@ -14,6 +14,7 @@ import { treaty } from '@elysia/eden'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { App } from '@kawaii-wiki/server/app'
 import type {
+  AutomationTrigger,
   Page as ServerPage,
   PageSummary as ServerPageSummary,
   SearchResponse as ServerSearchResponse,
@@ -628,7 +629,7 @@ export interface AutomationRuleView {
   priority: number
   stopOnMatch: boolean
   config: {
-    trigger: 'page.created' | 'page.updated' | 'page.deleted' | 'page.moved' | 'comment.created'
+    trigger: AutomationTrigger
     conditions: {
       pathPrefix?: string
       label?: string
