@@ -89,6 +89,18 @@ into forgiving prefix queries; quoted phrases stay exact, `-term` excludes match
 scope is server-built, and exact/prefix title matches plus mild recency boosting shape ranking.
 Comments and referenced asset filenames are indexed into the owning page result.
 
+**Text of attachments** (`apps/server/src/attachments/`) is kept per file in `asset_texts`, which is
+also the queue: a server claims a row with a lease, so several instances can share the work and a
+crashed one does not block it. A parser never runs in the server. `sandbox.ts` starts a process
+without environment variables, passes the file on standard input, and kills it when it exceeds its
+time or memory. The result is stored with the file's SHA-256 and `EXTRACTOR_VERSION`; raise that
+number when the same file would give different text, and every file is read again. DOCX is read by our
+own ZIP and XML readers, which stop at fixed limits and refuse document types, so there are no
+entities to expand. PDF is read by `pdfjs-dist`. A search first determines which files the reader may
+open and looks for words only in those, so hits, snippets, and totals cannot reveal another file.
+OCR is not part of this: a file without text gets the state `no-text`, which is where a separate OCR
+step could start.
+
 > **CJK / Japanese search note.** The default FTS5 tokenizer is `unicode61`, which ranks prose
 > (English/European) well but doesn't segment Japanese. For CJK-heavy content set
 > `KAWAII_WIKI_FTS_TOKENIZER=trigram` before first migration. Existing databases need the

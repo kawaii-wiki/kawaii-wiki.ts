@@ -16,14 +16,18 @@ export type {
 } from './services/pages.ts'
 export type {
   SearchHit,
+  SearchHitAttachment,
   SearchResponse,
   SearchScope,
   SearchSort,
+  SearchResultType,
+  SearchFileType,
   SearchTokenizerHint,
   SearchShortQueryHint,
   SearchIndexStatus,
 } from './services/search.ts'
 export type { AssetView, AssetUsagePage, AssetUsageView } from './services/assets.ts'
+export type { AttachmentTextState, AttachmentTextView, AttachmentTextList } from './services/attachment-texts.ts'
 export type { CommentView } from './services/comments.ts'
 export type { PageShareView, SharedPage } from './services/shares.ts'
 export type { PageTemplateMetadata, PageTemplateView } from './services/templates.ts'

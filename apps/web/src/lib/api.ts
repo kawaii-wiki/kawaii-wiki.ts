@@ -20,6 +20,7 @@ import type {
   PageGraph as ServerPageGraph,
   PageBacklink as ServerPageBacklink,
   AssetView as ServerAssetView,
+  AttachmentTextList as ServerAttachmentTextList,
   CommentView as ServerCommentView,
   AdminUserView as ServerAdminUserView,
   OwnedPersonalApiKeyView,
@@ -317,7 +318,11 @@ export interface SearchHit {
   kind: 'page' | 'comment' | 'asset'
   anchor?: string
   updatedAt: number
+  /** Set when the match is in the text or name of a file. The other fields describe a page that uses it. */
+  attachment?: { id: string; filename: string; mime: string; url: string }
 }
+export type SearchResultType = 'page' | 'attachment'
+export type SearchFileType = 'pdf' | 'docx'
 export type SearchScope = 'all' | 'title'
 export type SearchSort = 'relevance' | 'recent'
 export type FtsTokenizer = 'unicode61' | 'trigram'
@@ -343,6 +348,32 @@ export interface SearchResponse {
   tokenizerHint?: SearchTokenizerHint
   shortQueryHint?: SearchShortQueryHint
   truncatedTerms?: string[]
+}
+export type AttachmentTextState = 'pending' | 'done' | 'no-text' | 'encrypted' | 'corrupt' | 'too-large' | 'failed'
+export interface AttachmentTextView {
+  assetId: string
+  filename: string
+  mime: string
+  size: number
+  state: AttachmentTextState
+  reason:
+    | 'damaged' | 'wrong-type' | 'doctype'
+    | 'file-size' | 'entry-count' | 'expanded-size' | 'expansion-ratio' | 'memory'
+    | 'timeout' | 'crash' | 'missing-file' | 'storage'
+    | null
+  hash: string | null
+  characters: number
+  truncated: boolean
+  attempts: number
+  updatedAt: number
+}
+export interface AttachmentTextList {
+  enabled: boolean
+  counts: Partial<Record<AttachmentTextState, number>>
+  attachments: AttachmentTextView[]
+  total: number
+  limit: number
+  offset: number
 }
 export interface PageGraphNode {
   path: string
@@ -776,6 +807,7 @@ type _SearchContract = AssertContract<ContractMatches<SearchResponse, ServerSear
 type _GraphContract = AssertContract<ContractMatches<PageGraph, ServerPageGraph>>
 type _BacklinkContract = AssertContract<ContractMatches<PageBacklink, ServerPageBacklink>>
 type _AssetContract = AssertContract<ContractMatches<AssetView, ServerAssetView>>
+type _AttachmentTextContract = AssertContract<ContractMatches<ServerAttachmentTextList, AttachmentTextList>>
 type _CommentContract = AssertContract<ContractMatches<PageComment, ServerCommentView>>
 type _AdminUserContract = AssertContract<ContractMatches<AdminUserView, ServerAdminUserView>>
 type _WebhookDeliveryContract = AssertContract<ContractMatches<WebhookDeliveryView, ServerWebhookDeliveryView>>
@@ -786,6 +818,7 @@ type ApiContracts = [
   _GraphContract,
   _BacklinkContract,
   _AssetContract,
+  _AttachmentTextContract,
   _CommentContract,
   _AdminUserContract,
   _WebhookDeliveryContract,
@@ -1118,6 +1151,8 @@ export const Api = {
         author?: string
         updatedAfter?: number
         updatedBefore?: number
+        type?: SearchResultType
+        fileType?: SearchFileType
       }
     } = {},
   ) =>
@@ -1140,6 +1175,10 @@ export const Api = {
   adminBackends: () => call<SystemBackendsStatus>(client().api.admin.system.backends.get()),
   adminSearchIndex: () =>
     call<{ searchIndex: SearchIndexStatus }>(client().api.admin['search-index'].get()).then((d) => d.searchIndex),
+  adminAttachmentTexts: (query: { state?: AttachmentTextState; limit?: number; offset?: number } = {}) =>
+    call<AttachmentTextList>(client().api.admin['attachment-texts'].get({ query })),
+  adminRetryAttachmentTexts: (selection: { assetIds: string[] } | { states: AttachmentTextState[] }) =>
+    call<{ queued: number }>(client().api.admin['attachment-texts'].retry.post(selection)),
   adminRebuildSearchIndex: (tokenizer: FtsTokenizer = 'trigram') =>
     call<{ searchIndex: SearchIndexStatus }>(
       client().api.admin['search-index'].rebuild.post({ tokenizer }),

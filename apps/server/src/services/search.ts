@@ -6,13 +6,25 @@ import {
   requirePermission,
 } from '@kawaii-wiki/core'
 import type { PageRecord } from '../repositories/pages.ts'
+import type { AttachmentSearch } from './attachment-search.ts'
+import { emptyResponse, sortHits } from './search-support.ts'
 export { buildMatchQuery, containsCjk } from './search-query.ts'
 
 export type SearchHitKind = 'page' | 'comment' | 'asset'
 /** `all` covers comments and file names too, `page` only what the page itself says. */
 export type SearchScope = 'all' | 'title' | 'page'
 export type SearchSort = 'relevance' | 'recent'
+export type SearchResultType = 'page' | 'attachment'
+export type SearchFileType = 'pdf' | 'docx'
 export type SearchTokenizer = 'unicode61' | 'trigram'
+
+/** The file that a hit was found in. The rest of the hit describes a page that uses it. */
+export interface SearchHitAttachment {
+  readonly id: string
+  readonly filename: string
+  readonly mime: string
+  readonly url: string
+}
 
 export interface SearchHit {
   readonly path: string
@@ -25,6 +37,7 @@ export interface SearchHit {
   readonly kind: SearchHitKind
   readonly anchor?: string
   readonly updatedAt: number
+  readonly attachment?: SearchHitAttachment
 }
 
 export interface SearchFilters {
@@ -46,6 +59,14 @@ export interface SearchRequest {
   readonly sort?: SearchSort
 }
 
+/** What the search service accepts. Search indexes only know pages, so they get a `SearchRequest`. */
+export interface SearchOptions extends SearchRequest {
+  /** Only pages, or only attachments. Both by default. */
+  readonly type?: SearchResultType
+  /** Only attachments of this type. */
+  readonly fileType?: SearchFileType
+}
+
 /**
  * Authorization context for a search request.
  *
@@ -60,6 +81,8 @@ export type SearchAccess =
   | {
       readonly readablePaths: readonly string[]
       readonly canRead?: (path: string) => boolean
+      /** The reader may open attachments. Without it, none are searched. */
+      readonly attachments?: boolean
     }
 
 export const canReadNothing = (access: SearchAccess | undefined): boolean =>
@@ -133,7 +156,7 @@ export interface SearchIndexer {
 }
 
 export interface SearchService {
-  search(query: string, options?: SearchRequest, access?: SearchAccess): Promise<SearchResponse>
+  search(query: string, options?: SearchOptions, access?: SearchAccess): Promise<SearchResponse>
   search(query: string, limit?: number, filters?: SearchFilters, access?: SearchAccess): Promise<SearchResponse>
   indexStatus(principal: Principal | null): Promise<Result<SearchIndexStatus, AppError>>
   rebuildIndex(principal: Principal | null, input?: SearchIndexRebuildInput): Promise<Result<SearchIndexStatus, AppError>>
@@ -147,40 +170,71 @@ const asOffset = (value: number | undefined): number => Math.max(Math.trunc(valu
 const isScope = (value: unknown): value is SearchScope => value === 'all' || value === 'title' || value === 'page'
 const isSort = (value: unknown): value is SearchSort => value === 'relevance' || value === 'recent'
 
-const normalizeRequest = (limitOrOptions?: number | SearchRequest, filters: SearchFilters = {}): Required<SearchRequest> => {
-  const options = typeof limitOrOptions === 'number' ? { limit: limitOrOptions, filters } : limitOrOptions ?? {}
+const normalizeRequest = (options: SearchRequest): Required<SearchRequest> => ({
+  limit: asLimit(options.limit),
+  offset: asOffset(options.offset),
+  filters: options.filters ?? {},
+  scope: isScope(options.scope) ? options.scope : 'all',
+  sort: isSort(options.sort) ? options.sort : 'relevance',
+})
+
+const mayOpenAttachments = (access: SearchAccess | undefined): boolean =>
+  typeof access === 'object' && access.attachments === true
+
+export const createSearchService = (indexer: SearchIndexer, attachments?: AttachmentSearch): SearchService => {
+  const searchEverything = async (query: string, options: SearchOptions, access?: SearchAccess): Promise<SearchResponse> => {
+    const request = normalizeRequest(options)
+    const onlyAttachments = options.type === 'attachment' || options.fileType !== undefined
+    const files = attachments && mayOpenAttachments(access) && (onlyAttachments || options.type !== 'page')
+      ? await attachments.find(query, {
+          filters: request.filters,
+          fileType: options.fileType,
+          inText: request.scope === 'all',
+          inNames: onlyAttachments,
+        }, (path) => canReadSearchPath(access, path))
+      : []
+    if (!onlyAttachments && files.length === 0) return await indexer.search(query, request, access)
+
+    const end = request.offset + request.limit
+    const pages = onlyAttachments
+      ? emptyResponse(query, request)
+      : await indexer.search(query, { ...request, offset: 0, limit: end }, access)
+    const hits = sortHits([...pages.hits, ...files], request.sort).slice(request.offset, end)
+    const total = pages.total + files.length
+    return {
+      ...pages,
+      hits: await attachments?.addSnippets(query, hits) ?? hits,
+      total,
+      limit: request.limit,
+      offset: request.offset,
+      hasMore: end < total,
+    }
+  }
+
   return {
-    limit: asLimit(options.limit),
-    offset: asOffset(options.offset),
-    filters: options.filters ?? {},
-    scope: isScope(options.scope) ? options.scope : 'all',
-    sort: isSort(options.sort) ? options.sort : 'relevance',
+    async search(query, limitOrOptions?: number | SearchOptions, filtersOrAccess?: SearchFilters | SearchAccess, maybeAccess?: SearchAccess) {
+      if (typeof limitOrOptions === 'number') {
+        const filters = typeof filtersOrAccess === 'function' || (filtersOrAccess && 'readablePaths' in filtersOrAccess)
+          ? {}
+          : filtersOrAccess ?? {}
+        const access = typeof filtersOrAccess === 'function' || (filtersOrAccess && 'readablePaths' in filtersOrAccess)
+          ? filtersOrAccess
+          : maybeAccess
+        return searchEverything(query, { limit: limitOrOptions, filters }, access)
+      }
+      return searchEverything(query, limitOrOptions ?? {}, filtersOrAccess as SearchAccess | undefined)
+    },
+    async indexStatus(principal) {
+      const allowed = requirePermission(principal, 'admin:access')
+      if (!allowed.ok) return allowed
+      return ok(await indexer.status())
+    },
+    async rebuildIndex(principal, input = {}) {
+      const allowed = requirePermission(principal, 'admin:access')
+      if (!allowed.ok) return allowed
+      const tokenizer = input.tokenizer ?? (await indexer.status()).tokenizer
+      await indexer.rebuild(tokenizer)
+      return ok(await indexer.status())
+    },
   }
 }
-
-export const createSearchService = (indexer: SearchIndexer): SearchService => ({
-  async search(query, limitOrOptions?: number | SearchRequest, filtersOrAccess?: SearchFilters | SearchAccess, maybeAccess?: SearchAccess) {
-    if (typeof limitOrOptions === 'number') {
-      const filters = typeof filtersOrAccess === 'function' || (filtersOrAccess && 'readablePaths' in filtersOrAccess)
-        ? {}
-        : filtersOrAccess ?? {}
-      const access = typeof filtersOrAccess === 'function' || (filtersOrAccess && 'readablePaths' in filtersOrAccess)
-        ? filtersOrAccess
-        : maybeAccess
-      return indexer.search(query, normalizeRequest(limitOrOptions, filters), access)
-    }
-    return indexer.search(query, normalizeRequest(limitOrOptions), filtersOrAccess as SearchAccess | undefined)
-  },
-  async indexStatus(principal) {
-    const allowed = requirePermission(principal, 'admin:access')
-    if (!allowed.ok) return allowed
-    return ok(await indexer.status())
-  },
-  async rebuildIndex(principal, input = {}) {
-    const allowed = requirePermission(principal, 'admin:access')
-    if (!allowed.ok) return allowed
-    const tokenizer = input.tokenizer ?? (await indexer.status()).tokenizer
-    await indexer.rebuild(tokenizer)
-    return ok(await indexer.status())
-  },
-})

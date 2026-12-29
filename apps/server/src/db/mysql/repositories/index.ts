@@ -21,6 +21,8 @@ import { createMysqlWebhookSubscriptionRepository } from './webhook-subscription
 import { createMysqlWebhookDeliveryRepository } from './webhook-deliveries.ts'
 import { createMysqlWebhookAutomationRepository } from './webhook-automation.ts'
 import { createMysqlAssetRepository } from './assets.ts'
+import { createMysqlAssetTextRepository } from './asset-texts.ts'
+import { createMysqlAttachmentSearchRepository } from './attachment-search.ts'
 import { createMysqlSettingsRepository } from './settings.ts'
 import { createMysqlPageTemplateRepository } from './page-templates.ts'
 import { createMysqlPageReadRepository } from './pages.ts'
@@ -49,6 +51,8 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   webhookDeliveries: createMysqlWebhookDeliveryRepository(db),
   webhookAutomation: createMysqlWebhookAutomationRepository(db),
   assets: createMysqlAssetRepository(db),
+  assetTexts: createMysqlAssetTextRepository(db),
+  attachmentSearch: createMysqlAttachmentSearchRepository(db),
   settings: createMysqlSettingsRepository(db),
   pageReads: createMysqlPageReadRepository(db),
 })

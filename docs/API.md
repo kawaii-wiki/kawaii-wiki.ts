@@ -49,6 +49,21 @@ Page lists (`GET /api/pages`, `/api/pages/popular`, and
 returns at most 1,000 entries at a time; use `limit`, `offset`, and the `total`
 in the answer to read the rest.
 
+`GET /api/search` finds pages and attachments. `type=page` or `type=attachment`
+limits it to one of them, `fileType=pdf` or `fileType=docx` to one kind of file. A
+match in a file has an `attachment` object (`id`, `filename`, `mime`, `url`); the
+other fields of the hit describe a page that uses the file. Results, snippets,
+and `total` only cover files that the caller may download, on pages that the
+caller may read. Filters such as `pathPrefix`, `label`, and `spaceKey` apply to
+those pages.
+
+Administrators read the state of each file's text with
+`GET /api/admin/attachment-texts` (`state`, `limit`, `offset`). `state` is
+`pending`, `done`, `no-text`, `encrypted`, `corrupt`, `too-large`, or `failed`;
+`reason` says more where there is more to say.
+`POST /api/admin/attachment-texts/retry` reads files again: send `assetIds` (up
+to 100) or `states`.
+
 Breaking changes require a new major application release. Versioned webhook
 payloads may introduce a new payload version independently while old supported
 versions remain documented in the changelog.

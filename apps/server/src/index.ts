@@ -17,6 +17,10 @@ import { createElasticsearchClient } from './search/elasticsearch/client.ts'
 import { createElasticsearchSearchIndexer, type ElasticsearchSearchIndexer } from './search/elasticsearch/search.ts'
 import { startOutboxWorker, type OutboxWorker } from './search/elasticsearch/worker.ts'
 import type { SearchIndexer } from './services/search.ts'
+import { createAttachmentExtractor } from './attachments/sandbox.ts'
+import { startAttachmentTextWorker, type AttachmentTextWorker } from './attachments/worker.ts'
+import { consoleStructuredLogger } from './observability/logging.ts'
+import { createAssetStorage } from './storage/assets.ts'
 
 const env = loadEnv()
 mkdirSync(join(env.dataDir, 'assets'), { recursive: true })
@@ -63,11 +67,23 @@ if (env.search.backend === 'elasticsearch') {
   closeSearch = () => client.close()
 }
 
-const app = createApp({ database, env, searchIndexer, elasticsearchHealth }).listen(env.port)
+const assetStorage = createAssetStorage(env.assetStorage)
+const app = createApp({ database, env, assetStorage, searchIndexer, elasticsearchHealth }).listen(env.port)
+
+const attachmentTextWorker: AttachmentTextWorker | undefined = env.attachmentText.enabled
+  ? startAttachmentTextWorker({
+      texts: database.assetTexts,
+      storage: assetStorage,
+      extract: createAttachmentExtractor(env.attachmentText),
+      extractionTimeoutMs: env.attachmentText.timeoutMs,
+      logger: consoleStructuredLogger,
+    })
+  : undefined
 
 const shutdown = async () => {
   app.server?.stop(true)
   searchWorker?.stop()
+  attachmentTextWorker?.stop()
   closeSearch()
   await database.close()
   process.exit(0)

@@ -27,6 +27,12 @@ selected driver. Do not rely on a down migration: database rollback is
 restore-based. Built-in and Elasticsearch search data are derived and can be
 rebuilt from the primary database.
 
+The first start with attachment text search reads the PDF and DOCX files that are
+already in the wiki, one at a time in the background. Pages stay available
+meanwhile; Admin → Attachment text shows how many files are waiting. See
+[Text of attachments](CONFIGURATION.md#text-of-attachments) for its memory use and
+how to switch it off.
+
 ## Backup and restore matrix
 
 Keep database and asset backups from the same maintenance window. A Git content
@@ -74,7 +80,8 @@ contains the bytes, so both are required for a complete restore.
 
 `db:migrate-to` copies every canonical table from SQLite into a **fresh, empty**
 PostgreSQL or MySQL database, rebuilds the target search index, and can verify
-per-table row counts and checksums. It does not copy local/R2 asset bytes.
+per-table row counts and checksums. It does not copy local/R2 asset bytes. The
+text of attachments is not copied either: the target reads the files again.
 
 1. Stop every application instance and back up the SQLite source and assets.
 2. Create an empty target database and a least-privilege application account.

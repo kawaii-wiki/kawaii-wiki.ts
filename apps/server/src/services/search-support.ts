@@ -92,6 +92,15 @@ export const bestTextWindow = (value: string, terms: readonly string[]): string 
   return `${start > 0 ? '…' : ''}${highlightedText(value.slice(start, end), terms)}${end < value.length ? '…' : ''}`
 }
 
+export const EXCERPT_BEFORE = 80
+export const EXCERPT_LENGTH = 400
+
+/** A part of a long text that is large enough for `bestTextWindow`. */
+export const excerptAround = (text: string, term: string): string => {
+  const start = Math.max(text.toLowerCase().indexOf(term) - EXCERPT_BEFORE, 0)
+  return text.slice(start, start + EXCERPT_LENGTH).toWellFormed()
+}
+
 /** What a stored search row is matched against. `searchable` is everything, already in lower case. */
 export const searchedText = (
   row: { readonly sTitle: string; readonly sDescription: string; readonly sContent: string; readonly searchable: string },

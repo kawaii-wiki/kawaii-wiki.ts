@@ -140,6 +140,7 @@ export const createApp = ({
     assetUrl: assetStorage.url,
     auth: env.auth,
     assetUpload: env.assetUpload,
+    attachmentText: env.attachmentText,
     search: env.search,
     searchIndexer,
     branding: env.branding,
@@ -250,10 +251,12 @@ export const createApp = ({
     return principalForUserId(row.userId)
   }
 
+  const canReadAssets = async (principal: Principal | null): Promise<boolean> =>
+    principal ? can(principal, 'asset:read') : !privateWiki() && await services.authz.canAnonymous('asset:read')
+
   const requireAssetRead = async (principal: Principal | null): Promise<void> => {
     if (privateWiki() && !principal) throw new HttpError(unauthorized())
-    const allowed = principal ? can(principal, 'asset:read') : await services.authz.canAnonymous('asset:read')
-    if (!allowed) throw new HttpError(forbidden())
+    if (!await canReadAssets(principal)) throw new HttpError(forbidden())
   }
 
   const requireSearchRead = (principal: Principal | null): void => {
@@ -641,7 +644,7 @@ export const createApp = ({
       assetStorage,
       consumeRealtimeTicket,
     }))
-    .use(createSearchRoutes({ requireSearchRead }))
+    .use(createSearchRoutes({ requireSearchRead, canReadAssets }))
     .use(createRealtimeRoutes({
       services,
       bus,

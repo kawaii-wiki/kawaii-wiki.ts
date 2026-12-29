@@ -109,4 +109,37 @@ describe('SearchView', () => {
 
     expect(router.currentRoute.value.path).toBe('/docs/b')
   })
+
+  test('shows which file a match is in and searches only attachments of one type', async () => {
+    const files = ['a', 'b'].map((id): SearchHit => ({
+      ...hit('docs/legal', 'Legal'), kind: 'asset', anchor: 'attachments',
+      attachment: { id, filename: `${id}.pdf`, mime: 'application/pdf', url: `/assets/${id}.pdf` },
+    }))
+    api.search.mockResolvedValue({ query: 'banana', hits: [hit('docs/legal', 'Legal'), ...files], total: 3, limit: 20, offset: 0, hasMore: false })
+    const router = await makeRouter()
+    await router.push('/_search?q=banana&type=page&fileType=pdf')
+    const wrapper = mount(SearchView, { global: { plugins: [router] } })
+    await settle()
+
+    // A file type without attachments makes no sense, so it is dropped.
+    expect(api.search).toHaveBeenLastCalledWith('banana', expect.objectContaining({ filters: expect.objectContaining({ type: 'page', fileType: undefined }) }))
+    const results = wrapper.findAll('[role="option"]').map((item) => item.text())
+    expect(results).toHaveLength(3)
+    expect(results[1]).toContain('a.pdf')
+    expect(results[1]).toContain('Attachment of “Legal”')
+    expect(wrapper.findAll('[role="option"]')[2]!.attributes('href')).toBe('/docs/legal#attachments')
+    expect(wrapper.find('select[aria-label="File type"]').exists()).toBe(false)
+
+    const button = (name: string) => wrapper.find('[aria-label="Kind of result"]').findAll('button').find((item) => item.text() === name)!
+    expect(button('Pages').attributes('aria-pressed')).toBe('true')
+    await button('Attachments').trigger('click')
+    await wrapper.find('select[aria-label="File type"]').setValue('docx')
+    await settle()
+    expect(api.search).toHaveBeenLastCalledWith('banana', expect.objectContaining({ filters: expect.objectContaining({ type: 'attachment', fileType: 'docx' }) }))
+    expect(router.currentRoute.value.query).toMatchObject({ q: 'banana', type: 'attachment', fileType: 'docx' })
+
+    await button('All').trigger('click')
+    await settle()
+    expect(router.currentRoute.value.query).toEqual({ q: 'banana' })
+  })
 })

@@ -52,3 +52,13 @@ export const AUTOMATION_RULE_TYPES = ['event-rule', 'page-updated-metadata'] as 
 
 /** search_outbox.operation */
 export const SEARCH_OUTBOX_OPERATIONS = ['index', 'delete'] as const
+
+/** asset_texts.state */
+export const ASSET_TEXT_STATES = ['pending', 'done', 'no-text', 'encrypted', 'corrupt', 'too-large', 'failed'] as const
+
+/** asset_texts.reason */
+export const ASSET_TEXT_REASONS = [
+  'damaged', 'wrong-type', 'doctype',
+  'file-size', 'entry-count', 'expanded-size', 'expansion-ratio', 'memory',
+  'timeout', 'crash', 'missing-file', 'storage',
+] as const

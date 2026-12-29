@@ -33,6 +33,8 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  ASSET_TEXT_STATES,
+  ASSET_TEXT_REASONS,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -457,6 +459,28 @@ export const pageAssetRefs = pgTable(
     primaryKey({ columns: [t.pageId, t.assetId] }),
     index('page_asset_refs_asset_idx').on(t.assetId),
   ],
+)
+
+// The text of PDF and DOCX attachments, and the queue of those still to be read.
+// One row per asset, for the version of the file with this hash. The words that
+// are searched are in asset_words, which is derived from it.
+export const assetTexts = pgTable(
+  'asset_texts',
+  {
+    assetId: text('asset_id').primaryKey(),
+    state: text('state', { enum: ASSET_TEXT_STATES }).notNull(),
+    reason: text('reason', { enum: ASSET_TEXT_REASONS }),
+    hash: text('hash'),
+    extractor: millis('extractor').notNull(),
+    text: text('text').notNull(),
+    characters: millis('characters').notNull(),
+    truncated: boolean('truncated').notNull(),
+    attempts: millis('attempts').notNull(),
+    nextAttemptAt: millis('next_attempt_at').notNull(),
+    claimId: text('claim_id'),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('asset_texts_due_idx').on(t.state, t.nextAttemptAt)],
 )
 
 export const wikiEvents = pgTable(

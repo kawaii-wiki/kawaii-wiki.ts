@@ -105,6 +105,14 @@ export const mysqlSearchStatements = (): string[] => [
   PRIMARY KEY (\`page_id\`),
   FULLTEXT KEY \`page_search_ft\` (\`searchable\`) WITH PARSER ngram
 )`,
+  // The words of attachments, split by attachments/words.ts and stored with a
+  // prefix, because MySQL neither indexes short words nor its stop words.
+  `CREATE TABLE IF NOT EXISTS \`asset_words\` (
+  \`asset_id\` varchar(255) NOT NULL,
+  \`words\` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  PRIMARY KEY (\`asset_id\`),
+  FULLTEXT KEY \`asset_words_ft\` (\`words\`)
+)`,
 ]
 
 /** Create the relational schema on a MySQL database. Idempotent. */

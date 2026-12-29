@@ -22,6 +22,8 @@ import { createSqliteWebhookSubscriptionRepository } from './webhook-subscriptio
 import { createSqliteWebhookDeliveryRepository } from './webhook-deliveries.ts'
 import { createSqliteWebhookAutomationRepository } from './webhook-automation.ts'
 import { createSqliteAssetRepository } from './assets.ts'
+import { createSqliteAssetTextRepository } from './asset-texts.ts'
+import { createSqliteAttachmentSearchRepository } from './attachment-search.ts'
 import { createSqliteSettingsRepository } from './settings.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
 
@@ -54,6 +56,8 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   webhookDeliveries: createSqliteWebhookDeliveryRepository(db),
   webhookAutomation: createSqliteWebhookAutomationRepository(db),
   assets: createSqliteAssetRepository(db),
+  assetTexts: createSqliteAssetTextRepository(db),
+  attachmentSearch: createSqliteAttachmentSearchRepository(db),
   settings: createSqliteSettingsRepository(db),
   pageReads: createSqlitePageReadRepository(db),
 })

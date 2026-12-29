@@ -93,6 +93,15 @@ export const postgresSearchStatements = (): string[] => [
   "searchable" text NOT NULL
 )`,
   'CREATE INDEX IF NOT EXISTS "page_search_tsv_idx" ON "page_search" USING gin ("tsv")',
+  // The words of attachments, split by attachments/words.ts. `words` is the
+  // sequence itself; `lexemes` narrows a search down and is null when there are
+  // more different words than a tsvector can hold.
+  `CREATE TABLE IF NOT EXISTS "asset_words" (
+  "asset_id" text PRIMARY KEY,
+  "words" text NOT NULL,
+  "lexemes" tsvector
+)`,
+  'CREATE INDEX IF NOT EXISTS "asset_words_lexemes_idx" ON "asset_words" USING gin ("lexemes")',
 ]
 
 /** Create the relational schema + search table on a Postgres database. Idempotent. */

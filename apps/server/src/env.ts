@@ -106,6 +106,14 @@ export interface AssetUploadEnv {
   readonly maxBytes: number
 }
 
+/** Reading the text of attachments, so that it can be searched. */
+export interface AttachmentTextEnv {
+  readonly enabled: boolean
+  /** The most time and memory that one file may take. */
+  readonly timeoutMs: number
+  readonly memoryBytes: number
+}
+
 export interface WebhookEnv {
   readonly allowPrivateTargets: boolean
   readonly maxAttempts: number
@@ -152,6 +160,7 @@ export interface Env {
   readonly auth: AuthEnv
   readonly search: SearchEnv
   readonly assetUpload: AssetUploadEnv
+  readonly attachmentText: AttachmentTextEnv
   readonly webhooks: WebhookEnv
   readonly audit: AuditEnv
   readonly mail: MailEnv
@@ -624,6 +633,11 @@ export const loadEnv = (input: EnvSource = process.env): Env => {
     },
     assetUpload: {
       maxBytes: parsePositiveInteger(source.ASSET_MAX_BYTES, 25 * 1024 * 1024, 'ASSET_MAX_BYTES'),
+    },
+    attachmentText: {
+      enabled: parseBooleanDefault(source.TS_WIKI_ATTACHMENT_TEXT, true),
+      timeoutMs: parsePositiveInteger(source.TS_WIKI_ATTACHMENT_TEXT_TIMEOUT_MS, 30_000, 'TS_WIKI_ATTACHMENT_TEXT_TIMEOUT_MS'),
+      memoryBytes: parsePositiveInteger(source.TS_WIKI_ATTACHMENT_TEXT_MEMORY_MB, 512, 'TS_WIKI_ATTACHMENT_TEXT_MEMORY_MB') * 1024 * 1024,
     },
     webhooks: {
       allowPrivateTargets: parseBoolean(source.TS_WIKI_WEBHOOK_ALLOW_PRIVATE),
