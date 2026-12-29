@@ -47,11 +47,18 @@ export const EXPECTATIONS = [
   'at most 200 options',
   'option names of 1 to 100 characters',
   '0 to 10 decimal places',
+  'the names of people, each used by one person only',
+  'the paths or titles of pages',
+  'files that are chosen in the wiki',
 ] as const
-type Expectation = (typeof EXPECTATIONS)[number]
+export type Expectation = (typeof EXPECTATIONS)[number]
 
 const invalid = (property: Pick<BaseProperty, 'name'>, expected: Expectation): Result<never, AppError> =>
   err(validationError(`"${property.name}" needs ${expected}`, property.name))
+
+/** What `parseValue` found missing. */
+export const expectationFor = (property: Pick<BaseProperty, 'name'>, error: AppError): Expectation =>
+  EXPECTATIONS.find((expected) => error.message === `"${property.name}" needs ${expected}`) ?? 'text'
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

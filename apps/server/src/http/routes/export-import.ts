@@ -7,6 +7,7 @@ import {
   serializePageFile,
   type Principal,
 } from '@kawaii-wiki/core'
+import { contentDisposition } from '../content-disposition.ts'
 import { unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
@@ -19,12 +20,6 @@ const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
 const optionalNumber = t.Optional(t.Union([t.Number(), t.Null()]))
 
 const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-/** HTTP headers are ASCII only, so other characters go in the encoded form that every browser prefers. */
-const contentDisposition = (type: 'inline' | 'attachment', filename: string): string => {
-  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
-  return `${type}; filename="${filename.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encoded}`
-}
 
 export interface ExportImportRoutesContext {
   /** Names this wiki as the origin of its reviews in an export. */

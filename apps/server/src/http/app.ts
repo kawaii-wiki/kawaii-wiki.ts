@@ -50,7 +50,7 @@ import { unrefTimer } from '../utils/timers.ts'
 import { createAdminRoutes } from './routes/admin.ts'
 import { createAssetRoutes } from './routes/assets.ts'
 import { createAuthRoutes } from './routes/auth.ts'
-import { createBaseRoutes } from './routes/bases.ts'
+import { type BaseRoutesContext, createBaseRoutes } from './routes/bases.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
 import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
@@ -97,6 +97,8 @@ const ASSET_UPLOAD_RATE_LIMIT_ATTEMPTS = 20
 const UNFURL_RATE_LIMIT_ATTEMPTS = 30
 const PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS = 120
 const COMMENT_RATE_LIMIT_ATTEMPTS = 10
+/** Each can keep the server busy for seconds. The web app asks again after changes, so queries come often. */
+const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
 const REALTIME_TICKET_TTL_MS = 30_000
 
@@ -162,6 +164,7 @@ export const createApp = ({
     },
     onBaseChange: ({ action, actorId, baseId, home, row, data }) => {
       audit(logger, action, { userId: actorId, path: row?.path ?? home, baseId, ...(row ? { rowId: row.id } : {}), ...data })
+      if (action === 'base.export') return
       // A new or released row concerns the whole Base, for example its totals.
       bus.emit({ type: 'base:changed', base: baseId, ...(action === 'base.row.update' && row ? { row: row.id } : {}) })
     },
@@ -178,6 +181,11 @@ export const createApp = ({
   const unfurlLimiter = createAppRateLimiter(UNFURL_RATE_LIMIT_ATTEMPTS)
   const privateAnonReadLimiter = createAppRateLimiter(PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS)
   const commentLimiter = createAppRateLimiter(COMMENT_RATE_LIMIT_ATTEMPTS)
+  const baseLimiters = {
+    query: createAppRateLimiter(BASE_RATE_LIMITS.query),
+    export: createAppRateLimiter(BASE_RATE_LIMITS.export),
+    import: createAppRateLimiter(BASE_RATE_LIMITS.import),
+  }
   const webIndex = join(env.webDistDir, 'index.html')
   const hasWebDist = existsSync(webIndex)
   const requestStartedAt = new WeakMap<Request, number>()
@@ -366,6 +374,9 @@ export const createApp = ({
   ): void => {
     enforceRateLimit(commentLimiter, request, server, 'comment:create', principal, 'Too many comments; try again later')
   }
+
+  const enforceBaseLimit: BaseRoutesContext['enforceBaseLimit'] = (kind, request, server, principal) =>
+    enforceRateLimit(baseLimiters[kind], request, server, `base:${kind}`, principal, 'Too many requests to this Base; try again later')
 
   const privateAnonymousReadPaths = new Set([
     '/api/pages',
@@ -640,7 +651,7 @@ export const createApp = ({
       publishAutomation,
       enforceCommentLimit,
     }))
-    .use(createBaseRoutes({ pageWriteEffects }))
+    .use(createBaseRoutes({ pageWriteEffects, enforceBaseLimit }))
     .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
     .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))

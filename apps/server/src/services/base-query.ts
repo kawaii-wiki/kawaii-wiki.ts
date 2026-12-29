@@ -165,7 +165,7 @@ export const createBaseQueryEngine = (
     const found: QueriedRow[] = []
     let after: SortedPlace | null = start
     for (;;) {
-      const batch = await repository.listRows(query.baseId, after, Math.max(query.limit + 1, 200))
+      const batch = await repository.listRows(query.baseId, after, Math.min(Math.max(query.limit + 1, 200), 5_000))
       found.push(...(await withAllValues(await visibleRows(principal, batch))).filter(({ row }) => matches(row)))
       const last = batch.at(-1)
       if (!last || found.length > query.limit) break

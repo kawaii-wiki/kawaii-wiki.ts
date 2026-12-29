@@ -183,6 +183,38 @@ to those who may see it. It carries no values; read the rows again.
 **Audit.** Every change is in the audit log as `base.*`, changes of cells with the
 value before and after.
 
+## CSV
+
+**Export** saves the rows and properties that a view shows, in its order, as
+UTF-8 with a byte order mark, so that spreadsheet programs read it. People are
+written by name, pages by path, files by name. A cell that a spreadsheet would
+run as a formula gets an apostrophe in front, which the import takes off again.
+What the reader may not see is left out. Files, and the values that follow from
+a row (created, edited), are written for information and are not read back. The
+text of the pages is not in the file.
+
+**Import** needs the right to edit the page of the Base. The file is read in the
+browser (UTF-8, Shift_JIS, EUC-JP, UTF-16 or Windows-1252; comma, semicolon or
+tab), each column is matched to the title, the text of the page, a property or a
+new property, and a check says what would happen before anything changes. A cell
+that does not fit stays empty and is listed; a row without a title is left out.
+The rows are sent in parts of 100. A part that is sent again, because its answer
+was lost, creates nothing twice.
+
+| Limit | Value |
+| --- | --- |
+| Rows and columns of a file | 10,000, and 250 |
+| Characters of a file | 20,000,000 |
+| Rows of an export | 50,000 |
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/bases/:id/export` | A CSV file: `{view?, filter?, sorts?, search?, columns?, timeZone?}` |
+| `POST /api/bases/:id/import` | Rows from a CSV file: `{columns, rows, format?, importId?, firstRow?, dryRun?}` |
+
+Queries are limited to 600 a minute, exports to 20 and import parts to 240, for
+each person.
+
 ## Backup
 
 The site export (`GET /api/export/site`) contains every Base with its

@@ -396,6 +396,32 @@ export interface BaseQueryBody {
   timeZone?: string
 }
 
+/** Which rows go into a file, and which properties. */
+export interface CsvExportBody extends Pick<BaseQueryBody, 'view' | 'filter' | 'sorts' | 'search' | 'timeZone'> {
+  columns?: string[]
+}
+export interface CsvImportBody {
+  columns: (string | { name: string; type: string } | null)[]
+  rows: string[][]
+  format?: { dateOrder?: string; decimal?: string; timeZone?: string }
+  firstRow?: number
+  importId?: string
+  dryRun?: boolean
+}
+export interface CsvProblem {
+  row: number
+  column: number | null
+  text: string
+  message: string
+}
+export interface CsvImportAnswer {
+  created: number
+  skipped: number
+  problems: CsvProblem[]
+  problemCount: number
+  newOptions: string[][]
+}
+
 export type SearchResultType = 'page' | 'attachment'
 export type SearchFileType = 'pdf' | 'docx'
 export type SearchScope = 'all' | 'title'
@@ -1252,6 +1278,18 @@ export const Api = {
     updateRow: (id: string, rowId: string, body: { values?: Record<string, Json>; expected?: Record<string, Json>; after?: string | null }) =>
       call<BaseRowAnswer>(client().api.bases({ id }).rows({ rowId }).patch(body)),
     releaseRow: (id: string, rowId: string) => call<{ id: string; path: string }>(client().api.bases({ id }).rows({ rowId }).delete()),
+
+    /** The file as it is: reading it as text would take away the mark that tells spreadsheet programs its encoding. */
+    exportCsv: async (id: string, body: CsvExportBody): Promise<Blob> => {
+      const response = await fetch(new URL(`/api/bases/${encodeURIComponent(id)}/export`, API_BASE_URL), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(authToken ? { authorization: `Bearer ${authToken}` } : {}) },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) throw errorOf({ status: response.status, value: await response.json().catch(() => null) })
+      return await response.blob()
+    },
+    importCsv: (id: string, body: CsvImportBody) => call<CsvImportAnswer>(client().api.bases({ id }).import.post(body)),
   },
 
   // Search

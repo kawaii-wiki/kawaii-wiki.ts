@@ -98,6 +98,7 @@ test('a reader gets no trace of a hidden row, and cannot change anything', async
     ['PATCH', view, { name: 'x', expectedVersion: 1 }], ['DELETE', view], ['GET', `/api/bases/${base.id}/people?q=a`],
     ['POST', `/api/bases/${base.id}/rows`, { title: 'x' }], ['POST', `/api/bases/${base.id}/rows/adopt`, { path: 'books/second' }],
     ['PATCH', `/api/bases/${base.id}/rows/${second.id}`, { values: { [pages]: 1 } }], ['DELETE', `/api/bases/${base.id}/rows/${second.id}`],
+    ['POST', `/api/bases/${base.id}/import`, { columns: ['title'], rows: [['x']] }], ['POST', `/api/bases/${base.id}/import`, { columns: ['title'], rows: [['x']], dryRun: true }],
   ]
   for (const [method, path, body] of writes) expect([method, path, (await reader.send(method, path, body)).status]).toEqual([method, path, 403])
 
@@ -106,7 +107,7 @@ test('a reader gets no trace of a hidden row, and cannot change anything', async
   await hide(stranger, 'books')
   expect((await stranger.send('GET', '/api/bases')).body).toEqual({ bases: [] })
   const known = writes.filter(([, path]) => path !== '/api/bases')
-  for (const [method, path, body] of [...known, ['GET', `/api/bases/${base.id}`], ['GET', view], ['POST', `/api/bases/${base.id}/query`, {}]] as typeof writes) {
+  for (const [method, path, body] of [...known, ['GET', `/api/bases/${base.id}`], ['GET', view], ['POST', `/api/bases/${base.id}/query`, {}], ['POST', `/api/bases/${base.id}/export`, {}]] as typeof writes) {
     expect([method, path, (await stranger.send(method, path, body)).status]).toEqual([method, path, 404])
   }
   await must(admin.send('PUT', '/api/admin/settings', { privateWiki: true }))
@@ -204,4 +205,77 @@ test('a backup brings a Base back, also on another server', async () => {
   const refused = await must(admin.send('POST', '/api/import/site', { pages: [], bases: [damaged] }))
   expect(refused.bases).toMatchObject([{ ok: false, error: 'The backup of this Base is damaged' }])
   expect(cells(await all(admin.send))).toEqual(cells(before))
+}, TIMEOUT_MS)
+
+test('a file goes out and comes back, with nothing in it that the reader may not see', async () => {
+  const context = await start()
+  const { admin, request, register, hide, must } = context
+  const reader = await register('reader')
+  const { base, pages, next, tag, second } = await library(context)
+  await hide(reader, 'books/secret')
+  const download = async (token: string, body: unknown = {}) => {
+    const response = await request(token, 'POST', `/api/bases/${base.id}/export`, body)
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    return { response, bytes, lines: new TextDecoder().decode(bytes).trimEnd().split('\r\n') }
+  }
+
+  const { response, bytes, lines } = await download(reader.token)
+  expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8')
+  expect(response.headers.get('content-disposition')).toContain('filename="Books.csv"')
+  expect(bytes.slice(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]))
+  expect(lines).toEqual(['Title,Pages,Next,Tag', 'First,100,,New', 'Second,200,books/first,'])
+  expect((await download(admin.token)).lines).toContain('Second,200,"books/first, books/secret",')
+  // The rows and columns that were asked for, in this order.
+  const some = { columns: [tag, pages], sorts: [{ property: pages, direction: 'desc' }], filter: { property: pages, operator: 'gt', value: 50 } }
+  expect((await download(reader.token, some)).lines).toEqual(['Title,Tag,Pages', 'Second,,200', 'First,New,100'])
+  expect((await download(reader.token, { columns: ['none'] })).response.status).toBe(422)
+  const log = await must(admin.send('GET', '/api/admin/audit?limit=100&action=base.export'))
+  expect((Object.values(log).find(Array.isArray) ?? [])).toHaveLength(3)
+
+  // Coming back: a dry run says what does not fit, and creates nothing.
+  const path = `/api/bases/${base.id}/import`
+  const file = { columns: ['title', pages, next, tag, null], firstRow: 5, importId: 'one', rows: [
+    ['Third', '1,000', 'books/first', 'New', 'ignored'], ['', '1', '', '', ''], ['Fourth', 'many', 'Second', 'Old', ''], ['Fifth', '', 'nowhere', '', ''],
+  ] }
+  const dry = await must(admin.send('POST', path, { ...file, dryRun: true }))
+  expect(dry).toMatchObject({ created: 3, skipped: 1, problemCount: 3, newOptions: [[], [], [], ['Old'], []] })
+  expect(dry.problems).toEqual([
+    { row: 6, column: 0, text: '', message: 'The row has no title' },
+    { row: 7, column: 1, text: 'many', message: '"Pages" needs a number' },
+    { row: 8, column: 2, text: 'nowhere', message: '"Next" needs the paths or titles of pages' },
+  ])
+  const rows = async (send: Send) => (await must(send('POST', `/api/bases/${base.id}/query`, {}))).rows
+  expect(await rows(admin.send)).toHaveLength(3)
+
+  const done = await must(admin.send('POST', path, file))
+  expect(done).toMatchObject({ created: 3, skipped: 1, problemCount: 4 })
+  expect(done).not.toHaveProperty('pages')
+  // The answer was lost, and the same part is sent again.
+  expect(await must(admin.send('POST', path, file))).toEqual(done)
+  expect((await admin.send('POST', path, { ...file, rows: [['Other', '', '', '', '']] })).status).toBe(409)
+  const after = await rows(admin.send)
+  expect(after).toHaveLength(6)
+  const [third, fourth] = after.slice(3)
+  expect(third).toMatchObject({ title: 'Third', path: 'books/third', values: { [pages]: 1000, [tag]: 'new' } })
+  expect(third.values[next]).toHaveLength(1)
+  expect(fourth.values).toEqual({ [next]: [second.id] })
+  const created = JSON.stringify(await must(admin.send('GET', '/api/admin/audit?limit=100&action=page.create')))
+  expect(created.match(/"importId/g) ?? created.match(/importId/g)).toHaveLength(3)
+
+  // A page that the editor may not see is not found, whichever way it is named.
+  const editor = await register('editor')
+  await must(admin.send('PUT', '/api/admin/users/role', { userId: editor.id, role: 'editor' }))
+  await hide(editor, 'books/secret')
+  const names = { columns: ['title', next], rows: [['a', 'books/secret'], ['b', 'Secret'], ['c', 'no such page']], dryRun: true }
+  const answers = (await must(editor.send('POST', path, names))).problems
+  expect(answers.map(({ message }: { message: string }) => message)).toEqual(Array(3).fill('"Next" needs the paths or titles of pages'))
+  expect((await must(admin.send('POST', path, names))).problemCount).toBe(1)
+
+  // What makes no sense is refused as a whole.
+  for (const columns of [[pages], ['title', 'title'], ['title', pages, pages], ['title', 'none'], ['title', { name: 'New', type: 'text' }]]) {
+    expect({ columns, status: (await admin.send('POST', path, { columns, rows: [['x']] })).status }).toEqual({ columns, status: 422 })
+  }
+  expect((await admin.send('POST', path, { columns: ['title'], rows: Array(101).fill(['x']) })).status).toBe(422)
+  expect((await admin.send('POST', path, { columns: ['title'], rows: [['x']], format: { dateOrder: 'dym' } })).status).toBe(422)
+  expect(await rows(admin.send)).toHaveLength(6)
 }, TIMEOUT_MS)

@@ -1,11 +1,15 @@
 import { t } from 'elysia'
+import { CSV_LIMITS, type Principal, conflict } from '@kawaii-wiki/core'
 import type { PageRecord } from '../../repositories/pages.ts'
-import { unwrap } from '../errors.ts'
+import { HttpError, unwrap } from '../errors.ts'
+import { contentDisposition } from '../content-disposition.ts'
+import type { RequestIpServer } from '../rate-limit.ts'
 import type { BaseApp } from '../base.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
 
 export interface BaseRoutesContext {
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
+  readonly enforceBaseLimit: (kind: 'query' | 'export' | 'import', request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
 }
 
 const baseId = t.Object({ id: t.String() })
@@ -18,9 +22,18 @@ const property = { name: t.String(), type: t.String(), config: t.Optional(t.Unkn
 /** Filters, sort orders and settings are checked against the properties of the Base, with a message that names what is wrong. */
 const checkedLater = t.Optional(t.Unknown())
 
+/** Which rows are meant, and in which order. */
+const selection = {
+  view: t.Optional(t.String()),
+  filter: checkedLater,
+  sorts: checkedLater,
+  search: t.Optional(t.String()),
+  timeZone: t.Optional(t.String()),
+}
+
 const withoutHtml = ({ renderedHtml: _html, toc: _toc, ...page }: PageRecord) => page
 
-export const createBaseRoutes = ({ pageWriteEffects }: BaseRoutesContext) => (app: BaseApp) =>
+export const createBaseRoutes = ({ pageWriteEffects, enforceBaseLimit }: BaseRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/bases', async ({ services, principal }) => ({ bases: unwrap(await services.bases.list(principal)) }))
     .post('/api/bases', async ({ body, services, principal }) => ({ base: unwrap(await services.bases.create(principal, body)) }), {
@@ -86,20 +99,63 @@ export const createBaseRoutes = ({ pageWriteEffects }: BaseRoutesContext) => (ap
     .delete('/api/base-views/:viewId', async ({ params, services, principal }) => unwrap(await services.bases.removeView(principal, params.viewId)), { params: viewId })
 
     // A query can be long, so it is sent like a form although it changes nothing.
-    .post('/api/bases/:id/query', async ({ params, body, services, principal }) => unwrap(await services.bases.query(principal, params.id, body)), {
+    .post('/api/bases/:id/query', async ({ params, body, services, principal, request, server }) => {
+      enforceBaseLimit('query', request, server, principal)
+      return unwrap(await services.bases.query(principal, params.id, body))
+    }, {
       params: baseId,
       body: t.Object({
-        view: t.Optional(t.String()),
-        filter: checkedLater,
-        sorts: checkedLater,
+        ...selection,
         groupBy: checkedLater,
         aggregates: checkedLater,
         group: t.Optional(t.Array(t.Union([t.String(), t.Null()]))),
-        search: t.Optional(t.String()),
         cursor: t.Optional(t.Union([t.String(), t.Null()])),
         limit: t.Optional(t.Number()),
         count: t.Optional(t.Boolean()),
-        timeZone: t.Optional(t.String()),
+      }),
+    })
+    .post('/api/bases/:id/export', async ({ params, body, services, principal, request, server }) => {
+      enforceBaseLimit('export', request, server, principal)
+      const { name, csv } = unwrap(await services.bases.exportCsv(principal, params.id, body))
+      return new Response(csv, {
+        headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': contentDisposition('attachment', `${name}.csv`), 'x-content-type-options': 'nosniff' },
+      })
+    }, {
+      params: baseId,
+      body: t.Object({ ...selection, columns: t.Optional(t.Array(t.String())) }),
+    })
+    .post('/api/bases/:id/import', async ({ params, body, services, principal, request, server }) => {
+      enforceBaseLimit('import', request, server, principal)
+      const run = async () => {
+        const result = await services.bases.importCsv(principal, params.id, body)
+        if (!result.ok) return result
+        const { pages, ...answer } = result.value
+        for (const page of pages) {
+          await runPageWrite(pageWriteEffects, {
+            action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'csv', base: params.id, importId: body.importId }, automationType: 'page.created',
+          })
+        }
+        return { ok: true as const, value: answer }
+      }
+      if (body.dryRun || !body.importId || !principal) return unwrap(await run())
+      // The answer can get lost after the rows were created. The same part, sent again, creates none twice.
+      const part = `base-import:${params.id}:${body.importId}:${body.firstRow ?? 1}`
+      const outcome = await services.idempotency.once(principal.id, part, JSON.stringify([body.columns, body.rows, body.format]), run)
+      switch (outcome.kind) {
+        case 'done': return outcome.value
+        case 'failed': throw new HttpError(outcome.error)
+        case 'mismatch': throw new HttpError(conflict('This part of the import was sent before with other rows'))
+        case 'unfinished': throw new HttpError(conflict('This part of the import is still running, or it stopped halfway; look at the rows before you import it again'))
+      }
+    }, {
+      params: baseId,
+      body: t.Object({
+        columns: t.Array(t.Union([t.String(), t.Null(), t.Object({ name: t.String(), type: t.String() })]), { maxItems: CSV_LIMITS.columns }),
+        rows: t.Array(t.Array(t.String()), { maxItems: CSV_LIMITS.rows }),
+        format: t.Optional(t.Object({ dateOrder: t.Optional(t.String()), decimal: t.Optional(t.String()), timeZone: t.Optional(t.String()) })),
+        firstRow: t.Optional(t.Integer({ minimum: 1 })),
+        importId: t.Optional(t.String({ minLength: 1, maxLength: 100 })),
+        dryRun: t.Optional(t.Boolean()),
       }),
     })
     .get('/api/bases/:id/people', async ({ params, query, services, principal }) =>

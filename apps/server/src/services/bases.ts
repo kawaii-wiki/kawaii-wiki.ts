@@ -62,6 +62,7 @@ import {
   valuesByRow,
 } from './base-query.ts'
 import type { PageAccessService } from './page-access.ts'
+import { type CsvExport, type CsvImportInput, type CsvImportResult, type ImportLookup, exportBaseCsv, importBaseCsv } from './base-csv.ts'
 import type { PageService } from './pages.ts'
 
 export const BASE_LIMITS = { properties: 200, views: 100, name: 200, description: 2_000, failures: 100, people: 20 } as const
@@ -255,6 +256,10 @@ export interface BaseService {
   updateRow(principal: Principal | null, id: string, rowId: string, patch: RowPatch): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
   /** Takes the row out of the Base with its values. The page stays. */
   releaseRow(principal: Principal | null, id: string, rowId: string): Promise<Result<{ id: string; path: string }, AppError>>
+  /** The rows that a query finds, in its order, as a file. Groups and totals are left out. */
+  exportCsv(principal: Principal | null, id: string, input: BaseQueryInput & { readonly columns?: readonly string[] }): Promise<Result<CsvExport, AppError>>
+  /** Creates a row for each row of a file, or says what would become of it. */
+  importCsv(principal: Principal | null, id: string, input: CsvImportInput): Promise<Result<CsvImportResult & { readonly pages: readonly PageRecord[] }, AppError>>
   /** People to choose from in a cell. */
   people(principal: Principal | null, id: string, search: string): Promise<Result<{ id: string; name: string }[], AppError>>
   /** Pages to choose from in a cell, by their title or path. */
@@ -548,6 +553,88 @@ export const createBaseService = ({
     return (number) => `${home.path}/${number === 1 ? slug : number <= 20 ? `${slug}-${number}` : `${slug}-${newId().slice(0, 8)}`}`
   }
 
+  const runQuery = async (principal: Principal | null, { base, properties }: OpenBase, input: BaseQueryInput, limit: number) => {
+    const saved = input.view === undefined ? null : await repository.findView(input.view)
+    if (saved === undefined || (saved && saved.baseId !== base.id)) refuse(notFound('View not found'))
+    const start: ViewConfig = saved ? toView(saved, properties).config : {}
+    const filter = need(parseFilter(input.filter === undefined ? start.filter : input.filter, properties))
+    const search = input.search?.trim() ? { property: 'title', operator: 'contains', value: input.search.trim().slice(0, 200) } : null
+    const groupBy = need(parseGroupBy(input.groupBy === undefined ? start.groupBy : input.groupBy, properties))
+    if (input.group && (input.group.length === 0 || input.group.length > groupBy.length)) refuse(validationError('The group does not fit the way the rows are grouped', 'group'))
+    if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) refuse(validationError('The time zone is not known', 'timeZone'))
+    if (input.cursor && groupBy.length && !input.group) refuse(validationError('A cursor continues within one group', 'cursor'))
+    const zone = input.timeZone ?? timeZone()
+    return await engine.run(principal, {
+      baseId: base.id,
+      properties,
+      filter: filter && search ? { and: [filter, search] } : filter ?? search,
+      sorts: need(parseSorts(input.sorts === undefined ? start.sorts : input.sorts, properties)),
+      groupBy,
+      aggregates: need(parseAggregates(input.aggregates === undefined ? start.aggregates : input.aggregates, properties)),
+      group: input.group ?? null,
+      cursor: input.cursor ?? null,
+      limit,
+      count: input.count ?? false,
+      context: { now: Date.now(), timeZone: isTimeZone(zone) ? zone : 'UTC', userId: principal?.id ?? null },
+    }, async () => {
+      const names = await namesFor(principal, properties)
+      return (type, nameId) => (type === 'page' ? names.page : type === 'file' ? names.file : names.person)?.(nameId) ?? nameId
+    })
+  }
+
+  /** `origin` says in the audit log where the row came from. */
+  const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin: Readonly<Record<string, unknown>> = {}) => {
+    const { base, home, properties } = opened
+    const defaults = Object.fromEntries(properties.flatMap(({ id: propertyId, config }) => config.default === undefined ? [] : [[propertyId, config.default]]))
+    const cells = (await parseValues(principal, properties, { ...defaults, ...input.values }, {})).filter(({ value }) => value !== null)
+    const last = input.after === undefined ? await repository.lastPosition(base.id) : null
+    const position = input.after === undefined && (last === null || last.length <= 100)
+      ? positionBetween(last, null)
+      : await rowPosition(principal, opened, input.after ?? null)
+    const pathAt = await slugFor(home, input.title)
+    const page = (path: string): PageInput => ({ path, title: input.title, content: input.content ?? '', status: home.status })
+    for (let number = 1; ; number += 1) {
+      const path = pathAt(number)
+      if (number <= 20 && await pages.findAny(path)) continue
+      const created = await pages.create(page(path), principal, ({ id: rowId, createdAt }) => ({
+        row: { pageId: rowId, baseId: base.id, position, version: 1, updatedBy: principal?.id ?? null, updatedAt: createdAt },
+        cells: cells.map(({ property, value }) => ({ rowId, propertyId: property.id, value: JSON.stringify(value) })),
+      }))
+      // Someone else took the path in the meantime.
+      if (!created.ok && created.error.kind === 'conflict' && number < 25) continue
+      const row = need(created)
+      report(principal, opened, 'base.row.create', { ...origin, values: Object.fromEntries(cells.map(({ property, value }) => [property.name, brief(value)])) }, row)
+      return { page: row, ...await showRow(principal, opened, row.id) }
+    }
+  }
+
+  /** What names in a file stand for. A page is found by its path or, if there is none, by its title; one that the editor may not see is not found. */
+  const importLookup = async (principal: Principal | null, types: ReadonlySet<string>): Promise<ImportLookup> => {
+    const byName = new Map<string, string[]>()
+    const paths: string[] = []
+    const byPath = new Map<string, string>()
+    const byTitle = new Map<string, string[]>()
+    const put = (map: Map<string, string[]>, name: string, id: string): void => { map.set(name, [...(map.get(name) ?? []), id]) }
+    if (types.has('person')) for (const { id, name, disabledAt } of await users()) if (disabledAt === null) put(byName, name.trim(), id)
+    if (types.has('page')) {
+      for (const { path, title } of await access.visible(principal, await pages.list())) {
+        const place = String(paths.push(path) - 1)
+        byPath.set(path, place)
+        put(byTitle, title.trim(), place)
+      }
+    }
+    return {
+      people: (name) => byName.get(name) ?? [],
+      pages: (name) => {
+        const place = byPath.get(name.replace(/^\/+/, ''))
+        return place === undefined ? byTitle.get(name) ?? [] : [place]
+      },
+      settle: async ({ type }, value) => type === 'page' && Array.isArray(value)
+        ? (await Promise.all((value as string[]).map((place) => pages.findAny(paths[Number(place)]!)))).flatMap((page) => page ? [page.id] : [])
+        : value,
+    }
+  }
+
   return {
     list: (principal) => attempt(async () => {
       need(await access.requireRead(principal))
@@ -743,32 +830,7 @@ export const createBaseService = ({
     query: (principal, id, input) => attempt(async () => {
       const opened = await open(principal, id)
       const { base, properties } = opened
-      const saved = input.view === undefined ? null : await repository.findView(input.view)
-      if (saved === undefined || (saved && saved.baseId !== id)) refuse(notFound('View not found'))
-      const start: ViewConfig = saved ? toView(saved, properties).config : {}
-      const filter = need(parseFilter(input.filter === undefined ? start.filter : input.filter, properties))
-      const search = input.search?.trim() ? { property: 'title', operator: 'contains', value: input.search.trim().slice(0, 200) } : null
-      const groupBy = need(parseGroupBy(input.groupBy === undefined ? start.groupBy : input.groupBy, properties))
-      if (input.group && (input.group.length === 0 || input.group.length > groupBy.length)) refuse(validationError('The group does not fit the way the rows are grouped', 'group'))
-      if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) refuse(validationError('The time zone is not known', 'timeZone'))
-      if (input.cursor && groupBy.length && !input.group) refuse(validationError('A cursor continues within one group', 'cursor'))
-      const zone = input.timeZone ?? timeZone()
-      const outcome = need(await engine.run(principal, {
-        baseId: id,
-        properties,
-        filter: filter && search ? { and: [filter, search] } : filter ?? search,
-        sorts: need(parseSorts(input.sorts === undefined ? start.sorts : input.sorts, properties)),
-        groupBy,
-        aggregates: need(parseAggregates(input.aggregates === undefined ? start.aggregates : input.aggregates, properties)),
-        group: input.group ?? null,
-        cursor: input.cursor ?? null,
-        limit: Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), queryLimits.page),
-        count: input.count ?? false,
-        context: { now: Date.now(), timeZone: isTimeZone(zone) ? zone : 'UTC', userId: principal?.id ?? null },
-      }, async () => {
-        const names = await namesFor(principal, properties)
-        return (type, nameId) => (type === 'page' ? names.page : type === 'file' ? names.file : names.person)?.(nameId) ?? nameId
-      }))
+      const outcome = need(await runQuery(principal, opened, input, Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), queryLimits.page)))
       const shown: BaseRowView[] = []
       const show = (rows: readonly QueriedRow[]): BaseRowView[] => {
         const views = rows.map((row) => rowView(principal, base, row))
@@ -787,31 +849,7 @@ export const createBaseService = ({
       return await showRow(principal, opened, (await openRow(principal, opened, rowId)).id)
     }),
 
-    addRow: (principal, id, input) => attempt(async () => {
-      const opened = await openForEditing(principal, id)
-      const { home, properties } = opened
-      const defaults = Object.fromEntries(properties.flatMap(({ id: propertyId, config }) => config.default === undefined ? [] : [[propertyId, config.default]]))
-      const cells = (await parseValues(principal, properties, { ...defaults, ...input.values }, {})).filter(({ value }) => value !== null)
-      const last = input.after === undefined ? await repository.lastPosition(id) : null
-      const position = input.after === undefined && (last === null || last.length <= 100)
-        ? positionBetween(last, null)
-        : await rowPosition(principal, opened, input.after ?? null)
-      const pathAt = await slugFor(home, input.title)
-      const page = (path: string): PageInput => ({ path, title: input.title, content: input.content ?? '', status: home.status })
-      for (let number = 1; ; number += 1) {
-        const path = pathAt(number)
-        if (number <= 20 && await pages.findAny(path)) continue
-        const created = await pages.create(page(path), principal, ({ id: rowId, createdAt }) => ({
-          row: { pageId: rowId, baseId: id, position, version: 1, updatedBy: principal?.id ?? null, updatedAt: createdAt },
-          cells: cells.map(({ property, value }) => ({ rowId, propertyId: property.id, value: JSON.stringify(value) })),
-        }))
-        // Someone else took the path in the meantime.
-        if (!created.ok && created.error.kind === 'conflict' && number < 25) continue
-        const row = need(created)
-        report(principal, opened, 'base.row.create', { values: Object.fromEntries(cells.map(({ property, value }) => [property.name, brief(value)])) }, row)
-        return { page: row, ...await showRow(principal, opened, row.id) }
-      }
-    }),
+    addRow: (principal, id, input) => attempt(async () => await createRow(principal, await openForEditing(principal, id), input)),
 
     adoptPage: (principal, id, path) => attempt(async () => {
       const opened = await openForEditing(principal, id)
@@ -868,6 +906,41 @@ export const createBaseService = ({
         before: Object.fromEntries(opened.properties.flatMap(({ id: propertyId, name }) => values[propertyId] === undefined ? [] : [[name, brief(values[propertyId])]])),
       }, entry)
       return { id: rowId, path: entry.path }
+    }),
+
+    exportCsv: (principal, id, { columns, ...input }) => attempt(async () => {
+      const opened = await open(principal, id)
+      const { base, properties } = opened
+      const found = need(await runQuery(principal, opened, { ...input, groupBy: [], aggregates: [], count: false, cursor: null }, queryLimits.rows))
+      if (found.cursor !== null) refuse(validationError(`A CSV file has at most ${queryLimits.rows} rows; narrow the filter`, 'filter'))
+      const ids = (type: string): string[] => idsIn(found.rows.map(({ row }) => row), properties, type)
+      const [known, linked, files] = await Promise.all([users(), linkedPages(principal, ids('page')), filesOf(principal, ids('file'))])
+      const people = new Map(known.map((user) => [user.id, user.name]))
+      const paths = new Map(linked.map((page) => [page.id, page.path]))
+      const filenames = new Map(files.map((file) => [file.id, file.filename]))
+      const file = need(exportBaseCsv({ name: base.name, properties, timeZone: timeZone() }, columns, found.rows, {
+        person: (userId) => people.get(userId), page: (pageId) => paths.get(pageId), file: (fileId) => filenames.get(fileId),
+      }))
+      report(principal, opened, 'base.export', { rows: file.rows })
+      return file
+    }),
+
+    importCsv: (principal, id, input) => attempt(async () => {
+      const opened = await openForEditing(principal, id)
+      const origin = { source: 'csv', ...(input.importId ? { importId: input.importId } : {}) }
+      const result = need(await importBaseCsv(
+        { name: opened.base.name, properties: opened.properties, timeZone: timeZone() },
+        input,
+        async (types) => await importLookup(principal, types),
+        async (row) => await attempt(async () => {
+          // Much can happen while many rows are created.
+          const now = await openForEditing(principal, id)
+          if (now.base.schemaVersion !== opened.base.schemaVersion) refuse(propertiesChanged)
+          return (await createRow(principal, now, row, origin)).page
+        }),
+      ))
+      if (!input.dryRun) report(principal, opened, 'base.import', { ...origin, firstRow: input.firstRow ?? 1, created: result.created, skipped: result.skipped, problems: result.problemCount })
+      return result
     }),
 
     people: (principal, id, search) => attempt(async () => {

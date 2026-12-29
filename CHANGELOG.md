@@ -5,6 +5,19 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Bases: tables whose rows are pages, with typed properties, table and board
+  views, filters, sort orders, groups and totals, and a block that shows a view
+  in the text of any page. `docs/BASES.md` describes them.
+- The rows of a view can be saved as CSV, and a CSV file can be imported after
+  its columns are matched and checked.
+
+### Changed
+
+- `GET /api/pages` still lists the pages that are rows; the web app leaves them
+  out of its navigation with `rows=exclude`.
+
 ### Fixed
 
 - A request that is cut off while the page loads, or while the server restarts,

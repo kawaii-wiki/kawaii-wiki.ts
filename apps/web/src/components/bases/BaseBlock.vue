@@ -8,13 +8,15 @@ import { useBase } from '@/composables/useBase'
 import { useCopyUrl } from '@/composables/useCopyUrl'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
-import { canGroupBoard, groupText, valueAfterMove, viewLink } from '@/lib/bases'
+import { canGroupBoard, groupText, orderedColumns, valueAfterMove, viewLink } from '@/lib/bases'
 import { useI18n } from '@/lib/i18n'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import FormField from '@/components/FormField.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import BaseBoard from './BaseBoard.vue'
+import BaseExportDialog from './BaseExportDialog.vue'
+import BaseImportDialog from './BaseImportDialog.vue'
 import BasePropertyDialog from './BasePropertyDialog.vue'
 import BaseRowPanel from './BaseRowPanel.vue'
 import BaseTable from './BaseTable.vue'
@@ -109,6 +111,17 @@ const removeBase = async (): Promise<void> => {
   if (!current || !await dialogs.confirm({ message: t('baseDeleteConfirm', { name: current.name }), danger: true, confirmLabel: t('baseDelete') })) return
   if (await state.attempt(() => Api.bases.remove(current.id))) emit('removed')
 }
+
+// ── CSV ──────────────────────────────────────────────────────────────────────
+const transfer = ref<'import' | 'export' | null>(null)
+const openTransfer = (kind: 'import' | 'export'): void => {
+  closeMenu()
+  transfer.value = kind
+}
+const shownProperties = computed(() => orderedColumns(base.value?.properties ?? [], state.config.value).filter(({ hidden }) => !hidden).map(({ property }) => property))
+const selection = computed(() => ({
+  filter: state.config.value.filter ?? null, sorts: state.config.value.sorts ?? [], search: state.search.value, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+}))
 
 // ── Properties ───────────────────────────────────────────────────────────────
 const propertyDialog = ref<{ property: BaseProperty | null } | null>(null)
@@ -243,9 +256,14 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
         @close="propertyDialog = null" @changed="(next) => { propertyDialog = null; void state.acceptBase(next) }"
       />
 
+      <BaseExportDialog :open="transfer === 'export'" :base="base" :properties="shownProperties" :selection="selection" @close="transfer = null" />
+      <BaseImportDialog :open="transfer === 'import'" :base="base" @close="transfer = null" @changed="state.acceptBase($event)" />
+
       <AnchoredPanel v-if="menu?.kind === 'base'" :anchor="menu.anchor" :label="base.name" panel-class="w-64" @close="closeMenu">
         <button class="menu-item" type="button" @click="copyLink">{{ t('baseCopyViewLink') }}</button>
+        <button class="menu-item" type="button" @click="openTransfer('export')">{{ t('baseExport') }}</button>
         <template v-if="canEditView">
+          <button v-if="base.canEdit" class="menu-item" type="button" @click="openTransfer('import')">{{ t('baseImport') }}</button>
           <button v-if="embedded" class="menu-item" type="button" @click="renameView(view!)">{{ t('baseRenameView') }}</button>
           <button class="menu-item" type="button" @click="renameBase">{{ t('baseRename') }}</button>
           <button class="menu-item" type="button" @click="setArchived(true)">{{ t('baseArchive') }}</button>
