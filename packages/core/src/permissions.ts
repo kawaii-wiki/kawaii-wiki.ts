@@ -216,6 +216,20 @@ export const can = (
   return roleAllows(principal, action)
 }
 
+/**
+ * Whether a rule, a grant, or the limits of a key take this action away. Where only the role does
+ * not mention it, this is false. Visitors, for example, may see comments without a grant for them.
+ */
+export const denies = (
+  principal: Principal | null,
+  action: Action,
+  resource: PermissionResource = {},
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => {
+  if (!withinLimit(principal, action)) return true
+  return (pageRuleDecision(principal, action, resource.path, policy) ?? grantDecision(principal, action, policy)) === 'deny'
+}
+
 export const requirePermission = (
   principal: Principal | null,
   action: Action,

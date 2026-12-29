@@ -391,6 +391,7 @@ export const createPageRoutes = ({
           principal,
           auditAction: 'page.restore',
           automationType: 'page.restored',
+          imported: true,
         })
       },
       { body: t.Object({ path: t.String() }) },

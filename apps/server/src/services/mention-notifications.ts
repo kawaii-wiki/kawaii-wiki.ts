@@ -64,7 +64,8 @@ export const commentNotification = (
   page: Pick<NotificationPageRecord, 'path' | 'title'>,
   createdAt: number,
 ): NotificationRecord => ({
-  id: `comment:${comment.id}:${userId}`,
+  // Somebody who heard of the comment already still wants to know that an edit names them.
+  id: `comment:${comment.id}:${userId}${event === 'mention' ? ':mention' : ''}`,
   userId,
   kind: 'comment',
   path: page.path,

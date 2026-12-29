@@ -53,7 +53,7 @@ export const runPageWrite = async (
     readonly automationType: string
     readonly automationData?: Record<string, unknown>
     readonly previous?: Page | null
-    /** Text that nobody wrote just now, such as a backup, mentions nobody anew. */
+    /** Text that nobody wrote just now, such as a backup or a page from the trash, mentions nobody anew. */
     readonly imported?: boolean
   },
 ): Promise<{ page: Page }> => {

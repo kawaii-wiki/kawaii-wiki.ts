@@ -1,4 +1,4 @@
-import { err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
+import { denies, err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
 import type { NotificationRecord, NotificationRepository, NotificationTargetRecord } from '../repositories/notifications.ts'
 import type { PageListingRecord } from '../repositories/pages.ts'
 import {
@@ -148,13 +148,22 @@ export const createNotificationService = (
     })
   }
 
+  /** A lively thread is one unread entry, not one for each answer. An entry about a deleted answer is not on the list. */
+  const hasUnreadReply = async (userId: string, threadId: string | null): Promise<boolean> =>
+    (await withCurrentPages(await repository.listByUser(userId, 50)))
+      .some(({ readAt, payload }) => readAt === null && payload.event === 'reply' && payload.threadId === threadId)
+
+  /** The page may be read now, and its comments where it is about one. */
+  const mayRead = (principal: Principal, { path, payload }: NotificationView): boolean =>
+    !path || (requirePermission(principal, 'page:read', { path }).ok && !(targetOf(payload).commentId && denies(principal, 'comment:read', { path })))
+
   return {
     async list(principal, limit = 50) {
       const user = requireUser(principal)
       if (!user.ok) return user
       const capped = Math.min(Math.max(Math.trunc(limit), 1), 100)
       const located = await withCurrentPages(await repository.listByUser(user.value.id, capped))
-      const readable = located.filter((row) => !row.path || requirePermission(principal, 'page:read', { path: row.path }).ok)
+      const readable = located.filter((row) => mayRead(user.value, row))
       // A page that went back to draft hides its title from people who cannot edit it.
       const hiddenPaths = new Set<string>()
       for (const path of new Set(readable.flatMap((row) => row.path ?? []))) {
@@ -200,11 +209,7 @@ export const createNotificationService = (
       const watchers = news.comment.threadId ? [] : (await repository.listWatchers(page.path)).map(({ userId }) => userId)
       const recipients = await commentRecipients(await mentions.directory(), news, page, watchers)
       for (const [userId, event] of recipients) {
-        // A lively thread is one unread entry, not one for each answer.
-        if (event === 'reply' && (await repository.listByUser(userId, 50)).some((row) => {
-          const payload = parsePayload(row.payload)
-          return row.readAt === null && payload.event === 'reply' && payload.threadId === news.comment.threadId
-        })) continue
+        if (event === 'reply' && await hasUnreadReply(userId, news.comment.threadId)) continue
         await repository.insertOnce(commentNotification(userId, event, news.comment, page, Date.now()))
       }
     },
