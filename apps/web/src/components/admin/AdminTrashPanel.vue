@@ -68,11 +68,11 @@ async function purgeAsset(asset: AssetView): Promise<void> {
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('trashAndArchive') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <h3 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)] mb-2">{{ t('pages') }}</h3>
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
-        <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
+        <thead class="text-left text-[var(--c-text-muted)] border-b border-[var(--c-border)]">
           <tr><th class="p-3 font-medium">{{ t('page') }}</th><th class="p-3 font-medium">{{ t('state') }}</th><th class="p-3 font-medium w-52">{{ t('actions') }}</th></tr>
         </thead>
         <tbody>
@@ -80,7 +80,7 @@ async function purgeAsset(asset: AssetView): Promise<void> {
             <td class="p-3" colspan="3"><Skeleton :label="t('loadingTrashedPages')" :lines="3" /></td>
           </tr>
           <tr v-else-if="!pageTrash.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="3">{{ t('noTrashedPages') }}</td></tr>
-          <tr v-for="page in pageTrash" :key="page.path" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
+          <tr v-for="page in pageTrash" :key="page.path" class="border-b border-[var(--c-border)] last:border-0">
             <td class="p-3"><div class="font-medium">{{ page.title }}</div><div class="text-xs font-mono text-[var(--c-text-muted)]">/{{ page.path }}</div></td>
             <td class="p-3 text-[var(--c-text-muted)]">{{ lifecycleLabel(page.lifecycle) }}</td>
             <td class="p-3"><div class="flex flex-wrap gap-2"><button class="btn-ghost" type="button" @click="restorePage(page.path)">{{ t('restore') }}</button><button class="btn-danger" type="button" @click="purgePage(page.path)">{{ t('purge') }}</button></div></td>
@@ -91,7 +91,7 @@ async function purgeAsset(asset: AssetView): Promise<void> {
     <h3 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)] mt-5 mb-2">{{ t('assets') }}</h3>
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
-        <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
+        <thead class="text-left text-[var(--c-text-muted)] border-b border-[var(--c-border)]">
           <tr><th class="p-3 font-medium">{{ t('asset') }}</th><th class="p-3 font-medium">{{ t('type') }}</th><th class="p-3 font-medium">{{ t('size') }}</th><th class="p-3 font-medium w-52">{{ t('actions') }}</th></tr>
         </thead>
         <tbody>
@@ -99,7 +99,7 @@ async function purgeAsset(asset: AssetView): Promise<void> {
             <td class="p-3" colspan="4"><Skeleton :label="t('loadingTrashedAssets')" :lines="3" /></td>
           </tr>
           <tr v-else-if="!assetTrash.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="4">{{ t('noTrashedAssets') }}</td></tr>
-          <tr v-for="asset in assetTrash" :key="asset.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
+          <tr v-for="asset in assetTrash" :key="asset.id" class="border-b border-[var(--c-border)] last:border-0">
             <td class="p-3"><div class="font-medium">{{ asset.filename }}</div><div class="text-xs font-mono text-[var(--c-text-muted)]">{{ asset.url }}</div></td>
             <td class="p-3 text-[var(--c-text-muted)]">{{ asset.mime }}</td>
             <td class="p-3 text-[var(--c-text-muted)]">{{ formatBytes(asset.size) }}</td>

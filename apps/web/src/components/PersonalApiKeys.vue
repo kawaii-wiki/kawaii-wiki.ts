@@ -109,7 +109,7 @@ async function revoke({ id, name: keyName }: PersonalApiKeyView): Promise<void> 
 
       <button class="btn-primary justify-self-start" type="button" @click="openForm">{{ t('createKey') }}</button>
       <ApiKeySecret v-if="issued" :key="issued.secret" :name="issued.name" :secret="issued.secret" />
-      <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
       <PersonalApiKeyList v-else-if="apiKeys.length" :api-keys="apiKeys">
         <template #actions="{ apiKey }">
@@ -140,7 +140,7 @@ async function revoke({ id, name: keyName }: PersonalApiKeyView): Promise<void> 
             <option :value="null">{{ t('lifetimeUnlimited') }}</option>
           </select>
         </FormField>
-        <p v-if="createError" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ createError }}</p>
+        <p v-if="createError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ createError }}</p>
         <div class="flex justify-end gap-2">
           <button class="btn-ghost" type="button" :disabled="busy" @click="closeForm">{{ t('cancel') }}</button>
           <button class="btn-primary" type="submit" :disabled="busy || !complete">{{ t('createKey') }}</button>

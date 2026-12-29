@@ -120,6 +120,6 @@ function removeLink(index: number): void {
       {{ t('changePassword') }}
     </button>
     <p v-if="message" class="text-sm text-emerald-700 dark:text-emerald-400">{{ message }}</p>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
   </div>
 </template>

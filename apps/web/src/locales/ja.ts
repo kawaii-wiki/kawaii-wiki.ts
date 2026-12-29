@@ -456,6 +456,7 @@ export const ja = {
   saved: '保存済み',
   saving: '保存中...',
   search: '検索...',
+  searchHeading: '検索',
   searchReady: '検索の準備',
   searchReadyDescription: 'コンテンツを登録する前に検索方式を選びます。',
   searchSyntax: '検索構文',

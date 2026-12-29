@@ -77,7 +77,7 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
 </script>
 
 <template>
-  <div class="border-t border-gray-100 dark:border-gray-800 pt-3 space-y-3">
+  <div class="border-t border-[var(--c-border)] pt-3 space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <div class="font-medium">{{ t('apiKeys') }}</div>
@@ -85,7 +85,7 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
 
     <ApiKeySecret v-if="issuedSecret" :key="issuedSecret" :name="issuedName" :secret="issuedSecret" />
@@ -99,19 +99,19 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
       <button class="btn-primary" type="submit" :disabled="busy || !name.trim()">{{ t('createKey') }}</button>
     </form>
 
-    <div v-if="!apiKeys.length && !loading" class="rounded-md border border-gray-200 p-3 text-sm text-[var(--c-text-muted)] dark:border-gray-800">
+    <div v-if="!apiKeys.length && !loading" class="rounded-md border border-[var(--c-border)] p-3 text-sm text-[var(--c-text-muted)]">
       {{ t('noApiKeysYet') }}
     </div>
     <div
       v-for="apiKey in apiKeys"
       :key="apiKey.id"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 p-3 dark:border-gray-800"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--c-border)] p-3"
     >
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
           <span class="font-medium break-words">{{ apiKey.name }}</span>
-          <span class="rounded border border-gray-200 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:border-gray-800 dark:text-gray-300">{{ roleLabel(apiKey.role) }}</span>
-          <span class="rounded border border-gray-200 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:border-gray-800 dark:text-gray-300">{{ statusOf(apiKey) }}</span>
+          <span class="rounded border border-[var(--c-border)] px-2 py-0.5 text-xs text-[var(--c-text-muted)]">{{ roleLabel(apiKey.role) }}</span>
+          <span class="rounded border border-[var(--c-border)] px-2 py-0.5 text-xs text-[var(--c-text-muted)]">{{ statusOf(apiKey) }}</span>
         </div>
         <div class="text-xs text-[var(--c-text-muted)]">
           {{ usageOf(apiKey) }}

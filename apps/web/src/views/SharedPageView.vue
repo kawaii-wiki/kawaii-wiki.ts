@@ -38,12 +38,12 @@ watch(token, load, { immediate: true })
 </script>
 
 <template>
-  <main class="min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100">
+  <main class="min-h-screen bg-[var(--c-surface-muted)] text-[var(--c-text)]">
     <article class="mx-auto max-w-3xl px-5 py-10 sm:py-14">
       <Skeleton v-if="loading" :label="t('loading')" title :lines="5" />
 
       <div v-else-if="page">
-        <div class="mb-6 border-b border-gray-200 pb-5 dark:border-gray-800">
+        <div class="mb-6 border-b border-[var(--c-border)] pb-5">
           <p class="accent-text mb-2 text-xs font-semibold uppercase tracking-wide">
             {{ t('sharedPage') }}
           </p>
@@ -53,7 +53,7 @@ watch(token, load, { immediate: true })
         <div v-markdown-enhance="markdownFeatures" class="prose max-w-none dark:prose-invert" v-html="page.renderedHtml"></div>
       </div>
 
-      <div v-else class="rounded border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+      <div v-else class="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-6 shadow-sm">
         <h1 class="page-title">{{ t('sharedPageUnavailable') }}</h1>
         <p v-if="error" class="mt-2 text-sm text-[var(--c-text-muted)]">{{ error }}</p>
       </div>

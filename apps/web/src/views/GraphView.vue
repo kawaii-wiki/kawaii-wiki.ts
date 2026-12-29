@@ -14,7 +14,7 @@ const { t } = useI18n()
 
 <template>
   <div class="space-y-5">
-    <header class="flex flex-wrap items-start justify-between gap-3 border-b border-gray-200 dark:border-gray-800 pb-4">
+    <header class="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--c-border)] pb-4">
       <div>
         <h1 class="page-title">{{ t('graph') }}</h1>
         <p class="text-sm text-[var(--c-text-muted)] mt-1">
@@ -27,7 +27,7 @@ const { t } = useI18n()
     </header>
 
     <Skeleton v-if="loading" :label="t('loadingGraph')" title :lines="4" />
-    <p v-else-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-else-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
 
     <EmptyState
       v-else-if="!graph.nodes.length"

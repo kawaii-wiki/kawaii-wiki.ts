@@ -457,6 +457,7 @@ export const en = {
   saved: 'Saved',
   saving: 'Saving...',
   search: 'Search...',
+  searchHeading: 'Search',
   searchReady: 'Search-ready',
   searchReadyDescription: 'Pick the tokenizer before content is indexed.',
   searchSyntax: 'Search syntax',

@@ -7,6 +7,7 @@ const STORAGE_KEY = 'kawaii-wiki.ts:theme'
 const LEGACY_STORAGE_KEY = 'ts-wiki:theme'
 const mode = ref<ThemeMode>('system')
 let started = false
+let alwaysDark = false
 
 const prefersDark = (): boolean =>
   typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -19,8 +20,16 @@ export const nextMode = (m: ThemeMode): ThemeMode => (m === 'light' ? 'dark' : m
 
 const applyMode = (): void => {
   if (typeof document !== 'undefined') {
-    document.documentElement.classList.toggle('dark', resolveDark(mode.value))
+    const dark = resolveDark(mode.value)
+    document.documentElement.classList.toggle('dark', dark || alwaysDark)
+    document.documentElement.dataset.themeMode = dark ? 'dark' : 'light'
   }
+}
+
+/** Some presets have a dark background in light mode too, and need the colours that go with it. */
+export function setAlwaysDark(value: boolean): void {
+  alwaysDark = value
+  applyMode()
 }
 
 const readStored = (): ThemeMode | null => {

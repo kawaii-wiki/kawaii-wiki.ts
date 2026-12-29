@@ -29,12 +29,12 @@ async function revoke({ id, name }: OwnedPersonalApiKeyView): Promise<void> {
 </script>
 
 <template>
-  <div class="border-t border-gray-100 dark:border-gray-800 pt-3 space-y-3">
+  <div class="border-t border-[var(--c-border)] pt-3 space-y-3">
     <div>
       <div class="font-medium">{{ t('personalApiKeys') }}</div>
       <p class="text-sm text-[var(--c-text-muted)]">{{ t('adminPersonalApiKeysDescription') }}</p>
     </div>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
     <PersonalApiKeyList v-else-if="apiKeys.length" :api-keys="apiKeys">
       <template #actions="{ apiKey }">
