@@ -1,6 +1,6 @@
 /** SQLite FTS5 adapter for the driver-neutral search boundary. */
 import { eq, inArray } from 'drizzle-orm'
-import { toPlainText } from '@kawaii-wiki/core'
+import { isPersonalPath, toPlainText } from '@kawaii-wiki/core'
 import type { DB } from '../client.ts'
 import { assets, pageAssetRefs, pageComments, pages } from '../schema.ts'
 import { FTS_TOKENIZER_SQL, type FtsTokenizer } from '../migrate.ts'
@@ -256,7 +256,8 @@ export const createFtsSearchIndexer = (
   let likeStmt = prepareLikeStatement()
 
   const status = (): SearchIndexStatus => {
-    const activePages = db.select().from(pages).where(eq(pages.lifecycle, 'active')).all()
+    // The numbers are for administrators, who do not learn about personal spaces.
+    const activePages = db.select().from(pages).where(eq(pages.lifecycle, 'active')).all().filter(({ path }) => !isPersonalPath(path))
     let cjkPages = 0
     let indexedCharacters = 0
     let cjkCharacters = 0

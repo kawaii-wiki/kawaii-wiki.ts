@@ -5,6 +5,7 @@
  * the engine computes totals, highlights, sorting, or pagination. Denied
  * documents therefore cannot influence any observable part of the response.
  */
+import { isPersonalPath } from '@kawaii-wiki/core'
 import type { PageRecord } from '../../repositories/pages.ts'
 import type { SearchOutboxRepository } from '../../repositories/search-outbox.ts'
 import { parseSearchQuery } from '../../services/search-query.ts'
@@ -287,7 +288,8 @@ export const createElasticsearchSearchIndexer = (deps: ElasticsearchSearchIndexe
     },
 
     async status(): Promise<SearchIndexStatus> {
-      const records = await deps.loadAllPageSources()
+      // The numbers are for administrators, who do not learn about personal spaces.
+      const records = (await deps.loadAllPageSources()).filter(({ source }) => !isPersonalPath(source.path))
       let cjkPages = 0
       let indexedCharacters = 0
       let cjkCharacters = 0
