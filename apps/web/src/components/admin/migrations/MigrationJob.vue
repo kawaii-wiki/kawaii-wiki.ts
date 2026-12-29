@@ -150,16 +150,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
-    <button class="btn-ghost mb-2" type="button" @click="emit('close')">{{ t('allMigrations') }}</button>
+  <section>
+    <div class="mb-3">
+      <button class="quiet-link mb-3 text-sm" type="button" @click="emit('close')">{{ t('allMigrations') }}</button>
+      <h2 v-if="job" ref="heading" class="break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
+      <p v-if="job" class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatDateTime(job.createdAt) }}</p>
+    </div>
     <AdminAsyncState :error="error" :loading="loading" @retry="load" />
     <Skeleton v-if="!job && loading" :label="t('loadingMigrations')" :lines="6" />
-    <div v-else-if="job" class="grid gap-6">
-      <header class="grid gap-3">
-        <div>
-          <h2 ref="heading" class="break-words text-lg font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
-          <p class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatDateTime(job.createdAt) }}</p>
-        </div>
+    <div v-else-if="job" class="grid grid-cols-1 gap-8">
+      <div class="grid grid-cols-1 gap-3">
         <div role="status">
           <p class="font-medium">{{ job.cancelling ? t('migrationCancelling') : migrationStateLabel(job) }}</p>
           <p v-if="job.reason" class="max-w-3xl text-sm">{{ migrationRemark({ code: job.reason, message: job.message }) }}</p>
@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
           <button v-if="can('roll-back')" class="btn-danger" type="button" :disabled="busy" @click="rollBack">{{ t('migrationRollBack') }}</button>
           <button v-if="can('delete')" class="btn-danger" type="button" :disabled="busy" @click="remove">{{ t('migrationDelete') }}</button>
         </div>
-      </header>
+      </div>
 
       <section v-if="job.summary">
         <h3 class="font-semibold">{{ isPlan ? t('migrationPlan') : t('migrationResult') }}</h3>
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
         <MigrationNumbers class="mt-2" :summary="job.summary" :label="isPlan ? t('migrationPlan') : t('migrationResult')" />
       </section>
 
-      <section v-if="job.inventory" class="grid gap-3">
+      <section v-if="job.inventory" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationInventory') }}</h3>
         <ul v-if="job.inventory.findings.length || job.sameAs.length" class="grid max-w-3xl gap-1.5 text-sm">
           <li v-for="(finding, index) in job.inventory.findings" :key="index">
@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
             {{ t('migrationSameAs', { name: earlier.name, date: earlier.finishedAt === null ? '' : formatDateTime(earlier.finishedAt) }) }}
           </li>
         </ul>
-        <div class="grid gap-x-8 gap-y-4 lg:grid-cols-2">
+        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-x-8 gap-y-4">
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] content-start gap-x-4 gap-y-1.5 text-sm">
             <dt class="text-[var(--c-text-muted)]">{{ t('pages') }}</dt><dd>{{ job.inventory.pages }}</dd>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationFiles') }}</dt><dd>{{ job.inventory.assets }}</dd>
@@ -213,13 +213,13 @@ onBeforeUnmount(() => {
 
       <MigrationItems v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" @decided="load" />
 
-      <section v-if="log.length" class="grid gap-3">
+      <section v-if="log.length" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationReport') }}</h3>
         <div class="flex flex-wrap gap-2">
           <button v-for="(label, format) in reports" :key="format" class="btn-ghost" type="button" @click="download(format)">{{ t(label) }}</button>
         </div>
         <ol class="max-h-64 overflow-y-auto text-sm" tabindex="0" :aria-label="t('migrationLogText')">
-          <li v-for="entry in log" :key="entry.id" class="grid gap-x-3 py-1 sm:grid-cols-[11rem_minmax(0,1fr)]">
+          <li v-for="entry in log" :key="entry.id" class="grid gap-x-3 py-1 sm:grid-cols-[12rem_minmax(0,1fr)]">
             <time class="text-[var(--c-text-muted)]">{{ formatDateTime(entry.createdAt) }}</time>
             <span class="break-words">{{ migrationRemark(entry) }}</span>
           </li>
@@ -246,5 +246,5 @@ onBeforeUnmount(() => {
         </div>
       </form>
     </ModalDialog>
-  </div>
+  </section>
 </template>

@@ -21,7 +21,7 @@ const rows = computed(() => {
 </script>
 
 <template>
-  <table class="w-full max-w-lg text-sm" :aria-label="label">
+  <table class="compact-table max-w-lg text-sm" :aria-label="label">
     <thead class="border-b border-[var(--c-border)] text-[var(--c-text-muted)]">
       <tr>
         <td></td>

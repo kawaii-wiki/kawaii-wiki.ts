@@ -1411,6 +1411,7 @@ export const en = {
   migrationLossy: 'With simplified content',
   migrationUnsupportedCount: { one: '{count} item in the source has no place in this wiki.', other: '{count} items in the source have no place in this wiki.' },
   migrationProgress: '{done} of {total} done',
+  migrationItemTitle: 'Title',
   migrationItems: 'Pages and files',
   migrationShow: 'Show',
   migrationShowIdle: 'Without changes to the wiki',

@@ -117,7 +117,7 @@ async function decide(): Promise<void> {
       <table class="w-full min-w-[640px] text-sm" :aria-busy="loading">
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>
-            <th class="p-3 font-medium" scope="col">{{ t('title') }}</th>
+            <th class="p-3 font-medium" scope="col">{{ t('migrationItemTitle') }}</th>
             <th class="p-3 font-medium" scope="col">{{ t('path') }}</th>
             <th class="p-3 font-medium" scope="col">{{ t('migrationResult') }}</th>
             <th class="p-3 font-medium" scope="col">{{ t('migrationRemarks') }}</th>

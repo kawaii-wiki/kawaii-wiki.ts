@@ -8,7 +8,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <table class="w-full text-sm">
+  <table class="compact-table text-sm">
     <caption class="pb-2 text-left font-medium">{{ t('migrationCapabilities') }}</caption>
     <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
       <tr>

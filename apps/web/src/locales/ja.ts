@@ -1410,6 +1410,7 @@ export const ja = {
   migrationLossy: '一部を簡略化',
   migrationUnsupportedCount: { other: 'このWikiに入れられないものが{count}件あります。' },
   migrationProgress: '{total}件のうち{done}件が完了',
+  migrationItemTitle: 'タイトル',
   migrationItems: 'ページとファイル',
   migrationShow: '表示する項目',
   migrationShowIdle: 'Wikiを変更しない項目',

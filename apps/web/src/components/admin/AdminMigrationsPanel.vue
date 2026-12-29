@@ -50,7 +50,7 @@ onActivated(() => {
 <template>
   <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" @close="close" />
   <section v-else>
-    <h2 ref="heading" class="text-lg font-semibold outline-none" tabindex="-1">{{ t('adminMigrations') }}</h2>
+    <h2 ref="heading" class="font-semibold outline-none" tabindex="-1">{{ t('adminMigrations') }}</h2>
     <p class="mb-3 mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationsDescription') }}</p>
     <AdminAsyncState :error="error" :loading="loading" @retry="reload" />
     <MigrationForm v-if="creating" :sources="sources" @created="created" @cancel="creating = false" />

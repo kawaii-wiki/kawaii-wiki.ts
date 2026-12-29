@@ -8,6 +8,7 @@ import type {
   MigrationItemState,
   MigrationRepository,
 } from '../repositories/migrations.ts'
+import { errorText } from './errors.ts'
 import { sha256Hex, type MigrationFiles } from './files.ts'
 import type { JobRun } from './run.ts'
 import { metadataOf, originIdOf } from './staged.ts'

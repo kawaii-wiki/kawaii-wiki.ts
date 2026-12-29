@@ -62,8 +62,8 @@ async function create(): Promise<void> {
 <template>
   <form class="card mb-4 grid gap-4 p-4" @submit.prevent="create">
     <h3 class="font-semibold">{{ t('newMigration') }}</h3>
-    <div class="grid gap-x-8 gap-y-4 lg:grid-cols-2">
-      <div class="grid content-start gap-4">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-x-8 gap-y-4">
+      <div class="grid min-w-0 grid-cols-1 content-start gap-4">
         <FormField :label="t('migrationSource')" for-id="migration-source" :hint="migrationSourceHint(form.adapter)">
           <select id="migration-source" v-model="form.adapter" class="input">
             <option v-for="item in sources" :key="item.id" :value="item.id">{{ migrationSourceLabel(item.id) }}</option>
