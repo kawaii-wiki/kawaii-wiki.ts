@@ -122,6 +122,7 @@ const folded = (text: string): { readonly text: string; readonly origins: number
 
 const findExactWords = (text: string, words: Words): FoundWords | null => {
   let best: FoundWords | null = null
+  let mostSame = 0
   const around = words.prefix.length + words.suffix.length
   for (let start = text.indexOf(words.exact); start >= 0; start = text.indexOf(words.exact, start + 1)) {
     const end = start + words.exact.length
@@ -129,7 +130,11 @@ const findExactWords = (text: string, words: Words): FoundWords | null => {
       + sharedStart(text.slice(end, end + words.suffix.length), words.suffix)
     // Nothing around them is a context, too: that of a text which is all there is in its block.
     const context = around ? Math.min(1, same / Math.min(around, TELLING_CONTEXT)) : text === words.exact ? 1 : 0
-    if (!best || context > best.context) best = { range: { start, end }, context }
+    // Sentences from one template need all of what is around them to be told apart.
+    if (!best || context > best.context || (context === best.context && same > mostSame)) {
+      best = { range: { start, end }, context }
+      mostSame = same
+    }
   }
   return best
 }

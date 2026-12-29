@@ -3,7 +3,8 @@ import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { anchorOn, blocksOf } from '@/test/comments'
 import type { CommentMark, EditorCommentMarks } from './editorComments'
-import { commentMarks, markSpan, placeAtCursor, scrollToMark, showMarks } from './sourceComments'
+import { commentMarks, placeAtCursor, scrollToMark, showMarks } from './sourceComments'
+import { markSpan } from './sourceText'
 
 const PAGE = '---\ntags: x\n---\n# Deployment\n\nThe rollback takes **about ten** minutes.\n\n- Ask the operator\n- Tell [support](/support) too\n'
 
@@ -56,5 +57,26 @@ describe('comments in Markdown source', () => {
     const { blockId } = anchorOn(PAGE, 'support', true)
     expect(at(PAGE.indexOf('too'))).toEqual({ blockId })
     expect(at(0)).toBeNull()
+  })
+
+  test('are about the words that are selected, not about the same words before them', () => {
+    const page = 'Clear **the cache**, then [the cache](/cache) of the proxy, and last the cache.\n\n- Restart it\n- Restart it\n'
+    const blocks = blocksOf(page)
+    const [text] = blocks
+    const place = (from: number, to: number) =>
+      placeAtCursor(EditorState.create({ doc: page, selection: { anchor: from, head: to } }), { blocks, marks: [] })!
+    for (let index = 0, from = page.indexOf('the cache'), onPage = -1; from >= 0; index += 1, from = page.indexOf('the cache', from + 1)) {
+      onPage = text!.text.indexOf('the cache', onPage + 1)
+      // Also with a space beside the words, and with the markup around them.
+      for (const [start, end] of [[from, from + 9], [from - 1, from + 9], [from, from + 10]] as const) {
+        const { exact, prefix, suffix, blockId } = place(start, end)
+        expect([blockId, exact!.replace(/\W+$/, ''), prefix]).toEqual([text!.id, 'the cache', text!.text.slice(0, onPage)])
+        const { doc } = EditorState.create({ doc: page })
+        expect(markSpan(doc, { block: text!, exact: 'the cache', prefix: prefix!, suffix: suffix! }, blocks)).toEqual({ from, to: from + 9 })
+      }
+    }
+    const last = page.lastIndexOf('Restart')
+    expect(place(last, last + 7)).toMatchObject({ blockId: blocks[2]!.id, exact: 'Restart' })
+    expect(place(last, last)).toEqual({ blockId: blocks[2]!.id })
   })
 })

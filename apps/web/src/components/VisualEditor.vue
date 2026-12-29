@@ -15,7 +15,7 @@ import { useMentionSuggestions, type MentionOption } from '@/composables/useMent
 import { useQuoteHighlight } from '@/composables/useQuoteHighlight'
 import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { mentionQueryAt } from '@/lib/mentionDraft'
-import { markRange, placeInEditor } from '@/lib/visualComments'
+import { markRanges, placeInEditor } from '@/lib/visualComments'
 import { userMention } from '@kawaii-wiki/core'
 
 const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
@@ -350,14 +350,14 @@ function onKeyup(event: KeyboardEvent): void {
 
 const paintQuotes = useQuoteHighlight('comment-quote')
 const paintComments = (): void => {
-  const root = editor.value
-  if (root) paintQuotes((props.comments ?? NO_MARKS).marks.flatMap((mark) => markRange(root, mark) ?? []))
+  const { marks, blocks } = props.comments ?? NO_MARKS
+  if (editor.value) paintQuotes(markRanges(editor.value, marks, blocks))
 }
 watch(() => props.comments, () => void nextTick(paintComments), { flush: 'post' })
 defineExpose<CommentableEditor>({
   currentPlace: () => (editor.value ? placeInEditor(editor.value, props.comments ?? NO_MARKS) : null),
   showMark: (mark) => {
-    const range = editor.value && markRange(editor.value, mark)
+    const [range] = editor.value ? markRanges(editor.value, [mark], (props.comments ?? NO_MARKS).blocks) : []
     if (!range || !editor.value) return
     range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
     editor.value.focus({ preventScroll: true })

@@ -51,6 +51,14 @@ describe('block ids', () => {
     expect(new Set(ids('```pages\ndocs/a\n```\n\n```pages\ndocs/b\n```')).size).toBe(2)
   })
 
+  test('are found by all of the words around them where those repeat', () => {
+    const line = 'Then restart the service and wait until it says that it is ready. '
+    const text = `First. ${line.repeat(3)}Last.`
+    const second = text.indexOf('restart', text.indexOf('restart') + 1)
+    const words = { exact: 'restart', prefix: text.slice(0, second), suffix: text.slice(second + 7) }
+    expect(findWords(text, words)?.range).toEqual({ start: second, end: second + 7 })
+  })
+
   test('take only one word from `id:`, so that a sentence stays in the text', () => {
     const sentence = 'id: the employee number is required'
     const { html } = renderMarkdown(`\`\`\`callout\ntype: warning\n${sentence}\nBring a badge.\n\`\`\``)

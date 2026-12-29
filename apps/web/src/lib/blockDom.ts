@@ -13,6 +13,9 @@ interface TextPiece {
 export interface BlockText {
   /** Written like the text of the same block on the server. */
   readonly text: string
+  /** The text in the elements as it is. */
+  readonly raw: string
+  /** Where each character of `text` stands in `raw`. */
   readonly origins: readonly number[]
   readonly pieces: readonly TextPiece[]
 }
@@ -48,26 +51,30 @@ export const readBlockText = (block: Element): BlockText => {
     }
   }
   read(block)
-  return { ...plainTextOf(raw), pieces }
+  return { ...plainTextOf(raw), raw, pieces }
 }
 
 const pieceAt = (pieces: readonly TextPiece[], raw: number): TextPiece | undefined =>
   pieces.findLast(({ start, node }) => start <= raw && raw < start + node.data.length)
 
-/** The range of these characters of the block's text, or null when they are not on the screen as text. */
-export const domRange = ({ origins, pieces }: BlockText, { start, end }: TextRange): Range | null => {
-  const [first, last] = [origins[start], origins[end - 1]]
-  if (first === undefined || last === undefined || end <= start) return null
-  const [from, to] = [pieceAt(pieces, first), pieceAt(pieces, last)]
-  if (!from || !to) return null
+/** The range of these characters of `raw`, or null when they are not on the screen as text. */
+export const rawRange = ({ pieces }: BlockText, { start, end }: TextRange): Range | null => {
+  const [from, to] = [pieceAt(pieces, start), pieceAt(pieces, end - 1)]
+  if (!from || !to || end <= start) return null
   const range = document.createRange()
-  range.setStart(from.node, first - from.start)
-  range.setEnd(to.node, last - to.start + 1)
+  range.setStart(from.node, start - from.start)
+  range.setEnd(to.node, end - to.start)
   return range
 }
 
-/** The part of the block's text that is selected. */
-const selectedText = ({ origins, pieces }: BlockText, selected: Range): TextRange | null => {
+/** The range of these characters of the block's text. */
+export const domRange = (block: BlockText, { start, end }: TextRange): Range | null => {
+  const [first, last] = [block.origins[start], block.origins[end - 1]]
+  return first === undefined || last === undefined || end <= start ? null : rawRange(block, { start: first, end: last + 1 })
+}
+
+/** The part of `raw` that is selected. */
+export const selectedRaw = ({ pieces }: BlockText, selected: Range): TextRange | null => {
   let [first, last] = [Infinity, -1]
   for (const { node, start } of pieces) {
     if (!selected.intersectsNode(node)) continue
@@ -77,9 +84,16 @@ const selectedText = ({ origins, pieces }: BlockText, selected: Range): TextRang
     first = Math.min(first, start + from)
     last = Math.max(last, start + to)
   }
-  const letters = origins.slice(0, -1)
-  const start = letters.findIndex((origin) => origin >= first)
-  const end = letters.findLastIndex((origin) => origin < last) + 1
+  return last < 0 ? null : { start: first, end: last }
+}
+
+/** The part of the block's text that is selected. */
+const selectedText = (block: BlockText, selected: Range): TextRange | null => {
+  const raw = selectedRaw(block, selected)
+  if (!raw) return null
+  const letters = block.origins.slice(0, -1)
+  const start = letters.findIndex((origin) => origin >= raw.start)
+  const end = letters.findLastIndex((origin) => origin < raw.end) + 1
   return start >= 0 && end > start ? { start, end } : null
 }
 

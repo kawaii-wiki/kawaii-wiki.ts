@@ -95,4 +95,38 @@ describe('VisualEditor', () => {
     document.getSelection()!.removeAllRanges()
     expect(editor.currentPlace()).toBeNull()
   })
+
+  test('tells apart what the page says more than once', async () => {
+    const page = [
+      '- Restart the service', '- Restart the service', '',
+      'Clear the cache, then the cache of the proxy.', '',
+      '- Restart the service', '  - Restart the service', '  - Clear the cache, and the cache', '',
+      '```callout', 'type: warning', 'title: Restart', '', 'Restart the service', '', 'the cache and the cache', '```', '',
+      'Restart the service', '',
+    ].join('\n')
+    const blocks = blocksOf(page)
+    const VisualEditor = (await import('./VisualEditor.vue')).default
+    const wrapper = mount(VisualEditor, { props: { modelValue: page, comments: { blocks, marks: [] } }, attachTo: document.body })
+    const editor = wrapper.vm as unknown as CommentableEditor
+    const pieces: Text[] = []
+    const walker = document.createTreeWalker(wrapper.get('[contenteditable="true"]').element, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) pieces.push(walker.currentNode as Text)
+    const placesOf = (words: string) => pieces.flatMap((node) =>
+      [...node.data.matchAll(new RegExp(words, 'g'))].map(({ index }) => {
+        caretAt(node, index, index + words.length)
+        const place = editor.currentPlace()!
+        caretAt(node, index)
+        expect(editor.currentPlace()).toEqual({ blockId: place.blockId })
+        const block = blocks.find(({ id }) => id === place.blockId)!
+        // Going to a comment on these words selects the place it was written at.
+        editor.showMark({ threadId: 'c', block, exact: place.exact!, prefix: place.prefix!, suffix: place.suffix! })
+        const { startContainer, startOffset } = document.getSelection()!.getRangeAt(0)
+        expect([startContainer, startOffset]).toEqual([node, index])
+        expect(place.exact).toBe(words)
+        return [block.position, place.prefix!.length]
+      }))
+    expect(blocks.map(({ kind }) => kind)).toEqual(['list-item', 'list-item', 'paragraph', 'list-item', 'list-item', 'list-item', 'embed', 'paragraph'])
+    expect(placesOf('Restart the service')).toEqual([[0, 0], [1, 0], [3, 0], [4, 0], [6, 'Restart '.length], [7, 0]])
+    expect(placesOf('the cache')).toEqual([[2, 6], [2, 22], [5, 6], [5, 21], [6, 28], [6, 42]])
+  })
 })
