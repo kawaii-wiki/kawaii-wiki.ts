@@ -1,0 +1,481 @@
+/** Spaces over HTTP: how they live, who gets in, and what moves, copies, exports and administrators do to them. */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { closeWikis, callTool, createWiki, type Account, type Json, type Wiki } from './mcp-test-support.ts'
+
+const TIMEOUT_MS = 30_000
+afterEach(closeWikis)
+
+const setUp = async (options: Parameters<typeof createWiki>[1] = {}) => {
+  const wiki = createWiki(undefined, options)
+  const admin = await wiki.account('admin')
+  const editor = await wiki.editor(admin, 'editor')
+  const viewer = await wiki.account('viewer')
+  const addPage = async (path: string, more: Json = {}, author = admin): Promise<Json> =>
+    (await wiki.must('POST', '/api/pages', author.token, { path, title: path, content: `Text of ${path}`, status: 'verified', ...more })).page as Json
+  const addSpace = async (key: string, more: Json = {}, author = admin): Promise<Json> =>
+    (await wiki.must('POST', '/api/spaces', author.token, { key, name: key, ...more })).space as Json
+  const setRole = (key: string, { id }: Account, role: string, by = admin) =>
+    wiki.request('PUT', `/api/spaces/${key}/members`, by.token, { subjectType: 'user', subjectId: id, role })
+  const removeMember = (key: string, { id }: Account, by = admin) =>
+    wiki.request('DELETE', `/api/spaces/${key}/members?subjectType=user&subjectId=${id}`, by.token)
+  const allowPersonal = () => wiki.must('PUT', '/api/admin/settings', admin.token, { personalSpaces: true })
+  const openPersonal = async (owner: Account, name = 'My notes'): Promise<string> =>
+    ((await wiki.must('POST', '/api/spaces/personal', owner.token, { name })).space as Json).key as string
+  return { wiki, admin, editor, viewer, addPage, addSpace, setRole, removeMember, allowPersonal, openPersonal }
+}
+
+const spacesOf = async (wiki: Wiki, token?: string, query = ''): Promise<Json[]> =>
+  (await wiki.request('GET', `/api/spaces${query}`, token)).body.spaces as Json[]
+const keysOf = async (wiki: Wiki, token?: string, query = ''): Promise<unknown[]> => (await spacesOf(wiki, token, query)).map(({ key }) => key)
+const statusOf = async (wiki: Wiki, path: string, token?: string): Promise<number> => (await wiki.request('GET', path, token)).status
+const reasonOf = (answer: { status: number; body: Json }): unknown[] => [answer.status, (answer.body.error as Json | undefined)?.message]
+const auditOf = async (wiki: Wiki, admin: Account): Promise<Json[]> =>
+  (await wiki.must('GET', '/api/admin/audit?limit=200', admin.token)).events as Json[]
+
+describe('spaces', () => {
+  test('a wiki without configured spaces works as before, and keeps its keys', async () => {
+    const { wiki, admin, editor, viewer, addPage } = await setUp()
+    await addPage('docs/a', {}, editor)
+    await addPage('about')
+    expect(await spacesOf(wiki, viewer.token)).toEqual([
+      expect.objectContaining({ key: 'about', name: 'about', pages: 1, updatedAt: expect.any(Number), type: 'team', access: 'site', role: 'viewer', createdAt: null }),
+      expect.objectContaining({ key: 'docs', name: 'docs', pages: 1, role: 'viewer', createdAt: null }),
+    ])
+    expect((await wiki.must('GET', '/api/page?path=docs/a', viewer.token)).page).toMatchObject({ path: 'docs/a', spaceKey: 'docs' })
+    expect((await wiki.request('PUT', '/api/page?path=docs/a', viewer.token, { content: 'x' })).status).toBe(403)
+
+    // Giving it a name changes nothing about the pages.
+    await wiki.must('PATCH', '/api/spaces/docs', admin.token, { name: 'Handbook' })
+    expect((await wiki.must('GET', '/api/spaces/docs')).space).toMatchObject({ key: 'docs', name: 'Handbook', pages: 1, access: 'site' })
+    expect((await wiki.request('PUT', '/api/page?path=docs/a', editor.token, { content: 'x' })).status).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('a space lives without pages, and goes through archive, deletion, restore and purge', async () => {
+    const { wiki, admin, editor, viewer, addPage, addSpace } = await setUp()
+    await addPage('docs/home')
+    await addSpace('team', { name: 'Team', icon: '🌱' }, editor)
+    expect((await spacesOf(wiki, viewer.token)).find(({ key }) => key === 'team')).toMatchObject({ name: 'Team', pages: 0, state: 'active' })
+    expect(reasonOf(await wiki.request('POST', '/api/spaces', editor.token, { key: 'team', name: 'Again' }))).toEqual([409, 'The key "team" is already in use'])
+    expect(reasonOf(await wiki.request('POST', '/api/spaces', editor.token, { key: 'docs', name: 'Docs' }))).toEqual([409, 'The key "docs" is already in use'])
+    expect(reasonOf(await wiki.request('POST', '/api/spaces', editor.token, { key: 'api', name: 'API' }))).toEqual([422, 'This key is reserved'])
+    expect((await wiki.request('POST', '/api/spaces', viewer.token, { key: 'mine', name: 'Mine' })).status).toBe(403)
+
+    await addPage('team/a', {}, editor)
+    await wiki.must('POST', '/api/spaces/team/archive', editor.token)
+    expect(await statusOf(wiki, '/api/page?path=team/a', viewer.token)).toBe(200)
+    for (const [method, path, body] of [
+      ['PUT', '/api/page?path=team/a', { content: 'x' }],
+      ['DELETE', '/api/page?path=team/a', undefined],
+      ['POST', '/api/pages', { path: 'team/b', title: 'B', content: '' }],
+      ['POST', '/api/page/move', { oldPath: 'team/a', newPath: 'docs/a' }],
+      ['POST', '/api/page/move', { oldPath: 'docs/home', newPath: 'team/home' }],
+      ['POST', '/api/page/comments', { path: 'team/a', body: 'x' }],
+    ] as const) expect([method, path, (await wiki.request(method, path, admin.token, body)).status]).toEqual([method, path, 403])
+
+    await wiki.must('POST', '/api/spaces/team/unarchive', editor.token)
+    await wiki.must('DELETE', '/api/spaces/team', editor.token)
+    for (const token of [undefined, viewer.token, admin.token]) {
+      expect(await statusOf(wiki, '/api/page?path=team/a', token)).toBe(404)
+      expect(await keysOf(wiki, token)).toEqual(['docs'])
+    }
+    expect(await keysOf(wiki, viewer.token, '?state=deleted')).toEqual([])
+    expect(await keysOf(wiki, editor.token, '?state=deleted')).toEqual(['team'])
+    await wiki.must('POST', '/api/spaces/team/restore', editor.token)
+    expect(await statusOf(wiki, '/api/page?path=team/a', viewer.token)).toBe(200)
+
+    expect((await wiki.request('DELETE', '/api/spaces/team/purge', admin.token)).status).toBe(409)
+    await wiki.must('DELETE', '/api/spaces/team', editor.token)
+    expect((await wiki.request('DELETE', '/api/spaces/team/purge', editor.token)).status).toBe(403)
+    expect(await wiki.must('DELETE', '/api/spaces/team/purge', admin.token)).toEqual({ key: 'team', pages: 1 })
+    expect(await keysOf(wiki, admin.token, '?state=deleted')).toEqual([])
+    await addPage('team/a', {}, editor) // the key is free again
+    expect((await spacesOf(wiki, admin.token)).find(({ key }) => key === 'team')).toMatchObject({ createdAt: null, name: 'team' })
+
+    const actions = (await auditOf(wiki, admin)).map(({ action }) => action)
+    for (const action of ['space.create', 'space.archive', 'space.unarchive', 'space.delete', 'space.restore', 'space.purge']) expect(actions).toContain(action)
+  }, TIMEOUT_MS)
+
+  test('the space of the home page stays open and stays', async () => {
+    const { wiki, admin, addPage } = await setUp()
+    await addPage('home')
+    const refuse = async (method: string, path: string, body?: Json) => reasonOf(await wiki.request(method, path, admin.token, body))
+    expect((await spacesOf(wiki)).find(({ key }) => key === 'home')).toMatchObject({ type: 'default' })
+    expect(await refuse('PATCH', '/api/spaces/home', { access: 'members' })).toEqual([409, 'The space of the home page has to stay open to the site'])
+    expect(await refuse('POST', '/api/spaces/home/archive')).toEqual([409, 'The space of the home page cannot be archived or deleted'])
+    expect(await refuse('DELETE', '/api/spaces/home')).toEqual([409, 'The space of the home page cannot be archived or deleted'])
+  }, TIMEOUT_MS)
+
+  test('one membership decides the same in the API, search, lists, events, export and MCP', async () => {
+    const { wiki, admin, editor, viewer, addPage, addSpace, setRole, removeMember } = await setUp()
+    await addPage('docs/open', { content: 'needle' })
+    await addSpace('team', { access: 'members' })
+    await addPage('team/a', { content: 'needle' })
+    const editorKey = await wiki.key(editor)
+    const viewerKey = await wiki.key(viewer)
+
+    const seenBy = async ({ token }: Account, key: typeof editorKey) => {
+      const search = await wiki.must('GET', '/api/search?q=needle', token)
+      const mcp = await callTool(wiki, key, 'list_spaces')
+      return {
+        page: await statusOf(wiki, '/api/page?path=team/a', token),
+        list: ((await wiki.must('GET', '/api/pages', token)).pages as Json[]).length,
+        search: [(search.hits as Json[]).length, search.total],
+        spaces: (await keysOf(wiki, token)).length,
+        mcp: [(mcp.data.spaces as Json[]).length, (await callTool(wiki, key, 'get_page', { path: 'team/a' })).refusal === null],
+        export: await statusOf(wiki, '/api/spaces/team/export', token),
+        edit: (await wiki.request('PUT', '/api/page?path=team/a', token, { content: 'needle' })).status,
+        members: await statusOf(wiki, '/api/spaces/team/members', token),
+      }
+    }
+    const outside = { page: 404, list: 1, search: [1, 1], spaces: 1, mcp: [1, false], export: 404, edit: 404, members: 404 }
+    const inside = { page: 200, list: 2, search: [2, 2], spaces: 2, mcp: [2, true], export: 403, edit: 403, members: 403 }
+    expect(await seenBy(editor, editorKey)).toEqual(outside)
+    expect(await seenBy(viewer, viewerKey)).toEqual(outside)
+
+    await setRole('team', viewer, 'viewer')
+    expect(await seenBy(viewer, viewerKey)).toEqual(inside)
+    await setRole('team', viewer, 'editor')
+    expect(await seenBy(viewer, viewerKey)).toEqual({ ...inside, edit: 200 })
+    await setRole('team', viewer, 'full')
+    expect(await seenBy(viewer, viewerKey)).toEqual({ ...inside, edit: 200, export: 200, members: 200 })
+    expect((await removeMember('team', viewer)).status).toBe(200)
+    expect(await seenBy(viewer, viewerKey)).toEqual(outside)
+
+    // Through a group, and through everyone who is signed in.
+    await wiki.must('PUT', '/api/spaces/team/members', admin.token, { subjectType: 'group', subjectId: 'editors', role: 'viewer' })
+    expect(await seenBy(editor, editorKey)).toEqual(inside)
+    expect(await seenBy(viewer, viewerKey)).toEqual(outside)
+    await wiki.must('PUT', '/api/spaces/team/members', admin.token, { subjectType: 'everyone', role: 'viewer' })
+    expect(await seenBy(viewer, viewerKey)).toEqual(inside)
+    expect(await statusOf(wiki, '/api/page?path=team/a')).toBe(404)
+  }, TIMEOUT_MS)
+
+  test('public links end at once when a space turns them off', async () => {
+    const { wiki, admin, addPage } = await setUp()
+    await addPage('docs/a')
+    const { share } = await wiki.must('POST', '/api/page/share', admin.token, { path: 'docs/a' }) as { share: Json }
+    expect(await statusOf(wiki, `/api/shared/${share.token}`)).toBe(200)
+    await wiki.must('PATCH', '/api/spaces/docs', admin.token, { publicSharing: false })
+    expect(await statusOf(wiki, `/api/shared/${share.token}`)).toBe(404)
+    expect(reasonOf(await wiki.request('POST', '/api/page/share', admin.token, { path: 'docs/a' }))).toEqual([403, 'Public links are turned off in this space'])
+    await wiki.must('PATCH', '/api/spaces/docs', admin.token, { publicSharing: true })
+    expect(await statusOf(wiki, `/api/shared/${share.token}`)).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('the AI policy is stored and starts at off', async () => {
+    const { wiki, admin, addSpace } = await setUp()
+    expect(await addSpace('team')).toMatchObject({ aiPolicy: 'off' })
+    expect((await wiki.must('PATCH', '/api/spaces/team', admin.token, { aiPolicy: 'local' })).space).toMatchObject({ aiPolicy: 'local' })
+    expect((await wiki.request('PATCH', '/api/spaces/team', admin.token, { aiPolicy: 'cloud' })).status).toBe(422)
+  }, TIMEOUT_MS)
+
+  test('administrators set the order, and pages that nobody set up as a space stay out of it', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    for (const key of ['a', 'b', 'c']) await addSpace(key)
+    await addPage('about')
+    await wiki.must('PUT', '/api/spaces/order', admin.token, { keys: ['c', 'a'] })
+    expect((await spacesOf(wiki, editor.token)).map(({ key, position }) => [key, position])).toEqual([['c', 1], ['a', 2], ['b', 3], ['about', 0]])
+    expect((await wiki.request('PUT', '/api/spaces/order', editor.token, { keys: ['a'] })).status).toBe(403)
+  }, TIMEOUT_MS)
+})
+
+describe('the last administrator of a space', () => {
+  const LAST = 'A space needs at least one person with full access; give it to somebody else first'
+
+  test('cannot leave, be removed or be given a lower role', async () => {
+    const { wiki, editor, viewer, addSpace, setRole, removeMember } = await setUp()
+    await addSpace('team', { access: 'members' }, editor)
+    expect(reasonOf(await removeMember('team', editor, editor))).toEqual([409, LAST])
+    expect(reasonOf(await setRole('team', editor, 'viewer', editor))).toEqual([409, LAST])
+    await setRole('team', viewer, 'editor', editor)
+    expect(reasonOf(await removeMember('team', editor, editor))).toEqual([409, LAST])
+
+    await setRole('team', viewer, 'full', editor)
+    expect((await removeMember('team', editor, editor)).status).toBe(200)
+    expect(await statusOf(wiki, '/api/spaces/team', editor.token)).toBe(404)
+    expect((await wiki.must('GET', '/api/spaces/team', viewer.token)).space).toMatchObject({ role: 'full', owner: null })
+  }, TIMEOUT_MS)
+
+  test('stays when two people remove each other at the same time', async () => {
+    const { wiki, admin, editor, viewer, addSpace, setRole, removeMember } = await setUp()
+    await addSpace('team', { access: 'members' }, editor)
+    await setRole('team', viewer, 'full', editor)
+    const answers = await Promise.all([removeMember('team', viewer, editor), removeMember('team', editor, viewer)])
+    expect(answers.map(({ status }) => status).sort()[0]).toBe(200)
+    const { members } = await wiki.must('GET', '/api/spaces/team/members', admin.token) as { members: Json[] }
+    expect(members.filter(({ role }) => role === 'full')).toHaveLength(1)
+  }, TIMEOUT_MS)
+
+  test('is whoever closes a space that nobody else could manage', async () => {
+    const { wiki, admin, addPage } = await setUp()
+    await addPage('docs/a')
+    await wiki.must('PATCH', '/api/spaces/docs', admin.token, { access: 'members' })
+    expect((await wiki.must('GET', '/api/spaces/docs/members', admin.token)).members).toEqual([
+      expect.objectContaining({ subjectType: 'user', subjectId: admin.id, role: 'full' }),
+    ])
+  }, TIMEOUT_MS)
+
+  test('is replaced by the administrators of the site when the account or the group goes', async () => {
+    const { wiki, admin, editor, viewer, addSpace } = await setUp()
+    await addSpace('one', { access: 'members' }, editor)
+    await addSpace('two', { access: 'members' })
+    await wiki.must('POST', '/api/admin/groups', admin.token, { key: 'leads', name: 'Leads' })
+    await wiki.must('POST', '/api/admin/groups/members', admin.token, { userId: viewer.id, groupKey: 'leads' })
+    await wiki.must('PUT', '/api/spaces/two/members', admin.token, { subjectType: 'group', subjectId: 'leads', role: 'full' })
+    await wiki.must('DELETE', `/api/spaces/two/members?subjectType=user&subjectId=${admin.id}`, admin.token)
+    const fullIn = async (key: string) => ((await wiki.must('GET', `/api/spaces/${key}/members`, admin.token)).members as Json[])
+      .filter(({ role }) => role === 'full').map(({ subjectType, subjectId }) => `${subjectType}:${subjectId}`).sort()
+
+    expect(await fullIn('two')).toEqual(['group:leads'])
+    await wiki.must('DELETE', `/api/admin/groups/members?userId=${viewer.id}&groupKey=leads`, admin.token)
+    expect(await fullIn('two')).toEqual(['group:admins', 'group:leads'])
+    await wiki.must('POST', '/api/admin/users/deactivate', admin.token, { userId: editor.id })
+    expect(await fullIn('one')).toEqual(['group:admins', `user:${editor.id}`])
+    expect((await auditOf(wiki, admin)).filter(({ action }) => action === 'space.admin.replace')).toHaveLength(2)
+  }, TIMEOUT_MS)
+
+  test('everyone cannot be one, and unknown members are refused', async () => {
+    const { wiki, admin, addSpace } = await setUp()
+    await addSpace('team')
+    const add = async (body: Json) => reasonOf(await wiki.request('PUT', '/api/spaces/team/members', admin.token, body))
+    expect(await add({ subjectType: 'everyone', role: 'full' })).toEqual([422, 'Everyone can edit at most, not manage the space'])
+    expect(await add({ subjectType: 'user', subjectId: 'nobody', role: 'viewer' })).toEqual([422, 'User not found'])
+    expect(await add({ subjectType: 'group', subjectId: 'guests', role: 'viewer' })).toEqual([422, 'Group not found'])
+  }, TIMEOUT_MS)
+})
+
+describe('moves and copies between spaces', () => {
+  test('the preview tells what the move then does to links, subpages, access and public links', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    await addPage('docs/guide', { content: 'See [[docs/guide/setup]]' })
+    await addPage('docs/guide/setup')
+    await addPage('docs/index', { content: 'Read [[docs/guide]]' })
+    await addSpace('team', { access: 'members' })
+    await wiki.must('PUT', '/api/spaces/team/members', admin.token, { subjectType: 'group', subjectId: 'editors', role: 'viewer' })
+    const { share } = await wiki.must('POST', '/api/page/share', admin.token, { path: 'docs/guide' }) as { share: Json }
+    const move = { oldPath: 'docs/guide', newPath: 'team/guide', subtree: true }
+
+    const { preview } = await wiki.must('POST', '/api/page/move/preview', admin.token, move) as { preview: Json }
+    expect(preview).toMatchObject({
+      crossesSpaces: true,
+      fromSpace: 'docs',
+      toSpace: 'team',
+      pages: [{ from: 'docs/guide', to: 'team/guide' }, { from: 'docs/guide/setup', to: 'team/guide/setup' }],
+      conflicts: [],
+      refused: [],
+      links: { rewritten: [{ path: 'docs/index' }], broken: [], toPersonal: [], redirects: true },
+      // The viewer loses reading, the editor editing. The administrator keeps both.
+      access: { gainReading: 0, loseReading: 1, gainEditing: 0, loseEditing: 1, publicBefore: true, publicAfter: false },
+      shares: [{ path: 'docs/guide' }],
+      historyHidden: false,
+    })
+    expect(await statusOf(wiki, '/api/page?path=docs/guide/setup')).toBe(200) // nothing has happened yet
+
+    expect((await wiki.request('POST', '/api/page/move', editor.token, move)).status).toBe(403)
+    const moved = await wiki.must('POST', '/api/page/move', admin.token, move)
+    expect((moved.pages as Json[]).map(({ path, spaceKey }) => [path, spaceKey])).toEqual([['team/guide', 'team'], ['team/guide/setup', 'team']])
+    expect(((await wiki.must('GET', '/api/page?path=docs/index', admin.token)).page as Json).content).toBe('Read [[team/guide]]')
+    expect(((await wiki.must('GET', '/api/page?path=team/guide', admin.token)).page as Json).content).toBe('See [[team/guide/setup]]')
+    expect(((await wiki.must('GET', '/api/page?path=docs/guide/setup', editor.token)).page as Json).path).toBe('team/guide/setup')
+    for (const path of ['/api/page?path=docs/guide', '/api/page?path=team/guide', `/api/shared/${share.token}`]) expect(await statusOf(wiki, path)).toBe(404)
+  }, TIMEOUT_MS)
+
+  test('all pages move or none, and the preview names what stands in the way', async () => {
+    const { wiki, admin, editor, addPage } = await setUp()
+    for (const path of ['docs/a', 'docs/a/locked', 'docs/b', 'team/b', 'team/gone']) await addPage(path)
+    await wiki.must('DELETE', '/api/page?path=team/gone', admin.token)
+    await wiki.deny(admin, 'page:move', 'docs/a/locked')
+    const preview = async (body: Json, by = editor) => (await wiki.must('POST', '/api/page/move/preview', by.token, body)).preview as Json
+
+    expect(await preview({ oldPath: 'docs/a', newPath: 'team/a', subtree: true })).toMatchObject({ refused: [{ path: 'docs/a/locked' }] })
+    expect((await wiki.request('POST', '/api/page/move', editor.token, { oldPath: 'docs/a', newPath: 'team/a', subtree: true })).status).toBe(403)
+    expect(await statusOf(wiki, '/api/page?path=docs/a')).toBe(200)
+    expect(await statusOf(wiki, '/api/page?path=team/a')).toBe(404)
+
+    expect(await preview({ oldPath: 'docs/b', newPath: 'team/b' })).toMatchObject({ conflicts: [{ path: 'team/b', inTrash: false }] })
+    expect(await preview({ oldPath: 'docs/b', newPath: 'team/gone' })).toMatchObject({ conflicts: [{ path: 'team/gone', inTrash: true }] })
+    expect((await wiki.request('POST', '/api/page/move', editor.token, { oldPath: 'docs/b', newPath: 'team/b' })).status).toBe(409)
+    expect((await wiki.request('POST', '/api/page/move', editor.token, { oldPath: 'docs/a', newPath: 'docs/a/b', subtree: true })).status).toBe(422)
+  }, TIMEOUT_MS)
+
+  test('a copy takes the subpages along as drafts, and stays readable to its author only', async () => {
+    const { wiki, admin, editor, viewer, addPage } = await setUp()
+    for (const path of ['docs/a', 'docs/a/b']) await addPage(path)
+    const body = { fromPath: 'docs/a', newPath: 'team/a', subtree: true }
+    expect((await wiki.must('POST', '/api/page/copy/preview', editor.token, body)).preview).toMatchObject({ pages: [{ to: 'team/a' }, { to: 'team/a/b' }], publicAfter: true })
+    const { pages } = await wiki.must('POST', '/api/page/copy', editor.token, body) as { pages: Json[] }
+    expect(pages.map(({ path, status, authorId }) => [path, status, authorId])).toEqual([['team/a', 'draft', editor.id], ['team/a/b', 'draft', editor.id]])
+    expect(await statusOf(wiki, '/api/page?path=team/a', viewer.token)).toBe(404)
+    expect((await wiki.request('POST', '/api/page/copy', editor.token, body)).status).toBe(409)
+    expect(await statusOf(wiki, '/api/page?path=docs/a', admin.token)).toBe(200)
+  }, TIMEOUT_MS)
+})
+
+describe('personal spaces', () => {
+  test('are off until an administrator allows them, and each person has one', async () => {
+    const { wiki, editor, viewer, allowPersonal, openPersonal } = await setUp()
+    expect(reasonOf(await wiki.request('POST', '/api/spaces/personal', editor.token, {}))).toEqual([403, 'Personal spaces are turned off on this site'])
+    await allowPersonal()
+    const keys = await Promise.all([openPersonal(editor), openPersonal(editor)])
+    expect(new Set(keys).size).toBe(1)
+    expect((await wiki.request('POST', '/api/spaces/personal', viewer.token, {})).status).toBe(403)
+    expect(await keysOf(wiki, editor.token)).toEqual([keys[0]])
+  }, TIMEOUT_MS)
+
+  test('stay out of the log, the audit log, webhooks, statistics, exports and events', async () => {
+    const delivered: string[] = []
+    const { wiki, admin, editor, addPage, allowPersonal, openPersonal } = await setUp({
+      webhookFetcher: async (_url, init) => {
+        delivered.push(String(init.body))
+        return new Response('ok')
+      },
+      webhookResolver: async () => ['93.184.216.34'],
+    })
+    await allowPersonal()
+    await addPage('docs/a')
+    await wiki.must('POST', '/api/admin/webhooks', admin.token, { name: 'All', targetUrl: 'https://hooks.example.com/', secret: 'super-secret', eventTypes: ['*'] })
+    const auditBefore = (await auditOf(wiki, admin)).length
+
+    const key = await openPersonal(editor, 'SECRET-NAME')
+    await addPage(`${key}/a`, { title: 'SECRET-TITLE', content: 'SECRET-BODY [[docs/a]]' }, editor)
+    await wiki.must('PUT', `/api/page?path=${key}/a`, editor.token, { content: 'SECRET-BODY 2 [[docs/a]]' })
+    await wiki.must('POST', '/api/page/move', editor.token, { oldPath: `${key}/a`, newPath: `${key}/b` })
+    await wiki.must('POST', '/api/page/comments', editor.token, { path: `${key}/b`, body: 'SECRET-COMMENT' })
+    await wiki.must('PATCH', `/api/spaces/${key}`, editor.token, { name: 'SECRET-NAME 2' })
+    await wiki.must('GET', `/api/page?path=${key}/b`, editor.token)
+    await wiki.must('DELETE', `/api/page?path=${key}/b`, editor.token)
+    await wiki.must('POST', '/api/page/restore', editor.token, { path: `${key}/b` })
+
+    await addPage('docs/b') // something to wait for
+    const site = await wiki.must('GET', '/api/export/site', admin.token)
+    expect(site).toMatchObject({ personalSpaces: 'left-out' })
+    expect((site.pages as Json[]).map(({ path }) => path).sort()).toEqual(['docs/a', 'docs/b'])
+    expect(await wiki.must('GET', '/api/admin/stats', admin.token)).toMatchObject({ pages: 2 })
+    expect(await wiki.must('GET', '/api/admin/analytics', admin.token)).toMatchObject({ totalViews: 0 })
+    const audit = await auditOf(wiki, admin)
+    expect(audit.slice(0, audit.length - auditBefore).map(({ action }) => action)).toEqual(['page.create'])
+    expect(delivered.map((body) => (JSON.parse(body) as Json).type)).toEqual(['page.created'])
+    for (const text of [JSON.stringify(wiki.events), JSON.stringify(audit), delivered.join(), JSON.stringify(site)]) {
+      expect(text).not.toContain('SECRET')
+      expect(text).not.toContain(key)
+    }
+  }, TIMEOUT_MS)
+
+  test('leave no trace of where a shared page went, and no way there', async () => {
+    const { wiki, admin, editor, addPage, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    await addPage('docs/a')
+    await addPage('docs/index', { content: 'Read [[docs/a]]' })
+    const key = await openPersonal(editor)
+    const move = { oldPath: 'docs/a', newPath: `${key}/a` }
+    expect((await wiki.must('POST', '/api/page/move/preview', editor.token, move)).preview).toMatchObject({
+      links: { rewritten: [], broken: [{ path: 'docs/index' }], redirects: false },
+      access: { loseReading: 2, publicBefore: true, publicAfter: false },
+    })
+    await wiki.must('POST', '/api/page/move', editor.token, move)
+    expect(await statusOf(wiki, '/api/page?path=docs/a', admin.token)).toBe(404)
+    expect(((await wiki.must('GET', '/api/page?path=docs/index', admin.token)).page as Json).content).toBe('Read [[docs/a]]')
+    const entry = (await auditOf(wiki, admin)).find(({ action }) => action === 'page.move')
+    expect(JSON.stringify(entry)).toContain('a personal space')
+    expect(JSON.stringify(await auditOf(wiki, admin))).not.toContain(key)
+
+    // Nobody else can put a page there, or learn more than that nothing is there.
+    for (const space of [key, '~aaaaaaaaaaaaaaaa']) {
+      const into = await wiki.request('POST', '/api/page/move', admin.token, { oldPath: 'docs/index', newPath: `${space}/b` })
+      expect(reasonOf(into)).toEqual([404, `No page at "${space}/b"`])
+      expect(reasonOf(await wiki.request('POST', '/api/pages', admin.token, { path: `${space}/b`, title: 'B', content: '' }))).toEqual([404, `No page at "${space}/b"`])
+      expect(reasonOf(await wiki.request('GET', `/api/spaces/${space}`, admin.token))).toEqual([404, `No space "${space}"`])
+    }
+    expect((await wiki.request('PATCH', `/api/spaces/${key}`, admin.token, { access: 'site' })).status).toBe(404)
+    expect((await wiki.request('PATCH', `/api/spaces/${key}`, editor.token, { access: 'site' })).status).toBe(409)
+  }, TIMEOUT_MS)
+
+  test('of a deactivated account can be handed over or deleted, and the audit log says so', async () => {
+    const { wiki, admin, editor, addPage, allowPersonal, openPersonal } = await setUp()
+    const other = await wiki.editor(admin, 'other')
+    await allowPersonal()
+    const [key, otherKey] = [await openPersonal(editor), await openPersonal(other)]
+    for (const path of ['plan', 'plan/details']) await addPage(`${key}/${path}`, {}, editor)
+    await addPage(`${otherKey}/a`, {}, other)
+    const abandoned = async () => (await wiki.must('GET', '/api/admin/personal-spaces', admin.token)).spaces
+    expect(await abandoned()).toEqual([])
+    expect((await wiki.request('POST', `/api/admin/personal-spaces/${key}/hand-over`, admin.token, { toPath: 'team/plan' })).status).toBe(404)
+    expect((await wiki.request('GET', '/api/admin/personal-spaces', other.token)).status).toBe(403)
+
+    for (const { id } of [editor, other]) await wiki.must('POST', '/api/admin/users/deactivate', admin.token, { userId: id })
+    expect(await abandoned()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key, owner: { id: editor.id, name: 'editor' }, pages: 2 }),
+      expect.objectContaining({ key: otherKey, pages: 1 }),
+    ]))
+    expect(await statusOf(wiki, `/api/page?path=${key}/plan`, admin.token)).toBe(404)
+    await wiki.must('POST', `/api/admin/personal-spaces/${key}/hand-over`, admin.token, { toPath: 'team/editor' })
+    expect(await statusOf(wiki, '/api/page?path=team/editor/plan/details', admin.token)).toBe(200)
+    expect(await wiki.must('DELETE', `/api/admin/personal-spaces/${otherKey}`, admin.token)).toEqual({ pages: 1 })
+    expect(((await abandoned()) as Json[]).map((space) => [space.key, space.pages])).toEqual([[key, 0]])
+
+    const audit = await auditOf(wiki, admin)
+    for (const action of ['space.personal.list', 'space.personal.hand_over', 'space.personal.delete']) {
+      expect(audit.map((entry) => entry.action)).toContain(action)
+    }
+    expect(JSON.stringify(audit.filter(({ action }) => String(action).startsWith('space.personal')))).toContain(editor.id)
+  }, TIMEOUT_MS)
+})
+
+describe('export and import', () => {
+  test('a site backup brings back spaces, members, settings and states on another wiki', async () => {
+    const { wiki, admin, editor, addPage, addSpace, setRole, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    await addSpace('team', { name: 'Team', access: 'members', aiPolicy: 'local' })
+    await setRole('team', editor, 'editor')
+    await addPage('team/a')
+    await addSpace('empty', { icon: '🌱' })
+    await addSpace('old', { name: 'Old' })
+    await addPage('old/a')
+    await wiki.must('POST', '/api/spaces/old/archive', admin.token)
+    const key = await openPersonal(editor)
+    await addPage(`${key}/a`, { title: 'Mine' }, editor)
+    const backup = await wiki.must('GET', '/api/export/site?personalSpaces=include', admin.token)
+    expect((await auditOf(wiki, admin)).map(({ action }) => action)).toContain('export.personal_spaces')
+
+    // The accounts of the other wiki have other ids, except the one that is put into the backup here.
+    const target = await setUp()
+    const replaced = JSON.parse(JSON.stringify({ pages: backup.pages, spaces: backup.spaces }).replaceAll(editor.id, target.editor.id)) as Json
+    const answer = await target.wiki.must('POST', '/api/import/site', target.admin.token, replaced)
+    expect((answer.results as Json[]).filter(({ ok }) => !ok)).toEqual([])
+    expect((answer.spaces as Json[]).find((space) => space.key === 'team')).toEqual({ key: 'team', restored: true, skippedMembers: [admin.id] })
+
+    const spaces = await spacesOf(target.wiki, target.admin.token)
+    expect(spaces.find((space) => space.key === 'team')).toMatchObject({ name: 'Team', access: 'members', aiPolicy: 'local', publicSharing: false, pages: 1 })
+    expect(spaces.find((space) => space.key === 'empty')).toMatchObject({ icon: '🌱', pages: 0 })
+    expect(spaces.find((space) => space.key === 'old')).toMatchObject({ state: 'archived', pages: 1 })
+    expect(spaces.map((space) => space.key)).not.toContain(key)
+    expect(await statusOf(target.wiki, '/api/page?path=team/a', target.viewer.token)).toBe(404)
+    expect((await target.wiki.request('PUT', '/api/page?path=team/a', target.editor.token, { content: 'x' })).status).toBe(200)
+    expect(((await target.wiki.must('GET', `/api/page?path=${key}/a`, target.editor.token)).page as Json).title).toBe('Mine')
+    expect(await statusOf(target.wiki, `/api/page?path=${key}/a`, target.admin.token)).toBe(404)
+    // Nobody of the old wiki was left to manage the space, so the administrators do.
+    expect((await target.wiki.must('GET', '/api/spaces/team/members', target.admin.token)).members)
+      .toContainEqual(expect.objectContaining({ subjectType: 'group', subjectId: 'admins', role: 'full' }))
+
+    // A second import cannot write into a personal space that is in use.
+    const again = await target.wiki.must('POST', '/api/import/site', target.admin.token, { ...replaced, conflictPolicy: 'upsert' })
+    expect((again.spaces as Json[]).find((space) => space.key === key)).toMatchObject({ restored: false })
+    expect((again.results as Json[]).filter(({ ok }) => !ok).map(({ path }) => path)).toEqual([`${key}/a`])
+  }, TIMEOUT_MS)
+
+  test('the pages of one space go into another one, with the links between them', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    await addPage('docs/a', { content: 'See [[docs/b]] and [[other/c]]' })
+    await addPage('docs/b')
+    await addPage('other/c')
+    await addSpace('team', { access: 'members' }, editor)
+    expect((await wiki.request('GET', '/api/spaces/docs/export', editor.token)).status).toBe(403)
+    const manifest = await wiki.must('GET', '/api/spaces/docs/export', admin.token)
+    expect((manifest.pages as Json[]).map(({ path }) => path).sort()).toEqual(['docs/a', 'docs/b'])
+
+    await wiki.must('POST', '/api/spaces/team/import', editor.token, { pages: manifest.pages })
+    expect(((await wiki.must('GET', '/api/page?path=team/a', editor.token)).page as Json).content).toBe('See [[team/b]] and [[other/c]]')
+    expect(((await wiki.must('GET', '/api/page?path=docs/a')).page as Json).content).toBe('See [[docs/b]] and [[other/c]]')
+    expect((await wiki.request('POST', '/api/spaces/docs/import', editor.token, { pages: [] })).status).toBe(403)
+  }, TIMEOUT_MS)
+})
