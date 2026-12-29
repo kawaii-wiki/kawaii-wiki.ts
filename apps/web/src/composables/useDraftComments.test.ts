@@ -1,4 +1,4 @@
-import { effectScope, nextTick, ref, type EffectScope } from 'vue'
+import { effectScope, nextTick, ref, shallowRef, type EffectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { anchorOn, comment, pageComments, sourceRenderer } from '@/test/comments'
 import { useDraftComments } from './useDraftComments'
@@ -19,7 +19,7 @@ describe('comments in a text that is being edited', () => {
   const start = (...anchored: Array<[id: string, words: string, whole?: boolean]>) => {
     const content = ref<string | null>(PAGE)
     const comments = pageComments(anchored.map(([id, words, whole]) => comment({ id, anchor: anchorOn(PAGE, words, whole) })))
-    const draft = scope.run(() => useDraftComments(content, ref(sourceRenderer), comments))!
+    const draft = scope.run(() => useDraftComments(content, shallowRef(sourceRenderer), comments))!
     const write = async (text: string): Promise<void> => {
       content.value = text
       await nextTick()
@@ -60,7 +60,7 @@ describe('comments in a text that is being edited', () => {
       comment({ id: 'done', resolvedAt: 5, anchor: anchorOn(PAGE, 'about ten minutes') }),
       comment({ id: 'page' }),
     ])
-    const { marks, threads } = scope.run(() => useDraftComments(ref(PAGE), ref(sourceRenderer), comments))!
+    const { marks, threads } = scope.run(() => useDraftComments(ref(PAGE), shallowRef(sourceRenderer), comments))!
     expect(threads.value).toHaveLength(2)
     expect(marks.value.marks).toEqual([])
   })

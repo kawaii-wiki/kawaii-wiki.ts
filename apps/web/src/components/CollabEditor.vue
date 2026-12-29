@@ -13,6 +13,7 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
 import { blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { usePreviewComments } from '@/composables/usePreviewComments'
 import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { commentMarks, placeAtCursor, scrollToMark, showMarks } from '@/lib/sourceComments'
 import EditorToolbar from '@/components/EditorToolbar.vue'
@@ -43,7 +44,12 @@ const synced = ref(false)
 const showAssets = ref(false)
 const mode = ref<'write' | 'preview'>('write')
 const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
-const preview = computed(() => markdownRenderer.value.renderMarkdown(text.value).html)
+const previewElement = ref<HTMLElement | null>(null)
+const preview = usePreviewComments(
+  previewElement,
+  computed(() => markdownRenderer.value.renderMarkdown(text.value).html),
+  () => props.comments,
+)
 const auth = useAuth()
 const { t } = useI18n()
 const {
@@ -262,6 +268,7 @@ onBeforeUnmount(() => {
         :class="mode === 'write' ? 'block' : 'hidden'"
       ></div>
       <div
+        ref="previewElement"
         class="prose dark:prose-invert h-[calc(100dvh-18rem)] min-h-[24rem] max-w-none overflow-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 lg:block lg:h-auto"
         :class="mode === 'preview' ? 'block' : 'hidden'"
         v-markdown-enhance="markdownFeatures"
