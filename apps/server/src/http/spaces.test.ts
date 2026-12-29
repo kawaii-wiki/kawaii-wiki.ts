@@ -464,8 +464,9 @@ describe('files of a space for members', () => {
     await addPage('docs/a')
     await addSpace('team')
     await setRole('team', viewer, 'full')
+    const places: ReadonlyArray<Readonly<Record<string, string>>> = [{}, { folder: 'docs' }, { path: 'docs/a' }, { path: 'team/a' }]
     const uploads = async (person: Account) =>
-      (await Promise.all([{}, { folder: 'docs' }, { path: 'docs/a' }, { path: 'team/a' }].map((place) => upload(wiki, person, place)))).map(({ status }) => status)
+      (await Promise.all(places.map((place) => upload(wiki, person, place)))).map(({ status }) => status)
     expect(await uploads(viewer)).toEqual([403, 403, 403, 200])
     expect(await uploads(editor)).toEqual([200, 200, 200, 200])
     expect([await statusOf(wiki, '/api/redirects', viewer.token), await statusOf(wiki, '/api/redirects', editor.token)]).toEqual([403, 200])

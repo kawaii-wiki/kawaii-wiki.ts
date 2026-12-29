@@ -43,6 +43,7 @@ import {
   isPageStatus,
   normalizeLocale,
   type PageStatus,
+  type PermissionPolicy,
   type PageFileData,
   type ExtractedCalendarEvent,
   contentWithTocFrontmatter,
