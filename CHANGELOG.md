@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
 ### Added
 
 - Comments on a part of a page: a heading, paragraph, list item, table, code
