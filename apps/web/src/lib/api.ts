@@ -42,6 +42,12 @@ import type {
   ReviewPolicyView,
   ReviewSummary,
   WaitingReview,
+  MigrationAdapterView,
+  MigrationImportedView,
+  MigrationItemView,
+  MigrationJobDetails,
+  MigrationJobView,
+  MigrationLogView,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
@@ -72,6 +78,15 @@ export type {
   ReviewPolicyView,
   ReviewSummary,
   WaitingReview,
+  MigrationAdapterView,
+  MigrationCapability,
+  MigrationField,
+  MigrationImportedView,
+  MigrationItemView,
+  MigrationJobAction,
+  MigrationJobDetails,
+  MigrationJobView,
+  MigrationLogView,
 } from '@kawaii-wiki/server/contracts'
 export type {
   BuiltInNavItem,
@@ -111,6 +126,25 @@ export const forgetToken = (refused: string): void => {
   if (tokenStorage.getItem('token') === refused) tokenStorage.removeItem('token')
 }
 
+export interface MigrationJobInput {
+  adapter: string
+  name?: string
+  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status'] }
+  /** Id of the earlier import that the source is a newer version of. */
+  continues?: string
+  options?: Record<string, string | boolean>
+  secrets?: Record<string, string>
+}
+
+export interface MigrationItemQuery {
+  kind?: MigrationItemView['kind']
+  state?: MigrationItemView['state']
+  action?: MigrationItemView['action']
+  withIssues?: boolean
+  limit?: number
+  offset?: number
+}
+
 /** A fresh treaty instance per call so the current token is always attached. */
 const client = () =>
   treaty<App>(API_BASE_URL, {
@@ -142,6 +176,15 @@ const errorOf = (error: unknown): ApiClientError => {
   const rawMessage = e?.value?.error?.message ?? e?.value?.message
   const field = e?.value?.error?.field
   return new ApiClientError(friendlyErrorMessage({ kind, status, message: rawMessage, field }), kind, status, rawMessage, field)
+}
+
+/** For files, which the typed client would turn into text. */
+const send = async (path: string, init: RequestInit = {}): Promise<Response> => {
+  const response = await fetch(new URL(path, API_BASE_URL), {
+    ...init, headers: { ...init.headers, ...(authToken ? { authorization: `Bearer ${authToken}` } : {}) },
+  })
+  if (!response.ok) throw errorOf({ status: response.status, value: await response.json().catch(() => null) as unknown })
+  return response
 }
 
 type ResponseGuard<T> = (value: unknown) => value is T
@@ -1221,7 +1264,9 @@ export const Api = {
       id?: string; ownerId?: string | null; reviewAt?: number | null; publishAt?: number | null
       path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
       content: string; labels: string; status?: Page['status']; locale?: string; navOrder?: number | null; pinned?: boolean
-      reviews?: unknown[]; comments?: unknown[]
+      reviews?: unknown[]
+      comments?: unknown[]
+      origins?: unknown[]
     }>
     /** Missing in backups of older versions. */
     bases?: Parameters<ReturnType<typeof client>['api']['import']['site']['post']>[0]['bases']
@@ -1532,4 +1577,33 @@ export const Api = {
     ),
   adminUpdateSettings: (body: SettingsPatch) =>
     call<{ settings: SiteSettings }>(client().api.admin.settings.put(body)).then((d) => d.settings),
+
+  adminMigrationSources: () =>
+    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
+  adminMigrations: (query: { limit?: number; offset?: number } = {}) =>
+    call<{ total: number; jobs: MigrationJobView[] }>(client().api.admin.migrations.get({ query })),
+  adminMigration: (id: string) =>
+    call<{ job: MigrationJobDetails }>(client().api.admin.migrations({ id }).get()).then((d) => d.job),
+  adminCreateMigration: (body: MigrationJobInput) =>
+    call<{ job: MigrationJobDetails }>(client().api.admin.migrations.post(body)).then((d) => d.job),
+  adminUploadMigrationPart: async (id: string, offset: number, part: Blob, signal?: AbortSignal): Promise<MigrationJobDetails> => {
+    const response = await send(`/api/admin/migrations/${id}/source?offset=${offset}`, {
+      method: 'PUT', body: part, signal, headers: { 'content-type': 'application/octet-stream' },
+    })
+    return (await response.json() as { job: MigrationJobDetails }).job
+  },
+  adminMigrationStep: (id: string, step: 'check' | 'prepare' | 'cancel' | 'resume' | 'roll-back') =>
+    call<{ job: MigrationJobDetails }>(client().api.admin.migrations({ id })[step].post()).then((d) => d.job),
+  adminApplyMigration: (id: string, backupConfirmed: boolean) =>
+    call<{ job: MigrationJobDetails }>(client().api.admin.migrations({ id }).apply.post({ backupConfirmed })).then((d) => d.job),
+  adminDeleteMigration: (id: string) =>
+    call<{ id: string }>(client().api.admin.migrations({ id }).delete()),
+  adminMigrationItems: (id: string, query: MigrationItemQuery = {}) =>
+    call<{ items: MigrationItemView[] }>(client().api.admin.migrations({ id }).items.get({ query })).then((d) => d.items),
+  adminDecideMigrationItem: (id: string, itemId: string, body: { included?: boolean; path?: string }) =>
+    call<{ item: MigrationItemView }>(client().api.admin.migrations({ id }).items({ itemId }).patch(body)).then((d) => d.item),
+  adminMigrationLog: (id: string, query: { after?: number; limit?: number } = {}) =>
+    call<{ entries: MigrationLogView[] }>(client().api.admin.migrations({ id }).log.get({ query })).then((d) => d.entries),
+  adminMigrationReport: async (id: string, format: 'html' | 'csv' | 'json' | 'log', lang: Locale): Promise<Blob> =>
+    await (await send(`/api/admin/migrations/${id}/${format === 'log' ? 'log?format=text' : `report?format=${format}&lang=${lang}`}`)).blob(),
 }

@@ -14,6 +14,8 @@ import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
 import type { BaseApp } from '../base.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
 import type { RestoredBase } from '../../services/base-backup.ts'
+import { exportOrigins, importOrigins } from '../../migration/origin-transfer.ts'
+import type { ContentOriginRepository } from '../../repositories/migrations.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
 
 const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
@@ -27,6 +29,8 @@ export interface ExportImportRoutesContext {
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly assetStorage: AssetStorage
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
+  /** Where pages were imported from. */
+  readonly contentOrigins: ContentOriginRepository
 }
 
 export const createExportImportRoutes = ({
@@ -34,6 +38,7 @@ export const createExportImportRoutes = ({
   pageWriteEffects,
   assetStorage,
   consumeRealtimeTicket,
+  contentOrigins,
 }: ExportImportRoutesContext) => (app: BaseApp) =>
   app
     .get(
@@ -88,6 +93,7 @@ export const createExportImportRoutes = ({
       const exportedAt = new Date().toISOString()
       const activePages = await services.pages.allActive()
       const reviews = await services.reviews.exportFor(activePages, publicOrigin)
+      const origins = await exportOrigins(contentOrigins, activePages)
       const comments = await services.comments.exportAll()
       const exportedPages = activePages.map((page) => ({
         id: page.id,
@@ -110,6 +116,7 @@ export const createExportImportRoutes = ({
         createdAt: page.createdAt,
         updatedAt: page.updatedAt,
         reviews: reviews.get(page.id) ?? [],
+        origins: origins.get(page.id) ?? [],
         comments: comments.get(page.id) ?? [],
       }))
       const exportedAssets = unwrap(await services.assets.list(principal)).map((asset) => ({
@@ -176,6 +183,10 @@ export const createExportImportRoutes = ({
           })
           await services.reviews.addImported(result.page, source.reviews ?? [], principal?.id ?? null)
           await services.comments.importInto(result.page, source.comments ?? [], principal?.id ?? null)
+          if (source.origins?.length) {
+            // An automation rule may have changed labels or the status by now.
+            await importOrigins(contentOrigins, await services.pages.findById(result.page.id) ?? result.page, source.origins)
+          }
           results.push({ path: result.page.path, ok: true })
         } catch (error) {
           results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -202,6 +213,7 @@ export const createExportImportRoutes = ({
           locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
           ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
           reviews: t.Optional(t.Array(t.Unknown())),
+          origins: t.Optional(t.Array(t.Unknown())),
           comments: t.Optional(t.Array(t.Unknown())),
         })),
         bases: t.Optional(t.Array(t.Object({

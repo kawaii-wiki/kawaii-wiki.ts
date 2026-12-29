@@ -68,6 +68,12 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 `GET /api/export/site` は、ページごとの `reviews` に承認した人の名前も含めます。`POST /api/import/site` で取り込むと、元のWikiのアドレスと一緒に `GET /api/page/review` の `external` に表示されます。書き出した元のWikiに戻した場合も含めて、ページの承認にはなりません。
 
+## インポートジョブ
+
+変更内容の確認と取り消しができ、バックグラウンドで動くインポートのルートは `/api/admin/migrations` 以下にあります。詳しくは [MIGRATION.ja.md](MIGRATION.ja.md#http-api) を参照してください。上の安定性方針に従います。`code`、`reason`、アイテムの `metadata` には、新しい値が加わることがあります。
+
+`GET /api/export/site` は、ページごとの `origins` に、インポート元、そこでのID、インポートした本文のハッシュ、インポートした日時を含めます。`POST /api/import/site` はこれを受け取ります。そのため、同じインポート元の新しい版で、あとからそのページを更新できます。インポート後に変更したページは、変更済みとして扱います。
+
 ## コメント
 
 コメントの対象は、ページ全体、1つのブロック（見出し、段落、リスト項目、表、コード、埋め込み）、ブロック内の語句のいずれかです。スレッドは、コメントとその返信をまとめたものです。返信への返信はありません。

@@ -41,6 +41,8 @@ export interface ApiKeyService {
   create(principal: Principal | null, input: CreateApiKeyInput): Promise<Result<CreatedApiKey, AppError>>
   revoke(principal: Principal | null, id: string): Promise<Result<ApiKeyView, AppError>>
   resolve(secret: string | null | undefined): Promise<Principal | null>
+  /** For work in the background that was started with this key. Null once the key is no longer valid. */
+  principalFor(id: string): Promise<Principal | null>
 }
 
 const ROLES: readonly Role[] = ['admin', 'editor', 'viewer']
@@ -83,6 +85,9 @@ export const createApiKeyService = (repository: ApiKeyRepository, authz: AuthzSe
     }
     return `${API_KEY_PREFIX}${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '')}`
   }
+
+  const isActive = ({ revokedAt, expiresAt }: ApiKeyRecord, now: number): boolean =>
+    revokedAt === null && (expiresAt === null || expiresAt > now)
 
   return {
     async list(principal) {
@@ -132,11 +137,14 @@ export const createApiKeyService = (repository: ApiKeyRepository, authz: AuthzSe
       if (!secret?.startsWith(API_KEY_PREFIX)) return null
       const row = await repository.findByHash(hashApiKey(secret))
       const now = Date.now()
-      if (!row || row.revokedAt !== null || (row.expiresAt !== null && row.expiresAt <= now)) {
-        return null
-      }
+      if (!row || !isActive(row, now)) return null
       if (!await repository.markUsedIfActive(row.id, now)) return null
       return authz.principalForApiKey(row.id, row.role)
+    },
+
+    async principalFor(id) {
+      const row = (await repository.list()).find((key) => key.id === id)
+      return row && isActive(row, Date.now()) ? authz.principalForApiKey(row.id, row.role) : null
     },
   }
 }

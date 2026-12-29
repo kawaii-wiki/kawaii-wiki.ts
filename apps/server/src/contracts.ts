@@ -77,3 +77,14 @@ export type {
   BaseView,
   PropertyChange,
 } from './services/bases.ts'
+export type {
+  MigrationAdapterView,
+  MigrationImportedView,
+  MigrationItemView,
+  MigrationJobAction,
+  MigrationJobDetails,
+  MigrationJobView,
+  MigrationLogView,
+} from './migration/views.ts'
+export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
+export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'

@@ -12,6 +12,7 @@ import { createPostgresDbEventBus } from '../db/postgres/event-bus.ts'
 import { createPostgresAssetTextRepository } from '../db/postgres/repositories/asset-texts.ts'
 import { createPostgresAuditLogRepository } from '../db/postgres/repositories/audit-log.ts'
 import { createPostgresCollabStore } from '../db/postgres/repositories/collab.ts'
+import { createPostgresContentOriginRepository, createPostgresMigrationRepository } from '../db/postgres/repositories/migrations.ts'
 import { createPostgresRealtimeTicketRepository } from '../db/postgres/repositories/realtime-tickets.ts'
 import { createPostgresElasticsearchDataSource } from '../db/postgres/repositories/elasticsearch.ts'
 import { createEventBus } from '../realtime/bus.ts'
@@ -32,6 +33,8 @@ export const createPostgresDatabaseAdapter = (client: PostgresClient): DatabaseA
   assetTexts: createPostgresAssetTextRepository(client.db),
   auditLogRepo: createPostgresAuditLogRepository(client.db),
   realtimeTicketRepo: createPostgresRealtimeTicketRepository(client.db),
+  migrations: createPostgresMigrationRepository(client.db),
+  contentOrigins: createPostgresContentOriginRepository(client.db),
   elasticsearch: createPostgresElasticsearchDataSource(client.db),
   rateLimitDatabase: null,
   close: () => client.close(),

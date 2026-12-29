@@ -288,8 +288,13 @@ export const createPostgresPageWriteRepository = (
     return page
   },
 
-  async purge(pageId, path) {
+  async purge(pageId, path, expectedUpdatedAt) {
     await db.transaction(async (tx) => {
+      if (expectedUpdatedAt !== undefined) {
+        const [current] = await tx.select({ updatedAt: pages.updatedAt }).from(pages)
+          .where(eq(pages.id, pageId)).limit(1).for('update')
+        if (current?.updatedAt !== expectedUpdatedAt) throw new StalePageWriteError()
+      }
       const paths = new Set<string>([path])
       for (const row of await tx.select({ path: pageRevisions.path }).from(pageRevisions).where(eq(pageRevisions.pageId, pageId))) {
         paths.add(row.path)

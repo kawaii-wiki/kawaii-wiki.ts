@@ -101,6 +101,15 @@ open and looks for words only in those, so hits, snippets, and totals cannot rev
 OCR is not part of this: a file without text gets the state `no-text`, which is where a separate OCR
 step could start.
 
+**Import jobs** (`apps/server/src/migration/`) separate reading from writing. An adapter reads one kind
+of source and hands over pages and files; the platform stages them, plans the changes, and writes them
+through `services/pages.ts` and `services/assets.ts`, so that revisions, links, search and webhooks work
+as for any other change. The table of jobs is the queue, with leases like the one for attachments. Every
+item notes what it is about to do before it does it, together with the id of its page, so a job
+that was interrupted at any point goes on without doing anything twice. `content_origins` remembers which
+page came from where and which version the import wrote; updates and rollbacks compare it with the page
+and leave alone what people have changed. See [MIGRATION.md](MIGRATION.md).
+
 > **CJK / Japanese search note.** The default FTS5 tokenizer is `unicode61`, which ranks prose
 > (English/European) well but doesn't segment Japanese. For CJK-heavy content set
 > `KAWAII_WIKI_FTS_TOKENIZER=trigram` before first migration. Existing databases need the

@@ -82,8 +82,8 @@ const isSafeObjectKey = (storageName: string): boolean => {
 
 const objectHeaders = (headers: HeadersInit = {}): Headers => new Headers(headers)
 
-export const createLocalAssetStorage = (config: LocalAssetStorageConfig): AssetStorage => {
-  const root = join(config.dataDir, 'assets')
+export const createLocalAssetStorage = (config: LocalAssetStorageConfig, folder = 'assets'): AssetStorage => {
+  const root = join(config.dataDir, folder)
   mkdirSync(root, { recursive: true })
 
   return {

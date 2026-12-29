@@ -75,6 +75,28 @@ program and upload the result.
 
 The text is stored in the wiki's database, also with Elasticsearch.
 
+### Import jobs
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `KAWAII_WIKI_MIGRATION_MAX_SOURCE_MB` | `2048` | The largest archive that can be uploaded for an [import job](MIGRATION.md) |
+| `KAWAII_WIKI_MIGRATION_MAX_EXPANDED_MB` | `10240` | All files of an archive together, unpacked |
+| `KAWAII_WIKI_MIGRATION_MAX_ITEMS` | `100000` | Pages, files and other things in one job |
+| `KAWAII_WIKI_MIGRATION_RETENTION_DAYS` | `30` | Days until the uploaded and staged content of an unused job is deleted; it cannot be rolled back afterwards |
+| `KAWAII_WIKI_MIGRATION_REQUESTS_PER_SECOND` | `5` | Requests to a source that is read over HTTP |
+| `KAWAII_WIKI_MIGRATION_ALLOW_PRIVATE` | `false` | Let import jobs read from addresses in private networks |
+| `KAWAII_WIKI_MIGRATION_SECRET` | `JWT_SECRET` | Encrypts the credentials of a source. Without either, a source that needs credentials is refused |
+
+The archive is uploaded in parts of 8 MiB, so a proxy in front of the wiki has to
+accept requests of that size. Uploaded and staged files are in
+`DATA_DIR/migrations`, or below `migrations/` in the R2 bucket. Leave about twice
+the size of the unpacked archive free.
+
+These limits are fixed: 5 MiB for the text of a page, a ratio of 200 between the
+unpacked and packed size of a file, and 20 open jobs. A single file may be as
+large as an ordinary upload. When the secret changes, jobs that still need their
+credentials stop and have to be created again.
+
 ## Authentication and policy
 
 | Variable | Default | Purpose |

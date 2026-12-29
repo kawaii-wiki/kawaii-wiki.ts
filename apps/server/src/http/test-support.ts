@@ -90,4 +90,13 @@ export const testEnv = (dataDir: string, cors: Env['cors'] = { origins: null }):
     instanceId: 'test-instance',
     pollIntervalMs: 50,
   },
+  migration: {
+    maxSourceBytes: 64 * 1024 * 1024,
+    maxExpandedBytes: 256 * 1024 * 1024,
+    maxItems: 10_000,
+    retentionDays: 30,
+    requestsPerSecond: 1_000,
+    allowPrivateSources: false,
+    secret: 'test-migration-secret',
+  },
 })

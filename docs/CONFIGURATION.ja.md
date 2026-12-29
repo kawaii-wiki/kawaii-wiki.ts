@@ -55,6 +55,22 @@ Elasticsearch は派生インデックスであり、正本ではありません
 
 本文は、Elasticsearchを使う場合もwikiのデータベースに保存します。
 
+### インポートジョブ
+
+| 変数 | デフォルト | 用途 |
+| --- | --- | --- |
+| `KAWAII_WIKI_MIGRATION_MAX_SOURCE_MB` | `2048` | [インポートジョブ](MIGRATION.ja.md)にアップロードできるアーカイブの大きさ |
+| `KAWAII_WIKI_MIGRATION_MAX_EXPANDED_MB` | `10240` | アーカイブの全ファイルを展開した大きさの合計 |
+| `KAWAII_WIKI_MIGRATION_MAX_ITEMS` | `100000` | 1つのジョブで扱うページ、ファイルなどの数 |
+| `KAWAII_WIKI_MIGRATION_RETENTION_DAYS` | `30` | 使われなくなったジョブのアップロードと読み込んだ内容を削除するまでの日数。削除後は取り消せない |
+| `KAWAII_WIKI_MIGRATION_REQUESTS_PER_SECOND` | `5` | HTTPで読み取るインポート元への1秒あたりのリクエスト数 |
+| `KAWAII_WIKI_MIGRATION_ALLOW_PRIVATE` | `false` | プライベートネットワークのアドレスからの読み取りを許可する |
+| `KAWAII_WIKI_MIGRATION_SECRET` | `JWT_SECRET` | インポート元の認証情報を暗号化する。どちらもなければ、認証情報の必要なインポート元は使えない |
+
+アーカイブは8MiBずつアップロードします。Wikiの前にあるプロキシで、この大きさのリクエストを許可してください。アップロードしたファイルと読み込んだファイルは `DATA_DIR/migrations`、R2ではバケットの `migrations/` 以下に置きます。展開後のアーカイブの約2倍の空きを用意してください。
+
+次の上限は固定です。ページの本文は5MiB、1ファイルの展開率は200倍、開いているジョブは20件までです。1つのファイルの上限は、通常のアップロードと同じです。シークレットを変えると、認証情報をまだ使うジョブは止まるため、作り直しが必要です。
+
 ## 認証とポリシー
 
 | 変数 | デフォルト | 用途 |

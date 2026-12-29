@@ -1,0 +1,131 @@
+/**
+ * Takes back what a job wrote, and only that. A page that people have changed,
+ * commented on or linked to since then stays, and the report says so.
+ */
+import type { AppError, Principal } from '@kawaii-wiki/core'
+import type { MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
+import type { PageRecord } from '../repositories/pages.ts'
+import { normalizeAssetFolder } from '../services/assets.ts'
+import { findWrittenPage, writtenVersion } from './apply.ts'
+import { createItemWork, type ItemDeps } from './items.ts'
+import type { Planner } from './plan.ts'
+import type { JobRun } from './run.ts'
+import { parseJson, type PreviousPage, type StagedAsset } from './staged.ts'
+
+const TO_WITHDRAW = ['applied', 'written', 'writing', 'withdrawing', 'staged'] as const
+
+const keep = (reason: string, message: string | null = null): MigrationItemChanges => ({ state: 'kept', reason, message })
+const keepAfter = (error: AppError): MigrationItemChanges =>
+  error.kind === 'conflict' ? keep('changed-here') : keep(error.kind === 'forbidden' ? 'forbidden' : 'write-failed', error.message)
+const giveUp = (): MigrationItemChanges => keep('write-failed', 'The wiki could not take it back.')
+const WITHDRAWN: MigrationItemChanges = { state: 'withdrawn', reason: null, message: null }
+const NEVER_WRITTEN: MigrationItemChanges = { ...WITHDRAWN, reason: 'not-written' }
+
+export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
+  const { target, jobs, origins } = deps
+  const work = createItemWork(run, deps)
+
+  /** Null when the page is as this job left it, otherwise why it stays. A later job puts the version right when it is rolled back. */
+  const whyKept = async (item: MigrationItemRecord, page: PageRecord): Promise<MigrationItemChanges | null> => {
+    if (page.lifecycle !== 'active') return keep('in-trash')
+    const origin = await work.originOf(item)
+    if (origin?.targetId !== page.id || origin.targetVersion !== page.updatedAt) return keep('changed-here')
+    return origin.jobId === run.job.id ? null : keep('imported-again')
+  }
+
+  const announce = (action: 'updated' | 'deleted', item: MigrationItemRecord, page: PageRecord | null, repeated: boolean): Promise<void> =>
+    target.announcePage({
+      action, page, path: page?.path ?? item.targetPath ?? '', jobId: run.job.id, eventId: work.eventId(item, 'rollback'), repeated,
+    }, principal)
+
+  const withdrawNewPage = async (start: MigrationItemRecord): Promise<void> => {
+    const repeated = start.state === 'withdrawing'
+    const page = await target.pageById(start.targetId)
+    // Someone else has deleted it for good, unless this job was just about to.
+    if (!page && !repeated) return void await work.change(start, { ...WITHDRAWN, reason: 'already-gone' })
+    if (page) {
+      const uses = await jobs.usesOfPage(page.id, page.path)
+      const kept = await whyKept(start, page) ?? (uses.length ? keep('in-use', uses.join(', ')) : null)
+      if (kept) return void await work.change(start, kept)
+    }
+    const item = await work.change(start, { state: 'withdrawing' })
+    if (page) {
+      const deleted = await target.deletePage(page, principal)
+      if (!deleted.ok) return void await work.change(item, keepAfter(deleted.error))
+    }
+    await work.removeOrigin(item)
+    await announce('deleted', item, page ?? null, !page)
+    await work.change(item, WITHDRAWN)
+  }
+
+  const hasText = (page: PageRecord, { page: previous }: PreviousPage): boolean =>
+    page.title === previous.title && page.content === previous.content
+
+  const restorePage = async (start: MigrationItemRecord): Promise<void> => {
+    const previous = parseJson<PreviousPage>(start.previous ?? 'null') as PreviousPage | null
+    const page = await target.pageById(start.targetId)
+    if (!page || !previous) return void await work.change(start, page ? keep('changed-here') : { ...WITHDRAWN, reason: 'already-gone' })
+    const kept = await whyKept(start, page)
+    const isRestored = kept !== null && start.state === 'withdrawing' && hasText(page, previous)
+    if (kept && !isRestored) return void await work.change(start, kept)
+
+    const item = await work.change(start, { state: 'withdrawing' })
+    let restored = page
+    if (!isRestored) {
+      const result = await target.updatePage(page, previous.page, principal)
+      if (!result.ok) return void await work.change(item, keepAfter(result.error))
+      restored = result.value
+    }
+    // Earlier imports, from this or another source, know the page again as they knew it before this job.
+    if (previous.origin) await origins.save(previous.origin)
+    else await work.removeOrigin(item)
+    const known = (await origins.listByTargets([page.id])).filter(({ targetVersion }) => targetVersion === previous.version)
+    const noteVersion = async (targetVersion: number): Promise<void> => {
+      for (const origin of known) await origins.save({ ...origin, targetVersion })
+    }
+    await noteVersion(restored.updatedAt)
+    await announce('updated', item, restored, isRestored)
+    const after = await target.pageById(item.targetId)
+    if (after && hasText(after, previous)) await noteVersion(after.updatedAt)
+    await work.change(item, WITHDRAWN)
+  }
+
+  const withdrawPage = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.state === 'staged') return void await work.change(item, NEVER_WRITTEN)
+    // The server stopped in the middle of writing this page, so what is known about it may be incomplete.
+    if ((item.state === 'writing' || item.state === 'written') && (await work.originOf(item))?.jobId !== run.job.id) {
+      const content = await planner.contentOf(item)
+      const page = await findWrittenPage(target, item, content)
+      if (!page) return void await work.change(item, NEVER_WRITTEN)
+      await work.saveOrigin(item, 'page', writtenVersion(item, page, content), content.hash)
+    }
+    await (item.action === 'create' ? withdrawNewPage(item) : restorePage(item))
+  }
+
+  const withdrawAsset = async (start: MigrationItemRecord): Promise<void> => {
+    if (start.state === 'staged') return void await work.change(start, NEVER_WRITTEN)
+    const repeated = start.state === 'withdrawing'
+    const asset = await target.assetById(start.targetId)
+    if (!asset && !repeated) {
+      return void await work.change(start, start.state === 'writing' ? NEVER_WRITTEN : { ...WITHDRAWN, reason: 'already-gone' })
+    }
+    if (asset) {
+      const { filename, folder } = parseJson<StagedAsset>(start.data)
+      if (asset.filename !== filename || asset.folder !== normalizeAssetFolder(folder)) return void await work.change(start, keep('changed-here'))
+      if (await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)) return void await work.change(start, keep('in-use'))
+    }
+    const item = await work.change(start, { state: 'withdrawing' })
+    if (asset) {
+      const trashed = await target.trashAsset(asset.id, principal)
+      if (!trashed.ok) return void await work.change(item, keepAfter(trashed.error))
+    }
+    await work.removeOrigin(item)
+    const gone = asset ?? await target.trashedAssetById(item.targetId)
+    if (gone) await target.announceAsset('deleted', gone, run.job.id, work.eventId(item, 'rollback'), principal)
+    await work.change(item, WITHDRAWN)
+  }
+
+  // Pages first: a file is only taken back when no page uses it any more.
+  await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
+  await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
+}

@@ -279,6 +279,18 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ TS_WIKI_WEBHOOK_BACKOFF_MS: '100,nope' })).toThrow(/TS_WIKI_WEBHOOK_BACKOFF_MS/)
   })
 
+  test('parses the limits of import jobs, and encrypts credentials only with a lasting secret', () => {
+    expect(loadEnv({}).migration).toEqual({
+      maxSourceBytes: 2 * 1024 ** 3, maxExpandedBytes: 10 * 1024 ** 3, maxItems: 100_000, retentionDays: 30, requestsPerSecond: 5,
+      allowPrivateSources: false, secret: null,
+    })
+    expect(loadEnv({ JWT_SECRET: 'session' }).migration.secret).toBe('session')
+    expect(loadEnv({
+      JWT_SECRET: 'session', KAWAII_WIKI_MIGRATION_SECRET: 'import', KAWAII_WIKI_MIGRATION_MAX_SOURCE_MB: '1', KAWAII_WIKI_MIGRATION_ALLOW_PRIVATE: 'true',
+    }).migration).toMatchObject({ secret: 'import', maxSourceBytes: 1024 ** 2, allowPrivateSources: true })
+    expect(() => loadEnv({ TS_WIKI_MIGRATION_MAX_ITEMS: '0' })).toThrow(/TS_WIKI_MIGRATION_MAX_ITEMS/)
+  })
+
   test('parses optional mail and email verification settings', () => {
     const env = loadEnv({
       TS_WIKI_PUBLIC_ORIGIN: 'https://wiki.example.com',

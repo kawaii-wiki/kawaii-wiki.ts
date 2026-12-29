@@ -84,5 +84,34 @@ export const ASSET_TEXT_REASONS = [
   'timeout', 'crash', 'missing-file', 'storage',
 ] as const
 
+/** migration_jobs.phase: what the job is at. */
+export const MIGRATION_PHASES = ['source', 'preflight', 'stage', 'apply', 'rollback'] as const
+
+/** migration_jobs.status: `waiting` waits for a person, `active` for a server process. */
+export const MIGRATION_STATUSES = ['waiting', 'active', 'done', 'cancelled', 'failed'] as const
+
+/** migration_jobs.outcome */
+export const MIGRATION_OUTCOMES = ['complete', 'lossy', 'partial'] as const
+
+/** migration_items.kind: `other` is something that this wiki has no place for. */
+export const MIGRATION_ITEM_KINDS = ['page', 'asset', 'other'] as const
+
+/** migration_items.state */
+export const MIGRATION_ITEM_STATES = [
+  'staged', 'writing', 'written', 'applied', 'skipped', 'failed', 'withdrawing', 'withdrawn', 'kept',
+] as const
+
+/** migration_items.action */
+export const MIGRATION_ITEM_ACTIONS = ['create', 'update', 'none'] as const
+
+/** migration_items.fidelity */
+export const MIGRATION_FIDELITIES = ['exact', 'lossy', 'unsupported'] as const
+
+/** migration_log.level */
+export const MIGRATION_LOG_LEVELS = ['info', 'warning', 'error'] as const
+
+/** content_origins.kind */
+export const CONTENT_ORIGIN_KINDS = ['page', 'asset'] as const
+
 /** page_comment_anchors.kind */
 export { BLOCK_KINDS } from '@kawaii-wiki/core'

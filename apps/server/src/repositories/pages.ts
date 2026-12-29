@@ -159,5 +159,6 @@ export interface PageWriteRepository {
   setLifecycle(input: PageLifecycleWrite): Promise<PageRecord | undefined>
   move(input: MovePageWrite): Promise<PageRecord | undefined>
   remove(input: RemovePageWrite): Promise<PageRecord | undefined>
-  purge(pageId: string, path: string): Promise<void>
+  /** With `expectedUpdatedAt`, only while the stored page still has this version; otherwise throw StalePageWriteError. */
+  purge(pageId: string, path: string, expectedUpdatedAt?: number): Promise<void>
 }
