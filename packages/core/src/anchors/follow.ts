@@ -1,6 +1,6 @@
 /** Moves anchors along with an edit, while both the old and the new text are at hand. */
 import type { ContentBlock } from './blocks.ts'
-import { anchorAt, findAnchor, findWords, findWordsIn, MAX_ANCHOR_TEXT, type AnchorPlace, type CommentAnchor, type TextRange } from './resolve.ts'
+import { findAnchor, findWords, findWordsIn, MAX_ANCHOR_TEXT, moveAnchorTo, type AnchorPlace, type CommentAnchor, type TextRange } from './resolve.ts'
 import { createSimilarity, keptElements, type Similarity } from './similarity.ts'
 
 /** For blocks between the same neighbours, where little speaks for another match. */
@@ -125,12 +125,6 @@ export const followRange = (before: string, after: string, range: TextRange): Te
   return start < end && end - start <= MAX_ANCHOR_TEXT && mostlySame ? { start, end } : null
 }
 
-/** Words that are gone are remembered, because they may come back. */
-const moveTo = (anchor: CommentAnchor, place: AnchorPlace): CommentAnchor => {
-  const { exact, prefix, suffix, quote } = anchor
-  return { ...anchorAt(place, quote), ...(exact && !place.range ? { exact, prefix, suffix } : {}) }
-}
-
 const followPlace = (
   anchor: CommentAnchor,
   place: AnchorPlace,
@@ -141,7 +135,7 @@ const followPlace = (
     ? followRange(place.block.text, block.text, place.range)
     : findWords(block.text, anchor)?.range ?? null
   // The words may be in the other half of a block that was split.
-  return moveTo(anchor, (range ? null : findWordsIn(changed, anchor, 0.3)) ?? { block, range })
+  return moveAnchorTo(anchor, (range ? null : findWordsIn(changed, anchor, 0.3)) ?? { block, range })
 }
 
 export const sameAnchor = (left: CommentAnchor, right: CommentAnchor): boolean =>
@@ -171,5 +165,5 @@ export const followAnchors = (
 /** The block is gone. Its words may be in another one, and an undone deletion returns all of it. */
 const bringBack = (anchor: CommentAnchor, after: readonly ContentBlock[], alike: Similarity): CommentAnchor => {
   const place = findAnchor({ ...anchor, lost: true }, after, alike)
-  return place ? moveTo(anchor, place) : { ...anchor, lost: true }
+  return place ? moveAnchorTo(anchor, place) : { ...anchor, lost: true }
 }

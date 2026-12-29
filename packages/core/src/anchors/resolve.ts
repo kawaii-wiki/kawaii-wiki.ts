@@ -76,6 +76,12 @@ export const anchorAt = (place: AnchorPlace, quote?: string): CommentAnchor => {
   }
 }
 
+/** Words that are gone are remembered, because they may come back. */
+export const moveAnchorTo = (anchor: CommentAnchor, place: AnchorPlace): CommentAnchor => {
+  const { exact, prefix, suffix, quote } = anchor
+  return { ...anchorAt(place, quote), ...(exact && !place.range ? { exact, prefix, suffix } : {}) }
+}
+
 const sharedEnd = (left: string, right: string): number => {
   let length = 0
   while (length < left.length && length < right.length && left.at(-1 - length) === right.at(-1 - length)) length += 1
@@ -165,7 +171,7 @@ const unchangedBlock = (anchor: CommentAnchor, blocks: readonly ContentBlock[]):
 /** Its words in another block, as after a paragraph was split or joined with the next one. */
 export const findWordsIn = (
   blocks: readonly ContentBlock[],
-  anchor: CommentAnchor,
+  anchor: Words & Pick<CommentAnchor, 'position'>,
   needed = anchor.exact.length >= TELLING_LENGTH ? 0.3 : 0.7,
 ): AnchorPlace | null => {
   if (!anchor.exact) return null
