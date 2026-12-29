@@ -340,6 +340,9 @@ export const createPageService = (
     action, createdAt: now,
   })
 
+  /** `updatedAt` is also the version that editors and reviews compare, so every write must move it. */
+  const nextVersion = (page: Pick<PageRecord, 'updatedAt'>): number => Math.max(Date.now(), page.updatedAt + 1)
+
   const writeExistingPage = async (
     current: PageRecord,
     next: {
@@ -364,13 +367,13 @@ export const createPageService = (
     textAuthorIds: readonly string[] = [],
   ): Promise<PageRecord | undefined> => {
     const { html, toc } = renderPageMarkdown(next.content)
-    // `updatedAt` is also the version that editors compare, so every write must move it.
-    const now = Math.max(Date.now(), current.updatedAt + 1)
+    const now = nextVersion(current)
 
     const page = await pageWrites.writeExisting({
       pageId: current.id,
       ...(onlyIfUnchanged ? { expectedUpdatedAt: current.updatedAt } : {}),
       revision: revisionAction ? revisionFor(current, principal, revisionAction, now) : null,
+      keepsText: next.title === current.title && next.description === current.description && next.content === current.content,
       textAuthorIds,
       changes: {
           title: next.title,
@@ -826,7 +829,7 @@ export const createPageService = (
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:delete', current.path)
       if (!allowed.ok) return allowed
-      const now = Date.now()
+      const now = nextVersion(current)
       const page = await pageWrites.setLifecycle({
         pageId: current.id,
         lifecycle: 'archived',
@@ -844,7 +847,7 @@ export const createPageService = (
       const allowed = requirePagePermission(principal, 'page:update', current.path)
       if (!allowed.ok) return allowed
       if (current.lifecycle === 'active') return ok(current)
-      const now = Date.now()
+      const now = nextVersion(current)
       const page = await pageWrites.setLifecycle({
         pageId: current.id,
         lifecycle: 'active',
@@ -888,19 +891,20 @@ export const createPageService = (
       const existing = await findByPath(v.path)
       if (existing) return err(pathConflict(existing, v.path))
 
-      const now = Date.now()
+      const now = nextVersion(current)
       const rewrittenPages: RewrittenPageWrite[] = []
       for (const candidate of await pageReads.listActive()) {
         const content = rewritePageLinks(candidate.content, current.path, v.path)
         if (content === candidate.content) continue
         const rendered = renderPageMarkdown(content)
+        const rewrittenAt = nextVersion(candidate)
         rewrittenPages.push({
           pageId: candidate.id,
           content,
           renderedHtml: rendered.html,
           toc: JSON.stringify(rendered.toc),
-          updatedAt: now,
-          revision: revisionFor(candidate, principal, 'updated', now),
+          updatedAt: rewrittenAt,
+          revision: revisionFor(candidate, principal, 'updated', rewrittenAt),
         })
       }
       const page = await pageWrites.move({
@@ -922,7 +926,7 @@ export const createPageService = (
       const allowed = requirePagePermission(principal, 'page:delete', current.path)
       if (!allowed.ok) return allowed
 
-      const now = Date.now()
+      const now = nextVersion(current)
       const deleted = await pageWrites.remove({
         pageId: current.id,
         path: current.path,
