@@ -323,7 +323,11 @@ test('a page is submitted, approved by someone else, and no longer verified afte
   await send('PUT', '/api/admin/settings', owner.token, { themePreset: 'classic' })
   const badge = page.locator('article header')
   // On a narrow screen the home link in the header has no text. That is not about reviews.
-  const barriers = () => violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], '.app-shell-header')
+  const barriers = async () => {
+    // Colours are only right once a dialog has faded in.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    return await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], '.app-shell-header')
+  }
 
   await signIn(owner.token)
   await page.goto('/reviewed')
