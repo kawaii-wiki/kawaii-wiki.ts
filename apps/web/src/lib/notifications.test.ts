@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest'
 import { setLocale } from './i18n'
-import { notificationMessage } from './notifications'
+import { notificationMessage, notificationTarget } from './notifications'
 
 describe('notification text', () => {
   afterEach(() => setLocale('en'))
@@ -25,5 +25,16 @@ describe('notification text', () => {
     setLocale('ja')
     expect(notificationMessage({ kind: 'page', message: 'Home was updated', payload: { action: 'updated' } })).toBe('Home was updated')
     expect(notificationMessage({ kind: 'page', message: 'Home was archived', payload: { action: 'archived', title: 'Home' } })).toBe('Home was archived')
+  })
+
+  test('tells a reply and a mention from a comment', () => {
+    const about = (event: string) => notificationMessage({ kind: 'comment', message: 'stored', payload: { event, title: 'Guide', author: 'Aoi' } })
+    expect(new Set(['comment', 'reply', 'mention'].map(about)).size).toBe(3)
+  })
+
+  test('leads to the comment it is about', () => {
+    expect(notificationTarget({ path: 'docs/guide', payload: { commentId: 'c1' } })).toBe('/docs/guide#comment-c1')
+    expect(notificationTarget({ path: 'docs/guide', payload: {} })).toBe('/docs/guide')
+    expect(notificationTarget({ path: null, payload: { commentId: 'c1' } })).toBe('/_profile')
   })
 })

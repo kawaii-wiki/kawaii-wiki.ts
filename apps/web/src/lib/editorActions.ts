@@ -1,6 +1,9 @@
 import { inject, type InjectionKey } from 'vue'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
+import { userMention } from '@kawaii-wiki/core'
+import { mentionOptions } from '@/composables/useMentionSuggestions'
 import { t, type MessageKey } from '@/lib/i18n'
+import { mentionQueryAt } from '@/lib/mentionDraft'
 import {
   calloutSnippet,
   embedSnippet,
@@ -97,4 +100,22 @@ export const slashCompletionSource = (actions: () => readonly EditorAction[]) =>
         },
       }))
     return { from, options, validFor: /^\/[\p{L}\p{N}_-]*$/u }
+  }
+
+/** Offers people and pages after an `@`, for the two CodeMirror editors. */
+export const mentionCompletionSource = (path: () => string) =>
+  async (context: CompletionContext): Promise<CompletionResult | null> => {
+    const line = context.state.doc.lineAt(context.pos)
+    const typed = mentionQueryAt(line.text, context.pos - line.from)
+    if (!typed) return null
+    const found = await mentionOptions(path(), typed.query, 'page').catch(() => [])
+    if (context.aborted || !found.length) return null
+    return {
+      from: line.from + typed.start,
+      // The server chose them by the same words.
+      filter: false,
+      options: found.map((option) => option.kind === 'user'
+        ? { label: `@${option.label}`, type: 'text', apply: userMention(option.user) }
+        : { label: option.label, detail: option.detail, type: 'text', apply: option.insert }),
+    }
   }

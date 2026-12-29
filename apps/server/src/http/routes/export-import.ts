@@ -94,6 +94,7 @@ export const createExportImportRoutes = ({
       const activePages = await services.pages.allActive()
       const reviews = await services.reviews.exportFor(activePages, publicOrigin)
       const origins = await exportOrigins(contentOrigins, activePages)
+      const comments = await services.comments.exportAll()
       const exportedPages = activePages.map((page) => ({
         id: page.id,
         path: page.path,
@@ -116,6 +117,7 @@ export const createExportImportRoutes = ({
         updatedAt: page.updatedAt,
         reviews: reviews.get(page.id) ?? [],
         origins: origins.get(page.id) ?? [],
+        comments: comments.get(page.id) ?? [],
       }))
       const exportedAssets = unwrap(await services.assets.list(principal)).map((asset) => ({
         ...asset,
@@ -177,9 +179,10 @@ export const createExportImportRoutes = ({
           await runPageWrite(pageWriteEffects, {
             action: result.created ? 'created' : 'updated', page: result.page, principal,
             auditAction: 'page.import_site', automationType: result.created ? 'page.created' : 'page.updated',
-            automationData: { source: 'site-import' }, previous: result.previous ?? null,
+            automationData: { source: 'site-import' }, previous: result.previous ?? null, imported: true,
           })
           await services.reviews.addImported(result.page, source.reviews ?? [], principal?.id ?? null)
+          await services.comments.importInto(result.page, source.comments ?? [], principal?.id ?? null)
           if (source.origins?.length) {
             // An automation rule may have changed labels or the status by now.
             await importOrigins(contentOrigins, await services.pages.findById(result.page.id) ?? result.page, source.origins)
@@ -211,6 +214,7 @@ export const createExportImportRoutes = ({
           ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
           reviews: t.Optional(t.Array(t.Unknown())),
           origins: t.Optional(t.Array(t.Unknown())),
+          comments: t.Optional(t.Array(t.Unknown())),
         })),
         bases: t.Optional(t.Array(t.Object({
           id: t.String(), page: t.String(), name: t.String(), description: t.String(), createdAt: t.Number(),
@@ -239,7 +243,7 @@ export const createExportImportRoutes = ({
         await runPageWrite(pageWriteEffects, {
           action: result.created ? 'created' : 'updated', page: result.page, principal,
           auditAction: 'page.import_official_docs', automationType: result.created ? 'page.created' : 'page.updated',
-          automationData: { source: 'bundled-official-docs', version: OFFICIAL_DOCS_VERSION }, previous: result.previous ?? null,
+          automationData: { source: 'bundled-official-docs', version: OFFICIAL_DOCS_VERSION }, previous: result.previous ?? null, imported: true,
         })
         results.push({ path: result.page.path, created: result.created })
       }
@@ -267,7 +271,7 @@ export const createExportImportRoutes = ({
           await runPageWrite(pageWriteEffects, {
             action: result.created ? 'created' : 'updated', page: result.page, principal,
             auditAction: 'page.import_bulk', automationType: result.created ? 'page.created' : 'page.updated',
-            automationData: { source: source.name }, previous: result.previous ?? null,
+            automationData: { source: source.name }, previous: result.previous ?? null, imported: true,
           })
           results.push({ file: source.name, path: result.page.path, ok: true })
         } catch (error) {

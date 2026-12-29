@@ -33,4 +33,6 @@ export const checkSearchAccess = async (indexer: SearchIndexer, terms: { shared:
   expect((await indexer.search(terms.comment, request, reader)).hits).toMatchObject([{ kind: 'comment' }])
   expect(await indexer.search(terms.comment, { ...request, scope: 'page' }, reader)).toMatchObject({ total: 0, hits: [] })
   expect((await indexer.search(terms.shared, { ...request, scope: 'page' }, reader)).hits).toMatchObject([{ kind: 'page' }])
+  expect(await indexer.search(terms.comment, { ...request, scope: 'uncommented' }, reader)).toMatchObject({ total: 0, hits: [] })
+  expect((await indexer.search(terms.shared, { ...request, scope: 'uncommented' }, reader)).hits).toMatchObject([{ kind: 'page' }])
 }

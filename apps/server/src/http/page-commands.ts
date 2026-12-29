@@ -8,7 +8,7 @@ import { ok } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
 import type { createCollabRuntime } from '../realtime/runtime.ts'
-import type { CommentView } from '../services/comments.ts'
+import type { CommentView, NewCommentInput } from '../services/comments.ts'
 import type { Services } from '../services/index.ts'
 import type { UpdatePagePatch } from '../services/pages.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
@@ -36,7 +36,7 @@ export interface PageCommands {
   update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<{ page: Page }, AppError>>
   move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
-  addComment(path: string, body: string, principal: Principal | null): Promise<Result<{ comment: CommentView }, AppError>>
+  addComment(path: string, input: NewCommentInput, principal: Principal | null): Promise<Result<{ comment: CommentView }, AppError>>
 }
 
 /** `auditData` is added to every audit entry, for example to name the API key behind a change. */
@@ -120,18 +120,20 @@ export const createPageCommands = (
     return removed
   },
 
-  async addComment(path, body, principal) {
+  async addComment(path, input, principal) {
     const page = await services.pageAccess.readExact(principal, path)
     if (!page.ok) return page
-    const created = await services.comments.create(page.value.path, body, principal)
+    const created = await services.comments.create(page.value.path, input, principal)
     if (!created.ok) return created
     const comment = created.value
-    await services.notifications.notifyComment(comment)
+    const participants = comment.threadId ? await services.comments.participants(comment.threadId) : []
+    await services.notifications.notifyComment({ comment, actorId: principal?.id ?? null, participants })
     emitPageChanged('updated', comment.path)
     audit(logger, 'comment.create', {
       userId: principal?.id ?? null,
       path: comment.path,
       commentId: comment.id,
+      ...(comment.threadId ? { threadId: comment.threadId } : {}),
       mentions: comment.mentions,
       ...auditData,
     })

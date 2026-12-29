@@ -751,6 +751,26 @@ main:focus {
   background: var(--c-surface-muted);
 }
 
+/* The words that comments are about, painted without elements of their own. */
+::highlight(comment-quote) {
+  background-color: color-mix(in srgb, var(--c-accent) 12%, transparent);
+  text-decoration: underline 1px var(--c-accent-text);
+}
+
+::highlight(comment-quote-active) {
+  background-color: color-mix(in srgb, var(--c-accent) 24%, transparent);
+  text-decoration: underline 2px var(--c-accent-text);
+}
+
+/* A comment is as long as it is: no space before its first and after its last paragraph. */
+.comment-body > :first-child {
+  margin-top: 0;
+}
+
+.comment-body > :last-child {
+  margin-bottom: 0;
+}
+
 /* Rendered markdown: make code blocks (highlight.js) sit nicely inside prose. */
 .prose pre {
   background: var(--c-code-bg);

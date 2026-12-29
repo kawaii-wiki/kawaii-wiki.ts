@@ -7,6 +7,7 @@ describe('search service helpers', () => {
       'title : ("banana"* "error code" NOT "draft"* NOT "old phrase")',
     )
     expect(buildMatchQuery('banana', 'page')).toBe('{title description content} : ("banana"*)')
+    expect(buildMatchQuery('banana', 'uncommented')).toBe('{title description content assets} : ("banana"*)')
   })
 
   test('buildMatchQuery sanitizes FTS syntax and ignores negative-only searches', () => {

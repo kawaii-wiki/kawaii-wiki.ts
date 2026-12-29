@@ -1,6 +1,6 @@
 import { t } from 'elysia'
 import { can, err, normalizePath, ok } from '@kawaii-wiki/core'
-import { pageAtVersion, refusal, writeTool, type Tool } from './tool.ts'
+import { pageAtVersion, readablePage, refusal, writeTool, type Tool } from './tool.ts'
 
 const pathField = { path: t.String({ minLength: 1, description: 'Path of the page, for example "docs/setup".' }) }
 const versionField = {
@@ -88,16 +88,26 @@ export const writeTools: readonly Tool[] = [
   writeTool({
     name: 'add_comment',
     title: 'Comment on a page',
-    description: 'Add a comment to a page, in the name of the person this key belongs to.',
+    description: 'Add a comment to a page, or a reply to one, in the name of the person this key belongs to.',
     scope: 'comment:write',
     action: 'comment.create',
     // Some pages take comments from people without the general permission; the comment service decides.
     permission: null,
     destructive: false,
-    fields: { ...pathField, body: t.String({ minLength: 1, maxLength: 5000, description: 'Markdown.' }) },
-  }, async ({ path, body }, context) => {
+    fields: {
+      ...pathField,
+      body: t.String({ minLength: 1, maxLength: 5000, description: 'Plain text. `@name` mentions a person.' }),
+      threadId: t.Optional(t.String({ minLength: 1, description: 'Reply to this comment: an `id` of `list_comments`.' })),
+      quote: t.Optional(t.String({ minLength: 1, maxLength: 2000, description: 'Comment on these words of the page, as a reader sees them. Without it the comment is about the whole page.' })),
+    },
+  }, async ({ path, body, threadId, quote }, context) => {
+    if (threadId && quote) return err('Give `threadId` or `quote`, not both. A reply belongs to the place of its thread.')
     if (!context.allowComment()) return err('Too many comments. Try again in a minute.')
-    const added = await context.commands.addComment(path, body, context.principal)
-    return added.ok ? ok({ commentId: added.value.comment.id }) : await refusal(added.error, path, context)
+    const anchor = quote ? { blockId: '', exact: quote } : null
+    const added = await context.commands.addComment(path, { body, threadId, anchor }, context.principal)
+    if (added.ok) return ok({ commentId: added.value.comment.id })
+    // The page was found before the thread was looked for.
+    if (threadId && added.error.kind === 'not_found' && (await readablePage(path, context)).ok) return err(`There is no comment "${threadId}" on this page.`)
+    return await refusal(added.error, path, context)
   }),
 ]

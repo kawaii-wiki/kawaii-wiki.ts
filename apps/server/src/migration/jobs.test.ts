@@ -182,7 +182,7 @@ describe('a rollback', () => {
     expect(job.outcome).toBe('complete')
 
     await edit(server, 'edited', 'Better')
-    valueOf(await services.comments.create('commented', 'Thanks', admin))
+    valueOf(await services.comments.create('commented', { body: 'Thanks' }, admin))
     valueOf(await services.pages.move('moved', 'elsewhere', admin))
     valueOf(await services.pages.archive('trashed', admin))
     valueOf(await services.pages.update('labelled', { labels: ['important'] }, admin))
@@ -217,7 +217,7 @@ describe('a rollback', () => {
     expect(valueOf(await services.pages.getByPath('a')).coverUrl).toBe(urls.cover!)
     await edit(server, 'a', 'By a person, with the same cover')
     await create(server, 'mine', 'Mine')
-    valueOf(await services.comments.create('mine', `See ![](${urls.comment})`, admin))
+    valueOf(await services.comments.create('mine', { body: `See ![](${urls.comment})` }, admin))
     await create(server, 'old', `Old ![](${urls.trash})`)
     valueOf(await services.pages.archive('old', admin))
     valueOf(await services.templates.create(admin, { name: 'Template', content: `![](${urls.template})` }))

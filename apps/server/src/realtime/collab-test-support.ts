@@ -64,6 +64,7 @@ export const createClient = (firstHub: CollabHub, room: string, seed: () => Coll
     },
     type: (text: string) => content.insert(content.length, text),
     prepend: (text: string) => content.insert(0, text),
+    insertBefore: (words: string, text: string) => content.insert(content.toString().indexOf(words), text),
     text: () => content.toString(),
     meta: (key: string) => doc.getMap('meta').get(key),
     session: () => doc.getMap('meta').get('room') as string,

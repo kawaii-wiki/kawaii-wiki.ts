@@ -1,7 +1,15 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { notifications, pages, pageWatchers, users } from '../schema.ts'
+import { notifications, pageComments, pages, pageWatchers, users } from '../schema.ts'
 import type { NotificationRepository } from '../../repositories/notifications.ts'
+
+const target = {
+  path: pages.path,
+  title: pages.title,
+  status: pages.status,
+  publishAt: pages.publishAt,
+  lifecycle: pages.lifecycle,
+}
 
 export const createSqliteNotificationRepository = (db: DB): NotificationRepository => ({
   async listByUser(userId, limit) {
@@ -34,8 +42,24 @@ export const createSqliteNotificationRepository = (db: DB): NotificationReposito
     return db.select({ id: users.id, email: users.email, name: users.name }).from(users).all()
   },
 
+  async findCommentPages(commentIds) {
+    if (!commentIds.length) return []
+    return db.select({ commentId: pageComments.id, ...target }).from(pageComments)
+      .innerJoin(pages, eq(pages.id, pageComments.pageId))
+      .where(inArray(pageComments.id, [...commentIds])).all()
+  },
+
+  async findPagesById(pageIds) {
+    if (!pageIds.length) return []
+    return db.select({ pageId: pages.id, ...target }).from(pages).where(inArray(pages.id, [...pageIds])).all()
+  },
+
   async insert(notification) {
     db.insert(notifications).values(notification).run()
+  },
+
+  async insertOnce(notification) {
+    db.insert(notifications).values(notification).onConflictDoNothing().run()
   },
 
   async setWatching(userId, path, watching, createdAt) {

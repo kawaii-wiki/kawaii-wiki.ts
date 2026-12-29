@@ -3,7 +3,11 @@ import type { DB } from '../client.ts'
 import { createLibsqlDb, createSqliteDb } from '../client.ts'
 import { pages, users } from '../schema.ts'
 import type { CommentRecord } from '../../repositories/comments.ts'
+import { checkCommentRepository } from '../comment-repository-contract.ts'
+import { idleIndexer } from '../review-repository-contract.ts'
 import { createSqliteCommentRepository } from './comments.ts'
+import { createSqliteNotificationRepository } from './notifications.ts'
+import { createSqlitePageWriteRepository } from './pages.ts'
 
 const databases: DB[] = []
 
@@ -42,15 +46,12 @@ const seedContext = (db: DB): void => {
 }
 
 describe.each(drivers)('%s comment repository contract', (_driver, create) => {
-  test('loads active page context and comments with ordered author joins', async () => {
+  test('loads comments with ordered author joins', async () => {
     const db = create()
     databases.push(db)
     seedContext(db)
     const repository = createSqliteCommentRepository(db)
 
-    expect(await repository.findActivePage('docs/comments')).toEqual({
-      id: 'page-1', path: 'docs/comments', labels: '["kawaii-wiki-comments-open"]',
-    })
     expect(await repository.findAuthorName('user-1')).toBe('Author')
     expect(await repository.findAuthorName('missing')).toBeNull()
     await repository.insert(comment)
@@ -75,5 +76,15 @@ describe.each(drivers)('%s comment repository contract', (_driver, create) => {
     expect(await repository.findById(comment.id)).toMatchObject({ resolvedAt: 30, updatedAt: 30 })
     expect(await repository.delete(comment.id)).toBe(true)
     expect(await repository.delete(comment.id)).toBe(false)
+  })
+
+  test('keeps threads, anchors, and where comments came from', async () => {
+    const db = create()
+    databases.push(db)
+    await checkCommentRepository({
+      comments: createSqliteCommentRepository(db),
+      notifications: createSqliteNotificationRepository(db),
+      pages: createSqlitePageWriteRepository(db, idleIndexer),
+    })
   })
 })

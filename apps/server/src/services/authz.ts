@@ -10,6 +10,7 @@ import {
   type Result,
   type Role,
   can,
+  denies,
   conflict,
   err,
   normalizePath,
@@ -60,6 +61,8 @@ export interface AuthzService {
   ): Promise<Principal[]>
   principalForApiKey(apiKeyId: string, role: Role): Promise<Principal>
   canAnonymous(action: Action, path?: string): Promise<boolean>
+  /** Whether a rule or grant for visitors takes this away, whatever visitors may do otherwise. */
+  deniesAnonymous(action: Action, path?: string): Promise<boolean>
   syncRoleGroup(userId: string, role: Role): Promise<void>
   listGroups(principal: Principal | null): Promise<Result<AuthzGroupView[], AppError>>
   createGroup(principal: Principal | null, input: CreateGroupInput): Promise<Result<AuthzGroupView, AppError>>
@@ -255,6 +258,11 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
     async canAnonymous(action, path) {
       await ensureDefaults()
       return can(null, action, { path }, await policy())
+    },
+
+    async deniesAnonymous(action, path) {
+      await ensureDefaults()
+      return denies(null, action, { path }, await policy())
     },
 
     async syncRoleGroup(userId, role) {

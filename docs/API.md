@@ -130,9 +130,64 @@ below `/api/admin/migrations`. They are described in
 
 `GET /api/export/site` includes `origins` for each page: the source, the id there,
 the hash of the imported text, and when it was imported. `POST /api/import/site`
-accepts them, so that a later import of the same source updates the page instead
-of finding a stranger at its path. A page that was changed after its import is
-still known as changed.
+accepts them, so that a newer version of the same source can still update the
+page. A page that was changed after its import is still known as changed.
+
+## Comments
+
+A comment is about the whole page, about one block of it (a heading, paragraph,
+list item, table, code block, or embed), or about words in a block. A thread is a
+comment and the replies to it; replies have no replies of their own.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/page/comments?path=` | All comments, oldest first, and what the caller may do (`policy`) |
+| `POST /api/page/comments` | `path`, `body`; optional `threadId` for a reply, or `anchor` for a place |
+| `PUT /api/page/comments/{id}` | `body` |
+| `POST /api/page/comments/{id}/resolve`, `/reopen` | Close a thread, or open it again |
+| `PUT /api/page/comments/{id}/anchor` | Attach a thread to another place |
+| `DELETE /api/page/comments/{id}` | Delete. A first comment with replies stays without its text (`deleted: true`) |
+| `GET /api/mentions?path=&q=&in=` | People and pages to mention. `in` is `page` or `comment` |
+
+A place is sent as `blockId`, with `exact` for the words and `prefix` and `suffix`
+for what stands around them. Block ids are the ids of headings and hashes of the
+text of other blocks; `annotateBlocks` in `@kawaii-wiki/core` puts them into the
+rendered HTML. Without a known `blockId`, the server looks for `exact` on the
+whole page. It takes the quote from the page itself, and answers `409` when the
+saved page does not contain the words.
+
+`anchor` in an answer is `null` for a comment on the whole page. Its `state` is
+
+- `attached`: the text is there as it was;
+- `changed`: it is there, but not the same as when the comment was written;
+- `detached`: it is gone. The comment stays, with the words it was about in `quote`.
+
+Anchors follow every change of a page, also from shared editing and from restored
+revisions. A thread that lost its place returns to it when the same text does.
+
+Comments can only be read by people who may read the page **now**. For everyone
+else a comment does not exist, not even for its author, and notifications about it
+are left out. A page rule or a grant that denies `comment:read` hides the comments
+of a readable page in the same way, also from the search: the list is empty with
+`visible: false`, and changes to a comment are answered with `403`. Adding a
+comment depends on `comment:write` alone.
+
+A mention is stored as a link that names one account or page:
+`[@Name](/_u/{userId})`, `[Title](/path)`. A typed `@name` counts when it means
+exactly one person who may read the comments. `mentionedUsers` lists the people a
+comment mentions. `mentions` has the typed names, and the names of chosen people in
+the same form (`ana.silva`), except names that are e-mail addresses. Each person gets one notification for a comment, and an edit
+only tells people who were not mentioned before. A comment can mention 20 people.
+
+A person can write 10 comments a minute from one address, and change 10. Visitors
+without an account share these limits per address. Webhooks get
+`comment.created`, `comment.updated`, `comment.resolved`, `comment.reopened`, and
+`comment.deleted`, without the text of the comment or its quote.
+
+`GET /api/export/site` includes `comments` for each page, with their threads,
+anchors, and states. `POST /api/import/site` keeps their ids, so importing a backup
+again adds no copies, and tells nobody about them. `importedAt` marks comments that
+came with an import, because the wiki cannot check who wrote them.
 
 ## Breaking changes
 

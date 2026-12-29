@@ -44,12 +44,19 @@ export const parseSearchQuery = (raw: string): ParsedSearchQuery => {
 const ftsTerm = (term: string): string => `"${term.replace(/"/g, ' ')}"*`
 const ftsPhrase = (phrase: string): string => `"${phrase.replace(/"/g, ' ')}"`
 
+const MATCHED_COLUMNS: Record<SearchScope, string | null> = {
+  all: null,
+  uncommented: '{title description content assets}',
+  title: 'title',
+  page: '{title description content}',
+}
+
 export const buildMatchQuery = (raw: string, scope: SearchScope = 'all'): string | null => {
   const parsed = parseSearchQuery(raw)
   const positives = [...parsed.positive.map(ftsTerm), ...parsed.phrases.map(ftsPhrase)]
   if (positives.length === 0) return null
   let body = positives.join(' ')
   for (const term of parsed.negative) body += ` NOT ${term.includes(' ') ? ftsPhrase(term) : ftsTerm(term)}`
-  if (scope === 'title') return `title : (${body})`
-  return scope === 'page' ? `{title description content} : (${body})` : body
+  const columns = MATCHED_COLUMNS[scope]
+  return columns ? `${columns} : (${body})` : body
 }

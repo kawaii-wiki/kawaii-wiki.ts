@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Api, type NotificationList } from '@/lib/api'
 import { onWikiEvent } from '@/lib/realtime'
 import { useI18n } from '@/lib/i18n'
-import { notificationMessage } from '@/lib/notifications'
+import { notificationMessage, notificationTarget } from '@/lib/notifications'
 import AppIcon from '@/components/AppIcon.vue'
 
 const state = ref<NotificationList>({ notifications: [], unread: 0 })
@@ -55,7 +55,7 @@ onBeforeUnmount(() => {
       <RouterLink
         v-for="item in state.notifications"
         :key="item.id"
-        :to="item.path ? `/${item.path}` : '/_profile'"
+        :to="notificationTarget(item)"
         class="mt-1 block rounded px-2 py-2 text-sm hover:bg-[var(--c-surface-muted)]"
         :class="item.readAt ? 'text-[var(--c-text-muted)]' : 'font-medium'"
         @click="markRead(item.id)"

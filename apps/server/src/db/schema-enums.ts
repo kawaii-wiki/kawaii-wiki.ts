@@ -112,3 +112,6 @@ export const MIGRATION_LOG_LEVELS = ['info', 'warning', 'error'] as const
 
 /** content_origins.kind */
 export const CONTENT_ORIGIN_KINDS = ['page', 'asset'] as const
+
+/** page_comment_anchors.kind */
+export { BLOCK_KINDS } from '@kawaii-wiki/core'

@@ -1,0 +1,27 @@
+<h1>Release <ac:inline-comment-marker ac:ref="11111111-aaaa-4000-8000-000000000001">checklist</ac:inline-comment-marker></h1>
+<p>The build has to be green&nbsp;&ndash; ask <ac:link><ri:user ri:account-id="5b10a2844c20165700ede21g" /></ac:link> if it&rsquo;s not.</p>
+<p>Tag the <ac:inline-comment-marker ac:ref="22222222-aaaa-4000-8000-000000000002">release </ac:inline-comment-marker><strong><ac:inline-comment-marker ac:ref="22222222-aaaa-4000-8000-000000000002">on Friday</ac:inline-comment-marker></strong>, never later.</p>
+<ac:layout><ac:layout-section ac:type="single"><ac:layout-cell>
+<ul>
+<li>Write the notes
+<ul>
+<li><p>Thank <ac:inline-comment-marker ac:ref="33333333-aaaa-4000-8000-000000000003">everybody</ac:inline-comment-marker></p></li>
+<li>Thank everybody again</li>
+</ul></li>
+<li>Read &ldquo;<ac:link><ri:page ri:content-title="Style guide" /><ac:plain-text-link-body><![CDATA[Style & tone]]></ac:plain-text-link-body></ac:link>&rdquo;, <ac:inline-comment-marker ac:ref="44444444-aaaa-4000-8000-000000000004">it&rsquo;s short&hellip;</ac:inline-comment-marker></li>
+</ul>
+</ac:layout-cell></ac:layout-section></ac:layout>
+<ac:structured-macro ac:name="info" ac:schema-version="1"><ac:parameter ac:name="title">Before you start</ac:parameter><ac:rich-text-body>
+<p>The staging site is <ac:inline-comment-marker ac:ref="55555555-aaaa-4000-8000-000000000005">rebuilt every hour</ac:inline-comment-marker>.</p>
+</ac:rich-text-body></ac:structured-macro>
+<table class="wrapped"><colgroup><col /><col /></colgroup><tbody>
+<tr><th>Step</th><th>Time</th></tr>
+<tr><td>Upload</td><td><ac:inline-comment-marker ac:ref="66666666-aaaa-4000-8000-000000000006">five minutes</ac:inline-comment-marker></td></tr>
+</tbody></table>
+<ac:structured-macro ac:name="code" ac:schema-version="1"><ac:parameter ac:name="language">bash</ac:parameter><ac:plain-text-body><![CDATA[if [ $a -lt 3 ]; then echo "<p>"; fi]]></ac:plain-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="roadmap" ac:schema-version="1"><ac:parameter ac:name="source">hidden settings</ac:parameter></ac:structured-macro>
+<p><ac:inline-comment-marker ac:ref="77777777-aaaa-4000-8000-000000000007">This sentence did not survive the conversion to Markdown.</ac:inline-comment-marker></p>
+<p><ac:inline-comment-marker ac:ref="88888888-aaaa-4000-8000-000000000008"><ac:image ac:alt="Diagram"><ri:attachment ri:filename="diagram.png" /></ac:image></ac:inline-comment-marker></p>
+<p>Nested: <ac:inline-comment-marker ac:ref="99999999-aaaa-4000-8000-000000000009">all of <ac:inline-comment-marker ac:ref="aaaaaaaa-aaaa-4000-8000-00000000000a">this part</ac:inline-comment-marker> counts</ac:inline-comment-marker> twice.</p>
+<p>First half <ac:inline-comment-marker ac:ref="bbbbbbbb-aaaa-4000-8000-00000000000b">spans two</ac:inline-comment-marker></p>
+<p><ac:inline-comment-marker ac:ref="bbbbbbbb-aaaa-4000-8000-00000000000b">paragraphs of the page</ac:inline-comment-marker>, which happens.</p>
