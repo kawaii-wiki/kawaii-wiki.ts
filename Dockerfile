@@ -41,7 +41,9 @@ COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
 COPY packages/core/package.json packages/core/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
-RUN bun install --frozen-lockfile --production
+# pdfjs-dist brings a canvas to draw pages. The server only reads their text.
+RUN bun install --frozen-lockfile --production \
+  && rm -rf node_modules/@napi-rs
 
 COPY --from=build /app/packages/core ./packages/core
 COPY --from=build /app/apps/server ./apps/server
