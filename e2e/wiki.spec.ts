@@ -242,7 +242,9 @@ test('a page is submitted, approved by someone else, and no longer verified afte
   await expect(badge.getByText('Changed since review')).toBeVisible()
   await expect(badge.getByText('Verified')).toHaveCount(0)
   await page.getByRole('link', { name: 'Show the reviewed version' }).click()
-  await expect(page.getByText('First version')).toBeVisible()
+  await expect(page).toHaveURL(/\?revision=/)
+  await expect(page.getByRole('combobox', { name: /^From/ })).toHaveValue(new URL(page.url()).searchParams.get('revision')!)
+  await expect(page.locator('del')).toHaveText('First')
 
   await signIn(owner.token)
   await page.goto('/_admin#reviews')
