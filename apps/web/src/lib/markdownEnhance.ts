@@ -1,5 +1,5 @@
 import type { Directive } from 'vue'
-import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
+import { BLOCK_ID_ATTRIBUTE, createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
 import { Api, type PageSummary, type PopularPage, type PublicSettings, type RecentChange, type YoutubeLatestVideo } from './api'
 import { localizeBlocks } from './blockText'
 import { enhanceCodeBlocks } from './codeCopy'
@@ -151,6 +151,9 @@ const enhanceMermaid = async (root: HTMLElement): Promise<void> => {
       rendered.className = 'wiki-diagram wiki-mermaid-rendered'
       rendered.setAttribute('role', 'img')
       rendered.innerHTML = svg
+      // Comments find the diagram by the id of its block.
+      const blockId = block.getAttribute(BLOCK_ID_ATTRIBUTE)
+      if (blockId) rendered.setAttribute(BLOCK_ID_ATTRIBUTE, blockId)
       block.replaceWith(rendered)
     } catch {
       block.dataset.mermaidError = 'true'

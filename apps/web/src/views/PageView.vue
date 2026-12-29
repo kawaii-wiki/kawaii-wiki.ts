@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { friendlyError } from '@/lib/friendlyErrors'
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { ref, watch, computed, nextTick, onUnmounted } from 'vue'
+import { annotateBlocks } from '@kawaii-wiki/core'
 import { useRoute, useRouter } from 'vue-router'
 import { Api, ApiClientError, type AssetView, type Page, type PageBacklink, type PageLookup, type PageReviewView, type ReviewSummary } from '@/lib/api'
 import { paramToPath } from '@/router'
@@ -10,11 +11,13 @@ import { ANONYMOUS_NAME, type PresenceViewer } from '@/lib/presence'
 import { usePresence } from '@/composables/usePresence'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
-import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { attachmentsForPage } from '@/lib/assets'
+import { commentIdFromHash, isPlaced, threadWith, type Thread } from '@/lib/commentThreads'
+import { usePageComments } from '@/composables/usePageComments'
 import { setPageMeta } from '@/lib/meta'
 import EmptyState from '@/components/EmptyState.vue'
 import InteractiveGraph from '@/components/InteractiveGraph.vue'
+import PageBody from '@/components/PageBody.vue'
 import PageComments from '@/components/PageComments.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PageReviewPanel from '@/components/PageReviewPanel.vue'
@@ -81,15 +84,42 @@ const contentToc = computed(() => toc.value.filter((entry, index) => !(
   && entry.level === 1
   && entry.text.trim().toLocaleLowerCase() === page.value?.title.trim().toLocaleLowerCase()
 )))
+/** The blocks get their ids before the title goes, so that they are the ids of the server. */
 const renderedContent = computed(() => {
   const current = page.value
-  if (!current || typeof document === 'undefined') return current?.renderedHtml ?? ''
+  const { html, blocks } = annotateBlocks(current?.renderedHtml ?? '')
+  if (!current || typeof document === 'undefined') return { html, blocks }
   const template = document.createElement('template')
-  template.innerHTML = current.renderedHtml
+  template.innerHTML = html
   const first = template.content.firstElementChild
   if (first?.tagName === 'H1' && first.textContent?.trim() === current.title.trim()) first.remove()
-  return template.innerHTML
+  return { html: template.innerHTML, blocks }
 })
+
+const pagePath = computed(() => page.value?.path ?? '')
+const comments = usePageComments(pagePath)
+const body = ref<InstanceType<typeof PageBody> | null>(null)
+const commentSection = ref<InstanceType<typeof PageComments> | null>(null)
+const commenting = ref(false)
+const attaching = ref<Thread | null>(null)
+
+/** Beside the text if it is about a place there, and in the list below otherwise. */
+async function showComment(id: string): Promise<boolean> {
+  const thread = threadWith(comments.threads.value, id)
+  if (!thread) return false
+  await nextTick()
+  if (!isPlaced(thread) || thread.root.resolvedAt || !await body.value?.reveal(thread)) await commentSection.value?.reveal(id)
+  return true
+}
+watch([() => route.hash, comments.loadedPath, body], async ([hash, loaded, element], [previousHash]) => {
+  const id = commentIdFromHash(hash)
+  if (!id || !loaded || !element) return
+  // Somebody may have written it after this page was opened.
+  if (!await showComment(id) && hash !== previousHash) {
+    await comments.load()
+    await showComment(id)
+  }
+}, { flush: 'post' })
 
 async function setGraphVisible(next: boolean): Promise<void> {
   graphVisible.value = next
@@ -165,7 +195,11 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
   }
 }
 
-watch(path, () => refreshPage({ showLoading: true, clearBefore: true }), { immediate: true })
+watch(path, () => {
+  commenting.value = false
+  attaching.value = null
+  void refreshPage({ showLoading: true, clearBefore: true })
+}, { immediate: true })
 
 Api.publicSettings()
   .then((settings) => {
@@ -174,7 +208,9 @@ Api.publicSettings()
   .catch(() => {})
 
 const stopRealtime = onWikiEvent((event) => {
-  if (event.path === path.value || event.from === path.value) void refreshPage({ showLoading: false })
+  if (event.path !== path.value && event.from !== path.value) return
+  void refreshPage({ showLoading: false })
+  void comments.load()
 })
 onUnmounted(stopRealtime)
 </script>
@@ -244,7 +280,7 @@ onUnmounted(stopRealtime)
           <PageToc :entries="contentToc" :sticky="false" :show-title="false" />
         </div>
       </details>
-      <div ref="readingControls" class="page-reading-controls relative mb-4 flex w-full min-w-0 items-center justify-end gap-2 text-xs text-[var(--c-text-muted)] print:hidden">
+      <div ref="readingControls" class="page-reading-controls relative mb-4 flex w-full min-w-0 flex-wrap items-center justify-end gap-2 text-xs text-[var(--c-text-muted)] print:hidden">
         <details class="sm:relative">
           <summary class="btn-ghost inline-flex cursor-pointer list-none items-center gap-1.5 px-2 py-1.5 text-xs">
             <AppIcon name="sliders" :size="15" />{{ t('reading') }}
@@ -266,6 +302,16 @@ onUnmounted(stopRealtime)
           </div>
         </details>
         <button
+          v-if="comments.policy.value.writable"
+          class="btn-ghost gap-1 px-2 py-1 text-xs"
+          type="button"
+          :aria-pressed="commenting"
+          @click="commenting = !commenting"
+        >
+          <AppIcon name="comment" :size="16" />
+          {{ t('commentOnText') }}
+        </button>
+        <button
           class="btn-ghost gap-1 px-2 py-1 text-xs"
           type="button"
           :aria-pressed="graphVisible"
@@ -280,15 +326,20 @@ onUnmounted(stopRealtime)
         <Skeleton v-if="graphLoading" :label="t('loading')" :lines="3" />
         <InteractiveGraph v-else :graph="graph" :focus-path="page.path" compact />
       </div>
-      <div
-        v-markdown-enhance="markdownFeatures"
-        class="prose dark:prose-invert"
-        :class="[
-          reading.width.value === 'comfortable' ? 'max-w-[72ch]' : 'max-w-none',
-          reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base',
-        ]"
-        v-html="renderedContent"
-      ></div>
+      <PageBody
+        ref="body"
+        :path="page.path"
+        :html="renderedContent.html"
+        :blocks="renderedContent.blocks"
+        :features="markdownFeatures"
+        :comments="comments"
+        :narrow="reading.width.value === 'comfortable'"
+        :text-class="reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base'"
+        :attaching="attaching"
+        :commenting="commenting"
+        @attached="attaching = null"
+        @cancel-attach="attaching = null"
+      />
       <PageAttachments :assets="attachments" />
       <section v-if="backlinks.length" class="mt-10 border-t border-[var(--c-border)] pt-5">
         <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('linkedFrom') }}</h2>
@@ -304,7 +355,13 @@ onUnmounted(stopRealtime)
           </RouterLink>
         </div>
       </section>
-      <PageComments :path="page.path" />
+      <PageComments
+        ref="commentSection"
+        :path="page.path"
+        :comments="comments"
+        @show="showComment($event.root.id)"
+        @attach="attaching = $event"
+      />
     </article>
 
     <aside v-if="graphVisible || contentToc.length" class="page-rail hidden w-64 max-w-full shrink-0 space-y-6 xl:block">

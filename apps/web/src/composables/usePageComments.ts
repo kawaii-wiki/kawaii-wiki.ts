@@ -1,0 +1,82 @@
+import { computed, ref, watch, type Ref } from 'vue'
+import { Api, type CommentPlace, type CommentPolicyView, type PageComment } from '@/lib/api'
+import { threadsOf, type Thread } from '@/lib/commentThreads'
+import { friendlyError } from '@/lib/friendlyErrors'
+import type { MentionDraft } from '@/lib/mentionDraft'
+import { useAuth } from '@/stores/auth'
+
+const NO_POLICY: CommentPolicyView = { mode: 'authenticated', visible: false, writable: false, groupKey: null, manageable: false }
+
+/** The comments of a page, for everything on the screen that shows them. */
+export const usePageComments = (path: Readonly<Ref<string>>) => {
+  const auth = useAuth()
+  const comments = ref<PageComment[]>([])
+  const policy = ref<CommentPolicyView>(NO_POLICY)
+  const loading = ref(false)
+  /** The page whose comments are here. */
+  const loadedPath = ref<string | null>(null)
+  const error = ref<string | null>(null)
+  /** Unsent texts by the place they are written at. They survive closing a panel. */
+  const drafts = new Map<string, MentionDraft>()
+  let latest = 0
+
+  const load = async (): Promise<void> => {
+    const request = ++latest
+    const wanted = path.value
+    if (!wanted) return
+    loading.value = loadedPath.value !== wanted
+    try {
+      const result = await Api.comments(wanted)
+      if (request !== latest) return
+      comments.value = result.comments
+      policy.value = result.policy
+      loadedPath.value = wanted
+      error.value = null
+    } catch (reason) {
+      if (request === latest) error.value = friendlyError(reason)
+    } finally {
+      if (request === latest) loading.value = false
+    }
+  }
+
+  watch(path, () => {
+    comments.value = []
+    policy.value = NO_POLICY
+    loadedPath.value = null
+    drafts.clear()
+    void load()
+  }, { immediate: true })
+
+  const put = (comment: PageComment): PageComment => {
+    const known = comments.value.some(({ id }) => id === comment.id)
+    comments.value = known ? comments.value.map((item) => (item.id === comment.id ? comment : item)) : [...comments.value, comment]
+    return comment
+  }
+
+  const isAuthor = (comment: PageComment): boolean => Boolean(auth.user && auth.user.id === comment.authorId)
+
+  return {
+    comments,
+    policy,
+    loading,
+    loadedPath,
+    error,
+    drafts,
+    load,
+    threads: computed(() => threadsOf(comments.value)),
+    canChange: (comment: PageComment): boolean => !comment.deleted && (auth.isAdmin || isAuthor(comment)),
+    /** Resolve, reopen, or attach. */
+    canManage: ({ root }: Thread): boolean => policy.value.manageable || auth.isAdmin || isAuthor(root),
+    add: async (body: string, about: { threadId?: string; anchor?: CommentPlace } = {}) => put(await Api.createComment(path.value, body, about)),
+    edit: async (id: string, body: string) => put(await Api.updateComment(id, body)),
+    setResolved: async ({ root }: Thread, resolved: boolean) => put(await (resolved ? Api.resolveComment(root.id) : Api.reopenComment(root.id))),
+    attach: async ({ root }: Thread, place: CommentPlace) => put(await Api.attachComment(root.id, place)),
+    /** The first comment of a thread stays as an empty one while it has answers, so the server is asked again. */
+    remove: async (id: string) => {
+      await Api.deleteComment(id)
+      await load()
+    },
+  }
+}
+
+export type PageComments = ReturnType<typeof usePageComments>

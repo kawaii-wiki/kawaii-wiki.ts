@@ -1,145 +1,102 @@
 <script setup lang="ts">
-import { friendlyError } from '@/lib/friendlyErrors'
-import { ref, watch } from 'vue'
-import { Api, type CommentPolicyView, type PageComment } from '@/lib/api'
-import { useAuth } from '@/stores/auth'
-import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
-import { vMarkdownEnhance } from '@/lib/markdownEnhance'
-import { useI18n } from '@/lib/i18n'
+/** All threads of a page, below its text. */
+import { computed, nextTick, ref } from 'vue'
+import CommentComposer from '@/components/CommentComposer.vue'
+import CommentThread from '@/components/CommentThread.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
-import { useDialogs } from '@/composables/useDialogs'
+import type { PageComments } from '@/composables/usePageComments'
+import { groupThreads, threadWith, type Thread } from '@/lib/commentThreads'
+import { useI18n, type MessageKey } from '@/lib/i18n'
+import { useAuth } from '@/stores/auth'
 
-const props = defineProps<{ path: string }>()
+const props = defineProps<{ path: string; comments: PageComments }>()
+const emit = defineEmits<{ show: [thread: Thread]; attach: [thread: Thread] }>()
 
 const auth = useAuth()
-const comments = ref<PageComment[]>([])
-const draft = ref('')
-const loading = ref(false)
-const saving = ref(false)
-const error = ref<string | null>(null)
-const policy = ref<CommentPolicyView>({ mode: 'authenticated', visible: true, writable: false, groupKey: null })
-const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
-const { formatDateTime, t } = useI18n()
-const dialogs = useDialogs()
+const { t } = useI18n()
+const { policy, threads, loading, error } = props.comments
 
-// Comments render through the same safe (raw-HTML-disabled) Markdown pipeline as
-// pages, so links/code/emphasis work without any XSS surface.
-const renderBody = (body: string): string => markdownRenderer.value.renderMarkdown(body).html
+const shown = ref<'open' | 'resolved'>('open')
+const withState = (state: 'open' | 'resolved'): Thread[] =>
+  threads.value.filter(({ root }) => Boolean(root.resolvedAt) === (state === 'resolved'))
+const states = computed(() => [
+  { value: 'open', label: t('openThreads', { count: withState('open').length }) },
+  { value: 'resolved', label: t('resolvedThreads', { count: withState('resolved').length }) },
+])
 
-const canChange = (comment: PageComment): boolean =>
-  auth.isAdmin || Boolean(auth.user?.id && auth.user.id === comment.authorId)
+const GROUPS = [
+  { key: 'placed', title: 'commentsOnText' },
+  { key: 'detached', title: 'commentsDetached' },
+  { key: 'page', title: 'commentsOnPage' },
+] as const satisfies ReadonlyArray<{ key: string; title: MessageKey }>
+const groups = computed(() => {
+  const byPlace = groupThreads(withState(shown.value))
+  return GROUPS.map(({ key, title }) => ({ key, title, threads: byPlace[key] })).filter((group) => group.threads.length > 0)
+})
+/** With nothing but comments on the whole page, headings would only repeat that. */
+const hasPlaces = computed(() => threads.value.some(({ root }) => root.anchor))
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = null
-  try {
-    const result = await Api.comments(props.path)
-    comments.value = result.comments
-    policy.value = result.policy
-  } catch (e) {
-    error.value = friendlyError(e)
-  } finally {
-    loading.value = false
-  }
+/** Bring a comment into view, as for a link to it. */
+const reveal = async (commentId: string): Promise<void> => {
+  const thread = threadWith(threads.value, commentId)
+  if (!thread) return
+  shown.value = thread.root.resolvedAt ? 'resolved' : 'open'
+  await nextTick()
+  const element = document.getElementById(`comment-${commentId}`)
+  element?.scrollIntoView({ block: 'center' })
+  element?.focus({ preventScroll: true })
 }
-
-async function submit(): Promise<void> {
-  if (!draft.value.trim()) return
-  saving.value = true
-  error.value = null
-  try {
-    const comment = await Api.createComment(props.path, draft.value)
-    comments.value = [...comments.value, comment]
-    draft.value = ''
-  } catch (e) {
-    error.value = friendlyError(e)
-  } finally {
-    saving.value = false
-  }
-}
-
-async function resolve(comment: PageComment): Promise<void> {
-  error.value = null
-  try {
-    const updated = await Api.resolveComment(comment.id)
-    comments.value = comments.value.map((item) => (item.id === updated.id ? updated : item))
-  } catch (e) {
-    error.value = friendlyError(e)
-  }
-}
-
-async function remove(comment: PageComment): Promise<void> {
-  if (!await dialogs.confirm({ message: t('deleteCommentConfirm'), danger: true, confirmLabel: t('delete') })) return
-  error.value = null
-  try {
-    await Api.deleteComment(comment.id)
-    comments.value = comments.value.filter((item) => item.id !== comment.id)
-  } catch (e) {
-    error.value = friendlyError(e)
-  }
-}
-
-watch(() => props.path, load, { immediate: true })
+defineExpose({ reveal })
 </script>
 
 <template>
-  <section v-if="policy.visible" id="comments" class="mt-10 border-t border-[var(--c-border)] pt-5">
-    <div class="flex items-center justify-between gap-3">
+  <section v-if="policy.visible || loading || error" id="comments" class="mt-10 border-t border-[var(--c-border)] pt-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('comments') }}</h2>
-      <span v-if="comments.length" class="text-xs text-[var(--c-text-muted)]">{{ comments.length }}</span>
+      <SegmentedControl
+        v-if="withState('resolved').length"
+        :model-value="shown"
+        :options="states"
+        :label="t('threadsByState')"
+        @update:model-value="shown = $event === 'resolved' ? 'resolved' : 'open'"
+      />
     </div>
 
-    <p v-if="error" class="mt-3 text-sm text-red-700 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mt-3 text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <Skeleton v-if="loading" class="mt-3" :label="t('loadingComments')" :lines="2" />
 
-    <div v-else class="mt-3 space-y-3">
-      <article
-        v-for="comment in comments"
-        :key="comment.id"
-        class="rounded-md border border-[var(--c-border)] p-3"
-        :class="comment.resolvedAt ? 'opacity-65' : ''"
-      >
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div
-              v-markdown-enhance="markdownFeatures"
-              class="prose dark:prose-invert max-w-none text-sm"
-              v-html="renderBody(comment.body)"
-            ></div>
-            <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--c-text-muted)]">
-              <span class="font-medium text-[var(--c-text)]">{{ comment.authorName || t('anonymous') }}</span>
-              <span>{{ formatDateTime(comment.createdAt) }}</span>
-              <span v-if="comment.mentions.length">
-                {{ t('mentions', { names: comment.mentions.map((m) => '@' + m).join(', ') }) }}
-              </span>
-              <span v-if="comment.resolvedAt">
-                {{ t('resolved', { date: formatDateTime(comment.resolvedAt) }) }}
-              </span>
-            </div>
-          </div>
-          <div v-if="canChange(comment)" class="flex gap-2">
-            <button v-if="!comment.resolvedAt" class="btn-ghost" type="button" @click="resolve(comment)">
-              {{ t('resolve') }}
-            </button>
-            <button class="btn-danger" type="button" @click="remove(comment)">{{ t('delete') }}</button>
-          </div>
-        </div>
-      </article>
-      <p v-if="!comments.length" class="text-sm text-[var(--c-text-muted)]">{{ t('noCommentsYet') }}</p>
-    </div>
+    <template v-else>
+      <div v-for="group in groups" :key="group.key" class="mt-4">
+        <h3 v-if="hasPlaces" class="text-sm font-semibold">{{ t(group.title) }}</h3>
+        <ul class="divide-y divide-[var(--c-border)]">
+          <li v-for="thread in group.threads" :id="`comment-${thread.root.id}`" :key="thread.root.id" class="py-4" tabindex="-1">
+            <CommentThread
+              :thread="thread"
+              :comments="comments"
+              :path="path"
+              @show="emit('show', $event)"
+              @attach="emit('attach', $event)"
+            />
+          </li>
+        </ul>
+      </div>
+      <p v-if="!groups.length" class="mt-3 text-sm text-[var(--c-text-muted)]">{{ threads.length ? t('noThreadsInState') : t('noCommentsYet') }}</p>
+    </template>
 
-    <form v-if="policy.writable" class="comments-form mt-4 space-y-2" @submit.prevent="submit">
-      <textarea
-        v-model="draft"
-        class="input min-h-24"
-        :placeholder="t('addCommentPlaceholder')"
-        :aria-label="t('commentBody')"
-      ></textarea>
-      <button class="btn-primary" type="submit" :disabled="saving || !draft.trim()">
-        {{ saving ? t('posting') : t('postComment') }}
-      </button>
-    </form>
-    <RouterLink v-else-if="!auth.isAuthed && policy.mode !== 'read-only'" to="/_login" class="btn-ghost mt-4">{{ t('signInToComment') }}</RouterLink>
+    <CommentComposer
+      v-if="policy.writable"
+      :key="path"
+      class="comments-form mt-4"
+      :path="path"
+      :label="t('commentBody')"
+      :submit-label="t('postComment')"
+      :drafts="comments.drafts"
+      draft-key="page"
+      :send="(body) => comments.add(body)"
+      @sent="shown = 'open'"
+    />
+    <RouterLink v-else-if="!auth.isAuthed && policy.visible && policy.mode !== 'read-only'" to="/_login" class="btn-ghost mt-4">{{ t('signInToComment') }}</RouterLink>
     <p v-else-if="policy.mode === 'read-only'" class="mt-4 text-sm text-[var(--c-text-muted)]">{{ t('commentsReadOnly') }}</p>
     <p v-else-if="policy.mode === 'group'" class="mt-4 text-sm text-[var(--c-text-muted)]">{{ t('commentsGroupOnly', { group: policy.groupKey || '' }) }}</p>
   </section>

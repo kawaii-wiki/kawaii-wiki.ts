@@ -11,6 +11,7 @@ export type AppIconName =
   | 'folder'
   | 'folder-open'
   | 'command'
+  | 'comment'
   | 'graph'
   | 'history'
   | 'home'
@@ -137,6 +138,9 @@ withDefaults(defineProps<{ name: AppIconName; size?: number }>(), { size: 20 })
     </template>
     <template v-else-if="name === 'home'">
       <path d="m3 11 9-8 9 8M5 10v10h14V10M9 20v-6h6v6" />
+    </template>
+    <template v-else-if="name === 'comment'">
+      <path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
     </template>
     <template v-else-if="name === 'plus'">
       <path d="M12 5v14M5 12h14" />
