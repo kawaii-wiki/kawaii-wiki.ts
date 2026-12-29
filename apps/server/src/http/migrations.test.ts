@@ -200,7 +200,7 @@ describe('import jobs', () => {
 
     // Nothing of it is in a page, a search, an asset or a download.
     for (const token of [undefined, editor, admin]) {
-      for (const path of ['/api/pages', '/api/search?q=HIDDEN', '/api/graph', '/feed.xml', '/api/admin/pages', '/api/export/site', '/api/assets']) {
+      for (const path of ['/api/pages', '/api/search?q=BODY', '/api/graph', '/feed.xml', '/api/admin/pages', '/api/export/site', '/api/assets']) {
         expect(await (await request(app, 'GET', path, token)).text()).not.toContain('HIDDEN')
       }
     }
