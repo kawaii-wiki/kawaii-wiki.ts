@@ -7,7 +7,7 @@ import { err, internal } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
 import {
-  createTestProcess, createTestWiki, PNG, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess, type TestWiki,
+  createTestProcess, createTestWiki, lastImport, PNG, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess, type TestWiki,
 } from './test-support.ts'
 import type { MigrationTarget } from './target.ts'
 
@@ -116,7 +116,7 @@ describe.each(['before', 'after'] as const)('a process that dies %s any of its c
       expectOneEventEach(wiki, 4)
 
       // Every page counts as imported, so another run changes nothing.
-      const again = await stageArchive(process, NOTES, { target: { conflicts: 'replace' } })
+      const again = await stageArchive(process, NOTES, { target: { conflicts: 'replace' }, continues: await lastImport(process) })
       expect(again.summary).toMatchObject({ pages: { unchanged: 3 }, assets: { unchanged: 1 } })
       if (!wasKilled) return
     }

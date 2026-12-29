@@ -16,8 +16,18 @@ export interface TargetOptions {
   readonly defaultStatus: PageStatus
 }
 
+/** An earlier import whose pages and files a job updates. */
+export interface ContinuedSource {
+  readonly source: string
+  /** Name of the job that last brought something from there, as far as it is known. */
+  readonly name: string | null
+  readonly importedAt: number
+}
+
 export interface JobOptions {
   readonly target: TargetOptions
+  /** Set when an administrator said that the source is a newer version of an earlier one. */
+  readonly continues?: ContinuedSource
   /** The fields of the adapter, without secrets. */
   readonly source: Readonly<Record<string, unknown>>
 }
@@ -53,6 +63,31 @@ export interface PreviousPage {
 export type StageCheckpoint =
   | { readonly step: 'read'; readonly cursor: string; readonly position: number }
   | { readonly step: 'place' | 'plan'; readonly after: number }
+
+interface SourceName {
+  readonly adapter: string
+  readonly pathPrefix: string
+}
+
+/**
+ * What an item is known by later, together with its id in the source. The names
+ * of the files in an archive do not tell two archives apart, so an archive is a
+ * source of its own unless an administrator says that it continues another.
+ */
+export const sourceOf = ({ adapter, pathPrefix, jobId, sourceId }: SourceName & { readonly jobId: string; readonly sourceId?: string }): string =>
+  JSON.stringify([adapter, sourceId ? `id:${sourceId}` : `job:${jobId}`, pathPrefix])
+
+/** Null for a source that no job can have written: a backup can be edited. */
+export const readSource = (source: string): SourceName | null => {
+  try {
+    const parts: unknown = JSON.parse(source)
+    if (!Array.isArray(parts) || parts.length !== 3) return null
+    const [adapter, , pathPrefix] = parts as unknown[]
+    return typeof adapter === 'string' && typeof pathPrefix === 'string' ? { adapter, pathPrefix } : null
+  } catch {
+    return null
+  }
+}
 
 export const itemIdOf = (jobId: string, externalId: string): string => sha256Hex(`${jobId}\n${externalId}`)
 export const originIdOf = (source: string, externalId: string): string => sha256Hex(`${source}\n${externalId}`)

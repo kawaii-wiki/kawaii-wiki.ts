@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onActivated, ref } from 'vue'
-import { Api, type MigrationAdapterView, type MigrationJobDetails, type MigrationJobView } from '@/lib/api'
+import { Api, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type MigrationJobView } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
 import { useAsyncData } from '@/composables/useAsyncData'
@@ -13,14 +13,17 @@ const { formatDateTime, t } = useI18n()
 const LIMIT = 50
 
 const sources = ref<MigrationAdapterView[]>([])
+const imported = ref<MigrationImportedView[]>([])
 const offset = ref(0)
 const creating = ref(false)
 const openId = ref<string | null>(null)
 const heading = ref<HTMLElement | null>(null)
 
 const { data: result, loading, error, reload } = useAsyncData<{ total: number; jobs: MigrationJobView[] }>(async () => {
-  if (!sources.value.length) sources.value = await Api.adminMigrationSources()
-  return await Api.adminMigrations({ limit: LIMIT, offset: offset.value })
+  const [known, jobs] = await Promise.all([Api.adminMigrationSources(), Api.adminMigrations({ limit: LIMIT, offset: offset.value })])
+  sources.value = known.sources
+  imported.value = known.imported
+  return jobs
 }, { initial: { total: 0, jobs: [] } })
 
 function show(next: number): void {
@@ -53,7 +56,7 @@ onActivated(() => {
     <h2 ref="heading" class="font-semibold outline-none" tabindex="-1">{{ t('adminMigrations') }}</h2>
     <p class="mb-3 mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationsDescription') }}</p>
     <AdminAsyncState :error="error" :loading="loading" @retry="reload" />
-    <MigrationForm v-if="creating" :sources="sources" @created="created" @cancel="creating = false" />
+    <MigrationForm v-if="creating" :sources="sources" :imported="imported" @created="created" @cancel="creating = false" />
     <div v-else class="mb-3 flex flex-wrap gap-2">
       <button class="btn-primary" type="button" :disabled="!sources.length" @click="creating = true">{{ t('newMigration') }}</button>
       <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>

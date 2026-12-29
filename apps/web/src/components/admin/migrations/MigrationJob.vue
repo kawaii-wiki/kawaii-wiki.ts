@@ -155,6 +155,9 @@ onBeforeUnmount(() => {
       <button class="quiet-link mb-3 text-left text-sm" type="button" @click="emit('close')">{{ t('allMigrations') }}</button>
       <h2 v-if="job" ref="heading" class="break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
       <p v-if="job" class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatDateTime(job.createdAt) }}</p>
+      <p v-if="job?.continues" class="break-words text-sm text-[var(--c-text-muted)]">
+        {{ t('migrationContinuesNote', { name: job.continues.name ?? t('migrationImportedUnnamed'), date: formatDateTime(job.continues.importedAt) }) }}
+      </p>
     </div>
     <AdminAsyncState :error="error" :loading="loading" @retry="load" />
     <Skeleton v-if="!job && loading" :label="t('loadingMigrations')" :lines="6" />
@@ -195,7 +198,7 @@ onBeforeUnmount(() => {
             <strong class="font-semibold">{{ t(severities[finding.severity]) }}</strong>{{ t('labelSeparator') }}{{ migrationRemark(finding) }}<template v-if="finding.count"> ({{ finding.count }})</template>
           </li>
           <li v-for="earlier in job.sameAs.slice(0, 1)" :key="earlier.id">
-            {{ t('migrationSameAs', { name: earlier.name, date: earlier.finishedAt === null ? '' : formatDateTime(earlier.finishedAt) }) }}
+            {{ t(job.continues ? 'migrationSameAs' : 'migrationSameAsOther', { name: earlier.name, date: earlier.finishedAt === null ? '' : formatDateTime(earlier.finishedAt) }) }}
           </li>
         </ul>
         <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-x-8 gap-y-4">

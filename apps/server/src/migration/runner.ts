@@ -18,7 +18,7 @@ import { rollBackJob } from './rollback.ts'
 import { createJobRun, RunStopped, type JobRun } from './run.ts'
 import { openSource, sourcePartsOf, type OpenedSource, type SourceDeps } from './source.ts'
 import { cleanInventory, stageJob } from './stage.ts'
-import { parseJson, stableJson, type JobOptions } from './staged.ts'
+import { parseJson, sourceOf, stableJson, type JobOptions } from './staged.ts'
 import { outcomeOf, summarize } from './summary.ts'
 import type { MigrationTarget } from './target.ts'
 
@@ -96,9 +96,11 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
     const options = parseJson<JobOptions>(job.options)
     const sourceHash = job.sourceSize ? await hashSource(files.openSource(sourcePartsOf(job)), run.signal) : null
     const inventory = cleanInventory(await (await open(run, secrets)).preflight(), run.redact)
-    const source = `${job.adapter}:${inventory.sourceId ?? ''}:${options.target.pathPrefix}`
+    const { continues, ...choices } = options
+    const source = continues?.source
+      ?? sourceOf({ adapter: job.adapter, jobId: job.id, sourceId: inventory.sourceId, pathPrefix: choices.target.pathPrefix })
     // A connection has no hash: its content may be different every time.
-    const fingerprint = sourceHash && sha256Hex(stableJson([job.adapter, job.adapterVersion, sourceHash, options]))
+    const fingerprint = sourceHash && sha256Hex(stableJson([job.adapter, job.adapterVersion, sourceHash, choices]))
     return { sourceHash, source, fingerprint, inventory: JSON.stringify(inventory), status: 'waiting' }
   }
 

@@ -57,7 +57,7 @@ const download = ({ filename, parts }: MigrationReport, type: keyof typeof REPOR
 
 export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) => (app: BaseApp) =>
   app
-    .get('/api/admin/migration-sources', () => ({ sources: migrations.adapters() }))
+    .get('/api/admin/migration-sources', async () => ({ sources: migrations.adapters(), imported: await migrations.imported() }))
     .get('/api/admin/migrations', ({ query }) =>
       migrations.list({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
       query: t.Object({ limit: limitSchema, offset: offsetSchema }),
@@ -72,6 +72,7 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
           conflicts: t.Optional(t.Union([t.Literal('keep'), t.Literal('replace')])),
           defaultStatus: t.Optional(pageStatusSchema),
         })),
+        continues: t.Optional(t.String({ maxLength: 100 })),
         options: t.Optional(t.Record(t.String(), t.Union([t.String(), t.Boolean()]))),
         secrets: t.Optional(t.Record(t.String(), t.String({ maxLength: 10_000 }))),
       }),

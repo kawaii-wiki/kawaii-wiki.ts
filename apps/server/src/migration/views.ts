@@ -25,6 +25,20 @@ export interface MigrationAdapterView {
   readonly capabilities: readonly MigrationCapability[]
 }
 
+/** What earlier imports have brought from one source. */
+export interface MigrationImportedView {
+  /** To pass as `continues` when a job has a newer version of the source. */
+  readonly id: string
+  readonly adapter: string
+  /** Name of the job that last brought something, or null when that job is gone. */
+  readonly name: string | null
+  /** The folder of that import. */
+  readonly pathPrefix: string
+  readonly pages: number
+  readonly assets: number
+  readonly importedAt: number
+}
+
 /** What a person can do with a job right now. */
 export type MigrationJobAction = 'upload' | 'check' | 'prepare' | 'apply' | 'cancel' | 'resume' | 'roll-back' | 'delete'
 
@@ -53,6 +67,8 @@ export interface MigrationJobView {
 export interface MigrationJobDetails extends MigrationJobView {
   readonly target: TargetOptions
   readonly options: Readonly<Record<string, unknown>>
+  /** The earlier import that this job has a newer version of. */
+  readonly continues: Pick<MigrationImportedView, 'name' | 'importedAt'> | null
   readonly sourceSize: number
   readonly sourceHash: string | null
   /** Send the source in parts of this size. */
@@ -154,6 +170,7 @@ export const jobDetails = (
     ...jobView(job, isArchive, retryable),
     target: options.target,
     options: options.source,
+    continues: options.continues ? { name: options.continues.name, importedAt: options.continues.importedAt } : null,
     sourceSize: job.sourceSize,
     sourceHash: job.sourceHash,
     partSize: SOURCE_PART_BYTES,

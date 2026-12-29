@@ -54,6 +54,7 @@ const remarks: Texts = {
   'write-failed': 'migrationWhyWriteFailed',
   'follow-up-failed': 'migrationWhyFollowUpFailed',
   'item-failed': 'migrationWhyItemFailed',
+  'links-pending': 'migrationWhyLinksPending',
   // What a rollback did with it
   'in-use': 'migrationWhyInUse',
   'in-trash': 'migrationWhyInTrash',

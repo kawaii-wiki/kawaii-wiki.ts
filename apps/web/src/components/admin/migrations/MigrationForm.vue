@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Api, ApiClientError, type MigrationAdapterView, type MigrationJobDetails, type Page } from '@/lib/api'
+import { Api, ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type Page } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
@@ -8,12 +8,13 @@ import { migrationFieldLabel, migrationSourceHint, migrationSourceLabel } from '
 import FormField from '@/components/FormField.vue'
 import MigrationCapabilities from './MigrationCapabilities.vue'
 
-const props = defineProps<{ sources: readonly MigrationAdapterView[] }>()
+const props = defineProps<{ sources: readonly MigrationAdapterView[]; imported: readonly MigrationImportedView[] }>()
 const emit = defineEmits<{ created: [job: MigrationJobDetails]; cancel: [] }>()
-const { t } = useI18n()
+const { formatDateTime, t } = useI18n()
 
 const form = reactive({
   adapter: props.sources[0]?.id ?? '',
+  continues: '',
   name: '',
   pathPrefix: '',
   conflicts: 'keep' as 'keep' | 'replace',
@@ -24,13 +25,20 @@ const saving = ref(false)
 const failure = ref<{ message: string; field?: string } | null>(null)
 
 const source = computed(() => props.sources.find(({ id }) => id === form.adapter))
+/** Only for an archive. What is behind a connection is known by its address. */
+const earlier = computed(() => (source.value?.input === 'archive' ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
-const hasOwnField = computed(() => ['pathPrefix', ...(source.value?.fields.map(({ name }) => name) ?? [])].includes(failure.value?.field ?? ''))
+const hasOwnField = computed(() => ['pathPrefix', ...(earlier.value.length ? ['continues'] : []), ...(source.value?.fields.map(({ name }) => name) ?? [])].includes(failure.value?.field ?? ''))
 
 watch(source, (next) => {
   values.value = Object.fromEntries((next?.fields ?? []).map(({ name, kind, choices }) => [name, kind === 'flag' ? false : choices?.[0] ?? '']))
+  form.continues = ''
   failure.value = null
 }, { immediate: true })
+watch(() => form.continues, (id) => {
+  const chosen = earlier.value.find((item) => item.id === id)
+  if (chosen) form.pathPrefix = chosen.pathPrefix
+})
 
 /** Credentials go their own way, so that they never end up among the options. */
 const entered = (isSecret: boolean): Record<string, string | boolean> => Object.fromEntries((source.value?.fields ?? [])
@@ -41,11 +49,12 @@ async function create(): Promise<void> {
   saving.value = true
   failure.value = null
   try {
-    const { adapter, name, pathPrefix, conflicts, defaultStatus } = form
+    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus } = form
     const job = await Api.adminCreateMigration({
       adapter,
       name: name || migrationSourceLabel(adapter),
       target: { pathPrefix, conflicts, defaultStatus },
+      ...(continues ? { continues } : {}),
       options: entered(false),
       secrets: entered(true) as Record<string, string>,
     })
@@ -95,6 +104,14 @@ async function create(): Promise<void> {
             />
           </FormField>
         </template>
+        <FormField v-if="earlier.length" :label="t('migrationContinues')" for-id="migration-continues" :hint="t('migrationContinuesHint')" :error="errorFor('continues')">
+          <select id="migration-continues" v-model="form.continues" class="input">
+            <option value="">{{ t('migrationContinuesNothing') }}</option>
+            <option v-for="item in earlier" :key="item.id" :value="item.id">
+              {{ t('migrationImported', { name: item.name ?? t('migrationImportedUnnamed'), date: formatDateTime(item.importedAt), count: item.pages }) }}
+            </option>
+          </select>
+        </FormField>
         <FormField :label="t('name')" for-id="migration-name">
           <input id="migration-name" v-model.trim="form.name" class="input" maxlength="200" :placeholder="migrationSourceLabel(form.adapter)" />
         </FormField>

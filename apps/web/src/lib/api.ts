@@ -43,6 +43,7 @@ import type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  MigrationImportedView,
   MigrationItemView,
   MigrationJobDetails,
   MigrationJobView,
@@ -78,6 +79,7 @@ export type {
   MigrationAdapterView,
   MigrationCapability,
   MigrationField,
+  MigrationImportedView,
   MigrationItemView,
   MigrationJobAction,
   MigrationJobDetails,
@@ -126,6 +128,8 @@ export interface MigrationJobInput {
   adapter: string
   name?: string
   target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status'] }
+  /** Id of the earlier import that the source is a newer version of. */
+  continues?: string
   options?: Record<string, string | boolean>
   secrets?: Record<string, string>
 }
@@ -1542,7 +1546,7 @@ export const Api = {
     call<{ settings: SiteSettings }>(client().api.admin.settings.put(body)).then((d) => d.settings),
 
   adminMigrationSources: () =>
-    call<{ sources: MigrationAdapterView[] }>(client().api.admin['migration-sources'].get()).then((d) => d.sources),
+    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
   adminMigrations: (query: { limit?: number; offset?: number } = {}) =>
     call<{ total: number; jobs: MigrationJobView[] }>(client().api.admin.migrations.get({ query })),
   adminMigration: (id: string) =>

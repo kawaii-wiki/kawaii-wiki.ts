@@ -1323,6 +1323,12 @@ export const ja = {
   migrationSource: 'インポート元',
   migrationSourceMarkdownZip: 'MarkdownファイルのZIP',
   migrationSourceMarkdownZipHint: 'このWikiから書き出したMarkdown ZIP、またはほかのツールのノートをまとめたフォルダ。',
+  migrationContinues: '更新するインポート',
+  migrationContinuesNothing: 'なし（新しいインポート元）',
+  migrationContinuesHint: '以前にインポートしたページをこのアーカイブで更新するなら、そのインポートを選びます。選ばないと、同じパスのページは別のページとして扱います。',
+  migrationContinuesNote: '更新するインポート: {name}、{date}',
+  migrationImported: { other: '{name}、{date}、{count}ページ' },
+  migrationImportedUnnamed: '以前のインポート',
   migrationFolder: 'ページを入れるフォルダ',
   migrationFolderHint: '空のままなら最上位に入ります。',
   migrationConflicts: '同じパスのページがあるとき',
@@ -1399,6 +1405,7 @@ export const ja = {
   migrationBlocker: 'インポートできません',
   migrationWarning: '注意',
   migrationNote: '補足',
+  migrationSameAsOther: '同じインポート元を以前にもインポートしています（{name}、{date}）。そのページを更新するには、新しいインポートジョブを作り、「更新するインポート」で選んでください。',
   migrationSameAs: '同じインポート元を以前にもインポートしています（{name}、{date}）。それから変わっていないページはそのままにします。',
   migrationPlan: 'Wikiへの変更',
   migrationPlanHint: 'まだ何も書き込んでいません。',
@@ -1490,6 +1497,7 @@ export const ja = {
   migrationWhyAdapterChanged: 'Wikiの更新で読み取り方が変わりました。ジョブを作り直してください。',
   migrationWhyInterrupted: '同じ場所でサーバーが何度も停止しました。',
   migrationWhyUnexpected: '予期しないエラーが起きました。詳しくはログを見てください。',
+  migrationWhyLinksPending: 'あとから入ったページやファイルへのリンクが、このページにはないかもしれません。',
   migrationWhyItemFailed: '処理できないページかファイルがありました。',
 
   // Counts

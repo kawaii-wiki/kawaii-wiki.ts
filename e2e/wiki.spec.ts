@@ -543,6 +543,15 @@ test('an archive is previewed, imported and rolled back from the administration'
   await page.getByRole('button', { name: 'Report to read (HTML)' }).click()
   expect((await report).suggestedFilename()).toMatch(/^import-.*\.html$/)
 
+  await page.getByRole('button', { name: 'All import jobs' }).click()
+  await page.getByRole('button', { name: 'New import job' }).click()
+  await page.getByLabel('Newer version of').selectOption({ index: 1 })
+  await expect(page.getByLabel('Newer version of').locator('option:checked')).toHaveText(/^\s*Old notes, .*, 2 pages\s*$/)
+  await expect(page.getByLabel('Folder for the pages')).toHaveValue('archive')
+  expect(await barriers()).toEqual([])
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Old notes' }).click()
+
   await page.getByRole('button', { name: 'Roll back import' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Roll back import' }).click()
   await expect(page.getByText('Rolled back in full')).toBeVisible()

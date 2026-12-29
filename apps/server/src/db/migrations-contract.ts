@@ -1,7 +1,7 @@
 /** What every driver must do for import jobs. Called from each driver's own test files. */
 import { expect } from 'bun:test'
 import type { DatabaseAdapter } from '../http/database-adapter.ts'
-import { createTestProcess, createTestWiki, PNG, run, stageArchive, valueOf, workOff, zipOf } from '../migration/test-support.ts'
+import { createTestProcess, createTestWiki, lastImport, PNG, run, stageArchive, valueOf, workOff, zipOf } from '../migration/test-support.ts'
 import type {
   ContentOriginRecord, ContentOriginRepository, MigrationItemRecord, MigrationJobRecord, MigrationRepository,
 } from '../repositories/migrations.ts'
@@ -147,6 +147,13 @@ const checkOrigins = async (origins: ContentOriginRepository): Promise<void> => 
   expect(await origins.find([])).toEqual([])
   expect(ids(await origins.listByTargets(['p1', 'p2']))).toEqual(['o1', 'o2'])
   expect(await origins.listByTargets([])).toEqual([])
+  await origins.save({ ...origin, id: 'o3', kind: 'asset', importedAt: 1_790_000_000_000 })
+  await origins.save({ ...origin, id: 'o4', source: 'other' })
+  const sources = await origins.listSources()
+  expect(sources).toHaveLength(3)
+  expect(sources).toContainEqual({ source: 'markdown-zip::', kind: 'page', items: 2, importedAt: 5 })
+  expect(sources).toContainEqual({ source: 'markdown-zip::', kind: 'asset', items: 1, importedAt: 1_790_000_000_000 })
+  expect(sources).toContainEqual({ source: 'other', kind: 'page', items: 1, importedAt: 5 })
   await origins.remove('o1')
   await origins.remove('o1')
   expect(await origins.find(['o1'])).toEqual([])
@@ -167,6 +174,9 @@ const NOTES = {
   'row.md': 'A page that becomes a row of a Base',
   'table.md': 'A page that gets a Base',
   'logo.png': PNG,
+  'cover.png': PNG,
+  'comment.png': PNG,
+  'trash.png': PNG,
 }
 
 /** A whole import, with two processes that share the work, a comment that keeps a page, and a rollback. */
@@ -182,7 +192,7 @@ export const checkMigrationJobs = async (database: DatabaseAdapter, dir: string)
 
   const input = { target: { conflicts: 'replace' as const } }
   const staged = await stageArchive(one, zipOf(NOTES), input)
-  expect(staged.summary).toMatchObject({ pages: { created: 4, updated: 1 }, assets: { created: 1 } })
+  expect(staged.summary).toMatchObject({ pages: { created: 4, updated: 1 }, assets: { created: 4 } })
   expect(await contentOf('home')).toBeNull()
   valueOf(await one.service.apply(staged.id, true, admin))
   await Promise.all([one, two].map(workOff))
@@ -190,16 +200,23 @@ export const checkMigrationJobs = async (database: DatabaseAdapter, dir: string)
   expect(await contentOf('old')).toBe('# From the import\n')
   expect(await contentOf('home')).toMatch(/^# Home\n\n\[Guide\]\(\/guide\) !\[Logo\]\(\/assets\//)
 
-  const again = await stageArchive(two, zipOf(NOTES), input)
-  expect(again.summary).toMatchObject({ pages: { unchanged: 5 }, assets: { unchanged: 1 } })
+  const again = await stageArchive(two, zipOf(NOTES), { ...input, continues: await lastImport(two) })
+  expect(again.summary).toMatchObject({ pages: { unchanged: 5 }, assets: { unchanged: 4 } })
 
   valueOf(await services.comments.create('guide', 'Thanks', admin))
   const base = valueOf(await services.bases.create(admin, { page: 'table', name: 'Table' }))
   valueOf(await services.bases.adoptPage(admin, base.id, 'row'))
+  const urls = new Map(valueOf(await services.assets.list(admin)).map(({ filename, url }) => [filename, url]))
+  valueOf(await services.pages.create({ path: 'mine', title: 'Mine', content: 'Mine', coverUrl: urls.get('cover.png')! }, admin))
+  valueOf(await services.comments.create('mine', `![](${urls.get('comment.png')})`, admin))
+  valueOf(await services.pages.create({ path: 'trashed', title: 'Trashed', content: `![](${urls.get('trash.png')})` }, admin))
+  valueOf(await services.pages.archive('trashed', admin))
   const withdrawn = await run(one, staged.id, 'rollBack')
-  expect(withdrawn).toMatchObject({ outcome: 'partial', summary: { pages: { withdrawn: 2, kept: 3 }, assets: { withdrawn: 1 } } })
-  const kept = valueOf(await one.service.items(staged.id, { states: ['kept'] }, { limit: 10, offset: 0 }))
-  expect(kept.map(({ path, reason, message }) => [path, reason, message]))
+  expect(withdrawn).toMatchObject({ outcome: 'partial', summary: { pages: { withdrawn: 2, kept: 3 }, assets: { withdrawn: 1, kept: 3 } } })
+  const kept = async (kind: 'page' | 'asset') => valueOf(await one.service.items(staged.id, { states: ['kept'], kind }, { limit: 10, offset: 0 }))
+  expect((await kept('asset')).map(({ title, reason }) => [title, reason]).sort())
+    .toEqual([['comment.png', 'in-use'], ['cover.png', 'in-use'], ['trash.png', 'in-use']])
+  expect((await kept('page')).map(({ path, reason, message }) => [path, reason, message]))
     .toEqual([['guide', 'in-use', 'comment'], ['row', 'in-use', 'base'], ['table', 'in-use', 'base']])
   expect(await Promise.all(['home', 'guide', 'old'].map(contentOf))).toEqual([null, '# Guide\n', 'As it was'])
 }

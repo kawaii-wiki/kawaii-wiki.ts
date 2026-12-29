@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { ApiClientError, type MigrationAdapterView, type MigrationItemView, type MigrationJobDetails } from '@/lib/api'
+import { ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationItemView, type MigrationJobDetails } from '@/lib/api'
 import { useDialogs } from '@/composables/useDialogs'
 import AdminMigrationsPanel from './AdminMigrationsPanel.vue'
 
@@ -22,13 +22,14 @@ const remote: MigrationAdapterView = {
   id: 'remote', version: 1, input: 'connection', capabilities: [{ feature: 'gadgets', support: 'partial' }],
   fields: [{ name: 'address', kind: 'url', required: true }, { name: 'drafts', kind: 'flag' }, { name: 'token', kind: 'secret', required: true }],
 }
+const handbook: MigrationImportedView = { id: 's1', adapter: 'markdown-zip', name: 'Handbook', pathPrefix: 'team/handbook', pages: 12, assets: 3, importedAt: 1 }
 const totals = { total: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, leftOut: 0, failed: 0, open: 0, withdrawn: 0, kept: 0, lossy: 0, bytes: 0 }
 const summary = { pages: { ...totals, total: 3, created: 2, conflicts: 1, lossy: 1 }, assets: totals, unsupported: 1 }
 
 const job = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails => ({
   id: 'j1', adapter: 'markdown-zip', adapterVersion: 1, name: 'Old notes', phase: 'source', status: 'waiting', outcome: null, actions: ['upload', 'delete'],
   reason: null, message: null, cancelling: false, retryAt: null, createdAt: 1, updatedAt: 1, finishedAt: null, cleanedAt: null,
-  target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft' }, options: {}, sourceSize: 0, sourceHash: null, partSize: 4, inventory: null,
+  target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft' }, options: {}, continues: null, sourceSize: 0, sourceHash: null, partSize: 4, inventory: null,
   summary: null, remaining: 0, retryable: 0, sameAs: [], ...more,
 })
 const planned = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails =>
@@ -65,7 +66,7 @@ const openJob = async (details: MigrationJobDetails, items: MigrationItemView[] 
 describe('AdminMigrationsPanel', () => {
   beforeEach(() => {
     for (const mock of Object.values(api)) mock.mockReset()
-    api.adminMigrationSources.mockResolvedValue([markdown, remote])
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown, remote], imported: [] })
     api.adminMigrations.mockResolvedValue({ total: 0, jobs: [] })
     api.adminMigrationItems.mockResolvedValue([])
     api.adminMigrationLog.mockResolvedValue([])
@@ -81,6 +82,7 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.text()).toContain('There are no import jobs yet.')
     await press(panel, 'New import job')
     expect(panel.text()).toContain('Text and formattingYes')
+    expect(panel.find('#migration-continues').exists()).toBe(false)
     await panel.get('#migration-source').setValue('remote')
     expect(panel.text()).toContain('gadgetsIn part')
     expect(panel.get('#migration-field-token').attributes('type')).toBe('password')
@@ -104,6 +106,29 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.get('h2').text()).toBe('Old notes')
     expect(panel.get('[role="status"]').text()).toBe('Waiting for the file')
     expect(document.activeElement).toBe(panel.get('h2').element)
+  })
+
+  test('asks which earlier import an archive is a newer version of', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown, remote], imported: [handbook, { ...handbook, id: 's2', name: null, pages: 1 }] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    const choices = panel.get('#migration-continues').findAll('option').map((option) => option.text())
+    expect(choices).toEqual(['No earlier import', expect.stringMatching(/^Handbook, .+, 12 pages$/), expect.stringMatching(/^Earlier import, .+, 1 page$/)])
+    await panel.get('#migration-source').setValue('remote')
+    expect(panel.find('#migration-continues').exists()).toBe(false)
+    await panel.get('#migration-source').setValue('markdown-zip')
+
+    const create = async (): Promise<unknown> => {
+      api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It is gone', 'validation', 400, undefined, 'continues'))
+      await panel.get('form').trigger('submit')
+      await flushPromises()
+      return api.adminCreateMigration.mock.lastCall?.[0]
+    }
+    expect(await create()).not.toHaveProperty('continues')
+    await panel.get('#migration-continues').setValue('s1')
+    expect(await create()).toMatchObject({ continues: 's1', target: { pathPrefix: 'team/handbook' } })
+    expect(panel.text()).toContain('It is gone')
+    expect(panel.find('[role="alert"]').exists()).toBe(false)
   })
 
   test('uploads a file in parts, goes on where it stopped, and has it checked', async () => {
@@ -147,6 +172,7 @@ describe('AdminMigrationsPanel', () => {
     for (const expected of [
       'Nothing has been written yet.', 'In the source30', 'New20', 'Conflict, left alone10', 'With simplified content10', '1 item in the source has no place in this wiki.',
       'Warning: Symbolic links are ignored. (2)', 'Note: From a newer server', 'This source was imported before: Earlier',
+      'choose that import under “Newer version of”',
     ]) expect(text).toContain(expected)
     const rows = panel.findAll('[role="region"] tbody tr')
     expect(rows.map((row) => row.text())).toEqual([
@@ -159,6 +185,15 @@ describe('AdminMigrationsPanel', () => {
     await panel.get('select[aria-label="Show"]').setValue('issues')
     await flushPromises()
     expect(api.adminMigrationItems).toHaveBeenLastCalledWith('j1', { withIssues: true, limit: 51, offset: 0 })
+  })
+
+  test('says which import a newer version updates', async () => {
+    const text = (await openJob(planned({
+      continues: { name: 'Handbook', importedAt: 1 }, sameAs: [{ id: 'j0', name: 'Earlier', finishedAt: 1 }],
+      inventory: { pages: 3, assets: 0, unsupported: 0, bytes: 2048, findings: [] },
+    }))).text()
+    expect(text).toContain('Newer version of: Handbook, ')
+    expect(text).toContain('Pages that have not changed since then stay as they are.')
   })
 
   test('changes where a page goes, and says why that is refused', async () => {

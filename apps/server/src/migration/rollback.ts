@@ -76,16 +76,17 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
       if (!result.ok) return void await work.change(item, keepAfter(result.error))
       restored = result.value
     }
-    const saveOrigin = async (version: number): Promise<void> => {
-      if (previous.origin) await origins.save({ ...previous.origin, targetVersion: version })
-      else await work.removeOrigin(item)
+    // Earlier imports, from this or another source, know the page again as they knew it before this job.
+    if (previous.origin) await origins.save(previous.origin)
+    else await work.removeOrigin(item)
+    const known = (await origins.listByTargets([page.id])).filter(({ targetVersion }) => targetVersion === previous.version)
+    const noteVersion = async (targetVersion: number): Promise<void> => {
+      for (const origin of known) await origins.save({ ...origin, targetVersion })
     }
-    // Whoever changed the page before this job did, the restored page is theirs again and not "as imported".
-    const wasAsImported = previous.origin?.targetVersion === previous.version
-    await saveOrigin(wasAsImported ? restored.updatedAt : previous.origin?.targetVersion ?? 0)
+    await noteVersion(restored.updatedAt)
     await announce('updated', item, restored, isRestored)
     const after = await target.pageById(item.targetId)
-    if (wasAsImported && after && hasText(after, previous)) await saveOrigin(after.updatedAt)
+    if (after && hasText(after, previous)) await noteVersion(after.updatedAt)
     await work.change(item, WITHDRAWN)
   }
 

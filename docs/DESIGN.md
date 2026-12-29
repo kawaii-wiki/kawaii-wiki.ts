@@ -105,7 +105,7 @@ step could start.
 of source and hands over pages and files; the platform stages them, plans the changes, and writes them
 through `services/pages.ts` and `services/assets.ts`, so that revisions, links, search and webhooks work
 as for any other change. The table of jobs is the queue, with leases like the one for attachments. Every
-item notes what it is about to do before it does it, and has the id of its page from the start, so a job
+item notes what it is about to do before it does it, together with the id of its page, so a job
 that was interrupted at any point goes on without doing anything twice. `content_origins` remembers which
 page came from where and which version the import wrote; updates and rollbacks compare it with the page
 and leave alone what people have changed. See [MIGRATION.md](MIGRATION.md).

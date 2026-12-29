@@ -22,8 +22,10 @@ instead.
 ## Import
 
 1. **Choose the source.** Set the folder for the pages, the status of new pages,
-   and what happens when a page exists already. Then upload the archive. A
-   connection that breaks does not matter: the upload goes on where it stopped.
+   and what happens when a page exists already. When the archive is a newer
+   version of one that was [imported before](#import-the-same-source-again), say
+   so. Then upload it. A connection that breaks does not matter: the upload goes
+   on where it stopped.
 2. **Check source.** The wiki counts pages and files, checks the archive, and
    says what it cannot import. It only reads.
 3. **Preview changes.** The wiki reads everything into a space of its own and
@@ -40,22 +42,32 @@ instead.
 | The page in the wiki | Keep | Replace |
 | --- | --- | --- |
 | None at this path | Create | Create |
-| Came from an earlier import, and nobody changed it since | Update | Update |
-| Came from an earlier import, and is the same in the source | Leave it alone | Leave it alone |
-| Came from an earlier import, and people changed it | Leave it alone | Update, if the source changed too |
-| Was there before any import | Leave it alone | Update |
+| Came from the same source, and nobody changed it since | Update | Update |
+| Came from the same source, and is the same there | Leave it alone | Leave it alone |
+| Came from the same source, and people changed it | Leave it alone | Update, if the source changed too |
+| Came from somewhere else: people wrote it, or another import brought it | Leave it alone | Update |
 | Is in the trash or archived | Leave it alone | Leave it alone |
 
-An updated page keeps its history. The decision is made again right before each
-page is written, because someone may have edited it since the preview.
+An archive counts as the same source only when you choose the earlier import, as
+described in the next section. An updated page keeps its history. The decision is
+made again right before each page is written, because someone may have edited it
+since the preview.
 
 ### Import the same source again
 
-Every imported page and file remembers its id in the source. The next import to
-the same folder finds it by that id, also when it was renamed or moved here.
+Every imported page and file remembers its source and its id there. When you
+import a newer version of an archive, choose the earlier import under **Newer
+version of**. The new job then finds the pages by their id, also when they were
+renamed or moved here, and puts new pages into the folder that you set. In an
+archive of Markdown files, the id is the name of the file with its folders.
+
 Items that did not change are not written, so they get no new revision and nobody
-is notified. A page that is missing in a newer export stays in the wiki. When the
-same archive was imported before with the same settings, the job says so.
+is notified. A page that is missing in the newer version stays in the wiki.
+
+Without that choice, the archive counts as another source, even if its files have
+the same names: many folders of notes contain a `README.md`. A page at the same
+path is then in the way, and "Keep" leaves it alone. When the same archive was
+imported before with the same settings, the job says so.
 
 ### The result
 
@@ -66,7 +78,9 @@ same archive was imported before with the same settings, the job says so.
 | Imported in part | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
 
 The report names each item with its result and the reason. An item that failed for
-a passing reason can be tried again with **Resume**; the others are not touched.
+a passing reason can be tried again with **Continue**. Pages that should link to
+it get the link then, unless people have changed them since the import; their
+report keeps the remark that a link leads nowhere. Everything else is not touched.
 
 ### Cancel, resume and restart
 
@@ -93,7 +107,9 @@ It leaves these alone and names them in the report:
 - new pages that have a comment, a review, a share link, a redirect, or that
   have become part of a Base
 - pages that a later job imported again; roll that job back first
-- files that were renamed or that a page still uses
+- files that were renamed
+- files that are still in use: in a page or its cover, also when that page is in
+  the trash, in a comment, a template or a Base, or as the logo of the wiki
 
 A rollback is not a backup. Notifications and webhooks that were sent stay sent.
 Restore the backup if the import itself went wrong in a way that you cannot see
@@ -102,10 +118,10 @@ through.
 ### Backups and exports
 
 `GET /api/export/site` contains `origins` for each page: where it was imported
-from. After `POST /api/import/site`, a later import still recognizes these
-pages. The jobs themselves, their reports and their credentials are not part of
-an export. A backup of the database contains the jobs, with encrypted
-credentials.
+from. After `POST /api/import/site`, you can still choose that import under
+**Newer version of**; only its name is gone. The jobs themselves, their reports
+and their credentials are not part of an export. A backup of the database
+contains the jobs, with encrypted credentials.
 
 ## What is kept, and for how long
 
@@ -151,9 +167,9 @@ All routes need an administrator. A job that does not allow a step answers `409`
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/admin/migration-sources` | Kinds of sources with their `fields` and `capabilities` |
+| `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues` |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
-| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`), `options`, `secrets` |
+| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
 | `DELETE /api/admin/migrations/{id}` | Delete the job and its files; the pages stay |
 | `PUT /api/admin/migrations/{id}/source?offset=` | One part of the archive as the raw body. All parts except the last have `partSize` bytes; continue at `sourceSize` |
@@ -263,9 +279,11 @@ what `read` gives. Its `findings` appear above the preview:
 - `info`: worth knowing
 
 `sourceId` names the source, such as the address and the key of a space. Two jobs
-with the same `sourceId` and folder update the same pages. Leave it out when the
-source has no name of its own. `sourceVersion` is the version of the other system
-or of the export format.
+with the same `sourceId` and folder update the same pages without being asked to.
+Return it only when it cannot be the same for two different sources; the name of
+a file or a folder is not enough. Without it, an administrator says which earlier
+import the source is a newer version of. `sourceVersion` is the version of the
+other system or of the export format.
 
 ### Items
 
@@ -395,8 +413,8 @@ minute and renews the claim while it works; every write of the job depends on th
 claim. When the process dies, the claim runs out and another process goes on from
 the checkpoint. One process works on one job at a time.
 
-Each item notes what it is about to do before it does it, and has the id of its
-page or file from the start:
+Each item notes what it is about to do before it does it, and knows the id of its
+page or file by then. A new page or file gets an id that nothing in the wiki has:
 
 `staged` → `writing` → `written` → `applied`, and for a rollback
 `applied` → `withdrawing` → `withdrawn` or `kept`
@@ -405,6 +423,8 @@ After a crash the next attempt looks at the wiki to see whether the write had
 happened. Webhooks may be called again, with the same event id. Notifications are
 sent at most once.
 
-`content_origins` connects a page or file with its id in the source, the hash of
-its content there, and the version that the import wrote. This is how a second
-import finds the page, and how a rollback notices that people changed it.
+`content_origins` connects a page or file with its source, its id there, the hash
+of its content there, and the version that the import wrote. This is how a second
+import finds the page, and how a rollback notices that people changed it. The
+source is the `sourceId` of the adapter with the folder, or else the first job
+that brought it; a job with `continues` takes over the source of that import.

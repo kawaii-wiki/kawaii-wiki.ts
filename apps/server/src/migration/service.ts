@@ -28,7 +28,7 @@ import { createPlanner } from './plan.ts'
 import { reportParts, type ReportFormat, type ReportLanguage } from './report.ts'
 import type { MigrationRunner } from './runner.ts'
 import { sourcePartsOf } from './source.ts'
-import type { JobOptions, StageCheckpoint, TargetOptions } from './staged.ts'
+import { readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 import {
   actionsOf,
@@ -38,6 +38,7 @@ import {
   jobView,
   retryableIn,
   type MigrationAdapterView,
+  type MigrationImportedView,
   type MigrationItemView,
   type MigrationJobAction,
   type MigrationJobDetails,
@@ -46,6 +47,8 @@ import {
 
 /** Jobs that still wait for a person or run. Each may hold a large source. */
 const MAX_OPEN_JOBS = 20
+/** How many of the latest jobs are looked through for an open one or for a name. */
+const RECENT_JOBS = 500
 const MAX_NAME = 200
 const MAX_PREFIX = 200
 /** Shorter ones could not be told from ordinary text, and so not be kept out of logs and reports. */
@@ -55,6 +58,8 @@ export interface MigrationJobInput {
   readonly adapter: string
   readonly name?: string
   readonly target?: Partial<TargetOptions>
+  /** Id of the earlier import that the source is a newer version of, from `imported`. */
+  readonly continues?: string
   /** Values for the fields of the adapter, without secrets. */
   readonly options?: Readonly<Record<string, string | boolean>>
   readonly secrets?: MigrationSecrets
@@ -75,6 +80,8 @@ type Answer<T> = Promise<Result<T, AppError>>
 
 export interface MigrationService {
   adapters(): MigrationAdapterView[]
+  /** The sources of earlier imports, as far as the wiki still knows what came from them. Newest first. */
+  imported(): Promise<MigrationImportedView[]>
   list(page: { readonly limit: number; readonly offset: number }): Promise<{ readonly total: number; readonly jobs: MigrationJobView[] }>
   get(id: string): Answer<MigrationJobDetails>
   create(input: MigrationJobInput, principal: Principal): Answer<MigrationJobDetails>
@@ -192,6 +199,24 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     return ok({ pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus })
   }
 
+  const importedSources = async (): Promise<Array<{ readonly source: string; readonly view: MigrationImportedView }>> => {
+    const names = new Map((await jobs.listJobs(RECENT_JOBS, 0)).reverse().flatMap(({ source, phase, name }) =>
+      (source && phase === 'apply' ? [[source, name] as const] : [])))
+    const views = new Map<string, MigrationImportedView>()
+    for (const { source, kind, items, importedAt } of await deps.origins.listSources()) {
+      const read = readSource(source)
+      if (!read) continue
+      const known = views.get(source) ?? { id: sha256Hex(source), ...read, name: names.get(source) ?? null, pages: 0, assets: 0, importedAt: 0 }
+      views.set(source, { ...known, [kind === 'page' ? 'pages' : 'assets']: items, importedAt: Math.max(known.importedAt, importedAt) })
+    }
+    return [...views].map(([source, view]) => ({ source, view })).sort((left, right) => right.view.importedAt - left.view.importedAt)
+  }
+
+  const continuedSource = async (adapter: MigrationAdapter, id: string): Promise<ContinuedSource | null> => {
+    const found = (await importedSources()).find(({ view }) => view.id === id && view.adapter === adapter.id)
+    return found ? { source: found.source, name: found.view.name, importedAt: found.view.importedAt } : null
+  }
+
   const itemOf = async (jobId: string, itemId: string) => {
     const item = await jobs.findItem(itemId)
     return item?.jobId === jobId ? item : undefined
@@ -211,6 +236,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
 
   return {
     adapters: () => deps.adapters.map(adapterView),
+    imported: async () => (await importedSources()).map(({ view }) => view),
 
     async list({ limit, offset }) {
       const [total, records] = await Promise.all([jobs.countJobs(), jobs.listJobs(limit, offset)])
@@ -218,7 +244,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     },
     get,
 
-    async create({ adapter: adapterId, name = '', target: targetInput, options = {}, secrets: given = {} }, principal) {
+    async create({ adapter: adapterId, name = '', target: targetInput, continues: earlier, options = {}, secrets: given = {} }, principal) {
       const adapter = deps.adapters.find(({ id }) => id === adapterId)
       if (!adapter) return err(validationError('Unknown kind of source', 'adapter'))
       const secrets = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ''))
@@ -228,11 +254,13 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       if (!parsed.ok) return parsed
       const target = cleanTarget(targetInput)
       if (!target.ok) return target
+      const continues = earlier === undefined ? undefined : await continuedSource(adapter, earlier)
+      if (continues === null) return err(validationError('This wiki does not know that earlier import any more', 'continues'))
       const hasSecrets = Object.keys(secrets).length > 0
       if (hasSecrets && !deps.credentials) {
         return err(conflict('Credentials cannot be stored safely. An operator has to set KAWAII_WIKI_MIGRATION_SECRET or JWT_SECRET.'))
       }
-      const recent = await jobs.listJobs(500, 0)
+      const recent = await jobs.listJobs(RECENT_JOBS, 0)
       if (recent.filter(({ status }) => status === 'waiting' || status === 'active').length >= MAX_OPEN_JOBS) {
         return err(conflict('There are too many open import jobs. Finish or delete some first.'))
       }
@@ -243,7 +271,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
         adapter: adapter.id,
         adapterVersion: adapter.version,
         name: createRedactor(secrets)(name).trim().slice(0, MAX_NAME) || adapter.id,
-        options: JSON.stringify({ target: target.value, source: options } satisfies JobOptions),
+        options: JSON.stringify({ target: target.value, continues, source: options } satisfies JobOptions),
         phase: 'source',
         status: 'waiting',
         outcome: null,

@@ -10,7 +10,7 @@ import type { ConnectionAdapter, MigrationItem } from './adapter.ts'
 import { MigrationSourceError } from './errors.ts'
 import { SOURCE_PART_BYTES } from './files.ts'
 import {
-  createTestProcess, createTestWiki, PNG, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess, type TestWiki,
+  createTestProcess, createTestWiki, lastImport, PNG, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess, type TestWiki,
 } from './test-support.ts'
 import type { MigrationItemView } from './views.ts'
 
@@ -48,8 +48,11 @@ const edit = async ({ wiki }: Setup, path: string, content: string) => valueOf(a
 const itemsOf = async ({ service }: TestProcess, id: string): Promise<MigrationItemView[]> => valueOf(await service.items(id, {}, { limit: 200, offset: 0 }))
 const results = async (server: TestProcess, id: string): Promise<Record<string, string | null>> =>
   Object.fromEntries((await itemsOf(server, id)).map(({ title, state, reason }) => [title, reason ? `${state}: ${reason}` : state]))
-const importArchive = async (server: Setup, files: Record<string, string | Uint8Array>, target = {}) =>
-  await run(server, (await stageArchive(server, zipOf(files), { target })).id, 'apply')
+type Files = Readonly<Record<string, string | Uint8Array>>
+const importArchive = async (server: Setup, files: Files, target = {}, continues?: string) =>
+  await run(server, (await stageArchive(server, zipOf(files), { target, continues })).id, 'apply')
+/** A newer version of the archive that was imported last. */
+const importNewer = async (server: Setup, files: Files, target = {}) => await importArchive(server, files, target, await lastImport(server))
 
 describe('a dry run', () => {
   test('changes neither the wiki nor the source', async () => {
@@ -74,12 +77,12 @@ describe('importing again', () => {
     await importArchive(server, { 'a.md': 'A', 'b.md': 'B', 'c.md': 'C' })
     const revisions = rows(server, 'SELECT count(*) AS n FROM page_revisions')
     server.wiki.announcements.length = 0
-    const same = await importArchive(server, { 'a.md': 'A', 'b.md': 'B', 'c.md': 'C' })
+    const same = await importNewer(server, { 'a.md': 'A', 'b.md': 'B', 'c.md': 'C' })
     expect(same.summary?.pages).toMatchObject({ total: 3, unchanged: 3, updated: 0, created: 0 })
     expect(rows(server, 'SELECT count(*) AS n FROM page_revisions')).toEqual(revisions)
     expect(server.wiki.announcements).toEqual([])
 
-    const next = await importArchive(server, { 'a.md': 'A', 'b.md': 'B, longer', 'd.md': 'D' })
+    const next = await importNewer(server, { 'a.md': 'A', 'b.md': 'B, longer', 'd.md': 'D' })
     expect(next.summary?.pages).toMatchObject({ total: 3, unchanged: 1, updated: 1, created: 1 })
     expect(server.wiki.announcements.map(({ action, path }) => `${action} ${path}`)).toEqual(['updated b', 'created d'])
     // It is no longer in the source, but deleting it is a decision for people.
@@ -93,12 +96,12 @@ describe('importing again', () => {
     await edit(server, 'b', 'B, by a person')
     valueOf(await server.wiki.services.pages.archive('gone', server.wiki.admin))
     const files = { 'a.md': 'A2', 'b.md': 'B2', 'gone.md': 'G2' }
-    const kept = await importArchive(server, files)
+    const kept = await importNewer(server, files)
     expect(await results(server, kept.id)).toEqual({ a: 'skipped: changed-here', b: 'skipped: changed-here', gone: 'skipped: target-deleted' })
     expect(kept.outcome).toBe('partial')
     expect(await contentOf(server, 'b')).toBe('B, by a person')
 
-    await importArchive(server, files, { conflicts: 'replace' })
+    await importNewer(server, files, { conflicts: 'replace' })
     expect(await contentOf(server, 'team/a')).toBe('A2')
     expect(await contentOf(server, 'a')).toBeNull()
     expect(await contentOf(server, 'b')).toBe('B2')
@@ -116,6 +119,52 @@ describe('importing again', () => {
     const replaced = await importArchive(server, { 'a.md': 'Theirs', 'b.md': 'Theirs' }, { conflicts: 'replace' })
     expect(await results(server, replaced.id)).toEqual({ a: 'applied', b: 'skipped: path-in-trash' })
     expect(await contentOf(server, 'a')).toBe('Theirs')
+  }, TIMEOUT_MS)
+})
+
+describe('an archive', () => {
+  test('is another source unless an administrator says that it continues an earlier one', async () => {
+    const server = await setup()
+    const { service, wiki } = server
+    const first = await importArchive(server, { 'README.md': 'Team A', 'logo.png': PNG }, { pathPrefix: 'team' })
+    const other = await stageArchive(server, zipOf({ 'README.md': 'Team B', 'logo.png': PNG }), { target: { pathPrefix: 'team' } })
+    expect(other).toMatchObject({ continues: null, summary: { pages: { conflicts: 1, updated: 0 }, assets: { created: 1, unchanged: 0 } } })
+    await run(server, other.id, 'apply')
+    expect(await results(server, other.id)).toEqual({ README: 'skipped: path-taken', 'logo.png': 'applied' })
+    expect(await contentOf(server, 'team/readme')).toBe('Team A')
+
+    const [, earlier] = await service.imported()
+    expect(earlier).toMatchObject({ adapter: 'markdown-zip', name: first.name, pathPrefix: 'team', pages: 1, assets: 1 })
+    const newer = await stageArchive(server, zipOf({ 'README.md': 'Team A, newer', 'logo.png': PNG }), { target: { pathPrefix: 'team' }, continues: earlier!.id })
+    expect(newer).toMatchObject({ continues: { name: first.name }, summary: { pages: { updated: 1 }, assets: { unchanged: 1 } } })
+    await run(server, newer.id, 'apply')
+    expect(await contentOf(server, 'team/readme')).toBe('Team A, newer')
+    expect(await service.create({ adapter: 'markdown-zip', continues: 'unknown' }, wiki.admin)).toMatchObject({ ok: false, error: { kind: 'validation', field: 'continues' } })
+  }, TIMEOUT_MS)
+
+  test('that replaced a page of another one gives it back as that one left it', async () => {
+    const server = await setup()
+    const first = await importArchive(server, { 'README.md': 'Team A' })
+    const second = await importArchive(server, { 'README.md': 'Team B' }, { conflicts: 'replace' })
+    expect(await contentOf(server, 'readme')).toBe('Team B')
+    expect(await results(server, (await run(server, second.id, 'rollBack')).id)).toEqual({ README: 'withdrawn' })
+    expect(await contentOf(server, 'readme')).toBe('Team A')
+    expect(await results(server, (await run(server, first.id, 'rollBack')).id)).toEqual({ README: 'withdrawn' })
+    expect(await contentOf(server, 'readme')).toBeNull()
+  }, TIMEOUT_MS)
+
+  test('brings a file again that has been deleted since the preview', async () => {
+    const server = await setup()
+    const files = { 'a.md': '![x](x.png)', 'x.png': PNG }
+    await importArchive(server, files)
+    const job = await stageArchive(server, zipOf(files), { continues: await lastImport(server) })
+    expect(job.summary?.assets).toMatchObject({ unchanged: 1 })
+    const { id: old } = rows(server, 'SELECT id FROM assets')[0]!
+    valueOf(await server.wiki.services.assets.remove(String(old), server.wiki.admin))
+    expect(await run(server, job.id, 'apply')).toMatchObject({ outcome: 'complete', summary: { pages: { updated: 1 }, assets: { created: 1 } } })
+    const [file] = rows(server, 'SELECT id FROM assets WHERE deleted_at IS NULL')
+    expect(file!.id).not.toBe(old)
+    expect(await contentOf(server, 'a')).toContain(String(file!.id))
   }, TIMEOUT_MS)
 })
 
@@ -184,10 +233,10 @@ describe('a rollback', () => {
   test('of a later job makes the earlier one current again', async () => {
     const server = await setup()
     const first = await importArchive(server, { 'a.md': 'One' })
-    const second = await importArchive(server, { 'a.md': 'Two' })
+    const second = await importNewer(server, { 'a.md': 'Two' })
     expect(await results(server, (await run(server, second.id, 'rollBack')).id)).toEqual({ a: 'withdrawn' })
     expect(await contentOf(server, 'a')).toBe('One')
-    expect((await stageArchive(server, zipOf({ 'a.md': 'One' }))).summary?.pages).toMatchObject({ unchanged: 1 })
+    expect((await stageArchive(server, zipOf({ 'a.md': 'One' }), { continues: await lastImport(server) })).summary?.pages).toMatchObject({ unchanged: 1 })
     expect(await results(server, (await run(server, first.id, 'rollBack')).id)).toEqual({ a: 'withdrawn' })
     expect(await contentOf(server, 'a')).toBeNull()
   }, TIMEOUT_MS)
@@ -195,7 +244,7 @@ describe('a rollback', () => {
   test('of an earlier job leaves what a later one has written', async () => {
     const server = await setup()
     const first = await importArchive(server, { 'a.md': 'One' })
-    await importArchive(server, { 'a.md': 'Two' })
+    await importNewer(server, { 'a.md': 'Two' })
     expect(await results(server, (await run(server, first.id, 'rollBack')).id)).toEqual({ a: 'kept: imported-again' })
     expect(await contentOf(server, 'a')).toBe('Two')
   }, TIMEOUT_MS)

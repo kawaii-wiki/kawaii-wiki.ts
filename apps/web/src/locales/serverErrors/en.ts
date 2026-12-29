@@ -266,6 +266,7 @@ export const en = [
   'The value is not valid',
   'There are too many open import jobs. Finish or delete some first.',
   'This value contains a credential. Enter it in the field for credentials.',
+  'This wiki does not know that earlier import any more',
   'Unknown kind of source',
 
   'Request body could not be read',

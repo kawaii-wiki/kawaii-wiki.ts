@@ -116,6 +116,13 @@ export const run = async (process: TestProcess, id: string, action: 'check' | 'p
   return valueOf(await service.get(id))
 }
 
+/** What to pass as `continues` for a newer version of the last import. */
+export const lastImport = async ({ service }: Pick<TestProcess, 'service'>): Promise<string> => {
+  const [last] = await service.imported()
+  if (!last) throw new Error('Nothing was imported before')
+  return last.id
+}
+
 /** Uploads an archive and plans the import. */
 export const stageArchive = async (process: TestProcess, archive: Uint8Array, input: Partial<MigrationJobInput> = {}): Promise<MigrationJobDetails> => {
   const { service, wiki } = process

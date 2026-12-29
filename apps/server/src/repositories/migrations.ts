@@ -148,6 +148,15 @@ export interface ContentOriginRecord {
   readonly importedAt: number
 }
 
+/** What one source has brought and is still known, by kind. */
+export interface ContentSourceCount {
+  readonly source: string
+  readonly kind: ContentOriginKind
+  readonly items: number
+  /** When the last of them came. */
+  readonly importedAt: number
+}
+
 /** A job is only changed while it still looks like this. */
 export type MigrationJobGuard = Partial<Pick<MigrationJobRecord, 'phase' | 'status' | 'claimId' | 'sourceSize'>>
 export type MigrationJobChanges = Partial<Omit<MigrationJobRecord, 'id'>>
@@ -243,6 +252,7 @@ export interface MigrationRepository {
 export interface ContentOriginRepository {
   find(ids: readonly string[]): Promise<ContentOriginRecord[]>
   listByTargets(targetIds: readonly string[]): Promise<ContentOriginRecord[]>
+  listSources(): Promise<ContentSourceCount[]>
   save(record: ContentOriginRecord): Promise<void>
   remove(id: string): Promise<void>
 }

@@ -35,8 +35,9 @@ export interface MigrationFinding {
 export interface MigrationInventory {
   /**
    * Names the source, such as its address and space. Two jobs with the same
-   * name update the same pages. An archive without a name of its own can leave
-   * it out: then every import to the same place counts as the same source.
+   * name and folder update the same pages. Leave it out when the source does not
+   * say where it comes from: then an administrator chooses the import that it is
+   * a newer version of, and without that choice it counts as another source.
    */
   readonly sourceId?: string
   /** Version of the other system or of its export format. */

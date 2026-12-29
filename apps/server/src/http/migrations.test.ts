@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDb, type DB } from '../db/client.ts'
 import { PNG, zipOf } from '../migration/test-support.ts'
-import type { MigrationItemView, MigrationJobDetails } from '../migration/views.ts'
+import type { MigrationImportedView, MigrationItemView, MigrationJobDetails } from '../migration/views.ts'
 import { createApp, type App, type AppDeps } from './app.ts'
 import { createSqliteDatabaseAdapter } from './database-adapter.ts'
 import { testEnv } from './test-support.ts'
@@ -81,17 +81,20 @@ const act = async (fixture: Fixture, id: string, action: string, body?: unknown)
   return settle(fixture, id)
 }
 
-const createJob = async ({ app, admin }: Fixture, archive: Uint8Array, target = {}): Promise<Job> => {
-  const job = await jobOf(send(app, 'POST', '/api/admin/migrations', admin, { adapter: 'markdown-zip', name: 'Notes', target }))
+const importedInto = async ({ app, admin }: Fixture): Promise<MigrationImportedView[]> =>
+  (await send<{ imported: MigrationImportedView[] }>(app, 'GET', '/api/admin/migration-sources', admin)).imported
+
+const createJob = async ({ app, admin }: Fixture, archive: Uint8Array, target = {}, continues?: string): Promise<Job> => {
+  const job = await jobOf(send(app, 'POST', '/api/admin/migrations', admin, { adapter: 'markdown-zip', name: 'Notes', target, continues }))
   return jobOf(send(app, 'PUT', `/api/admin/migrations/${job.id}/source?offset=0`, admin, archive))
 }
-const stageJob = async (fixture: Fixture, archive: Uint8Array, target = {}): Promise<Job> => {
-  const { id } = await createJob(fixture, archive, target)
+const stageJob = async (fixture: Fixture, archive: Uint8Array, target = {}, continues?: string): Promise<Job> => {
+  const { id } = await createJob(fixture, archive, target, continues)
   await act(fixture, id, 'check')
   return act(fixture, id, 'prepare')
 }
-const applyJob = async (fixture: Fixture, archive: Uint8Array, target = {}): Promise<Job> =>
-  act(fixture, (await stageJob(fixture, archive, target)).id, 'apply', { backupConfirmed: true })
+const applyJob = async (fixture: Fixture, archive: Uint8Array, target = {}, continues?: string): Promise<Job> =>
+  act(fixture, (await stageJob(fixture, archive, target, continues)).id, 'apply', { backupConfirmed: true })
 
 const itemsOf = async ({ app, admin }: Fixture, id: string, query = ''): Promise<MigrationItemView[]> =>
   (await send<{ items: MigrationItemView[] }>(app, 'GET', `/api/admin/migrations/${id}/items?${query}`, admin)).items
@@ -163,10 +166,23 @@ describe('import jobs', () => {
     const fixture = await createFixture()
     await applyJob(fixture, zipOf(NOTES))
     const before = fixture.db.$client.prepare('SELECT id, updated_at FROM pages ORDER BY id').all()
-    const again = await applyJob(fixture, zipOf(NOTES))
-    expect(again).toMatchObject({ status: 'done', outcome: 'complete', summary: { pages: { unchanged: 2 }, assets: { unchanged: 1 } } })
+    const [notes] = await importedInto(fixture)
+    expect(notes).toMatchObject({ adapter: 'markdown-zip', name: 'Notes', pathPrefix: '', pages: 2, assets: 1 })
+    const again = await applyJob(fixture, zipOf(NOTES), {}, notes!.id)
+    expect(again).toMatchObject({ status: 'done', outcome: 'complete', continues: { name: 'Notes', importedAt: notes!.importedAt }, summary: { pages: { unchanged: 2 }, assets: { unchanged: 1 } } })
     expect(again.sameAs).toHaveLength(1)
     expect(fixture.db.$client.prepare('SELECT id, updated_at FROM pages ORDER BY id').all()).toEqual(before)
+  }, TIMEOUT_MS)
+
+  test('do not take another archive for a newer version because its files have the same names', async () => {
+    const fixture = await createFixture()
+    await applyJob(fixture, zipOf({ 'README.md': 'Team A' }))
+    const other = await applyJob(fixture, zipOf({ 'README.md': 'Team B' }))
+    expect(other).toMatchObject({ outcome: 'partial', continues: null, summary: { pages: { conflicts: 1, updated: 0 } } })
+    expect((await itemsOf(fixture, other.id)).map(({ path, reason }) => [path, reason])).toEqual([['readme', 'path-taken']])
+    expect(await contentOf(fixture, 'readme')).toBe('Team A')
+    const unknown = await request(fixture.app, 'POST', '/api/admin/migrations', fixture.admin, { adapter: 'markdown-zip', continues: 'unknown' })
+    expect([unknown.status, await unknown.json()]).toMatchObject([422, { error: { field: 'continues' } }])
   }, TIMEOUT_MS)
 
   test('need a confirmed backup, and steps in the right order', async () => {
@@ -284,14 +300,18 @@ describe('where pages came from', () => {
     const again = await send<typeof backup>(target.app, 'GET', '/api/export/site', target.admin)
     expect(again.pages.map(({ path, origins }) => ({ path, origins }))).toEqual(backup.pages.map(({ path, origins }) => ({ path, origins })))
 
-    const job = await applyJob(target, zipOf({ ...NOTES, 'home.md': '# Home 2\n', 'guide/start.md': '# Start 2\n' }))
+    // The jobs are not in the backup, so the name of the import is gone.
+    const [earlier] = await importedInto(target)
+    expect(earlier).toMatchObject({ adapter: 'markdown-zip', name: null, pages: 2 })
+    const job = await applyJob(target, zipOf({ ...NOTES, 'home.md': '# Home 2\n', 'guide/start.md': '# Start 2\n' }), {}, earlier!.id)
     const items = await itemsOf(target, job.id, 'kind=page')
     expect(items.map(({ path, state, reason }) => [path, state, reason])).toEqual([['home', 'skipped', 'changed-here'], ['guide/start', 'applied', null]])
     expect(paths(target)).toEqual(['guide/start', 'home'])
   }, TIMEOUT_MS)
 
   test('is only taken from a backup as far as it makes sense', async () => {
-    const { app, admin, db } = await createFixture()
+    const fixture = await createFixture()
+    const { app, admin, db } = fixture
     const origins = [null, 5, {}, { source: 'x', externalId: 'y', sourceHash: 'a', appliedHash: 'b', url: 'javascript:alert(1)', metadata: 'no', importedAt: 'no' }]
     const { results } = await send<{ results: Array<{ ok: boolean }> }>(app, 'POST', '/api/import/site', admin, {
       pages: [{ path: 'a', title: 'A', content: 'A', labels: '[]', origins }],
@@ -299,6 +319,7 @@ describe('where pages came from', () => {
     expect(results).toMatchObject([{ ok: true }])
     expect(db.$client.prepare('SELECT source, url, metadata, target_version, imported_at FROM content_origins').all())
       .toEqual([{ source: 'x', url: null, metadata: '{}', target_version: 0, imported_at: 0 }])
+    expect(await importedInto(fixture)).toEqual([])
   }, TIMEOUT_MS)
 
   test('is known for a full archive of another wiki, with labels, order and files', async () => {

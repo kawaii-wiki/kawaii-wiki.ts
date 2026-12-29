@@ -217,6 +217,11 @@ export const createPostgresContentOriginRepository = (db: PostgresDb): ContentOr
       ? db.select().from(contentOrigins).where(inArray(contentOrigins.targetId, [...targetIds])).orderBy(asc(contentOrigins.id))
       : []
   },
+  async listSources() {
+    const { source, kind, importedAt } = contentOrigins
+    const rows = await db.select({ source, kind, items: count(), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind)
+    return rows.map((row) => ({ ...row, importedAt: Number(row.importedAt) }))
+  },
   async save(record) {
     const { id: _id, ...changes } = record
     await db.insert(contentOrigins).values(record).onConflictDoUpdate({ target: contentOrigins.id, set: changes })

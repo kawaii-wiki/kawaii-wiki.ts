@@ -1324,6 +1324,12 @@ export const en = {
   migrationSource: 'Source',
   migrationSourceMarkdownZip: 'Markdown files in a ZIP archive',
   migrationSourceMarkdownZipHint: 'A Markdown ZIP from this wiki, or a folder of notes from another tool.',
+  migrationContinues: 'Newer version of',
+  migrationContinuesNothing: 'No earlier import',
+  migrationContinuesHint: 'Choose the import whose pages this archive updates. Otherwise a page with the same path counts as another page.',
+  migrationContinuesNote: 'Newer version of: {name}, {date}',
+  migrationImported: { one: '{name}, {date}, {count} page', other: '{name}, {date}, {count} pages' },
+  migrationImportedUnnamed: 'Earlier import',
   migrationFolder: 'Folder for the pages',
   migrationFolderHint: 'Leave it empty to import to the top level.',
   migrationConflicts: 'When a page exists already',
@@ -1400,6 +1406,7 @@ export const en = {
   migrationBlocker: 'Prevents the import',
   migrationWarning: 'Warning',
   migrationNote: 'Note',
+  migrationSameAsOther: 'This source was imported before: {name}, {date}. To update those pages, create a new import job and choose that import under “Newer version of”.',
   migrationSameAs: 'This source was imported before: {name}, {date}. Pages that have not changed since then stay as they are.',
   migrationPlan: 'Changes to the wiki',
   migrationPlanHint: 'Nothing has been written yet.',
@@ -1491,6 +1498,7 @@ export const en = {
   migrationWhyAdapterChanged: 'The wiki was updated and reads this source differently now. Create the job again.',
   migrationWhyInterrupted: 'The server stopped several times at the same place.',
   migrationWhyUnexpected: 'An unexpected error occurred. The log has the details.',
+  migrationWhyLinksPending: 'Links to items that came later may be missing on this page.',
   migrationWhyItemFailed: 'One page or file could not be processed.',
 
   // Counts

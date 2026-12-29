@@ -222,6 +222,10 @@ export const createSqliteContentOriginRepository = (db: DB): ContentOriginReposi
       ? db.select().from(contentOrigins).where(inArray(contentOrigins.targetId, [...targetIds])).orderBy(asc(contentOrigins.id)).all()
       : []
   },
+  async listSources() {
+    const { source, kind, importedAt } = contentOrigins
+    return db.select({ source, kind, items: count(), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind).all()
+  },
   async save(record) {
     const { id: _id, ...changes } = record
     db.insert(contentOrigins).values(record).onConflictDoUpdate({ target: contentOrigins.id, set: changes }).run()
