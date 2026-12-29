@@ -253,7 +253,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
       <BaseRowPanel :state="state" :row-id="openRow" @close="openRow = null" />
       <BasePropertyDialog
         :open="Boolean(propertyDialog)" :base="base" :property="propertyDialog?.property ?? null"
-        @close="propertyDialog = null" @changed="(next) => { propertyDialog = null; void state.acceptBase(next) }"
+        @close="propertyDialog = null" @changed="(next) => { propertyDialog = null; void state.acceptBase(next) }" @stale="state.reload()"
       />
 
       <BaseExportDialog :open="transfer === 'export'" :base="base" :properties="shownProperties" :selection="selection" @close="transfer = null" />

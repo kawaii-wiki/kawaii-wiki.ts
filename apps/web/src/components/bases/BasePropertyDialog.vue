@@ -17,7 +17,7 @@ import {
 } from '@kawaii-wiki/core'
 import { Api, type BaseDetail, type PropertyChange } from '@/lib/api'
 import { newId, statusConfig, typeLabel } from '@/lib/bases'
-import { friendlyError } from '@/lib/friendlyErrors'
+import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
@@ -28,7 +28,12 @@ const props = defineProps<{
   /** `null` adds a new one. */
   property: BaseProperty | null
 }>()
-const emit = defineEmits<{ close: []; changed: [base: BaseDetail, property: BaseProperty] }>()
+const emit = defineEmits<{
+  close: []
+  changed: [base: BaseDetail, property: BaseProperty]
+  /** Somebody else was faster: the Base has to be read again. */
+  stale: []
+}>()
 const { t } = useI18n()
 
 const colorLabels: Record<OptionColor, MessageKey> = {
@@ -66,8 +71,12 @@ const useConfig = (config: PropertyConfig): void => {
   multiple.value = config.multiple !== false
 }
 
+/** The version of the properties that the dialog was filled from. A change to a newer one is refused. */
+let openedVersion = 0
+
 watch(() => [props.open, props.property] as const, ([open]) => {
   if (!open) return
+  openedVersion = props.base.schemaVersion
   name.value = props.property?.name ?? ''
   type.value = props.property?.type ?? 'text'
   useConfig(props.property?.config ?? {})
@@ -116,7 +125,7 @@ const save = async (): Promise<void> => {
     const patch = {
       name: name.value,
       ...(fixedType.value ? {} : { type: type.value, ...(madeOfTexts ? {} : { config: config.value }) }),
-      expectedVersion: props.base.schemaVersion,
+      expectedVersion: openedVersion,
     }
     if (!preview.value) {
       const planned = await Api.bases.updateProperty(props.base.id, props.property.id, { ...patch, dryRun: true })
@@ -129,6 +138,7 @@ const save = async (): Promise<void> => {
     emit('changed', changed.base, changed.property)
   } catch (cause) {
     error.value = friendlyError(cause)
+    if (isConflict(cause)) emit('stale')
   } finally {
     saving.value = false
   }

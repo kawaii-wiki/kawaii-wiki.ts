@@ -68,6 +68,8 @@ export const useBase = (source: () => BaseSource) => {
 
   let request = 0
   let saving = 0
+  /** The version of the view that the unsaved settings were made on. Saving them over a newer one is refused. */
+  let draftVersion = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const queryBody = (): BaseQueryBody => ({
@@ -130,7 +132,10 @@ export const useBase = (source: () => BaseSource) => {
         view.value = base.value.views[0] ?? null
       }
       missing.value = false
-      if (settings && base.value && view.value?.id === viewId) draft.value = readViewConfig(settings, base.value.properties)
+      if (settings && base.value && view.value?.id === viewId) {
+        draft.value = readViewConfig(settings, base.value.properties)
+        draftVersion = view.value!.version
+      }
     } catch (cause) {
       if (overtaken()) return await reload()
       missing.value = cause instanceof ApiClientError && (cause.kind === 'not_found' || cause.kind === 'forbidden')
@@ -325,6 +330,8 @@ export const useBase = (source: () => BaseSource) => {
   }
 
   const changeConfig = (patch: Partial<ViewConfig>): void => {
+    // Without unsaved settings, the change is made on what is shown now.
+    if (!dirty.value) draftVersion = view.value?.version ?? 0
     const next = Object.fromEntries(Object.entries({ ...config.value, ...patch }).filter(([, value]) => value !== undefined && value !== null && !(Array.isArray(value) && !value.length))) as ViewConfig
     const needsRows = (['filter', 'sorts', 'groupBy', 'aggregates'] as const).some((key) => !same(next[key], config.value[key]))
     draft.value = same(next, view.value?.config ?? {}) ? null : next
@@ -335,6 +342,7 @@ export const useBase = (source: () => BaseSource) => {
     if (next.id === view.value?.id && !settings) return
     view.value = next
     draft.value = settings
+    draftVersion = next.version
     answer.value = null
     await loadRows()
   }
@@ -342,7 +350,7 @@ export const useBase = (source: () => BaseSource) => {
   const saveView = async (): Promise<boolean> => {
     const current = view.value
     if (!current || !draft.value) return false
-    const saved = await attempt(() => Api.bases.updateView(current.id, { config: draft.value!, expectedVersion: current.version }))
+    const saved = await attempt(() => Api.bases.updateView(current.id, { config: draft.value!, expectedVersion: draftVersion }))
     if (!saved) return false
     view.value = saved
     draft.value = null
@@ -360,7 +368,10 @@ export const useBase = (source: () => BaseSource) => {
     const saved = await attempt(() => Api.bases.updateView(target.id, { name, expectedVersion: target.version }))
     if (!saved) return
     replaceView(saved)
-    if (view.value?.id === saved.id) view.value = saved
+    if (view.value?.id !== saved.id) return
+    // The person's own new name is no reason to refuse their unsaved settings.
+    if (draftVersion === target.version) draftVersion = saved.version
+    view.value = saved
   }
 
   const addView = async (input: { name: string; type?: string; config?: ViewConfig; copyOf?: string }): Promise<BaseView | null> => {
