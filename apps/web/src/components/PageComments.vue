@@ -85,11 +85,11 @@ watch(() => props.path, load, { immediate: true })
 <template>
   <section v-if="policy.visible" id="comments" class="mt-10 border-t border-gray-200 pt-5 dark:border-gray-800">
     <div class="flex items-center justify-between gap-3">
-      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500">{{ t('comments') }}</h2>
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('comments') }}</h2>
       <span v-if="comments.length" class="text-xs text-[var(--c-text-muted)]">{{ comments.length }}</span>
     </div>
 
-    <p v-if="error" class="mt-3 text-sm text-red-600">{{ error }}</p>
+    <p v-if="error" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" class="mt-3" :label="t('loadingComments')" :lines="2" />
 
     <div v-else class="mt-3 space-y-3">
@@ -106,7 +106,7 @@ watch(() => props.path, load, { immediate: true })
               class="prose dark:prose-invert max-w-none text-sm"
               v-html="renderBody(comment.body)"
             ></div>
-            <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+            <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--c-text-muted)]">
               <span class="font-medium text-gray-700 dark:text-gray-300">{{ comment.authorName || t('anonymous') }}</span>
               <span>{{ formatDateTime(comment.createdAt) }}</span>
               <span v-if="comment.mentions.length">
@@ -125,7 +125,7 @@ watch(() => props.path, load, { immediate: true })
           </div>
         </div>
       </article>
-      <p v-if="!comments.length" class="text-sm text-gray-500">{{ t('noCommentsYet') }}</p>
+      <p v-if="!comments.length" class="text-sm text-[var(--c-text-muted)]">{{ t('noCommentsYet') }}</p>
     </div>
 
     <form v-if="policy.writable" class="comments-form mt-4 space-y-2" @submit.prevent="submit">

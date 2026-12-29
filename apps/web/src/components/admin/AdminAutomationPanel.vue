@@ -4,8 +4,24 @@ import { computed, ref } from 'vue'
 import { Api, type AutomationRuleView } from '@/lib/api'
 import Skeleton from '@/components/Skeleton.vue'
 import { useAsyncData } from '@/composables/useAsyncData'
+import { useDialogs } from '@/composables/useDialogs'
+import { useI18n, type MessageKey } from '@/lib/i18n'
+import { pageStatuses, statusLabel } from '@/lib/labels'
 
+const { formatDate, t } = useI18n()
+const dialogs = useDialogs()
 const { data: rules, loading, error, reload: load } = useAsyncData<AutomationRuleView[]>(Api.adminAutomationRules, { initial: [] })
+const triggers = [
+  { value: 'page.created', label: 'triggerPageCreated' },
+  { value: 'page.updated', label: 'triggerPageUpdated' },
+  { value: 'page.deleted', label: 'triggerPageDeleted' },
+  { value: 'page.moved', label: 'triggerPageMoved' },
+  { value: 'comment.created', label: 'triggerCommentCreated' },
+] as const satisfies ReadonlyArray<{ value: AutomationRuleView['config']['trigger']; label: MessageKey }>
+const triggerLabel = (value: string): string => {
+  const known = triggers.find((option) => option.value === value)
+  return known ? t(known.label) : value
+}
 const name = ref('')
 const trigger = ref<AutomationRuleView['config']['trigger']>('page.updated')
 const pathPrefix = ref('')
@@ -94,6 +110,7 @@ async function createRule(): Promise<void> {
 }
 
 async function deleteRule(rule: AutomationRuleView): Promise<void> {
+  if (!await dialogs.confirm({ message: t('deleteAutomationRuleConfirm', { name: rule.name }), danger: true, confirmLabel: t('deleteRule') })) return
   error.value = null
   try {
     await Api.adminDeleteAutomationRule(rule.id)
@@ -106,24 +123,24 @@ async function deleteRule(rule: AutomationRuleView): Promise<void> {
 function describeConditions(rule: AutomationRuleView): string {
   const c = rule.config.conditions
   return [
-    rule.config.trigger,
+    triggerLabel(rule.config.trigger),
     c.pathPrefix ? `/${c.pathPrefix}` : '',
-    c.label ? `label:${c.label}` : '',
-    c.status ? `status:${c.status}` : '',
-    c.authorId ? `author:${c.authorId}` : '',
-    c.locale ? `locale:${c.locale}` : '',
-    c.spaceKey ? `space:${c.spaceKey}` : '',
+    c.label ? t('ruleLabel', { value: c.label }) : '',
+    c.status ? t('ruleStatus', { value: statusLabel(c.status) }) : '',
+    c.authorId ? t('ruleAuthor', { value: c.authorId }) : '',
+    c.locale ? t('ruleLocale', { value: c.locale }) : '',
+    c.spaceKey ? t('ruleSpace', { value: c.spaceKey }) : '',
   ].filter(Boolean).join(' · ')
 }
 
 function describeActions(rule: AutomationRuleView): string {
   const a = rule.config.actions
   return [
-    a.addLabel ? `add label:${a.addLabel}` : '',
-    a.setStatus ? `set status:${a.setStatus}` : '',
-    'setReviewAt' in a ? `review:${a.setReviewAt ? new Date(a.setReviewAt).toLocaleDateString() : 'clear'}` : '',
-    a.moveToPath ? `move under /${a.moveToPath}` : '',
-    a.fireWebhookEvent ? `webhook:${a.fireWebhookEvent}` : '',
+    a.addLabel ? t('ruleAddLabel', { value: a.addLabel }) : '',
+    a.setStatus ? t('ruleSetStatus', { value: statusLabel(a.setStatus) }) : '',
+    'setReviewAt' in a ? (a.setReviewAt ? t('ruleReviewDate', { value: formatDate(a.setReviewAt) }) : t('clearReviewDate')) : '',
+    a.moveToPath ? t('ruleMoveUnder', { path: a.moveToPath }) : '',
+    a.fireWebhookEvent ? t('ruleWebhook', { value: a.fireWebhookEvent }) : '',
   ].filter(Boolean).join(' · ')
 }
 
@@ -131,69 +148,65 @@ function describeActions(rule: AutomationRuleView): string {
 
 <template>
   <section>
-    <h2 class="text-lg font-semibold mb-3">Automation rules</h2>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
-    <Skeleton v-if="loading" class="mb-3" label="Loading automation rules" :lines="3" />
+    <h2 class="text-lg font-semibold mb-3">{{ t('automationRules') }}</h2>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <Skeleton v-if="loading" class="mb-3" :label="t('loadingAutomationRules')" :lines="3" />
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_24rem] gap-4">
       <div class="card overflow-hidden">
         <table class="w-full text-sm">
           <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
-            <tr><th class="p-3 font-medium">Rule</th><th class="p-3 font-medium">Effect</th><th class="p-3 font-medium w-24">Actions</th></tr>
+            <tr><th class="p-3 font-medium">{{ t('rule') }}</th><th class="p-3 font-medium">{{ t('automationEffect') }}</th><th class="p-3 font-medium w-24">{{ t('actions') }}</th></tr>
           </thead>
           <tbody>
-            <tr v-if="!rules.length"><td class="p-3 text-gray-500" colspan="3">No automation rules yet.</td></tr>
+            <tr v-if="!rules.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="3">{{ t('noAutomationRulesYet') }}</td></tr>
             <tr v-for="rule in rules" :key="rule.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
               <td class="p-3">
                 <div class="font-medium">{{ rule.name }}</div>
-                <div class="text-xs font-mono text-gray-500">{{ describeConditions(rule) }}</div>
-                <div class="text-xs text-gray-500">priority {{ rule.priority }}{{ rule.stopOnMatch ? ' · stop on match' : '' }}</div>
+                <div class="text-xs text-[var(--c-text-muted)]">{{ describeConditions(rule) }}</div>
+                <div class="text-xs text-[var(--c-text-muted)]">{{ t('priorityValue', { value: rule.priority }) }}{{ rule.stopOnMatch ? ` · ${t('stopOnMatchShort')}` : '' }}</div>
               </td>
-              <td class="p-3 text-gray-500">{{ describeActions(rule) }}</td>
-              <td class="p-3"><button class="btn-danger" type="button" @click="deleteRule(rule)">Delete</button></td>
+              <td class="p-3 text-[var(--c-text-muted)]">{{ describeActions(rule) }}</td>
+              <td class="p-3"><button class="btn-danger" type="button" @click="deleteRule(rule)">{{ t('delete') }}</button></td>
             </tr>
           </tbody>
         </table>
       </div>
       <form class="card p-4 space-y-3" @submit.prevent="createRule">
-        <input v-model="name" class="input" placeholder="Rule name" aria-label="Rule name" />
-        <select v-model="trigger" class="input" aria-label="Trigger">
-          <option value="page.created">page.created</option>
-          <option value="page.updated">page.updated</option>
-          <option value="page.deleted">page.deleted</option>
-          <option value="page.moved">page.moved</option>
-          <option value="comment.created">comment.created</option>
+        <input v-model="name" class="input" :placeholder="t('ruleName')" :aria-label="t('ruleName')" />
+        <select v-model="trigger" class="input" :aria-label="t('trigger')">
+          <option v-for="option in triggers" :key="option.value" :value="option.value">{{ t(option.label) }}</option>
         </select>
         <div class="grid grid-cols-2 gap-2">
-          <input v-model.number="priority" class="input" type="number" placeholder="Priority" aria-label="Priority" />
+          <input v-model.number="priority" class="input" type="number" :placeholder="t('priority')" :aria-label="t('priority')" />
           <label class="flex items-center gap-2 text-sm">
             <input v-model="stopOnMatch" type="checkbox" />
-            <span>Stop on match</span>
+            <span>{{ t('stopOnMatch') }}</span>
           </label>
         </div>
         <div class="space-y-2">
-          <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Conditions</div>
-          <input v-model="pathPrefix" class="input" placeholder="Path prefix, e.g. docs/runbooks" aria-label="Condition path prefix" />
-          <input v-model="conditionLabel" class="input" placeholder="Existing label" aria-label="Condition label" />
-          <select v-model="conditionStatus" class="input" aria-label="Condition status"><option value="">any status</option><option value="draft">draft</option><option value="in-review">in-review</option><option value="verified">verified</option><option value="outdated">outdated</option></select>
-          <input v-model="authorId" class="input" placeholder="Author/user id" aria-label="Author or user ID" />
+          <div class="text-xs font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('conditions') }}</div>
+          <input v-model="pathPrefix" class="input" :placeholder="t('conditionPathPlaceholder')" :aria-label="t('conditionPath')" />
+          <input v-model="conditionLabel" class="input" :placeholder="t('existingLabel')" :aria-label="t('conditionLabel')" />
+          <select v-model="conditionStatus" class="input" :aria-label="t('conditionStatus')"><option value="">{{ t('anyStatus') }}</option><option v-for="option in pageStatuses" :key="option" :value="option">{{ statusLabel(option) }}</option></select>
+          <input v-model="authorId" class="input" :placeholder="t('authorOrUserId')" :aria-label="t('authorOrUserId')" />
           <div class="grid grid-cols-2 gap-2">
-            <input v-model="locale" class="input" placeholder="Locale" aria-label="Condition locale" />
-            <input v-model="spaceKey" class="input" placeholder="Space" aria-label="Condition space" />
+            <input v-model="locale" class="input" :placeholder="t('locale')" :aria-label="t('conditionLocale')" />
+            <input v-model="spaceKey" class="input" :placeholder="t('spaceFilter')" :aria-label="t('conditionSpace')" />
           </div>
         </div>
         <div class="space-y-2">
-          <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Actions</div>
-          <input v-model="addLabel" class="input" placeholder="Label to add" aria-label="Label to add" />
-          <select v-model="setStatus" class="input" aria-label="Status to set"><option value="">leave status</option><option value="draft">draft</option><option value="in-review">in-review</option><option value="verified">verified</option><option value="outdated">outdated</option></select>
-          <input v-model="reviewAtDate" class="input" type="date" :disabled="clearReviewAt" aria-label="Review date to set" />
+          <div class="text-xs font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('automationActions') }}</div>
+          <input v-model="addLabel" class="input" :placeholder="t('labelToAdd')" :aria-label="t('labelToAdd')" />
+          <select v-model="setStatus" class="input" :aria-label="t('statusToSet')"><option value="">{{ t('leaveStatus') }}</option><option v-for="option in pageStatuses" :key="option" :value="option">{{ statusLabel(option) }}</option></select>
+          <input v-model="reviewAtDate" class="input" type="date" :disabled="clearReviewAt" :aria-label="t('reviewDateToSet')" />
           <label class="flex items-center gap-2 text-sm">
             <input v-model="clearReviewAt" type="checkbox" />
-            <span>Clear review date</span>
+            <span>{{ t('clearReviewDate') }}</span>
           </label>
-          <input v-model="moveToPath" class="input" placeholder="Move under path" aria-label="Move under path" />
-          <input v-model="fireWebhookEvent" class="input" placeholder="Webhook event to fire" aria-label="Webhook event to fire" />
+          <input v-model="moveToPath" class="input" :placeholder="t('moveUnderPath')" :aria-label="t('moveUnderPath')" />
+          <input v-model="fireWebhookEvent" class="input" :placeholder="t('webhookEventToFire')" :aria-label="t('webhookEventToFire')" />
         </div>
-        <button class="btn-primary" type="submit" :disabled="!hasAction">Create rule</button>
+        <button class="btn-primary" type="submit" :disabled="!hasAction">{{ t('createRule') }}</button>
       </form>
     </div>
   </section>

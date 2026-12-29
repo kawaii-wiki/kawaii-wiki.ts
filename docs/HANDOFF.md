@@ -243,7 +243,9 @@ Each item notes **where to plug in**.
 - [x] OAuth/OIDC strategy — generic and multi-provider OIDC config, login start/callback,
       account linking, registration controls, and domain allow-listing are implemented.
 - [x] Comments — page comments with mentions, resolve/update/delete, and webhook events are implemented.
-- [ ] Tags, multi-site, i18n, SSR.
+- [x] Interface language — English and Japanese catalogs in `apps/web/src/locales`; add a
+      language by translating `en.ts` and registering it in `index.ts`.
+- [ ] Tags, multi-site, SSR.
 - [ ] **Rust-backed search adapter.** Keep SQLite FTS5 as the default embedded engine; the
       `SearchIndexer` interface now exists, so future swaps no longer need page/comment/asset
       write paths to know FTS5 details. Best first external option is
@@ -298,7 +300,8 @@ apps/server/src/
 apps/web/src/
   lib/api.ts       Eden Treaty client + Api.* methods (the only place treaty is used)
   lib/branding.ts  applies runtime title/favicon/custom CSS/custom head HTML
-  lib/i18n.ts      EN/JA message catalog + date/time formatting settings
+  locales/         message catalogs (en, ja) and the language registry
+  lib/i18n.ts      message lookup, plurals + date/time formatting settings
   lib/markdownEnhance.ts  code-copy, KaTeX CSS, Mermaid rendering, content-tab enhancement
   lib/pageTemplates.ts  built-in starter templates + persisted-template helpers
   lib/realtime.ts  SSE/WebSocket client helpers

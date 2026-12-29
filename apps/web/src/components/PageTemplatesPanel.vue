@@ -5,6 +5,7 @@ import { Api, type Page, type PageTemplate } from '@/lib/api'
 import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useI18n } from '@/lib/i18n'
+import { pageStatuses, statusLabel } from '@/lib/labels'
 
 const emit = defineEmits<{ changed: [] }>()
 const dialogs = useDialogs()
@@ -49,7 +50,7 @@ function resetForm(): void {
   status.value = 'draft'
   locale.value = 'und'
   reviewAtDate.value = ''
-  content.value = '# Template\n\n'
+  content.value = `# ${t('snippetTemplateHeading')}\n\n`
 }
 
 async function load(): Promise<void> {
@@ -109,7 +110,7 @@ async function save(): Promise<void> {
 }
 
 async function remove(template: PageTemplate): Promise<void> {
-  if (!await dialogs.confirm({ message: `Delete template "${template.name}"?`, danger: true, confirmLabel: 'Delete' })) return
+  if (!await dialogs.confirm({ message: t('deleteTemplateConfirm', { name: template.name }), danger: true, confirmLabel: t('delete') })) return
   saving.value = true
   error.value = null
   try {
@@ -138,8 +139,8 @@ onMounted(() => {
         {{ t('refresh') }}
       </button>
     </div>
-    <p v-if="error" class="mb-3 text-sm text-red-600">{{ error }}</p>
-    <Skeleton v-if="loading" class="mb-3" label="Loading templates" :lines="3" />
+    <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <Skeleton v-if="loading" class="mb-3" :label="t('loadingTemplates')" :lines="3" />
 
     <div class="admin-template-layout">
       <form class="card space-y-3 p-4" @submit.prevent="save">
@@ -153,16 +154,13 @@ onMounted(() => {
           <input v-model="path" class="input font-mono text-sm" placeholder="default/path" :aria-label="t('defaultPagePath')" />
         </div>
         <div class="grid gap-2 sm:grid-cols-3">
-          <select v-model="status" class="input" aria-label="Default status">
-            <option value="draft">draft</option>
-            <option value="in-review">in-review</option>
-            <option value="verified">verified</option>
-            <option value="outdated">outdated</option>
+          <select v-model="status" class="input" :aria-label="t('defaultStatus')">
+            <option v-for="option in pageStatuses" :key="option" :value="option">{{ statusLabel(option) }}</option>
           </select>
           <input v-model="locale" class="input" :placeholder="t('locale')" :aria-label="t('locale')" />
           <input v-model="reviewAtDate" class="input" type="date" :aria-label="t('reviewDate')" />
         </div>
-        <input v-model="labelsText" class="input" placeholder="labels, comma separated" aria-label="Default labels" />
+        <input v-model="labelsText" class="input" :placeholder="t('labelsPlaceholder')" :aria-label="t('defaultLabels')" />
         <textarea v-model="content" class="input min-h-72 font-mono text-sm" spellcheck="false" :aria-label="t('templateContent')"></textarea>
         <div class="flex flex-wrap gap-2">
           <button class="btn-primary" type="submit" :disabled="saving || !name">

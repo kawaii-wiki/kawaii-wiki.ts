@@ -1,29 +1,38 @@
 import type { Directive } from 'vue'
+import { t } from './i18n'
 
-const LABEL = 'Copy'
-const DONE = 'Copied'
+const setLabel = (button: HTMLButtonElement, copied: boolean): void => {
+  button.textContent = copied ? t('copied') : t('copy')
+  button.setAttribute('aria-label', t('copyCode'))
+}
 
 /**
  * Add a copy-to-clipboard button to every `<pre>` code block inside `root`.
- * Idempotent: already-enhanced blocks (and non-code diagram blocks) are skipped,
- * so it is safe to re-run whenever rendered content changes.
+ * Idempotent: existing buttons are only relabelled, so it is safe to re-run
+ * whenever rendered content or the interface language changes.
  */
 export function enhanceCodeBlocks(root: HTMLElement): void {
   for (const pre of Array.from(root.querySelectorAll('pre'))) {
-    if (pre.dataset.copyReady === '1' || pre.classList.contains('wiki-diagram')) continue
+    if (pre.classList.contains('wiki-diagram')) continue
+    if (pre.dataset.copyReady === '1') {
+      const existing = pre.querySelector<HTMLButtonElement>('.wiki-code-copy')
+      if (existing) setLabel(existing, existing.dataset.copied === '1')
+      continue
+    }
     pre.dataset.copyReady = '1'
 
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'wiki-code-copy'
-    button.textContent = LABEL
-    button.setAttribute('aria-label', 'Copy code to clipboard')
+    setLabel(button, false)
     button.addEventListener('click', () => {
       const code = pre.querySelector('code')?.textContent ?? pre.textContent ?? ''
       void navigator.clipboard?.writeText(code).then(() => {
-        button.textContent = DONE
+        button.dataset.copied = '1'
+        setLabel(button, true)
         window.setTimeout(() => {
-          button.textContent = LABEL
+          delete button.dataset.copied
+          setLabel(button, false)
         }, 1200)
       })
     })

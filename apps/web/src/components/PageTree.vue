@@ -2,14 +2,18 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { normalizePath } from '@kawaii-wiki/core'
 import { Api, type PageSummary, type UserPreferenceKey, type UserPreferenceMap } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
 import { readMigratedStorage } from '@/lib/storage'
+import { useCopyUrl } from '@/composables/useCopyUrl'
 import { useDialogs } from '@/composables/useDialogs'
+import { useMenuDismiss } from '@/composables/useMenuDismiss'
+import { useToast } from '@/composables/useToast'
 import { useI18n } from '@/lib/i18n'
+import { isInsideItself, pathInFolder } from '@/lib/pageMove'
+import MovePageDialog from '@/components/MovePageDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
 
 interface TreeNode {
@@ -47,6 +51,8 @@ const router = useRouter()
 const auth = useAuth()
 const pagesStore = usePages()
 const dialogs = useDialogs()
+const toast = useToast()
+const copyUrl = useCopyUrl()
 const { t } = useI18n()
 
 const COLLAPSED_STORAGE_KEY = 'kawaii-wiki.ts:collapsed-folders'
@@ -130,11 +136,11 @@ const manualOrder = ref(readOrder())
 const treeFilter = ref('')
 const navDisplay = ref(readNavDisplay())
 const draggingPath = ref<string | null>(null)
-const moveSourcePath = ref('')
-const moveDestinationFolder = ref('')
+const movePath = ref<string | null>(null)
+const treeRoot = ref<HTMLElement | null>(null)
 const moving = ref(false)
-const moveError = ref<string | null>(null)
-const moveNotice = ref<string | null>(null)
+
+const closeMenus = useMenuDismiss(treeRoot, 'details[data-menu]')
 
 const persist = (key: string, value: unknown): void => {
   if (typeof window === 'undefined') return
@@ -304,56 +310,40 @@ function movePersonalOrder(path: string, delta: -1 | 1): void {
   persistPreference(ORDER_PREFERENCE_KEY, manualOrder.value)
 }
 
-const parentFolder = (path: string): string => path.split('/').slice(0, -1).join('/')
-const basename = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path
+const copyLink = (path: string): Promise<void> => copyUrl(`${window.location.origin}/${path}`, t('linkCopied'))
 
-function movedPath(sourcePath: string, destinationFolder: string): string {
-  const folder = normalizePath(destinationFolder)
-  const name = basename(sourcePath)
-  return folder ? `${folder}/${name}` : name
+function followMove({ from, to }: { from: string; to: string }): void {
+  // Realtime may already have followed the redirect, which leaves a note in the query.
+  if (currentPath.value === from || currentPath.value === to) void router.push('/' + to)
 }
 
-function openMoveDialog(path: string): void {
-  moveSourcePath.value = path
-  moveDestinationFolder.value = parentFolder(path)
-  moveError.value = null
-  moveNotice.value = null
-}
 
-function closeMoveDialog(): void {
-  if (moving.value) return
-  moveSourcePath.value = ''
-  moveDestinationFolder.value = ''
-}
-
-async function moveWikiPage(sourcePath: string, destinationFolder: string): Promise<void> {
+/** Dropping a page on another one skips the dialog's form, so it asks first. */
+async function moveByDrop(sourcePath: string, destinationFolder: string): Promise<void> {
   if (!auth.canEdit || moving.value) return
-  const destination = movedPath(sourcePath, destinationFolder)
-  if (!destination || destination === sourcePath) return
-  if (destination.startsWith(`${sourcePath}/`)) {
-    moveError.value = 'Move a page outside its own subtree.'
+  const destination = pathInFolder(sourcePath, destinationFolder)
+  if (destination === sourcePath) return
+  if (isInsideItself(sourcePath, destination)) {
+    toast.error(t('moveOutsideSubtree'))
     return
   }
   const inbound = await Api.backlinks(sourcePath).catch(() => [])
   const warning = inbound.length
-    ? `\n\n${inbound.length} inbound link${inbound.length === 1 ? '' : 's'} point to /${sourcePath}.`
+    ? `\n\n${t('inboundLinksNotice', { count: inbound.length, path: sourcePath })}`
     : ''
   if (!await dialogs.confirm({
-    title: 'Move page',
-    message: `Move /${sourcePath} to /${destination}? This changes the page URL.${warning}`,
+    title: t('movePage'),
+    message: `${t('movePageConfirm', { from: sourcePath, to: destination })}${warning}`,
+    confirmLabel: t('move'),
   })) return
   moving.value = true
-  moveError.value = null
-  moveNotice.value = null
   try {
     const moved = await Api.movePage(sourcePath, destination)
     await pagesStore.refresh()
-    moveNotice.value = `Moved to /${moved.path}`
-    if (currentPath.value === sourcePath) await router.push('/' + moved.path)
-    moveSourcePath.value = ''
-    moveDestinationFolder.value = ''
+    toast.success(t('movedTo', { path: moved.path }))
+    followMove({ from: sourcePath, to: moved.path })
   } catch (e) {
-    moveError.value = friendlyError(e)
+    toast.error(friendlyError(e))
   } finally {
     moving.value = false
   }
@@ -370,7 +360,7 @@ function onDrop(row: TreeRow, event: DragEvent): void {
   const source = draggingPath.value || event.dataTransfer?.getData('text/plain')
   draggingPath.value = null
   if (!source || source === row.path) return
-  void moveWikiPage(source, row.path)
+  void moveByDrop(source, row.path)
 }
 
 const rows = computed<TreeRow[]>(() => {
@@ -427,7 +417,7 @@ const rows = computed<TreeRow[]>(() => {
 </script>
 
 <template>
-  <nav class="flex flex-col gap-3" :class="{ 'page-tree-compact': navDisplay.compact }">
+  <nav ref="treeRoot" class="flex flex-col gap-3" :class="{ 'page-tree-compact': navDisplay.compact }">
     <div class="flex items-center gap-1.5">
       <label class="relative min-w-0 flex-1">
         <span class="sr-only">{{ t('filterPages') }}</span>
@@ -448,7 +438,7 @@ const rows = computed<TreeRow[]>(() => {
           ×
         </button>
       </label>
-      <details class="relative shrink-0">
+      <details class="relative shrink-0" data-menu>
         <summary
           class="icon-control inline-flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)] hover:text-[var(--c-text)]"
           :aria-label="t('sidebarDisplay')"
@@ -481,7 +471,7 @@ const rows = computed<TreeRow[]>(() => {
     </div>
 
     <section v-if="navDisplay.showStarred && starredPages.length" class="space-y-1">
-      <div class="flex items-center gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">
+      <div class="flex items-center gap-1.5 px-2 text-xs font-semibold text-[var(--c-text-muted)]">
         <AppIcon name="star" :size="13" />{{ t('starred') }}
       </div>
       <RouterLink
@@ -498,7 +488,7 @@ const rows = computed<TreeRow[]>(() => {
     </section>
 
     <details v-if="navDisplay.showRecent && recentPages.length" class="group/recent">
-      <summary class="flex cursor-pointer list-none items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]">
+      <summary class="flex cursor-pointer list-none items-center gap-1.5 rounded px-2 py-1 text-xs font-semibold text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]">
         <AppIcon name="history" :size="13" />
         <span class="flex-1">{{ t('recent') }}</span>
         <AppIcon class="group-open/recent:hidden" name="chevron-right" :size="13" />
@@ -536,7 +526,8 @@ const rows = computed<TreeRow[]>(() => {
           class="page-tree-icon"
           type="button"
           :title="row.collapsed ? t('expandFolder') : t('collapseFolder')"
-          :aria-label="`${row.collapsed ? 'Expand' : 'Collapse'} ${row.label}`"
+          :aria-label="t(row.collapsed ? 'expandNamedFolder' : 'collapseNamedFolder', { name: row.label })"
+          :aria-expanded="!row.collapsed"
           @click="toggleCollapse(row.path)"
         >
           <AppIcon :name="row.collapsed ? 'chevron-right' : 'chevron-down'" :size="14" />
@@ -556,25 +547,39 @@ const rows = computed<TreeRow[]>(() => {
           <AppIcon :name="row.collapsed ? 'folder' : 'folder-open'" :size="16" class="shrink-0" />
           <span class="truncate">{{ row.label }}</span>
         </span>
-        <details v-if="row.isPage" class="page-tree-actions opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-          <summary class="page-tree-icon cursor-pointer list-none" :aria-label="t('moreActions')" @click.stop>
+        <div v-if="row.isPage" class="page-tree-actions">
+          <RouterLink
+            v-if="auth.canEdit"
+            class="page-tree-icon"
+            :to="{ name: 'new', query: { path: `${row.path}/new-page` } }"
+            :title="t('newChild')"
+            :aria-label="t('newChildOf', { name: row.label })"
+          >
+            <AppIcon name="plus" :size="15" />
+          </RouterLink>
+          <details data-menu>
+          <summary class="page-tree-icon cursor-pointer list-none" :title="t('moreActions')" :aria-label="t('moreActionsFor', { name: row.label })" @click.stop>
             <AppIcon name="more" :size="15" />
           </summary>
-          <div class="page-tree-actions-menu">
-            <button type="button" :title="t('starPage')" @click="toggleStar(row.path)">
+          <div class="page-tree-actions-menu" @click="closeMenus()">
+            <button type="button" @click="copyLink(row.path)">
+              <AppIcon name="link" :size="14" />{{ t('copyLink') }}
+            </button>
+            <button type="button" @click="toggleStar(row.path)">
               <AppIcon name="star" :size="14" />{{ isStarred(row.path) ? t('unstar') : t('starPage') }}
             </button>
             <button type="button" @click="movePersonalOrder(row.path, -1)">
-              <AppIcon name="chevron-up" :size="14" />{{ t('moveUp') }}
+              <AppIcon name="chevron-up" :size="14" />{{ t('moveUpMyList') }}
             </button>
             <button type="button" @click="movePersonalOrder(row.path, 1)">
-              <AppIcon name="chevron-down" :size="14" />{{ t('moveDown') }}
+              <AppIcon name="chevron-down" :size="14" />{{ t('moveDownMyList') }}
             </button>
-            <button v-if="auth.canEdit" type="button" @click="openMoveDialog(row.path)">
-              <AppIcon name="folder" :size="14" />{{ t('movePageFolder') }}
+            <button v-if="auth.canEdit" type="button" @click="movePath = row.path">
+              <AppIcon name="folder" :size="14" />{{ t('move') }}
             </button>
           </div>
         </details>
+        </div>
       </div>
     </template>
       <p v-if="treeFilter && !rows.length" class="px-2 py-3 text-sm text-[var(--c-text-muted)]">
@@ -582,23 +587,6 @@ const rows = computed<TreeRow[]>(() => {
       </p>
     </section>
 
-    <section v-if="moveSourcePath" class="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-sm">
-      <div class="mb-2 font-medium">Move /{{ moveSourcePath }}</div>
-      <label class="block text-xs text-[var(--c-text-muted)]">
-        Destination folder
-        <input v-model="moveDestinationFolder" class="input mt-1 font-mono text-sm" placeholder="docs/folder" />
-      </label>
-      <p class="mt-2 text-xs text-[var(--c-text-muted)]">
-        New path: /{{ movedPath(moveSourcePath, moveDestinationFolder) }}
-      </p>
-      <p v-if="moveError" class="mt-2 text-xs text-red-600">{{ moveError }}</p>
-      <div class="mt-3 flex flex-wrap gap-2">
-        <button class="btn-primary py-1 text-xs" type="button" :disabled="moving" @click="moveWikiPage(moveSourcePath, moveDestinationFolder)">
-          {{ moving ? 'Moving...' : 'Move page' }}
-        </button>
-        <button class="btn-ghost py-1 text-xs" type="button" :disabled="moving" @click="closeMoveDialog">{{ t('cancel') }}</button>
-      </div>
-    </section>
-    <p v-if="moveNotice" class="text-xs text-green-600 dark:text-green-400">{{ moveNotice }}</p>
+    <MovePageDialog :path="movePath" @close="movePath = null" @moved="followMove" />
   </nav>
 </template>

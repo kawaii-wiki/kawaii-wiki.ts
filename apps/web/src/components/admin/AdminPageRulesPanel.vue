@@ -4,6 +4,30 @@ import { ref } from 'vue'
 import { Api, type PageRuleView } from '@/lib/api'
 import Skeleton from '@/components/Skeleton.vue'
 import { useAsyncData } from '@/composables/useAsyncData'
+import { useDialogs } from '@/composables/useDialogs'
+import { useI18n, type MessageKey } from '@/lib/i18n'
+
+const { t } = useI18n()
+const dialogs = useDialogs()
+const subjectTypes = { group: 'group', user: 'user', anonymous: 'anonymous' } as const satisfies Record<PageRuleView['subjectType'], MessageKey>
+const actions: Partial<Record<PageRuleView['action'], MessageKey>> = {
+  'page:read': 'permissionRead',
+  'page:create': 'permissionCreate',
+  'page:update': 'permissionUpdate',
+  'page:delete': 'permissionDelete',
+  'page:move': 'permissionMove',
+}
+const effects = { allow: 'effectAllow', deny: 'effectDeny' } as const satisfies Record<PageRuleView['effect'], MessageKey>
+const matchers = { prefix: 'matcherPrefix', exact: 'matcherExact', suffix: 'matcherSuffix', regex: 'matcherRegex' } as const satisfies Record<PageRuleView['matcher'], MessageKey>
+const ruleSummary = (rule: PageRuleView): string => {
+  const actionKey = actions[rule.action]
+  return t('pageRuleSummary', {
+    effect: t(effects[rule.effect]),
+    action: actionKey ? t(actionKey) : rule.action,
+    matcher: t(matchers[rule.matcher]),
+    pattern: rule.pattern,
+  })
+}
 
 const pageRules = ref<PageRuleView[]>([])
 const subjectType = ref<PageRuleView['subjectType']>('group')
@@ -36,6 +60,7 @@ async function createPageRule(): Promise<void> {
 }
 
 async function deletePageRule(rule: PageRuleView): Promise<void> {
+  if (!await dialogs.confirm({ message: t('deletePageRuleConfirm', { rule: ruleSummary(rule) }), danger: true, confirmLabel: t('deleteRule') })) return
   error.value = null
   try {
     await Api.adminDeletePageRule(rule.id)
@@ -49,33 +74,33 @@ async function deletePageRule(rule: PageRuleView): Promise<void> {
 
 <template>
   <section>
-    <h2 class="text-lg font-semibold mb-3">Page rules</h2>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
-    <Skeleton v-if="loading" class="mb-3" label="Loading page rules" :lines="3" />
+    <h2 class="text-lg font-semibold mb-3">{{ t('adminPageRules') }}</h2>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <Skeleton v-if="loading" class="mb-3" :label="t('loadingPageRules')" :lines="3" />
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-4">
       <div class="card overflow-hidden">
         <table class="w-full text-sm">
           <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
-            <tr><th class="p-3 font-medium">Subject</th><th class="p-3 font-medium">Rule</th><th class="p-3 font-medium w-24">Actions</th></tr>
+            <tr><th class="p-3 font-medium">{{ t('subject') }}</th><th class="p-3 font-medium">{{ t('rule') }}</th><th class="p-3 font-medium w-24">{{ t('actions') }}</th></tr>
           </thead>
           <tbody>
-            <tr v-if="!pageRules.length"><td class="p-3 text-gray-500" colspan="3">No page rules yet.</td></tr>
+            <tr v-if="!pageRules.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="3">{{ t('noPageRulesYet') }}</td></tr>
             <tr v-for="rule in pageRules" :key="rule.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
-              <td class="p-3"><div class="font-medium">{{ rule.subjectType }}</div><div class="text-xs font-mono text-gray-500">{{ rule.subjectId || 'anonymous' }}</div></td>
-              <td class="p-3 text-gray-500">{{ rule.effect }} {{ rule.action }} where path {{ rule.matcher }} {{ rule.pattern }}</td>
-              <td class="p-3"><button class="btn-danger" type="button" @click="deletePageRule(rule)">Delete</button></td>
+              <td class="p-3"><div class="font-medium">{{ t(subjectTypes[rule.subjectType]) }}</div><div v-if="rule.subjectId" class="text-xs font-mono text-[var(--c-text-muted)]">{{ rule.subjectId }}</div></td>
+              <td class="p-3 text-[var(--c-text-muted)]">{{ ruleSummary(rule) }}</td>
+              <td class="p-3"><button class="btn-danger" type="button" @click="deletePageRule(rule)">{{ t('delete') }}</button></td>
             </tr>
           </tbody>
         </table>
       </div>
       <form class="card p-4 space-y-2" @submit.prevent="createPageRule">
-        <select v-model="subjectType" class="input" aria-label="Subject type"><option value="group">group</option><option value="user">user</option><option value="anonymous">anonymous</option></select>
-        <input v-if="subjectType !== 'anonymous'" v-model="subjectId" class="input" placeholder="group key or user id" aria-label="Subject ID" />
-        <select v-model="action" class="input" aria-label="Permission action"><option value="page:read">page:read</option><option value="page:create">page:create</option><option value="page:update">page:update</option><option value="page:delete">page:delete</option><option value="page:move">page:move</option></select>
-        <select v-model="effect" class="input" aria-label="Permission effect"><option value="allow">allow</option><option value="deny">deny</option></select>
-        <select v-model="matcher" class="input" aria-label="Path matcher"><option value="prefix">prefix</option><option value="exact">exact</option><option value="suffix">suffix</option><option value="regex">regex</option></select>
-        <input v-model="pattern" class="input" placeholder="docs/private" aria-label="Path pattern" />
-        <button class="btn-primary" type="submit" :disabled="!pattern">Create rule</button>
+        <select v-model="subjectType" class="input" :aria-label="t('subjectType')"><option v-for="(key, value) in subjectTypes" :key="value" :value="value">{{ t(key) }}</option></select>
+        <input v-if="subjectType !== 'anonymous'" v-model="subjectId" class="input" :placeholder="t('subjectIdPlaceholder')" :aria-label="t('subjectId')" />
+        <select v-model="action" class="input" :aria-label="t('permissionAction')"><option v-for="(key, value) in actions" :key="value" :value="value">{{ key ? t(key) : value }}</option></select>
+        <select v-model="effect" class="input" :aria-label="t('permissionEffect')"><option v-for="(key, value) in effects" :key="value" :value="value">{{ t(key) }}</option></select>
+        <select v-model="matcher" class="input" :aria-label="t('pathMatcher')"><option v-for="(key, value) in matchers" :key="value" :value="value">{{ t(key) }}</option></select>
+        <input v-model="pattern" class="input" placeholder="docs/private" :aria-label="t('pathPattern')" />
+        <button class="btn-primary" type="submit" :disabled="!pattern">{{ t('createRule') }}</button>
       </form>
     </div>
   </section>

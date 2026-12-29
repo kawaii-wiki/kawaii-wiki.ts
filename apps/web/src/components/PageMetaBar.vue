@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from '@/lib/i18n'
+import { pageStatuses, positionLabel, statusLabel } from '@/lib/labels'
 import FileInput from '@/components/FileInput.vue'
 
 const props = defineProps<{
@@ -52,10 +53,7 @@ const coverPreviewStyle = computed(() => coverUrl.value
       <label class="grid gap-1">
         <span class="text-xs font-medium text-[var(--c-text-muted)]">{{ t('pageStatus') }}</span>
         <select v-model="status" class="input" :aria-label="t('pageStatus')">
-          <option value="draft">{{ t('draft') }}</option>
-          <option value="in-review">{{ t('inReview') }}</option>
-          <option value="verified">{{ t('verified') }}</option>
-          <option value="outdated">{{ t('outdated') }}</option>
+          <option v-for="option in pageStatuses" :key="option" :value="option">{{ statusLabel(option) }}</option>
         </select>
       </label>
       <label class="grid gap-1">
@@ -87,7 +85,7 @@ const coverPreviewStyle = computed(() => coverUrl.value
       <button class="btn-ghost" type="button" :disabled="props.savingTemplate" @click="emit('saveTemplate')">{{ t('saveAsTemplate') }}</button>
       <span class="flex-1"></span>
       <button v-if="props.isEdit" class="btn-ghost" @click="emit('archive')">{{ t('archive') }}</button>
-      <button v-if="props.isEdit" class="btn-danger" @click="emit('remove')">{{ t('delete') }}</button>
+      <button v-if="props.isEdit" class="btn-danger" @click="emit('remove')">{{ t('moveToTrash') }}</button>
     </div>
   </section>
 
@@ -117,7 +115,7 @@ const coverPreviewStyle = computed(() => coverUrl.value
         <input id="cover-url" v-model="coverUrl" class="input" placeholder="/assets/cover.jpg" :aria-label="t('coverImageUrl')" />
         <div class="flex flex-wrap items-center gap-2 text-sm">
           <select v-model="coverPosition" class="input max-w-36" :aria-label="t('coverPosition')">
-            <option v-for="position in coverPositions" :key="position" :value="position">{{ position }}</option>
+            <option v-for="position in coverPositions" :key="position" :value="position">{{ positionLabel(position) }}</option>
           </select>
           <FileInput accept="image/*" :aria-label="t('uploadCover')" @change="emit('uploadCover', $event)" />
           <span v-if="props.coverUploading" class="text-xs text-[var(--c-text-muted)]">{{ t('uploading') }}</span>

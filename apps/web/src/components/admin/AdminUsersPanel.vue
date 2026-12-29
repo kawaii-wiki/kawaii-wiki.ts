@@ -6,7 +6,10 @@ import { useAuth } from '@/stores/auth'
 import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useAsyncData } from '@/composables/useAsyncData'
+import { useI18n } from '@/lib/i18n'
+import { roleLabel } from '@/lib/labels'
 
+const { t } = useI18n()
 const auth = useAuth()
 const dialogs = useDialogs()
 const users = ref<AdminUserView[]>([])
@@ -36,6 +39,11 @@ async function changeRole(user: AdminUserView, role: RoleName): Promise<void> {
 }
 
 async function removeUserFromGroup(user: AdminUserView, groupKey: string): Promise<void> {
+  if (!await dialogs.confirm({
+    message: t('removeFromGroupConfirm', { name: user.name, group: groupKey }),
+    danger: true,
+    confirmLabel: t('removeFromGroup'),
+  })) return
   error.value = null
   try {
     await Api.adminRemoveUserFromGroup(user.id, groupKey)
@@ -47,10 +55,11 @@ async function removeUserFromGroup(user: AdminUserView, groupKey: string): Promi
 
 async function resetPassword(user: AdminUserView): Promise<void> {
   const password = await dialogs.prompt({
-    title: 'Reset password',
-    message: `New password for ${user.email}`,
-    inputLabel: 'New password',
+    title: t('resetPassword'),
+    message: t('newPasswordFor', { email: user.email }),
+    inputLabel: t('newPassword'),
     required: true,
+    confirmLabel: t('resetPassword'),
   })
   if (!password) return
   error.value = null
@@ -63,7 +72,7 @@ async function resetPassword(user: AdminUserView): Promise<void> {
 }
 
 async function deactivateUser(user: AdminUserView): Promise<void> {
-  if (user.disabledAt || !await dialogs.confirm({ message: `Deactivate ${user.email}?`, danger: true })) return
+  if (user.disabledAt || !await dialogs.confirm({ message: t('deactivateUserConfirm', { email: user.email }), danger: true, confirmLabel: t('deactivate') })) return
   error.value = null
   try {
     const updated = await Api.adminDeactivateUser(user.id)
@@ -77,57 +86,63 @@ async function deactivateUser(user: AdminUserView): Promise<void> {
 
 <template>
   <section>
-    <h2 class="text-lg font-semibold mb-3">Users</h2>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
-    <Skeleton v-if="loading" class="mb-3" label="Loading users" :lines="3" />
+    <h2 class="text-lg font-semibold mb-3">{{ t('adminUsers') }}</h2>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <Skeleton v-if="loading" class="mb-3" :label="t('loadingUsers')" :lines="3" />
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
         <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
           <tr>
-            <th class="p-3 font-medium">Name</th>
-            <th class="p-3 font-medium">Email</th>
-            <th class="p-3 font-medium">Groups</th>
-            <th class="p-3 font-medium w-44">Role</th>
-            <th class="p-3 font-medium w-48">Actions</th>
+            <th class="p-3 font-medium">{{ t('name') }}</th>
+            <th class="p-3 font-medium">{{ t('email') }}</th>
+            <th class="p-3 font-medium">{{ t('adminGroups') }}</th>
+            <th class="p-3 font-medium w-44">{{ t('role') }}</th>
+            <th class="p-3 font-medium w-48">{{ t('actions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="u in users" :key="u.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
             <td class="p-3 font-medium">
               {{ u.name }}
-              <span v-if="u.disabledAt" class="ml-2 text-xs text-red-500">disabled</span>
+              <span v-if="u.disabledAt" class="ml-2 text-xs text-red-600 dark:text-red-400">{{ t('disabled') }}</span>
             </td>
-            <td class="p-3 text-gray-500">{{ u.email }}</td>
+            <td class="p-3 text-[var(--c-text-muted)]">{{ u.email }}</td>
             <td class="p-3">
               <div class="flex flex-wrap gap-1">
-                <button
+                <span
                   v-for="group in u.groups"
                   :key="group"
-                  class="rounded border border-gray-200 dark:border-gray-800 px-2 py-1 text-xs text-gray-500"
-                  type="button"
-                  title="Remove from group"
-                  @click="removeUserFromGroup(u, group)"
+                  class="inline-flex items-center rounded border border-[var(--c-border)] pl-2 text-xs text-[var(--c-text-muted)]"
                 >
-                  {{ group }} x
-                </button>
+                  {{ group }}
+                  <button
+                    class="inline-flex h-7 w-7 items-center justify-center rounded text-sm hover:bg-[var(--c-surface-muted)] hover:text-[var(--c-text)]"
+                    type="button"
+                    :title="t('removeFromGroup')"
+                    :aria-label="t('removeNamedFromGroup', { name: u.name, group })"
+                    @click="removeUserFromGroup(u, group)"
+                  >
+                    ×
+                  </button>
+                </span>
               </div>
             </td>
             <td class="p-3">
-              <select class="input py-1" :value="u.role" :aria-label="`Role for ${u.email}`" @change="changeRole(u, ($event.target as HTMLSelectElement).value as RoleName)">
-                <option v-for="r in ROLES" :key="r" :value="r">{{ r }}</option>
+              <select class="input py-1" :value="u.role" :aria-label="t('roleForUser', { email: u.email })" @change="changeRole(u, ($event.target as HTMLSelectElement).value as RoleName)">
+                <option v-for="r in ROLES" :key="r" :value="r">{{ roleLabel(r) }}</option>
               </select>
-              <span v-if="u.id === auth.user?.id" class="text-xs text-[var(--c-text-muted)] ml-2">(you)</span>
+              <span v-if="u.id === auth.user?.id" class="text-xs text-[var(--c-text-muted)] ml-2">{{ t('currentUser') }}</span>
             </td>
             <td class="p-3">
               <div class="flex flex-wrap gap-2">
-                <button class="btn-ghost py-1 text-xs" type="button" @click="resetPassword(u)">Reset password</button>
+                <button class="btn-ghost py-1 text-xs" type="button" @click="resetPassword(u)">{{ t('resetPassword') }}</button>
                 <button
                   class="btn-danger py-1 text-xs"
                   type="button"
                   :disabled="Boolean(u.disabledAt) || u.id === auth.user?.id"
                   @click="deactivateUser(u)"
                 >
-                  Deactivate
+                  {{ t('deactivate') }}
                 </button>
               </div>
             </td>

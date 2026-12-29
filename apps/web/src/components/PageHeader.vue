@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { friendlyError } from '@/lib/friendlyErrors'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { friendlyError, isConflict } from '@/lib/friendlyErrors'
+import { computed, ref, watch } from 'vue'
 import { Api, type Page, type PageInsight, type PageShareView } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useAuth } from '@/stores/auth'
+import { useCopyUrl } from '@/composables/useCopyUrl'
 import { useDialogs } from '@/composables/useDialogs'
+import { useMenuDismiss } from '@/composables/useMenuDismiss'
+import { useToast } from '@/composables/useToast'
+import { usePages } from '@/stores/pages'
+import MovePageDialog from '@/components/MovePageDialog.vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 
@@ -18,48 +23,29 @@ const props = defineProps<{
 const auth = useAuth()
 const dialogs = useDialogs()
 const router = useRouter()
+const toast = useToast()
+const copyUrl = useCopyUrl()
+const pagesStore = usePages()
 
-const copied = ref(false)
 const share = ref<PageShareView | null>(null)
 const shareBusy = ref(false)
-const shareMessage = ref<string | null>(null)
-const shareError = ref<string | null>(null)
+const movePath = ref<string | null>(null)
 const insightsOpen = ref(false)
 const insightsLoading = ref(false)
 const insightsError = ref<string | null>(null)
 const insights = ref<PageInsight | null>(null)
 const watching = ref(false)
 const watchBusy = ref(false)
-const moreMenu = ref<HTMLDetailsElement | null>(null)
+const actionRow = ref<HTMLElement | null>(null)
 const { formatDate, formatDateTime, t } = useI18n()
 
-const closeMoreMenu = (): void => {
-  moreMenu.value?.removeAttribute('open')
-}
-
-const closeMoreMenuOutside = (event: PointerEvent): void => {
-  const target = event.target as Node | null
-  if (moreMenu.value?.open && (!target || !moreMenu.value.contains(target))) closeMoreMenu()
-}
-
-const closeMoreMenuOnEscape = (event: KeyboardEvent): void => {
-  if (event.key === 'Escape') closeMoreMenu()
-}
+const closeMoreMenu = useMenuDismiss(actionRow)
 
 const closeMoreMenuAfterAction = (event: MouseEvent): void => {
   const target = event.target as Element | null
   if (target?.closest('button, a')) closeMoreMenu()
 }
 
-onMounted(() => {
-  document.addEventListener('pointerdown', closeMoreMenuOutside)
-  document.addEventListener('keydown', closeMoreMenuOnEscape)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', closeMoreMenuOutside)
-  document.removeEventListener('keydown', closeMoreMenuOnEscape)
-})
 
 const updated = computed(() =>
   formatDateTime(props.page.updatedAt),
@@ -129,6 +115,8 @@ async function toggleWatch(): Promise<void> {
   watchBusy.value = true
   try {
     watching.value = (await Api.setPageWatch(props.page.path, !watching.value)).watching
+  } catch (e) {
+    toast.error(friendlyError(e))
   } finally {
     watchBusy.value = false
   }
@@ -137,16 +125,44 @@ async function toggleWatch(): Promise<void> {
 async function duplicatePage(): Promise<void> {
   const suggested = `${props.page.path}-copy`
   const newPath = await dialogs.prompt({
-    title: 'Duplicate page',
-    message: 'Choose the path for the copied draft.',
-    inputLabel: 'New path',
+    title: t('duplicatePage'),
+    message: t('duplicatePageMessage'),
+    inputLabel: t('newPath'),
     defaultValue: suggested,
     required: true,
-    confirmLabel: 'Duplicate',
+    confirmLabel: t('duplicate'),
   })
   if (!newPath?.trim()) return
-  const copy = await Api.copyPage(props.page.path, newPath.trim())
-  await router.push(`/_edit/${copy.path}`)
+  try {
+    const copy = await Api.copyPage(props.page.path, newPath.trim())
+    await router.push(`/_edit/${copy.path}`)
+  } catch (e) {
+    toast.error(isConflict(e) ? t('pathTaken', { path: newPath.trim() }) : friendlyError(e))
+  }
+}
+
+async function archivePage(): Promise<void> {
+  const { title, path } = props.page
+  if (!await dialogs.confirm({ message: t('archivePageConfirm', { title, path }), confirmLabel: t('archive') })) return
+  await leaveAfter(Api.archivePage(path), t('pageArchived'))
+}
+
+async function trashPage(): Promise<void> {
+  const { title, path } = props.page
+  if (!await dialogs.confirm({ message: t('deletePageConfirm', { title, path }), danger: true, confirmLabel: t('moveToTrash') })) return
+  await leaveAfter(Api.deletePage(path), t('pageTrashed'))
+}
+
+/** The page is gone once the request succeeds, so go home and say what happened. */
+async function leaveAfter(request: Promise<unknown>, message: string): Promise<void> {
+  try {
+    await request
+    await pagesStore.refresh()
+    toast.success(message)
+    await router.push('/')
+  } catch (e) {
+    toast.error(friendlyError(e))
+  }
 }
 
 async function loadInsights(): Promise<void> {
@@ -166,46 +182,42 @@ async function toggleInsights(): Promise<void> {
   if (insightsOpen.value && !insights.value && !insightsLoading.value) await loadInsights()
 }
 
-async function copyPath(): Promise<void> {
-  await navigator.clipboard?.writeText('/' + props.page.path)
-  copied.value = true
-  setTimeout(() => {
-    copied.value = false
-  }, 1200)
-}
 
-async function copyShareLink(): Promise<void> {
-  if (!shareUrl.value) return
-  const canCopy = Boolean(navigator.clipboard?.writeText)
-  if (canCopy) await navigator.clipboard.writeText(shareUrl.value)
-  shareMessage.value = canCopy ? t('shareLinkCopied') : shareUrl.value
-  shareError.value = null
-}
+const copyLink = (): Promise<void> => copyUrl(`${window.location.origin}/${props.page.path}`, t('linkCopied'))
+const copyShareLink = (): Promise<void> => copyUrl(shareUrl.value, t('shareLinkCopied'))
 
 async function createShareLink(): Promise<void> {
+  if (!await dialogs.confirm({
+    title: t('share'),
+    message: t('shareConfirm'),
+    confirmLabel: t('createShareLink'),
+  })) return
   shareBusy.value = true
-  shareError.value = null
   try {
     share.value = await Api.createPageShare(props.page.path)
-    shareMessage.value = t('shareReady')
     await copyShareLink()
   } catch (e) {
-    shareError.value = friendlyError(e)
+    toast.error(friendlyError(e))
   } finally {
     shareBusy.value = false
   }
 }
 
 async function revokeShareLink(): Promise<void> {
-  if (!share.value) return
+  const token = share.value?.token
+  if (!token || !await dialogs.confirm({
+    title: t('revokeShare'),
+    message: t('revokeShareConfirm'),
+    danger: true,
+    confirmLabel: t('revokeShare'),
+  })) return
   shareBusy.value = true
-  shareError.value = null
   try {
-    await Api.revokePageShare(share.value.token)
+    await Api.revokePageShare(token)
     share.value = null
-    shareMessage.value = null
+    toast.success(t('shareStopped'))
   } catch (e) {
-    shareError.value = friendlyError(e)
+    toast.error(friendlyError(e))
   } finally {
     shareBusy.value = false
   }
@@ -213,8 +225,7 @@ async function revokeShareLink(): Promise<void> {
 
 watch(() => [props.page.path, props.canEdit] as const, () => {
   closeMoreMenu()
-  shareMessage.value = null
-  shareError.value = null
+  movePath.value = null
   insightsOpen.value = false
   insights.value = null
   insightsError.value = null
@@ -235,12 +246,11 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
 
     <div class="mt-3 flex min-w-0 flex-wrap items-start justify-between gap-4">
       <div class="min-w-0 flex-1">
-        <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('viewingMode') }}</p>
-        <h1 class="flex min-w-0 items-center gap-3 text-2xl font-bold tracking-tight text-gray-950 dark:text-gray-50 sm:text-3xl">
+        <h1 class="page-title flex min-w-0 items-center gap-3">
           <span v-if="page.icon" class="shrink-0 text-4xl leading-none" aria-hidden="true">{{ page.icon }}</span>
           <span class="min-w-0 break-words">{{ page.title }}</span>
         </h1>
-        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500 dark:text-[var(--c-text-muted)]">
+        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
           <StatusBadge :status="page.status" />
           <span>{{ t('updated', { date: updated }) }}</span>
           <span v-if="reviewDate">{{ t('review', { date: reviewDate }) }}</span>
@@ -258,60 +268,73 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
       </div>
 
       <div class="w-full min-w-0 space-y-2 sm:w-auto">
-        <div class="flex flex-wrap justify-start gap-2 sm:justify-end">
+        <div ref="actionRow" class="relative flex flex-wrap justify-start gap-2 sm:justify-end">
           <button v-if="auth.isAuthed" class="btn-ghost gap-1.5" type="button" :disabled="watchBusy" :aria-pressed="watching" @click="toggleWatch">
             <AppIcon name="eye" :size="16" />
             {{ watching ? t('watching') : t('watch') }}
+          </button>
+          <button v-if="canEdit" class="btn-ghost" type="button" :disabled="shareBusy" @click="share ? copyShareLink() : createShareLink()">
+            {{ share ? t('copyShareLink') : t('share') }}
           </button>
           <RouterLink v-if="canEdit" :to="'/_edit/' + page.path" class="btn-primary gap-1.5">
             <AppIcon name="edit" :size="16" />
             {{ t('editPage') }}
           </RouterLink>
-          <details ref="moreMenu" class="relative">
+          <!-- On narrow screens the menu spans the action row, so it cannot leave the screen. -->
+          <details class="sm:relative">
             <summary class="btn-ghost cursor-pointer list-none gap-1.5"><AppIcon name="more" :size="16" />{{ t('moreActions') }}</summary>
-            <div class="absolute right-0 z-20 mt-2 grid w-[min(18rem,calc(100vw-2rem))] rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-xl" @click="closeMoreMenuAfterAction">
-              <button class="rounded px-3 py-2 text-left text-sm hover:bg-[var(--c-surface-muted)]" type="button" @click="copyPath">{{ copied ? t('copied') : t('copyPath') }}</button>
-              <button class="rounded px-3 py-2 text-left text-sm hover:bg-[var(--c-surface-muted)]" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>
-              <button v-if="canEdit" class="rounded px-3 py-2 text-left text-sm hover:bg-[var(--c-surface-muted)]" type="button" :disabled="shareBusy" @click="share ? copyShareLink() : createShareLink()">{{ share ? t('copyShareLink') : t('share') }}</button>
-              <button v-if="canEdit && share" class="rounded px-3 py-2 text-left text-sm hover:bg-[var(--c-surface-muted)]" type="button" :disabled="shareBusy" @click="revokeShareLink">{{ t('revokeShare') }}</button>
-              <RouterLink v-if="canEdit" :to="{ name: 'new', query: { path: childPath } }" class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]">{{ t('newChild') }}</RouterLink>
-              <button v-if="canEdit" class="rounded px-3 py-2 text-left text-sm hover:bg-[var(--c-surface-muted)]" type="button" @click="duplicatePage">{{ t('duplicate') }}</button>
-              <RouterLink :to="'/_history/' + page.path" class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]">{{ t('history') }}</RouterLink>
-              <a class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]" :href="markdownExportUrl">{{ t('downloadMarkdown') }}</a>
-              <a class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]" :href="htmlExportUrl">{{ t('downloadHtml') }}</a>
-              <a class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]" :href="printExportUrl" target="_blank" rel="noopener">{{ t('printPdf') }}</a>
+            <div class="absolute inset-x-0 z-20 mt-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-lg sm:left-auto sm:w-64" @click="closeMoreMenuAfterAction">
+              <button class="menu-item" type="button" @click="copyLink">{{ t('copyLink') }}</button>
+              <button v-if="canEdit && share" class="menu-item" type="button" :disabled="shareBusy" @click="revokeShareLink">{{ t('revokeShare') }}</button>
+              <template v-if="canEdit">
+                <hr class="my-1 border-[var(--c-border)]" />
+                <RouterLink :to="{ name: 'new', query: { path: childPath } }" class="menu-item">{{ t('newChild') }}</RouterLink>
+                <button class="menu-item" type="button" @click="duplicatePage">{{ t('duplicate') }}</button>
+                <button class="menu-item" type="button" @click="movePath = page.path">{{ t('move') }}</button>
+              </template>
+              <hr class="my-1 border-[var(--c-border)]" />
+              <RouterLink :to="'/_history/' + page.path" class="menu-item">{{ t('history') }}</RouterLink>
+              <button class="menu-item" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>
+              <hr class="my-1 border-[var(--c-border)]" />
+              <a class="menu-item" :href="markdownExportUrl">{{ t('downloadMarkdown') }}</a>
+              <a class="menu-item" :href="htmlExportUrl">{{ t('downloadHtml') }}</a>
+              <a class="menu-item" :href="printExportUrl" target="_blank" rel="noopener">{{ t('printPdf') }}</a>
+              <template v-if="canEdit">
+                <hr class="my-1 border-[var(--c-border)]" />
+                <button class="menu-item" type="button" @click="archivePage">{{ t('archive') }}</button>
+                <button class="menu-item text-red-600 dark:text-red-400" type="button" @click="trashPage">{{ t('moveToTrash') }}</button>
+              </template>
             </div>
           </details>
         </div>
-        <p v-if="shareError" class="text-right text-xs text-red-600">{{ shareError }}</p>
-        <p v-else-if="shareMessage" class="text-right text-xs text-gray-500">{{ shareMessage }}</p>
+
         <div
           v-if="insightsOpen"
           id="page-insights"
           class="ml-auto w-full max-w-md rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-sm shadow-sm"
         >
-          <p v-if="insightsError" class="text-red-600">{{ insightsError }}</p>
-          <p v-else-if="insightsLoading" class="text-[var(--c-text-muted)]">Loading insights...</p>
+          <p v-if="insightsError" class="text-red-600 dark:text-red-400">{{ insightsError }}</p>
+          <p v-else-if="insightsLoading" class="text-[var(--c-text-muted)]">{{ t('loadingInsights') }}</p>
           <div v-else class="grid gap-3">
             <div class="grid grid-cols-3 gap-2 text-center">
               <div class="rounded-md bg-[var(--c-surface-muted)] px-2 py-2">
                 <span class="block text-lg font-semibold">{{ insights?.views ?? 0 }}</span>
-                <span class="text-xs text-[var(--c-text-muted)]">Views</span>
+                <span class="text-xs text-[var(--c-text-muted)]">{{ t('views') }}</span>
               </div>
               <div class="rounded-md bg-[var(--c-surface-muted)] px-2 py-2">
-                <span class="block text-lg font-semibold">{{ readingStats.minutes }}m</span>
-                <span class="text-xs text-[var(--c-text-muted)]">{{ readingStats.words }} words</span>
+                <span class="block text-lg font-semibold">{{ t('readingMinutes', { count: readingStats.minutes }) }}</span>
+                <span class="text-xs text-[var(--c-text-muted)]">{{ t('wordCount', { count: readingStats.words }) }}</span>
               </div>
               <div class="rounded-md bg-[var(--c-surface-muted)] px-2 py-2">
                 <span class="block text-lg font-semibold">{{ insights?.revisionCount ?? 0 }}</span>
-                <span class="text-xs text-[var(--c-text-muted)]">Revisions</span>
+                <span class="text-xs text-[var(--c-text-muted)]">{{ t('revisions') }}</span>
               </div>
             </div>
             <p v-if="insights?.lastViewedAt" class="text-xs text-[var(--c-text-muted)]">
-              Last viewed {{ formatDateTime(insights.lastViewedAt) }}
+              {{ t('lastViewed', { date: formatDateTime(insights.lastViewedAt) }) }}
             </p>
             <div>
-              <h2 class="mb-1 text-xs font-semibold uppercase text-[var(--c-text-muted)]">Contributors</h2>
+              <h2 class="mb-1 text-xs font-semibold uppercase text-[var(--c-text-muted)]">{{ t('contributors') }}</h2>
               <ul v-if="insights?.contributors.length" class="space-y-1">
                 <li
                   v-for="contributor in insights.contributors"
@@ -320,15 +343,16 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
                 >
                   <span class="min-w-0 truncate">{{ contributor.authorName }}</span>
                   <span class="shrink-0 text-xs text-[var(--c-text-muted)]">
-                    {{ contributor.revisions }} revs · {{ formatDate(contributor.lastContributionAt) }}
+                    {{ t('contributorRevisions', { count: contributor.revisions }) }} · {{ formatDate(contributor.lastContributionAt) }}
                   </span>
                 </li>
               </ul>
-              <p v-else class="text-xs text-[var(--c-text-muted)]">No revisions yet.</p>
+              <p v-else class="text-xs text-[var(--c-text-muted)]">{{ t('noRevisionsYet') }}</p>
             </div>
           </div>
         </div>
       </div>
     </div>
+    <MovePageDialog :path="movePath" @close="movePath = null" @moved="router.push('/' + $event.to)" />
   </header>
 </template>

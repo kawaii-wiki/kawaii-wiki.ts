@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useToast } from '@/composables/useToast'
+import { useI18n } from '@/lib/i18n'
 
+const { t } = useI18n()
 const toast = useToast()
 </script>
 
@@ -24,7 +26,7 @@ const toast = useToast()
       >
         <span aria-hidden="true">{{ item.tone === 'error' ? '!' : item.tone === 'success' ? '✓' : '•' }}</span>
         <span class="min-w-0 flex-1">{{ item.message }}</span>
-        <button class="link-quiet -m-1 p-1" type="button" aria-label="Dismiss notification" @click="toast.dismiss(item.id)">×</button>
+        <button class="link-quiet -m-1 p-1" type="button" :aria-label="t('dismissNotification')" @click="toast.dismiss(item.id)">×</button>
       </div>
     </TransitionGroup>
   </div>

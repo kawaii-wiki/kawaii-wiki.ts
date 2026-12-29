@@ -165,7 +165,8 @@ SQLite + FTS5 と現在のストレージモデルはシンプルに保ち、wik
 **大規模 / 後回し**
 - [x] OAuth/OIDC戦略 — 汎用かつ複数プロバイダのOIDC設定、ログイン開始/コールバック、アカウント連携、登録制御、ドメイン許可リストを実装済み。
 - [x] コメント — ページコメント（メンション、解決/更新/削除）、Webhookイベントを実装済み。
-- [ ] タグ、多サイト、i18n、SSR。
+- [x] 画面の言語 — 英語と日本語のカタログが `apps/web/src/locales` にある。言語を足すときは `en.ts` を翻訳し、`index.ts` に登録する。
+- [ ] タグ、多サイト、SSR。
 - [ ] **Rustバックエンド検索アダプター。** SQLite FTS5をデフォルトの埋め込みエンジンとして維持。
       `SearchIndexer` インターフェースは存在し、将来の切り替えでページ/コメント/アセット書き込みパスがFTS5詳細を知る必要なし。
       最良の外部オプションは
@@ -218,7 +219,8 @@ apps/server/src/
 apps/web/src/
   lib/api.ts       Eden Treatyクライアント + Api.* メソッド（treatyを使う唯一の場所）
   lib/branding.ts  ランタイムタイトル/ファビコン/カスタムCSS/カスタムhead HTML適用
-  lib/i18n.ts      EN/JAメッセージカタログ + 日付/時間フォーマット設定
+  locales/         メッセージカタログ（en、ja）と言語の登録
+  lib/i18n.ts      メッセージの取得、複数形 + 日付/時間フォーマット設定
   lib/markdownEnhance.ts  コードコピー、KaTeX CSS、Mermaidレンダー、コンテンツタブ強化
   lib/pageTemplates.ts  組み込みスターターテンプレート + 永続テンプレートヘルパー
   lib/realtime.ts  SSE/WebSocketクライアントヘルパー

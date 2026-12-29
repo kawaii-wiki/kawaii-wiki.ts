@@ -6,7 +6,7 @@ import { Api, setToken, type FtsTokenizer, type SetupInput } from '@/lib/api'
 import { applyBranding } from '@/lib/branding'
 import { applySiteDefault, type ThemeMode } from '@/composables/useTheme'
 import { useAuth } from '@/stores/auth'
-import { useI18n } from '@/lib/i18n'
+import { activeLocale, useI18n } from '@/lib/i18n'
 
 const router = useRouter()
 const route = useRoute()
@@ -70,6 +70,7 @@ async function completeSetup(): Promise<void> {
       theme: theme.value,
       tokenizer: tokenizer.value,
       sampleContent: sampleContent.value,
+      locale: activeLocale(),
     }
     const result = await Api.completeSetup(input)
     setToken(result.token)
@@ -110,7 +111,7 @@ onMounted(async () => {
     <div class="mx-auto grid max-w-5xl gap-6 lg:grid-cols-[0.85fr_1.15fr]">
       <section class="flex flex-col justify-center">
         <p class="text-xs font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('firstRunSetup') }}</p>
-        <h1 class="mt-2 text-3xl font-bold sm:text-4xl">{{ t('createYourWiki') }}</h1>
+        <h1 class="page-title mt-2">{{ t('createYourWiki') }}</h1>
         <p class="mt-4 max-w-prose text-sm leading-6 text-[var(--c-text-muted)]">
           {{ t('setupIntroduction') }}
         </p>

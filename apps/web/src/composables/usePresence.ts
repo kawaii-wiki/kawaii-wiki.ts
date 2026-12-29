@@ -1,5 +1,5 @@
 import { ref, watch, onUnmounted, type Ref } from 'vue'
-import { connectPresence, type PresenceViewer, type ViewerMode } from '@/lib/presence'
+import { ANONYMOUS_NAME, connectPresence, type PresenceViewer, type ViewerMode } from '@/lib/presence'
 import { useAuth } from '@/stores/auth'
 
 /**
@@ -17,7 +17,7 @@ export function usePresence(path: Ref<string>, mode: ViewerMode = 'viewing') {
     viewers.value = []
     disconnect = connectPresence(
       target,
-      { name: auth.user?.name ?? 'Anonymous', userId: auth.user?.id ?? null, mode },
+      { name: auth.user?.name ?? ANONYMOUS_NAME, userId: auth.user?.id ?? null, mode },
       (next) => {
         viewers.value = next
       },

@@ -6,7 +6,10 @@ import { Api, type ApiKeyView } from '@/lib/api'
 import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useAsyncData } from '@/composables/useAsyncData'
+import { useI18n } from '@/lib/i18n'
+import { roleLabel } from '@/lib/labels'
 
+const { formatDateTime, t } = useI18n()
 const roles: Role[] = ['viewer', 'editor', 'admin']
 const { data: apiKeys, loading, error, reload: load } = useAsyncData<ApiKeyView[]>(Api.adminApiKeys, { initial: [] })
 const busy = ref(false)
@@ -18,15 +21,15 @@ const issuedSecret = ref('')
 const issuedName = ref('')
 const dialogs = useDialogs()
 
-function formatDate(value: number | null): string {
-  if (value === null) return 'never'
-  return new Date(value).toLocaleString()
-}
+const usageOf = (apiKey: ApiKeyView): string => t('apiKeyUsage', {
+  expires: apiKey.expiresAt === null ? t('expiresNever') : formatDateTime(apiKey.expiresAt),
+  lastUsed: apiKey.lastUsedAt === null ? t('lastUsedNever') : formatDateTime(apiKey.lastUsedAt),
+})
 
 function statusOf(apiKey: ApiKeyView): string {
-  if (apiKey.revokedAt !== null) return 'revoked'
-  if (apiKey.expiresAt !== null && apiKey.expiresAt <= Date.now()) return 'expired'
-  return 'active'
+  if (apiKey.revokedAt !== null) return t('apiKeyRevoked')
+  if (apiKey.expiresAt !== null && apiKey.expiresAt <= Date.now()) return t('apiKeyExpired')
+  return t('apiKeyActive')
 }
 
 function parsedExpiry(): number | null {
@@ -62,14 +65,14 @@ async function copySecret(): Promise<void> {
   if (!issuedSecret.value) return
   try {
     await navigator.clipboard?.writeText(issuedSecret.value)
-    message.value = 'Secret copied'
+    message.value = t('secretCopied')
   } catch {
-    message.value = 'Select and copy the secret before leaving this page'
+    message.value = t('secretCopyManually')
   }
 }
 
 async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
-  if (!await dialogs.confirm({ message: `Revoke API key "${apiKey.name}"?`, danger: true })) return
+  if (!await dialogs.confirm({ message: t('revokeApiKeyConfirm', { name: apiKey.name }), danger: true, confirmLabel: t('revoke') })) return
   busy.value = true
   error.value = null
   message.value = null
@@ -89,35 +92,35 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
   <div class="border-t border-gray-100 dark:border-gray-800 pt-3 space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <div class="font-medium">API keys</div>
-        <div v-if="!loading" class="text-sm text-gray-500">{{ apiKeys.length }} configured</div>
+        <div class="font-medium">{{ t('apiKeys') }}</div>
+        <div v-if="!loading" class="text-sm text-[var(--c-text-muted)]">{{ t('apiKeyCount', { count: apiKeys.length }) }}</div>
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
-    <p v-if="message" class="text-sm text-emerald-600">{{ message }}</p>
-    <Skeleton v-if="loading" label="Loading API keys" :lines="2" />
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="message" class="text-sm text-emerald-700 dark:text-emerald-400">{{ message }}</p>
+    <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
 
     <div v-if="issuedSecret" class="rounded-md border border-emerald-200 bg-emerald-50 p-3 space-y-2 dark:border-emerald-900 dark:bg-emerald-950">
-      <div class="text-sm font-medium text-emerald-900 dark:text-emerald-100">{{ issuedName }} secret</div>
+      <div class="text-sm font-medium text-emerald-900 dark:text-emerald-100">{{ t('apiKeySecret', { name: issuedName }) }}</div>
       <div class="flex flex-col sm:flex-row gap-2">
-        <input class="input font-mono text-xs" :value="issuedSecret" aria-label="Issued API key secret" readonly />
-        <button class="btn-ghost shrink-0" type="button" @click="copySecret">Copy</button>
+        <input class="input font-mono text-xs" :value="issuedSecret" :aria-label="t('issuedApiKeySecret')" readonly />
+        <button class="btn-ghost shrink-0" type="button" @click="copySecret">{{ t('copy') }}</button>
       </div>
-      <p class="text-xs text-emerald-900 dark:text-emerald-100">This secret is shown once.</p>
+      <p class="text-xs text-emerald-900 dark:text-emerald-100">{{ t('secretShownOnce') }}</p>
     </div>
 
     <form class="grid md:grid-cols-[minmax(0,1fr)_9rem_minmax(12rem,14rem)_auto] gap-2" @submit.prevent="createApiKey">
-      <input v-model="name" class="input" placeholder="Key name" aria-label="Key name" />
-      <select v-model="role" class="input" aria-label="API key role">
-        <option v-for="item in roles" :key="item" :value="item">{{ item }}</option>
+      <input v-model="name" class="input" :placeholder="t('keyName')" :aria-label="t('keyName')" />
+      <select v-model="role" class="input" :aria-label="t('apiKeyRole')">
+        <option v-for="item in roles" :key="item" :value="item">{{ roleLabel(item) }}</option>
       </select>
-      <input v-model="expiresAt" class="input" type="datetime-local" aria-label="API key expiration" />
-      <button class="btn-primary" type="submit" :disabled="busy || !name.trim()">Create key</button>
+      <input v-model="expiresAt" class="input" type="datetime-local" :aria-label="t('apiKeyExpiration')" />
+      <button class="btn-primary" type="submit" :disabled="busy || !name.trim()">{{ t('createKey') }}</button>
     </form>
 
-    <div v-if="!apiKeys.length && !loading" class="rounded-md border border-gray-200 p-3 text-sm text-gray-500 dark:border-gray-800">
-      No API keys yet.
+    <div v-if="!apiKeys.length && !loading" class="rounded-md border border-gray-200 p-3 text-sm text-[var(--c-text-muted)] dark:border-gray-800">
+      {{ t('noApiKeysYet') }}
     </div>
     <div
       v-for="apiKey in apiKeys"
@@ -127,11 +130,11 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
           <span class="font-medium break-words">{{ apiKey.name }}</span>
-          <span class="rounded border border-gray-200 px-2 py-0.5 text-xs text-gray-600 dark:border-gray-800 dark:text-gray-300">{{ apiKey.role }}</span>
-          <span class="rounded border border-gray-200 px-2 py-0.5 text-xs text-gray-600 dark:border-gray-800 dark:text-gray-300">{{ statusOf(apiKey) }}</span>
+          <span class="rounded border border-gray-200 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:border-gray-800 dark:text-gray-300">{{ roleLabel(apiKey.role) }}</span>
+          <span class="rounded border border-gray-200 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:border-gray-800 dark:text-gray-300">{{ statusOf(apiKey) }}</span>
         </div>
-        <div class="text-xs text-gray-500">
-          Expires {{ formatDate(apiKey.expiresAt) }}. Last used {{ formatDate(apiKey.lastUsedAt) }}.
+        <div class="text-xs text-[var(--c-text-muted)]">
+          {{ usageOf(apiKey) }}
         </div>
       </div>
       <button
@@ -140,7 +143,7 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
         :disabled="busy || apiKey.revokedAt !== null"
         @click="revokeApiKey(apiKey)"
       >
-        Revoke
+        {{ t('revoke') }}
       </button>
     </div>
   </div>

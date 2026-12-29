@@ -242,7 +242,7 @@ onMounted(async () => {
 
 <template>
   <div class="max-w-sm mx-auto card p-6 mt-8">
-    <h1 class="text-xl font-bold mb-1">{{ heading }}</h1>
+    <h1 class="page-title mb-1">{{ heading }}</h1>
     <p class="text-sm text-[var(--c-text-muted)] mb-5">
       {{ helperText }}
     </p>
@@ -269,8 +269,8 @@ onMounted(async () => {
         autocomplete="one-time-code"
       />
       <div v-if="mode === 'mfa-setup' && !mfaRecoveryCodes.length" class="space-y-2">
-        <input class="input font-mono text-sm" :value="mfaSecret" aria-label="Two-factor secret" readonly />
-        <input class="input font-mono text-xs" :value="mfaUrl" aria-label="Two-factor setup URL" readonly />
+        <input class="input font-mono text-sm" :value="mfaSecret" :aria-label="t('twoFactorSecret')" readonly />
+        <input class="input font-mono text-xs" :value="mfaUrl" :aria-label="t('twoFactorSetupUrl')" readonly />
         <input v-model="mfaCode" class="input" inputmode="numeric" :placeholder="t('twoFactorCodeIfEnabled')" :aria-label="t('twoFactorCodeIfEnabled')" autocomplete="one-time-code" />
       </div>
       <div v-if="mode === 'mfa-setup' && mfaRecoveryCodes.length" class="rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-3">
@@ -285,8 +285,8 @@ onMounted(async () => {
           </code>
         </div>
       </div>
-      <p v-if="notice" class="text-sm text-emerald-600 dark:text-emerald-400">{{ notice }}</p>
-      <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
+      <p v-if="notice" class="text-sm text-emerald-700 dark:text-emerald-400">{{ notice }}</p>
+      <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
       <button class="btn-primary w-full justify-center" :disabled="submitDisabled">
         {{ submitLabel }}
       </button>

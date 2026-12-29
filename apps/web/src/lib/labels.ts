@@ -1,0 +1,50 @@
+import type { PageStatus } from '@kawaii-wiki/core'
+import { t, type MessageKey } from '@/lib/i18n'
+
+/**
+ * Interface names for the fixed values the API returns. Each helper shows the raw
+ * value when it is unknown, so a newer server never produces a blank label.
+ */
+const labeller = <Value extends string>(keys: Readonly<Record<Value, MessageKey>>) => (value: string): string => {
+  const key = Object.hasOwn(keys, value) ? keys[value as Value] : undefined
+  return key ? t(key) : value
+}
+
+export const pageStatuses = ['draft', 'in-review', 'verified', 'outdated'] as const satisfies readonly PageStatus[]
+
+export const statusLabel = labeller<PageStatus>({
+  draft: 'draft',
+  'in-review': 'inReview',
+  verified: 'verified',
+  outdated: 'outdated',
+})
+
+export const lifecycleLabel = labeller({
+  active: 'lifecycleActive',
+  archived: 'lifecycleArchived',
+  deleted: 'lifecycleDeleted',
+})
+
+export const revisionActionLabel = labeller({
+  created: 'revisionCreated',
+  updated: 'revisionUpdated',
+  moved: 'revisionMoved',
+  deleted: 'revisionDeleted',
+  archived: 'revisionArchived',
+  restored: 'revisionRestored',
+  purged: 'revisionPurged',
+})
+
+export const roleLabel = labeller({
+  admin: 'roleAdmin',
+  editor: 'roleEditor',
+  viewer: 'roleViewer',
+})
+
+export const positionLabel = labeller({
+  center: 'positionCenter',
+  top: 'positionTop',
+  bottom: 'positionBottom',
+  left: 'positionLeft',
+  right: 'positionRight',
+})

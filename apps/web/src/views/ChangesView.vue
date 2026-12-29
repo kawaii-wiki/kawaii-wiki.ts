@@ -6,8 +6,9 @@ import { API_BASE_URL } from '@/lib/url'
 import Skeleton from '@/components/Skeleton.vue'
 import { useAsyncData } from '@/composables/useAsyncData'
 import { useI18n } from '@/lib/i18n'
+import { revisionActionLabel } from '@/lib/labels'
 
-const { t } = useI18n()
+const { formatDate, formatTime, t } = useI18n()
 
 const PAGE_SIZE = 50
 const changes = ref<RecentChange[]>([])
@@ -15,15 +16,12 @@ const loadingMore = ref(false)
 const hasMore = ref(false)
 const feedUrl = `${API_BASE_URL.replace(/\/+$/, '')}/feed.xml`
 
-const dayKey = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
-const formatTime = (ms: number): string =>
-  new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-
 // Group into day sections, newest day first, preserving newest-first order within.
+// Days and times share the site's time zone, so an edit never lands on the wrong day.
 const grouped = computed(() => {
   const map = new Map<string, RecentChange[]>()
   for (const change of changes.value) {
-    const key = dayKey(change.createdAt)
+    const key = formatDate(change.createdAt)
     const list = map.get(key) ?? []
     list.push(change)
     map.set(key, list)
@@ -68,7 +66,7 @@ async function loadMore(): Promise<void> {
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-3xl font-bold tracking-tight">{{ t('recentChanges') }}</h1>
+        <h1 class="page-title">{{ t('recentChanges') }}</h1>
         <p class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('latestEdits') }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -77,15 +75,15 @@ async function loadMore(): Promise<void> {
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingChanges')" :lines="5" />
 
     <section v-for="[day, items] in grouped" :key="day" class="space-y-2">
-      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500">{{ day }}</h2>
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ day }}</h2>
       <ul class="card divide-y divide-gray-100 dark:divide-gray-800">
         <li v-for="change in items" :key="change.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
           <span class="w-16 shrink-0 text-xs text-[var(--c-text-muted)]">{{ formatTime(change.createdAt) }}</span>
-          <span class="w-20 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold capitalize" :class="actionClass(change.action)">{{ change.action }}</span>
+          <span class="w-20 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold capitalize" :class="actionClass(change.action)">{{ revisionActionLabel(change.action) }}</span>
           <RouterLink class="link-quiet min-w-0 truncate" :to="'/' + change.path">{{ change.title || change.path }}</RouterLink>
           <span v-if="change.authorName" class="text-xs text-[var(--c-text-muted)]">{{ t('byAuthor', { name: change.authorName }) }}</span>
           <RouterLink class="ml-auto text-xs link-quiet" :to="'/_history/' + change.path">{{ t('history') }}</RouterLink>
@@ -103,6 +101,6 @@ async function loadMore(): Promise<void> {
       {{ loadingMore ? t('loading') : t('loadOlderChanges') }}
     </button>
 
-    <p v-if="!loading && !changes.length" class="text-gray-500">{{ t('noChangesYet') }}</p>
+    <p v-if="!loading && !changes.length" class="text-[var(--c-text-muted)]">{{ t('noChangesYet') }}</p>
   </div>
 </template>

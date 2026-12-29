@@ -69,9 +69,9 @@ interface InfoboxField {
   readonly value: string
 }
 
-// `Label: value` where the label is a short word/phrase (letters first). The
-// required whitespace after the colon keeps bare URLs (`https://…`) out.
-const INFOBOX_FIELD = /^([A-Za-z][\w -]{0,39}):(?:[ \t]+(.*))?$/
+// `Label: value` where the label is a short word/phrase in any script (letters
+// first). The required whitespace after the colon keeps bare URLs (`https://…`) out.
+const INFOBOX_FIELD = /^(\p{L}[\p{L}\p{M}\p{N}_・ -]{0,39}):(?:[ \t]+(.*))?$/u
 
 interface InfoboxData {
   readonly title?: string

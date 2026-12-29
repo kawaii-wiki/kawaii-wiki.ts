@@ -271,7 +271,7 @@ describe('PageEdit', () => {
     await start!.trigger('click')
     await settle()
 
-    expect(mounted.wrapper.text()).toContain('Content editor')
+    expect(mounted.wrapper.find('h1').text()).toBe('Focused page')
     expect(mounted.wrapper.find('textarea[aria-label="Editor content"]').exists()).toBe(true)
     expect(mounted.wrapper.find('input[aria-label="Page title"]').exists()).toBe(false)
   })

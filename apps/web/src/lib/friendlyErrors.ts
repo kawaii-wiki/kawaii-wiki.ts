@@ -23,6 +23,10 @@ export const friendlyErrorMessage = (error: FriendlyErrorInput): string => {
   return `${t('errorUnknown')}${details(error.message)}`
 }
 
+/** True for a 409: the caller knows whether that means a taken path or a newer version. */
+export const isConflict = (error: unknown): boolean =>
+  error instanceof Error && 'kind' in error && error.kind === 'conflict'
+
 export const friendlyError = (error: unknown): string =>
   error instanceof Error
     ? error.message || friendlyErrorMessage({})

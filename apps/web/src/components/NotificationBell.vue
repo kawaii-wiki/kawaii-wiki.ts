@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Api, type NotificationList } from '@/lib/api'
 import { onWikiEvent } from '@/lib/realtime'
 import { useI18n } from '@/lib/i18n'
+import { notificationMessage } from '@/lib/notifications'
 import AppIcon from '@/components/AppIcon.vue'
 
 const state = ref<NotificationList>({ notifications: [], unread: 0 })
@@ -35,7 +36,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <details class="relative">
+  <details class="sm:relative">
     <summary
       class="btn-ghost icon-control relative flex h-9 w-9 cursor-pointer list-none items-center justify-center px-0"
       :aria-label="t('notifications')"
@@ -43,9 +44,9 @@ onBeforeUnmount(() => {
       :data-tooltip="t('notifications')"
     >
       <AppIcon name="bell" />
-      <span v-if="state.unread" class="absolute -right-1 -top-1 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] font-bold text-white">{{ Math.min(state.unread, 99) }}</span>
+      <span v-if="state.unread" class="absolute -right-1 -top-1 min-w-4 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{{ state.unread > 99 ? '99+' : state.unread }}</span>
     </summary>
-    <div class="absolute right-0 mt-2 w-[min(22rem,calc(100vw-1rem))] rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-2 shadow-xl">
+    <div class="absolute inset-x-2 top-full mt-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-2 shadow-lg sm:left-auto sm:right-0 sm:w-88">
       <div class="flex items-center justify-between gap-2 px-2 py-1">
         <strong class="text-sm">{{ t('notifications') }}</strong>
         <button v-if="state.unread" class="link-quiet text-xs" type="button" @click="markAllRead">{{ t('markAllRead') }}</button>
@@ -59,7 +60,7 @@ onBeforeUnmount(() => {
         :class="item.readAt ? 'text-[var(--c-text-muted)]' : 'font-medium'"
         @click="markRead(item.id)"
       >
-        <span class="block">{{ item.message }}</span>
+        <span class="block">{{ notificationMessage(item) }}</span>
         <span class="mt-0.5 block text-xs text-[var(--c-text-muted)]">{{ formatDateTime(item.createdAt) }}</span>
       </RouterLink>
     </div>

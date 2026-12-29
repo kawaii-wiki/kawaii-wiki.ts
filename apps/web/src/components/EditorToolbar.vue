@@ -1,24 +1,16 @@
 <script setup lang="ts">
-import { useI18n, type MessageKey } from '@/lib/i18n'
-
-interface EditorToolbarAction {
-  readonly id: string
-  readonly group: 'text' | 'insert' | 'media'
-  readonly label: MessageKey
-  readonly icon: string
-  readonly detail: string
-  readonly run: () => void | Promise<void>
-}
+import { useI18n } from '@/lib/i18n'
+import type { EditorAction } from '@/lib/editorActions'
 
 const props = defineProps<{
-  actions: readonly EditorToolbarAction[]
+  actions: readonly EditorAction[]
   busyId?: string
   disabledIds?: readonly string[]
 }>()
 
 const { t } = useI18n()
 const groups = ['text', 'insert', 'media'] as const
-const inGroup = (group: EditorToolbarAction['group']): EditorToolbarAction[] => props.actions.filter((action) => action.group === group)
+const inGroup = (group: EditorAction['group']): EditorAction[] => props.actions.filter((action) => action.group === group)
 </script>
 
 <template>
@@ -30,7 +22,7 @@ const inGroup = (group: EditorToolbarAction['group']): EditorToolbarAction[] => 
         :key="action.id"
         class="btn-ghost editor-tool"
         type="button"
-        :data-tooltip="action.detail"
+        :data-tooltip="t(action.detail)"
         :title="t(action.label)"
         :aria-label="t(action.label)"
         :disabled="disabledIds?.includes(action.id)"
@@ -38,7 +30,7 @@ const inGroup = (group: EditorToolbarAction['group']): EditorToolbarAction[] => 
         @click="action.run"
       >
         <span class="editor-tool-icon" aria-hidden="true">{{ action.icon }}</span>
-        <span>{{ busyId === action.id ? 'Uploading...' : t(action.label) }}</span>
+        <span>{{ busyId === action.id ? t('uploading') : t(action.label) }}</span>
       </button>
     </div>
     <slot />

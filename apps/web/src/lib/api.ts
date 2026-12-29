@@ -9,6 +9,7 @@
  * type. Rather than narrow that union at every call site, we state the expected
  * success shape once per method via `call<T>()` and unwrap Eden's envelope here.
  */
+import { t, type Locale } from './i18n'
 import { treaty } from '@elysia/eden'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { App } from '@kawaii-wiki/server/app'
@@ -110,7 +111,7 @@ const call = async <T>(
   if (res.error) throw errorOf(res.error)
   if (guard && !guard(res.data)) {
     throw new ApiClientError(
-      friendlyErrorMessage({ kind: 'internal', message: 'The server returned an unexpected response.' }),
+      friendlyErrorMessage({ kind: 'internal' }),
       'invalid_response',
       502,
       'The server returned an unexpected response.',
@@ -687,6 +688,7 @@ export interface SetupInput {
   theme: 'system' | 'light' | 'dark'
   tokenizer: FtsTokenizer
   sampleContent: boolean
+  locale?: Locale
 }
 interface AuthResult {
   token: string
@@ -1018,7 +1020,7 @@ export const Api = {
     const response = await fetch(new URL('/api/export/site?format=zip', API_BASE_URL), {
       headers: authToken ? { authorization: `Bearer ${authToken}` } : {},
     })
-    if (!response.ok) throw new ApiClientError('Could not export the site.', 'export_failed', response.status)
+    if (!response.ok) throw new ApiClientError(t('exportFailed'), 'export_failed', response.status)
     return response.blob()
   },
   importSite: (manifest: {

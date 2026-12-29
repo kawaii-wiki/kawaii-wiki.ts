@@ -1,6 +1,12 @@
+import { t } from '@/lib/i18n'
+
+/**
+ * Markdown inserted by the editor toolbars. Block keywords (`title:`, `start:`)
+ * are syntax and stay as they are; the sample text follows the interface language.
+ */
 const pad = (value: number): string => String(value).padStart(2, '0')
 
-export const eventSnippet = (): string => {
+const eventFence = (title: string, extra = ''): string => {
   const start = new Date(Date.now() + 60 * 60 * 1000)
   start.setMinutes(0, 0, 0)
   const end = new Date(start.getTime() + 30 * 60 * 1000)
@@ -8,35 +14,49 @@ export const eventSnippet = (): string => {
   const format = (date: Date): string =>
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   return `\`\`\`event
-title: Event title
+title: ${title}
 start: ${format(start)}
 end: ${format(end)}
 timezone: ${zone}
 location:
 url:
-description:
+${extra}description:
 \`\`\`
 `
 }
 
+export const eventSnippet = (): string => eventFence(t('snippetEventTitle'))
+
 export const streamSnippet = (): string =>
-  eventSnippet()
-    .replace('title: Event title', 'title: Stream title')
-    .replace('url:\n', 'url:\nplatform: YouTube\nchannelUrl: https://youtube.com/@handle\n')
+  eventFence(t('snippetStreamTitle'), 'platform: YouTube\nchannelUrl: https://youtube.com/@handle\n')
 
-export const infoboxSnippet = (): string => `\`\`\`infobox
-title: Name
-image:
-caption:
-Field: value
+export const tableSnippet = (): string => `| ${t('snippetColumn')} | ${t('snippetValue')} |
+| --- | --- |
+|  |  |
+`
 
-Details go here.
+export const calloutSnippet = (): string => `\`\`\`callout
+type: info
+title: ${t('snippetCalloutTitle')}
+
+${t('snippetCallout')}
 \`\`\`
 `
+
+export const infoboxSnippet = (): string => `\`\`\`infobox
+title: ${t('snippetInfoboxTitle')}
+image:
+caption:
+${t('snippetInfoboxField')}
+
+${t('snippetInfoboxDetails')}
+\`\`\`
+`
+
 export const linksSnippet = (): string => `\`\`\`links
 [YouTube](https://youtube.com/@handle)
 [X](https://x.com/handle)
-[Shop](https://booth.pm/)
+[${t('snippetShop')}](https://booth.pm/)
 \`\`\`
 `
 

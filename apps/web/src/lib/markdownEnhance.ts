@@ -1,7 +1,10 @@
 import type { Directive } from 'vue'
 import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
 import { Api, type PageSummary, type PopularPage, type PublicSettings, type RecentChange, type YoutubeLatestVideo } from './api'
+import { localizeBlocks } from './blockText'
 import { enhanceCodeBlocks } from './codeCopy'
+import { activeLocale, formatDate, t } from './i18n'
+import { revisionActionLabel } from './labels'
 
 export type MarkdownFeatureSettings = Pick<
   PublicSettings,
@@ -200,7 +203,7 @@ const activateMediaCard = (card: HTMLElement): void => {
   frame.allow = iframeAttrs.allow
   frame.referrerPolicy = iframeAttrs.referrerPolicy
   frame.allowFullscreen = true
-  frame.title = card.querySelector('h3')?.textContent || `${provider} embed`
+  frame.title = card.querySelector('h3')?.textContent || t(provider === 'youtube' ? 'blockYouTubeEmbed' : 'blockTwitchEmbed')
   const preview = card.querySelector<HTMLElement>('.wiki-media-preview')
   if (!preview) return
   preview.replaceChildren(frame)
@@ -220,8 +223,7 @@ const enhanceMediaCards = (root: HTMLElement): void => {
 
 const formatVideoDate = (value: string): string => {
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date)
+  return Number.isNaN(date.getTime()) ? '' : formatDate(date)
 }
 
 const videoCard = (video: YoutubeLatestVideo): HTMLElement => {
@@ -258,43 +260,45 @@ const videoCard = (video: YoutubeLatestVideo): HTMLElement => {
   return link
 }
 
+const emptyNote = (message: string): HTMLParagraphElement => {
+  const empty = document.createElement('p')
+  empty.className = 'wiki-media-note'
+  empty.textContent = message
+  return empty
+}
+
+/**
+ * Mark a data-driven widget as filled for the current interface language.
+ * Returns null when that is already done, and otherwise a check that turns false
+ * once the reader switches language, so a slow older response cannot win.
+ */
+const claimWidget = (widget: HTMLElement, flag: string): (() => boolean) | null => {
+  const locale = activeLocale()
+  if (widget.dataset[flag] === locale) return null
+  widget.dataset[flag] = locale
+  return () => widget.dataset[flag] === locale
+}
+
 const enhanceYoutubeLatest = (root: HTMLElement): void => {
   for (const widget of Array.from(root.querySelectorAll<HTMLElement>('[data-youtube-latest]'))) {
-    if (widget.dataset.youtubeLatestEnhanced === '1') continue
-    widget.dataset.youtubeLatestEnhanced = '1'
+    const isCurrent = claimWidget(widget, 'youtubeLatestEnhanced')
+    if (!isCurrent) continue
     const channelId = widget.dataset.channelId
     const limit = Number.parseInt(widget.dataset.limit ?? '6', 10)
     const items = widget.querySelector<HTMLElement>('[data-youtube-latest-items]')
     if (!channelId || !items) continue
     void Api.youtubeLatest(channelId, Number.isFinite(limit) ? limit : 6)
       .then((channel) => {
-        items.replaceChildren()
-        if (!channel.videos.length) {
-          const empty = document.createElement('p')
-          empty.className = 'wiki-media-note'
-          empty.textContent = 'No videos found.'
-          items.append(empty)
-          return
-        }
-        for (const video of channel.videos) items.append(videoCard(video))
+        if (!isCurrent()) return
+        const cards = channel.videos.map(videoCard)
+        items.replaceChildren(...(cards.length ? cards : [emptyNote(t('noVideosFound'))]))
       })
       .catch(() => {
-        const error = document.createElement('p')
-        error.className = 'wiki-media-note'
-        error.textContent = 'Could not load latest videos.'
-        items.replaceChildren(error)
+        if (isCurrent()) items.replaceChildren(emptyNote(t('videosLoadFailed')))
       })
   }
 }
 
-const formatRelativeDate = (value: number | null): string => {
-  if (!value) return ''
-  try {
-    return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value))
-  } catch {
-    return ''
-  }
-}
 
 const pageCard = (page: PageSummary | PopularPage, note = ''): HTMLAnchorElement => {
   const link = document.createElement('a')
@@ -337,17 +341,11 @@ const pageCard = (page: PageSummary | PopularPage, note = ''): HTMLAnchorElement
   return link
 }
 
-const emptyNote = (message: string): HTMLParagraphElement => {
-  const empty = document.createElement('p')
-  empty.className = 'wiki-media-note'
-  empty.textContent = message
-  return empty
-}
 
 const enhancePageWidgets = (root: HTMLElement): void => {
   for (const widget of Array.from(root.querySelectorAll<HTMLElement>('[data-wiki-pages]'))) {
-    if (widget.dataset.wikiPagesEnhanced === '1') continue
-    widget.dataset.wikiPagesEnhanced = '1'
+    const isCurrent = claimWidget(widget, 'wikiPagesEnhanced')
+    if (!isCurrent) continue
     const grid = widget.querySelector<HTMLElement>('[data-wiki-page-grid]')
     if (!grid) continue
     let paths: string[] = []
@@ -359,14 +357,17 @@ const enhancePageWidgets = (root: HTMLElement): void => {
     }
     void Api.listPages()
       .then((pages) => {
+        if (!isCurrent()) return
         const byPath = new Map(pages.map((page) => [page.path, page]))
         const cards = paths.flatMap((path) => {
           const page = byPath.get(path)
           return page ? [pageCard(page)] : []
         })
-        grid.replaceChildren(...(cards.length ? cards : [emptyNote('No matching pages found.')]))
+        grid.replaceChildren(...(cards.length ? cards : [emptyNote(t('noMatchingPagesFound'))]))
       })
-      .catch(() => grid.replaceChildren(emptyNote('Could not load pages.')))
+      .catch(() => {
+        if (isCurrent()) grid.replaceChildren(emptyNote(t('pagesLoadFailed')))
+      })
   }
 }
 
@@ -384,7 +385,7 @@ const recentItem = (change: RecentChange, page?: PageSummary): HTMLAnchorElement
   title.textContent = change.title
   const meta = document.createElement('span')
   meta.className = 'wiki-activity-meta'
-  meta.textContent = `${change.action} · ${formatRelativeDate(change.createdAt)}`
+  meta.textContent = `${revisionActionLabel(change.action)} · ${formatDate(change.createdAt)}`
   body.append(title, meta)
   link.append(icon, body)
   return link
@@ -392,39 +393,46 @@ const recentItem = (change: RecentChange, page?: PageSummary): HTMLAnchorElement
 
 const enhanceRecentWidgets = (root: HTMLElement): void => {
   for (const widget of Array.from(root.querySelectorAll<HTMLElement>('[data-wiki-recent]'))) {
-    if (widget.dataset.wikiRecentEnhanced === '1') continue
-    widget.dataset.wikiRecentEnhanced = '1'
+    const isCurrent = claimWidget(widget, 'wikiRecentEnhanced')
+    if (!isCurrent) continue
     const list = widget.querySelector<HTMLElement>('[data-wiki-recent-items]')
     if (!list) continue
     const limit = Number.parseInt(widget.dataset.limit ?? '6', 10)
     void Promise.all([Api.recentChanges(Number.isFinite(limit) ? limit : 6), Api.listPages()])
       .then(([changes, pages]) => {
+        if (!isCurrent()) return
         const byPath = new Map(pages.map((page) => [page.path, page]))
         const items = changes.map((change) => recentItem(change, byPath.get(change.path)))
-        list.replaceChildren(...(items.length ? items : [emptyNote('No recent changes found.')]))
+        list.replaceChildren(...(items.length ? items : [emptyNote(t('noRecentChangesFound'))]))
       })
-      .catch(() => list.replaceChildren(emptyNote('Could not load recent changes.')))
+      .catch(() => {
+        if (isCurrent()) list.replaceChildren(emptyNote(t('changesLoadFailed')))
+      })
   }
 }
 
 const enhancePopularWidgets = (root: HTMLElement): void => {
   for (const widget of Array.from(root.querySelectorAll<HTMLElement>('[data-wiki-popular]'))) {
-    if (widget.dataset.wikiPopularEnhanced === '1') continue
-    widget.dataset.wikiPopularEnhanced = '1'
+    const isCurrent = claimWidget(widget, 'wikiPopularEnhanced')
+    if (!isCurrent) continue
     const grid = widget.querySelector<HTMLElement>('[data-wiki-popular-items]')
     if (!grid) continue
     const limit = Number.parseInt(widget.dataset.limit ?? '6', 10)
     const days = Number.parseInt(widget.dataset.days ?? '7', 10)
     void Api.popularPages(Number.isFinite(days) ? days : 7, Number.isFinite(limit) ? limit : 6)
       .then((pages) => {
-        const cards = pages.map((page) => pageCard(page, `${page.views} view${page.views === 1 ? '' : 's'}`))
-        grid.replaceChildren(...(cards.length ? cards : [emptyNote('No popular pages yet.')]))
+        if (!isCurrent()) return
+        const cards = pages.map((page) => pageCard(page, t('viewCount', { count: page.views })))
+        grid.replaceChildren(...(cards.length ? cards : [emptyNote(t('noPopularPagesYet'))]))
       })
-      .catch(() => grid.replaceChildren(emptyNote('Could not load popular pages.')))
+      .catch(() => {
+        if (isCurrent()) grid.replaceChildren(emptyNote(t('popularLoadFailed')))
+      })
   }
 }
 
 export const enhanceRenderedMarkdown = (root: HTMLElement, settings: MarkdownFeatureSettings = defaultMarkdownFeatureSettings): void => {
+  localizeBlocks(root)
   enhanceCodeBlocks(root)
   enhanceTabs(root)
   enhanceMediaCards(root)

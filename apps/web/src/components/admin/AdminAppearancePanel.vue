@@ -186,8 +186,8 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('appearance') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
-    <Skeleton v-if="loading" class="mb-3" label="Loading appearance settings" :lines="4" />
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <Skeleton v-if="loading" class="mb-3" :label="t('loadingAppearance')" :lines="4" />
     <form v-if="settings" class="card p-4 space-y-4 max-w-3xl" @submit.prevent="saveSettings">
       <input v-model="settings.siteTitle" class="input" :placeholder="t('siteTitle')" :aria-label="t('siteTitle')" />
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -246,17 +246,17 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
           <label v-else-if="settings.background.type === 'pattern'" class="space-y-1">
             <span class="font-medium">{{ t('backgroundPattern') }}</span>
             <select v-model="settings.background.value" class="input">
-              <option value="dots">dots</option>
-              <option value="grid">grid</option>
-              <option value="stars">stars</option>
-              <option value="diagonal">diagonal</option>
+              <option value="dots">{{ t('patternDots') }}</option>
+              <option value="grid">{{ t('patternGrid') }}</option>
+              <option value="stars">{{ t('patternStars') }}</option>
+              <option value="diagonal">{{ t('patternDiagonal') }}</option>
             </select>
           </label>
           <label v-else class="space-y-1">
             <span class="font-medium">{{ t('backgroundImage') }}</span>
             <input v-model="settings.background.value" class="input" placeholder="/assets/background.jpg" />
-            <FileInput accept="image/*" aria-label="Upload background" @change="uploadBrandAsset('background', $event)" />
-            <span v-if="uploading === 'background'" class="text-xs text-[var(--c-text-muted)]">Uploading...</span>
+            <FileInput accept="image/*" :aria-label="t('uploadBackground')" @change="uploadBrandAsset('background', $event)" />
+            <span v-if="uploading === 'background'" class="text-xs text-[var(--c-text-muted)]">{{ t('uploading') }}</span>
           </label>
           <label class="space-y-1">
             <span class="font-medium">{{ t('overlay') }}</span>
@@ -287,9 +287,9 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
         <label class="space-y-1 text-sm">
           <span class="font-medium">{{ t('dateFormat') }}</span>
           <select v-model="settings.dateFormat" class="input">
-            <option value="short">short</option>
-            <option value="medium">medium</option>
-            <option value="long">long</option>
+            <option value="short">{{ t('dateFormatShort') }}</option>
+            <option value="medium">{{ t('dateFormatMedium') }}</option>
+            <option value="long">{{ t('dateFormatLong') }}</option>
           </select>
         </label>
       </div>
@@ -297,19 +297,19 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
         <label class="space-y-1 text-sm">
           <span class="font-medium">{{ t('logoUrl') }}</span>
           <input v-model="settings.logoUrl" class="input" placeholder="/assets/logo.png" />
-          <FileInput accept="image/*" aria-label="Upload logo" @change="uploadBrandAsset('logo', $event)" />
-          <span v-if="uploading === 'logo'" class="text-xs text-[var(--c-text-muted)]">Uploading...</span>
+          <FileInput accept="image/*" :aria-label="t('uploadLogo')" @change="uploadBrandAsset('logo', $event)" />
+          <span v-if="uploading === 'logo'" class="text-xs text-[var(--c-text-muted)]">{{ t('uploading') }}</span>
         </label>
         <label class="space-y-1 text-sm">
           <span class="font-medium">{{ t('faviconUrl') }}</span>
           <input v-model="settings.faviconUrl" class="input" placeholder="/assets/favicon.png" />
-          <FileInput accept="image/*" aria-label="Upload favicon" @change="uploadBrandAsset('favicon', $event)" />
-          <span v-if="uploading === 'favicon'" class="text-xs text-[var(--c-text-muted)]">Uploading...</span>
+          <FileInput accept="image/*" :aria-label="t('uploadFavicon')" @change="uploadBrandAsset('favicon', $event)" />
+          <span v-if="uploading === 'favicon'" class="text-xs text-[var(--c-text-muted)]">{{ t('uploading') }}</span>
         </label>
       </div>
       <label class="block space-y-1 text-sm">
         <span class="font-medium">{{ t('headerLinks') }}</span>
-        <textarea v-model="navLinksText" class="input min-h-24 font-mono text-sm" placeholder="📚|Docs|/docs&#10;Links|&#10;  ▶|YouTube|https://youtube.com/@handle"></textarea>
+        <textarea v-model="navLinksText" class="input min-h-24 font-mono text-sm" :placeholder="t('headerLinksPlaceholder')"></textarea>
       </label>
       <label class="block space-y-1 text-sm">
         <span class="font-medium">{{ t('builtInNavigation') }}</span>
@@ -317,11 +317,11 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
       </label>
       <label class="block space-y-1 text-sm">
         <span class="font-medium">{{ t('footerText') }}</span>
-        <input v-model="settings.footerText" class="input" placeholder="© Your team" />
+        <input v-model="settings.footerText" class="input" :placeholder="t('footerTextPlaceholder')" />
       </label>
       <label class="block space-y-1 text-sm">
         <span class="font-medium">{{ t('footerLinks') }}</span>
-        <textarea v-model="footerLinksText" class="input min-h-20 font-mono text-sm" placeholder="Terms|/terms&#10;Contact|https://example.com/contact"></textarea>
+        <textarea v-model="footerLinksText" class="input min-h-20 font-mono text-sm" :placeholder="t('footerLinksPlaceholder')"></textarea>
       </label>
       <label class="block space-y-1 text-sm">
         <span class="font-medium">{{ t('customCss') }}</span>

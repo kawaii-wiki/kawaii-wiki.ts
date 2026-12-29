@@ -47,15 +47,15 @@ watch(token, load, { immediate: true })
           <p class="accent-text mb-2 text-xs font-semibold uppercase tracking-wide">
             {{ t('sharedPage') }}
           </p>
-          <h1 class="text-3xl font-bold tracking-tight text-gray-950 dark:text-gray-50">{{ page.title }}</h1>
-          <p class="mt-2 font-mono text-sm text-gray-500">/{{ page.path }}</p>
+          <h1 class="page-title">{{ page.title }}</h1>
+          <p class="mt-2 font-mono text-sm text-[var(--c-text-muted)]">/{{ page.path }}</p>
         </div>
         <div v-markdown-enhance="markdownFeatures" class="prose max-w-none dark:prose-invert" v-html="page.renderedHtml"></div>
       </div>
 
       <div v-else class="rounded border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
-        <h1 class="text-xl font-semibold">{{ t('sharedPageUnavailable') }}</h1>
-        <p v-if="error" class="mt-2 text-sm text-gray-500">{{ error }}</p>
+        <h1 class="page-title">{{ t('sharedPageUnavailable') }}</h1>
+        <p v-if="error" class="mt-2 text-sm text-[var(--c-text-muted)]">{{ error }}</p>
       </div>
     </article>
   </main>

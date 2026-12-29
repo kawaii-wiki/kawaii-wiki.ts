@@ -90,18 +90,18 @@ async function disableTotp(): Promise<void> {
 
 <template>
   <div class="space-y-3">
-    <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
-    <p v-if="notice" class="text-sm text-emerald-600 dark:text-emerald-400">{{ notice }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="notice" class="text-sm text-emerald-700 dark:text-emerald-400">{{ notice }}</p>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <div class="font-medium">Two-factor authentication</div>
-        <div class="text-sm text-gray-500">{{ auth.user?.totpEnabled ? 'Enabled' : 'Disabled' }}</div>
+        <div class="font-medium">{{ t('twoFactorAuthentication') }}</div>
+        <div class="text-sm text-[var(--c-text-muted)]">{{ auth.user?.totpEnabled ? t('enabled') : t('disabled') }}</div>
       </div>
-      <button v-if="!auth.user?.totpEnabled" class="btn-ghost" type="button" :disabled="busy" @click="setupTotp">Set up</button>
+      <button v-if="!auth.user?.totpEnabled" class="btn-ghost" type="button" :disabled="busy" @click="setupTotp">{{ t('setUp') }}</button>
     </div>
     <div v-if="secret" class="space-y-2">
-      <input class="input font-mono text-sm" :value="secret" aria-label="Two-factor secret" readonly />
-      <input class="input font-mono text-xs" :value="url" aria-label="Two-factor setup URL" readonly />
+      <input class="input font-mono text-sm" :value="secret" :aria-label="t('twoFactorSecret')" readonly />
+      <input class="input font-mono text-xs" :value="url" :aria-label="t('twoFactorSetupUrl')" readonly />
     </div>
     <div v-if="recoveryCodes.length" class="rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] p-3">
       <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -116,10 +116,10 @@ async function disableTotp(): Promise<void> {
       </div>
     </div>
     <div class="flex flex-wrap gap-2">
-      <input v-model="code" class="input max-w-40" inputmode="numeric" placeholder="2FA code" aria-label="2FA code" autocomplete="one-time-code" />
-      <button v-if="!auth.user?.totpEnabled" class="btn-primary" type="button" :disabled="busy || !secret || !code" @click="enableTotp">Enable</button>
+      <input v-model="code" class="input max-w-40" inputmode="numeric" :placeholder="t('twoFactorCode')" :aria-label="t('twoFactorCode')" autocomplete="one-time-code" />
+      <button v-if="!auth.user?.totpEnabled" class="btn-primary" type="button" :disabled="busy || !secret || !code" @click="enableTotp">{{ t('enable') }}</button>
       <button v-else class="btn-ghost" type="button" :disabled="busy || !code" @click="regenerateRecoveryCodes">{{ t('regenerateBackupCodes') }}</button>
-      <button v-if="auth.user?.totpEnabled" class="btn-danger" type="button" :disabled="busy || !code" @click="disableTotp">Disable</button>
+      <button v-if="auth.user?.totpEnabled" class="btn-danger" type="button" :disabled="busy || !code" @click="disableTotp">{{ t('disable') }}</button>
     </div>
   </div>
 </template>

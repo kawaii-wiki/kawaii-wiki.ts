@@ -10,6 +10,14 @@ describe('i18n', () => {
     expect(document.documentElement.lang).toBe('ja')
   })
 
+  test('chooses the plural form of the active language', () => {
+    setLocale('en')
+    expect([0, 1, 2].map((count) => t('searchResultCount', { count }))).toEqual(['0 results', '1 result', '2 results'])
+
+    setLocale('ja')
+    expect([1, 2].map((count) => t('searchResultCount', { count }))).toEqual(['1件', '2件'])
+  })
+
   test('formats dates with the viewer locale', () => {
     setLocale('en')
     expect(formatDate(Date.UTC(2026, 6, 5))).toContain('2026')

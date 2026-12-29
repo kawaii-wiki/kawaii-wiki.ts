@@ -44,6 +44,7 @@ describe('notification service', () => {
       kind: 'page',
       path: page.value.path,
       message: 'Notifications was updated',
+      payload: { action: 'updated', title: 'Notifications' },
       readAt: null,
     })
 

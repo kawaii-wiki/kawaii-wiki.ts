@@ -2,6 +2,8 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import ModalDialog from '@/components/ModalDialog.vue'
+import { formatBytes } from '@/lib/assets'
+import { useI18n } from '@/lib/i18n'
 import {
   centeredSquareCrop,
   fitResize,
@@ -21,6 +23,7 @@ const emit = defineEmits<{
   complete: [files: File[]]
 }>()
 
+const { t } = useI18n()
 const index = ref(0)
 const prepared = ref<File[]>([])
 const sourceUrl = ref<string | null>(null)
@@ -42,7 +45,10 @@ const outputSize = computed(() =>
     maxHeight: positiveIntegerFromInput(maxHeightInput.value),
   }),
 )
-const progressLabel = computed(() => `${Math.min(index.value + 1, Math.max(props.files.length, 1))} of ${Math.max(props.files.length, 1)}`)
+const progressLabel = computed(() => {
+  const total = Math.max(props.files.length, 1)
+  return t('imageProgress', { current: Math.min(index.value + 1, total), total })
+})
 const canApply = computed(() => Boolean(currentFile.value && naturalWidth.value && naturalHeight.value && !loading.value && !processing.value))
 const cropStyle = computed(() => {
   const bounds = currentBounds.value
@@ -61,11 +67,6 @@ function positiveIntegerFromInput(value: string): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${bytes} B`
-}
 
 function revokeSourceUrl(): void {
   if (sourceUrl.value) URL.revokeObjectURL(sourceUrl.value)
@@ -123,7 +124,7 @@ function loadCurrentFile(): void {
   }
   image.onerror = () => {
     if (sourceUrl.value !== url) return
-    error.value = 'Could not load this image for editing. You can still upload the original.'
+    error.value = t('imageLoadForEditFailed')
     loading.value = false
   }
   image.src = url
@@ -198,94 +199,94 @@ onBeforeUnmount(revokeSourceUrl)
 <template>
   <ModalDialog
     :open="open"
-    title="Prepare image upload"
+    :title="t('prepareImageUpload')"
     container-class="items-center justify-center p-4"
     panel-class="w-full max-w-5xl max-h-[90vh] overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl dark:border-gray-800 dark:bg-gray-950"
     @close="cancel"
   >
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
       <div class="min-w-0">
-        <h2 class="font-semibold">Prepare image upload</h2>
-        <div v-if="currentFile" class="truncate text-xs text-gray-500">
+        <h2 class="font-semibold">{{ t('prepareImageUpload') }}</h2>
+        <div v-if="currentFile" class="truncate text-xs text-[var(--c-text-muted)]">
           {{ currentFile.name }} - {{ formatBytes(currentFile.size) }} - {{ progressLabel }}
         </div>
       </div>
-      <button class="btn-ghost" type="button" :disabled="processing" @click="cancel">Close</button>
+
     </div>
 
     <div class="grid max-h-[calc(90vh-8.5rem)] grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <div class="min-h-72 overflow-hidden rounded-md border border-gray-200 bg-gray-100 dark:border-gray-800 dark:bg-gray-900">
         <div class="flex h-full min-h-72 items-center justify-center p-3">
           <div v-if="sourceUrl" class="relative max-h-[62vh] max-w-full overflow-hidden">
-            <img :src="sourceUrl" :alt="currentFile?.name || 'Image preview'" class="block max-h-[62vh] max-w-full object-contain" />
+            <img :src="sourceUrl" :alt="currentFile?.name || t('imagePreview')" class="block max-h-[62vh] max-w-full object-contain" />
             <div
               v-if="naturalWidth && naturalHeight"
               class="pointer-events-none absolute border-2 border-white ring-1 ring-black/40"
               :style="cropStyle"
             ></div>
           </div>
-          <p v-else class="text-sm text-gray-500">No image selected.</p>
+          <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('noImageSelected') }}</p>
         </div>
       </div>
 
       <div class="space-y-4">
-        <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
-        <p v-else-if="loading" class="text-sm text-gray-500">Loading image...</p>
+        <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <p v-else-if="loading" class="text-sm text-[var(--c-text-muted)]">{{ t('loadingImage') }}</p>
 
         <fieldset class="space-y-3" :disabled="!naturalWidth || !naturalHeight || processing">
-          <legend class="sr-only">Crop</legend>
+          <legend class="sr-only">{{ t('crop') }}</legend>
           <div class="flex items-center justify-between gap-3">
-            <div class="text-sm font-semibold">Crop</div>
+            <div class="text-sm font-semibold">{{ t('crop') }}</div>
             <div class="flex gap-2">
-              <button class="btn-ghost py-1 text-xs" type="button" @click="resetCrop">Reset</button>
-              <button class="btn-ghost py-1 text-xs" type="button" @click="squareCrop">Square</button>
+              <button class="btn-ghost py-1 text-xs" type="button" @click="resetCrop">{{ t('reset') }}</button>
+              <button class="btn-ghost py-1 text-xs" type="button" @click="squareCrop">{{ t('cropSquare') }}</button>
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2">
-            <label class="text-xs text-gray-500">
+            <label class="text-xs text-[var(--c-text-muted)]">
               X
               <input class="input mt-1 h-9 text-sm" type="number" min="0" :max="naturalWidth - 1" :value="currentCrop.x" @input="setCropField('x', ($event.target as HTMLInputElement).value)" />
             </label>
-            <label class="text-xs text-gray-500">
+            <label class="text-xs text-[var(--c-text-muted)]">
               Y
               <input class="input mt-1 h-9 text-sm" type="number" min="0" :max="naturalHeight - 1" :value="currentCrop.y" @input="setCropField('y', ($event.target as HTMLInputElement).value)" />
             </label>
-            <label class="text-xs text-gray-500">
-              Width
+            <label class="text-xs text-[var(--c-text-muted)]">
+              {{ t('width') }}
               <input class="input mt-1 h-9 text-sm" type="number" min="1" :max="naturalWidth - currentCrop.x" :value="currentCrop.width" @input="setCropField('width', ($event.target as HTMLInputElement).value)" />
             </label>
-            <label class="text-xs text-gray-500">
-              Height
+            <label class="text-xs text-[var(--c-text-muted)]">
+              {{ t('height') }}
               <input class="input mt-1 h-9 text-sm" type="number" min="1" :max="naturalHeight - currentCrop.y" :value="currentCrop.height" @input="setCropField('height', ($event.target as HTMLInputElement).value)" />
             </label>
           </div>
         </fieldset>
 
         <fieldset class="space-y-3" :disabled="!naturalWidth || !naturalHeight || processing">
-          <legend class="text-sm font-semibold">Resize</legend>
+          <legend class="text-sm font-semibold">{{ t('resize') }}</legend>
           <div class="grid grid-cols-2 gap-2">
-            <label class="text-xs text-gray-500">
-              Max width
-              <input class="input mt-1 h-9 text-sm" inputmode="numeric" placeholder="Original" :value="maxWidthInput" @input="setResizeInput('width', ($event.target as HTMLInputElement).value)" />
+            <label class="text-xs text-[var(--c-text-muted)]">
+              {{ t('maxWidth') }}
+              <input class="input mt-1 h-9 text-sm" inputmode="numeric" :placeholder="t('originalSize')" :value="maxWidthInput" @input="setResizeInput('width', ($event.target as HTMLInputElement).value)" />
             </label>
-            <label class="text-xs text-gray-500">
-              Max height
-              <input class="input mt-1 h-9 text-sm" inputmode="numeric" placeholder="Original" :value="maxHeightInput" @input="setResizeInput('height', ($event.target as HTMLInputElement).value)" />
+            <label class="text-xs text-[var(--c-text-muted)]">
+              {{ t('maxHeight') }}
+              <input class="input mt-1 h-9 text-sm" inputmode="numeric" :placeholder="t('originalSize')" :value="maxHeightInput" @input="setResizeInput('height', ($event.target as HTMLInputElement).value)" />
             </label>
           </div>
-          <div class="rounded-md bg-gray-100 px-3 py-2 text-sm text-gray-600 dark:bg-gray-900 dark:text-gray-300">
-            Output {{ outputSize.width }} x {{ outputSize.height }}
+          <div class="rounded-md bg-gray-100 px-3 py-2 text-sm text-[var(--c-text-muted)] dark:bg-gray-900 dark:text-gray-300">
+            {{ t('outputSize', { width: outputSize.width, height: outputSize.height }) }}
           </div>
         </fieldset>
       </div>
     </div>
 
     <div class="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-800">
-      <button class="btn-ghost" type="button" :disabled="processing" @click="cancel">Cancel</button>
-      <button class="btn-ghost" type="button" :disabled="processing || !currentFile" @click="uploadOriginal">Upload original</button>
+      <button class="btn-ghost" type="button" :disabled="processing" @click="cancel">{{ t('cancel') }}</button>
+      <button class="btn-ghost" type="button" :disabled="processing || !currentFile" @click="uploadOriginal">{{ t('uploadOriginal') }}</button>
       <button class="btn-primary" type="button" :disabled="!canApply" @click="applyChanges">
-        {{ processing ? 'Preparing...' : 'Apply changes' }}
+        {{ processing ? t('preparing') : t('upload') }}
       </button>
     </div>
   </ModalDialog>

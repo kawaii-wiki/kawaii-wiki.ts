@@ -28,7 +28,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
   <div class="space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-3xl font-bold tracking-tight">{{ t('events') }}</h1>
+        <h1 class="page-title">{{ t('events') }}</h1>
         <p class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('eventIndexDescription') }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -56,11 +56,11 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
-    <Skeleton v-if="loading" label="Loading events" :lines="4" />
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <Skeleton v-if="loading" :label="t('loadingEvents')" :lines="4" />
 
     <section v-if="upcoming.length" class="space-y-3">
-      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500">{{ t('upcoming') }}</h2>
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('upcoming') }}</h2>
       <div
         v-for="event in upcoming"
         :key="event.id"
@@ -68,11 +68,11 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
       >
         <div class="min-w-0">
           <h3 class="font-semibold truncate">{{ event.title }}</h3>
-          <p class="mt-1 text-sm text-gray-500">
+          <p class="mt-1 text-sm text-[var(--c-text-muted)]">
             {{ event.start }}<template v-if="event.end"> - {{ event.end }}</template>
             <template v-if="event.timezone"> {{ event.timezone }}</template>
           </p>
-          <p v-if="event.location" class="text-sm text-gray-500 truncate">{{ event.location }}</p>
+          <p v-if="event.location" class="text-sm text-[var(--c-text-muted)] truncate">{{ event.location }}</p>
           <p v-if="event.platform" class="mt-2 inline-flex rounded-full bg-[color-mix(in_srgb,var(--c-accent)_12%,var(--c-surface-muted))] px-2 py-0.5 text-xs font-semibold text-[var(--c-accent)]">
             {{ event.platform }}
           </p>
@@ -86,7 +86,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
     </section>
 
     <section v-if="past.length" class="space-y-3">
-      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500">{{ t('past') }}</h2>
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('past') }}</h2>
       <div
         v-for="event in past"
         :key="event.id"
@@ -94,7 +94,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
       >
         <div class="min-w-0">
           <h3 class="font-medium truncate">{{ event.title }}</h3>
-          <p class="text-sm text-gray-500">
+          <p class="text-sm text-[var(--c-text-muted)]">
             {{ event.start }}<template v-if="event.platform"> · {{ event.platform }}</template>
           </p>
         </div>

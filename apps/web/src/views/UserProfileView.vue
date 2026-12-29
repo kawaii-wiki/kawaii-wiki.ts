@@ -5,9 +5,12 @@ import { useRoute } from 'vue-router'
 import { Api, type UserProfileResponse } from '@/lib/api'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
+import { useI18n } from '@/lib/i18n'
+import { roleLabel } from '@/lib/labels'
 import EmptyState from '@/components/EmptyState.vue'
 import Skeleton from '@/components/Skeleton.vue'
 
+const { t } = useI18n()
 const route = useRoute()
 const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
 const profile = ref<UserProfileResponse | null>(null)
@@ -35,7 +38,7 @@ watch(userId, load, { immediate: true })
 </script>
 
 <template>
-  <Skeleton v-if="loading" label="Loading profile" title :lines="5" />
+  <Skeleton v-if="loading" :label="t('loadingProfile')" title :lines="5" />
 
   <article v-else-if="profile" class="profile-page">
     <div
@@ -48,7 +51,7 @@ watch(userId, load, { immediate: true })
       </div>
       <div class="min-w-0">
         <h1>{{ profile.profile.name }}</h1>
-        <p class="profile-role">{{ profile.profile.role }}</p>
+        <p class="profile-role">{{ roleLabel(profile.profile.role) }}</p>
       </div>
     </section>
 
@@ -59,7 +62,7 @@ watch(userId, load, { immediate: true })
       v-html="bioHtml"
     ></div>
 
-    <section v-if="profile.profile.profileLinks.length" class="profile-links" aria-label="Profile links">
+    <section v-if="profile.profile.profileLinks.length" class="profile-links" :aria-label="t('profileLinks')">
       <a
         v-for="link in profile.profile.profileLinks"
         :key="link.url"
@@ -72,7 +75,7 @@ watch(userId, load, { immediate: true })
     </section>
 
     <section v-if="profile.favoritePages.length" class="profile-section">
-      <h2>Featured pages</h2>
+      <h2>{{ t('featuredPages') }}</h2>
       <div class="profile-page-grid">
         <RouterLink v-for="page in profile.favoritePages" :key="page.path" :to="'/' + page.path">
           <strong>{{ page.title }}</strong>
@@ -82,7 +85,7 @@ watch(userId, load, { immediate: true })
     </section>
 
     <section v-if="profile.authoredPages.length" class="profile-section">
-      <h2>Recent pages</h2>
+      <h2>{{ t('recentPages') }}</h2>
       <div class="profile-page-grid">
         <RouterLink v-for="page in profile.authoredPages" :key="page.path" :to="'/' + page.path">
           <strong>{{ page.title }}</strong>
@@ -92,5 +95,5 @@ watch(userId, load, { immediate: true })
     </section>
   </article>
 
-  <EmptyState v-else title="Profile not found" :message="error ?? userId" />
+  <EmptyState v-else :title="t('profileNotFound')" :message="error ?? userId" />
 </template>

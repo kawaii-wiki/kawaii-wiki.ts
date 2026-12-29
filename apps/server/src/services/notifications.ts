@@ -123,7 +123,11 @@ export const createNotificationService = (repository: NotificationRepository): N
       if (page.authorId) targets.add(page.authorId)
       if (comment.authorId) targets.delete(comment.authorId)
       for (const userId of targets) {
-        await insert(userId, 'comment', page.path, `${comment.authorName ?? 'Someone'} commented on ${page.title}`, { commentId: comment.id })
+        await insert(userId, 'comment', page.path, `${comment.authorName ?? 'Someone'} commented on ${page.title}`, {
+          commentId: comment.id,
+          title: page.title,
+          author: comment.authorName,
+        })
       }
     },
 
@@ -136,7 +140,7 @@ export const createNotificationService = (repository: NotificationRepository): N
       const watchers = await repository.listWatchers(path)
       for (const watcher of watchers) {
         if (watcher.userId === actorId) continue
-        await insert(watcher.userId, 'page', path, `${title} was ${action}`, { action, from: from ?? null })
+        await insert(watcher.userId, 'page', path, `${title} was ${action}`, { action, from: from ?? null, title })
       }
       if (action === 'deleted') await repository.deleteWatchers(path)
     },

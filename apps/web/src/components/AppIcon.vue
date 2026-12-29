@@ -14,6 +14,7 @@ export type AppIconName =
   | 'graph'
   | 'history'
   | 'home'
+  | 'link'
   | 'menu'
   | 'monitor'
   | 'moon'
@@ -25,6 +26,7 @@ export type AppIconName =
   | 'star'
   | 'sun'
   | 'upload'
+  | 'user'
 
 withDefaults(defineProps<{ name: AppIconName; size?: number }>(), { size: 20 })
 </script>
@@ -43,6 +45,14 @@ withDefaults(defineProps<{ name: AppIconName; size?: number }>(), { size: 20 })
   >
     <template v-if="name === 'menu'">
       <path d="M4 6h16M4 12h16M4 18h16" />
+    </template>
+    <template v-else-if="name === 'link'">
+      <path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1" />
+    </template>
+    <template v-else-if="name === 'user'">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
     </template>
     <template v-else-if="name === 'search'">
       <circle cx="11" cy="11" r="7" />
