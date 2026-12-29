@@ -30,7 +30,7 @@ export const PAGE_LIFECYCLES = ['active', 'archived', 'deleted'] as const
 export const PAGE_STATUSES = ['draft', 'in-review', 'verified', 'outdated'] as const
 
 /** page_revisions.action */
-export const PAGE_REVISION_ACTIONS = ['created', 'updated', 'moved', 'deleted', 'archived', 'restored', 'purged'] as const
+export const PAGE_REVISION_ACTIONS = ['created', 'updated', 'moved', 'deleted', 'archived', 'restored', 'purged', 'submitted'] as const
 
 /** link_previews.kind */
 export const LINK_PREVIEW_KINDS = ['unfurl', 'youtube-latest'] as const
@@ -52,3 +52,18 @@ export const AUTOMATION_RULE_TYPES = ['event-rule', 'page-updated-metadata'] as 
 
 /** search_outbox.operation */
 export const SEARCH_OUTBOX_OPERATIONS = ['index', 'delete'] as const
+
+/** page_reviews.step */
+export const REVIEW_STEPS = ['in-review', 'approved', 'changes-requested', 'withdrawn', 'revoked'] as const
+
+/** page_review_people.role */
+export const REVIEW_PERSON_ROLES = ['author', 'reviewer'] as const
+
+/** page_review_people.subject_type */
+export const REVIEWER_TYPES = ['user', 'group'] as const
+
+/** page_review_decisions.decision */
+export const REVIEW_DECISIONS = ['approved', 'changes-requested', 'withdrawn', 'revoked'] as const
+
+/** page_review_reminders.kind */
+export const REVIEW_REMINDER_KINDS = ['expiring', 'expired', 'outdated'] as const

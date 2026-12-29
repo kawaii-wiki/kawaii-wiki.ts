@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, isNull, like, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, like, lte, notExists, sql, type SQL } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
-import { auditLog, groupMemberships, groups, pageRevisions, pages, users } from '../schema.ts'
+import { auditLog, groupMemberships, groups, pageMetadataRevisions, pageReviews, pageRevisions, pages, pageTextAuthors, users } from '../schema.ts'
 import type { AdminRepository, AdminUserRecord } from '../../../repositories/admin.ts'
 
 const userSelection = {
@@ -13,6 +13,9 @@ const userSelection = {
   tokenInvalidBefore: users.tokenInvalidBefore,
   createdAt: users.createdAt,
 }
+
+const isNotUnderReview = (db: Pick<MysqlDb, 'select'>): SQL =>
+  notExists(db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, pageRevisions.id)))
 
 /** MySQL implementation of the driver-neutral admin contract. */
 export const createMysqlAdminRepository = (db: MysqlDb): AdminRepository => ({
@@ -39,12 +42,22 @@ export const createMysqlAdminRepository = (db: MysqlDb): AdminRepository => ({
     return db
       .select({ id: pageRevisions.id, pageId: pageRevisions.pageId, createdAt: pageRevisions.createdAt })
       .from(pageRevisions)
+      .where(isNotUnderReview(db))
       .orderBy(desc(pageRevisions.createdAt), desc(pageRevisions.id))
   },
 
   async deleteRevisions(ids) {
     await db.transaction(async (tx) => {
-      for (const id of ids) await tx.delete(pageRevisions).where(eq(pageRevisions.id, id))
+      for (const id of ids) {
+        const [purged] = await tx.select().from(pageRevisions).where(and(eq(pageRevisions.id, id), isNotUnderReview(tx)))
+        if (!purged) continue
+        await tx.delete(pageRevisions).where(eq(pageRevisions.id, id))
+        const [keptText] = await tx.select().from(pageMetadataRevisions).where(eq(pageMetadataRevisions.revisionId, id))
+        await tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.revisionId, id))
+        if (keptText || !purged.authorId || (purged.action !== 'created' && purged.action !== 'updated')) continue
+        await tx.insert(pageTextAuthors).values({ pageId: purged.pageId, userId: purged.authorId, changedAt: purged.createdAt })
+          .onDuplicateKeyUpdate({ set: { changedAt: sql`greatest(${pageTextAuthors.changedAt}, ${purged.createdAt})` } })
+      }
     })
   },
 

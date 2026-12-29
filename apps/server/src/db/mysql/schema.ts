@@ -42,6 +42,11 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  REVIEW_STEPS,
+  REVIEW_PERSON_ROLES,
+  REVIEWER_TYPES,
+  REVIEW_DECISIONS,
+  REVIEW_REMINDER_KINDS,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -283,6 +288,118 @@ export const pageRevisions = mysqlTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('revisions_page_idx').on(t.pageId), index('revisions_created_idx').on(t.createdAt)],
+)
+
+// One submission of a page for review. The highest number of a page is its current review.
+export const pageReviews = mysqlTable(
+  'page_reviews',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    number: millis('number').notNull(),
+    revisionId: varchar('revision_id', { length: 255 }).notNull(),
+    step: varchar('step', { length: 32, enum: REVIEW_STEPS }).notNull(),
+    version: millis('version').notNull(),
+    requiredApprovals: millis('required_approvals').notNull(),
+    separateDuties: boolean('separate_duties').notNull(),
+    validDays: millis('valid_days'),
+    remindDays: millis('remind_days').notNull(),
+    submittedBy: varchar('submitted_by', { length: 255 }).notNull(),
+    submittedAt: millis('submitted_at').notNull(),
+    pageVersion: millis('page_version').notNull(),
+    message: text('message').notNull(),
+    decidedAt: millis('decided_at'),
+    expiresAt: millis('expires_at'),
+  },
+  (t) => [
+    index('page_reviews_page_idx').on(t.pageId, t.number),
+    index('page_reviews_step_idx').on(t.step),
+    index('page_reviews_revision_idx').on(t.revisionId),
+  ],
+)
+
+// Who wrote the text under review, and who was asked to review it.
+export const pageReviewPeople = mysqlTable(
+  'page_review_people',
+  {
+    reviewId: varchar('review_id', { length: 255 }).notNull(),
+    role: varchar('role', { length: 32, enum: REVIEW_PERSON_ROLES }).notNull(),
+    subjectType: varchar('subject_type', { length: 32, enum: REVIEWER_TYPES }).notNull(),
+    subjectId: varchar('subject_id', { length: 255 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.reviewId, t.role, t.subjectType, t.subjectId] })],
+)
+
+export const pageReviewDecisions = mysqlTable(
+  'page_review_decisions',
+  {
+    reviewId: varchar('review_id', { length: 255 }).notNull(),
+    userId: varchar('user_id', { length: 255 }).notNull(),
+    decision: varchar('decision', { length: 32, enum: REVIEW_DECISIONS }).notNull(),
+    comment: text('comment').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.reviewId, t.userId, t.decision] })],
+)
+
+// Reminders that were sent. The key makes sure that only one server instance sends each.
+export const pageReviewReminders = mysqlTable(
+  'page_review_reminders',
+  {
+    reviewId: varchar('review_id', { length: 255 }).notNull(),
+    kind: varchar('kind', { length: 32, enum: REVIEW_REMINDER_KINDS }).notNull(),
+    dueAt: millis('due_at').notNull(),
+    claimedAt: millis('claimed_at').notNull(),
+    publishedAt: millis('published_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.reviewId, t.kind, t.dueAt] }),
+    index('page_review_reminders_published_idx').on(t.publishedAt),
+  ],
+)
+
+// Who changed the text of a page without a revision to show for it: shared editing saves without one, and old ones are purged.
+export const pageTextAuthors = mysqlTable(
+  'page_text_authors',
+  {
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    userId: varchar('user_id', { length: 255 }).notNull(),
+    changedAt: millis('changed_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pageId, t.userId] })],
+)
+
+// Revisions of saves that left the text alone. The text can still differ from the next revision, because shared editing saves without one.
+export const pageMetadataRevisions = mysqlTable('page_metadata_revisions', {
+  revisionId: varchar('revision_id', { length: 255 }).primaryKey(),
+  pageId: varchar('page_id', { length: 255 }).notNull(),
+}, (t) => [index('page_metadata_revisions_page_idx').on(t.pageId)])
+
+export const reviewPolicies = mysqlTable('review_policies', {
+  id: varchar('id', { length: 255 }).primaryKey(),
+  pathPrefix: varchar('path_prefix', { length: 255 }).notNull().unique(),
+  requiredApprovals: millis('required_approvals').notNull(),
+  separateDuties: boolean('separate_duties').notNull(),
+  reviewers: text('reviewers').notNull(),
+  validDays: millis('valid_days'),
+  remindDays: millis('remind_days').notNull(),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+})
+
+// Reviews that came with an import. They are shown for reference and never verify a page.
+export const pageExternalReviews = mysqlTable(
+  'page_external_reviews',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    origin: text('origin').notNull(),
+    textHash: text('text_hash').notNull(),
+    data: text('data').notNull(),
+    importedBy: varchar('imported_by', { length: 255 }),
+    importedAt: millis('imported_at').notNull(),
+  },
+  (t) => [index('page_external_reviews_page_idx').on(t.pageId)],
 )
 
 export const pageComments = mysqlTable(
