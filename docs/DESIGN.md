@@ -195,6 +195,33 @@ record auth, page, admin, asset, Git sync, and collab autosave actions; by
 default those audit events are also retained in `audit_log` for Admin -> Audit,
 with `KAWAII_WIKI_AUDIT_DB=false` available for stdout-only deployments.
 
+## Page Reviews
+
+`packages/core/src/review.ts` holds the state machine. The database stores only
+the step of a review (`in-review`, `approved`, …) and the revision it is about.
+Whether a page is verified is worked out on every read, from the step, the dates,
+and a comparison of that revision with the page. No write path has to remember to
+clear a flag, so a new one cannot forget it.
+
+- A decision is stored in one transaction, and only if neither the review nor the
+  page changed since the decision was made. Otherwise the service starts over
+  with the new state, so two approvals at the same moment count once each.
+- `services/review-people.ts` asks for the reviewers of a page as accounts,
+  groups, and page rules are now. While a review runs, the approval of someone who
+  left or lost access stops counting. A complete approval stays.
+- With separation of duties, nobody approves text that they wrote or submitted.
+  Revisions name most authors. `page_text_authors` names those of shared editing
+  and of purged revisions. `page_metadata_revisions` lists the saves that left
+  the text alone. In doubt, a person counts as an author.
+- Every instance looks for reminders once a minute. The row in
+  `page_review_reminders` decides which one sends it, and is stored together with
+  the notifications. If that instance stops before it told the webhooks, another
+  one does so after five minutes under the same event id.
+- Changes by API keys, Git sync, and automation have no person behind them. They
+  end an approval like any other change, but exclude nobody from the next review.
+- Review policies are part of the administration of a site, like page rules. A
+  site export does not contain them; a database backup does.
+
 ## Backup Strategy
 
 SQLite is the canonical store. Back it up online with:

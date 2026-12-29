@@ -45,6 +45,58 @@ Page lists (`GET /api/pages`, `/api/pages/popular`, and
 returns at most 1,000 entries at a time; use `limit`, `offset`, and the `total`
 in the answer to read the rest.
 
+## Page reviews
+
+`status` of a page is set by its editors and works as before. The state of a
+review stands beside it, in the `review` field of `GET /api/page`. The field is
+`null` for a page that was never submitted.
+
+| `review.state` | Meaning |
+| --- | --- |
+| `draft` | Not approved: withdrawn, revoked, or, with `outdated: true`, changed since |
+| `in-review` | Waits for approvals |
+| `changes-requested` | A reviewer asked for changes; submit the page again after them |
+| `approved` | Approved, but not public yet |
+| `verified` | Approved and public |
+| `expired` | The approval has ended |
+
+`review.revisionId` is the revision that was submitted, and approved if the state
+says so. The server compares its title, description, and content with the page on
+every read. Any difference ends the approval, whoever or whatever made it.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/page/review?path=` | State, and for people who work on the page also decisions and possible actions |
+| `GET /api/page/review/reviewers?path=` | People and groups that can review the page |
+| `POST /api/page/review/submit` | `path`; optional `expectedUpdatedAt`, `reviewers`, `message` |
+| `POST /api/page/review/approve` | `path`, `revisionId`; optional `comment` |
+| `POST /api/page/review/request-changes` | `path`, `revisionId`, `comment` |
+| `POST /api/page/review/withdraw` | `path`; optional `revisionId`, `comment` |
+| `POST /api/page/review/revoke` | `path`, `comment`; optional `revisionId` |
+| `GET /api/reviews/waiting` | Pages that wait for the signed-in person |
+| `GET /api/admin/reviews` | All pages with `show` (`all`, `verified`, `unverified`, `stale`), `state`, `spaceKey`, `ownerId`, `limit`, `offset` |
+| `GET`, `POST /api/admin/review-policies`, `DELETE /api/admin/review-policies/{id}` | Rules by path; `POST` with an `id` changes a policy |
+
+Submitting and withdrawing need the permission `page:update`, the other decisions
+`page:review`. Editors and administrators have both, and page rules can allow or
+deny them by path. API keys can read reviews but not submit or decide, because an
+approval has to come from a person. A decision answers `409` when the page or the
+review changed in the meantime.
+
+Webhooks and automation rules get the events `page.review_submitted`,
+`page.review_approved` (once, when the last approval arrives),
+`page.review_changes_requested`, `page.review_withdrawn`, `page.review_revoked`,
+`page.review_expiring`, `page.review_expired`, and `page.review_outdated`. The
+last one is sent when an approved page was changed. An event that is sent again
+after a failure keeps its `id`, and is delivered to each webhook once.
+
+`GET /api/export/site` includes `reviews` for each page, with the names of the
+people who approved. After `POST /api/import/site` they appear under `external`
+in `GET /api/page/review` with the address of the wiki they came from. They never
+verify a page, not even on the wiki that they were exported from.
+
+## Breaking changes
+
 Breaking changes require a new major application release. Versioned webhook
 payloads may introduce a new payload version independently while old supported
 versions remain documented in the changelog.
