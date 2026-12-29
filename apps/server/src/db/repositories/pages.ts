@@ -1,10 +1,11 @@
-import { asc, desc, eq, lt, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, lt, ne, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { pageAnalytics, pageAssetRefs, pageComments, pageRedirects, pageRevisions, pages, searchOutbox, users } from '../schema.ts'
 import { isUniqueConstraintError } from '../errors.ts'
 import type { SearchIndexer } from '../../services/search.ts'
 import {
   DuplicatePagePathError,
+  StalePageWriteError,
   type PageReadRepository,
   type PageRevisionRecord,
   type PageWriteRepository,
@@ -20,6 +21,7 @@ export const createSqlitePageReadRepository = (db: DB): PageReadRepository => ({
   async listRecentRevisions(before, limit) {
     const selection = {
       id: pageRevisions.id,
+      pageId: pageRevisions.pageId,
       path: pageRevisions.path,
       title: pageRevisions.title,
       authorId: pageRevisions.authorId,
@@ -114,6 +116,11 @@ export const createSqlitePageWriteRepository = (
   },
   async writeExisting(input) {
     const page = db.transaction((tx) => {
+      if (input.expectedUpdatedAt !== undefined) {
+        const current = tx.select({ id: pages.id }).from(pages)
+          .where(and(eq(pages.id, input.pageId), eq(pages.updatedAt, input.expectedUpdatedAt))).get()
+        if (!current) throw new StalePageWriteError()
+      }
       if (input.revision) insertRevision(tx, input.revision)
       tx.update(pages).set(input.changes).where(eq(pages.id, input.pageId)).run()
       const updated = tx.select().from(pages).where(eq(pages.id, input.pageId)).get()

@@ -60,33 +60,56 @@ const toBytes = (message: unknown): Uint8Array | null => {
   return null
 }
 
+/** Enough for the handshake. The sender is not known yet, so do not keep more. */
+const MAX_EARLY_MESSAGES = 8
+const MAX_EARLY_MESSAGE_BYTES = 64 * 1024
+
 export const createCollabRuntime = (options: CollabOptions = {}) => {
   const hub = createCollabHub(options)
   const conns = new Map<string, { room: string; conn: CollabConn; principal: Principal }>()
+  const connecting = new Map<string, Uint8Array[]>()
 
   return {
+    /**
+     * Call when the socket opens, before checking who it is. The client starts
+     * its handshake at once, and never repeats it.
+     */
+    connecting(id: string): void {
+      connecting.set(id, [])
+    },
     open(
       id: string,
       room: string,
       send: (data: Uint8Array) => unknown,
       seed: () => CollabSeed,
       principal: Principal,
-    ): void {
+      roomId?: string | null,
+    ): boolean {
+      const early = connecting.get(id)
+      if (!early) return true // the socket closed in the meantime
+      connecting.delete(id)
       const conn: CollabConn = { send: (data) => void send(data) }
+      if (!hub.open(room, conn, seed, principal, roomId)) return false
       conns.set(id, { room, conn, principal })
-      hub.open(room, conn, seed, principal)
+      for (const bytes of early) hub.message(room, conn, bytes)
+      return true
     },
     message(id: string, message: unknown): void {
       const entry = conns.get(id)
-      if (!entry) return
-      const bytes = toBytes(message)
-      if (bytes) hub.message(entry.room, entry.conn, bytes)
+      const early = connecting.get(id)
+      const bytes = entry || early ? toBytes(message) : null
+      if (!bytes) return
+      if (entry) hub.message(entry.room, entry.conn, bytes)
+      else if (early && early.length < MAX_EARLY_MESSAGES && bytes.length <= MAX_EARLY_MESSAGE_BYTES) early.push(new Uint8Array(bytes))
     },
     close(id: string): void {
+      connecting.delete(id)
       const entry = conns.get(id)
       if (!entry) return
       hub.close(entry.room, entry.conn)
       conns.delete(id)
     },
+    baseVersion: hub.baseVersion,
+    saved: hub.saved,
   }
 }

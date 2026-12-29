@@ -3,6 +3,7 @@ import type { DB } from '../client.ts'
 import { createLibsqlDb, createSqliteDb } from '../client.ts'
 import type { WebhookDeliveryRecord } from '../../repositories/webhooks.ts'
 import { createSqliteWebhookDeliveryRepository } from './webhook-deliveries.ts'
+import { createSqliteWebhookSubscriptionRepository } from './webhook-subscriptions.ts'
 
 const databases: DB[] = []
 
@@ -43,6 +44,10 @@ describe.each(drivers)('%s webhook delivery repository contract', (_driver, crea
     const db = create()
     databases.push(db)
     const repository = createSqliteWebhookDeliveryRepository(db)
+    const subscriptions = createSqliteWebhookSubscriptionRepository(db)
+    await subscriptions.insert({
+      id: 'subscription-1', name: 'Hook', targetUrl: 'https://example.com', secret: 's', eventTypes: '[]', enabled: true, createdAt: 1, updatedAt: 1,
+    })
 
     await repository.insert(delivery('older', 10, 'failed', 1, 50))
     await repository.insert(delivery('newer', 20, 'pending', 0, 100))
@@ -52,6 +57,17 @@ describe.each(drivers)('%s webhook delivery repository contract', (_driver, crea
     expect((await repository.list(undefined, 2)).map((row) => row.id)).toEqual(['exhausted', 'done'])
     expect((await repository.list('failed', 10)).map((row) => row.id)).toEqual(['exhausted', 'older'])
     expect((await repository.listDue(75, 10, 3)).map((row) => row.id)).toEqual(['older'])
+
+    // Deliveries of a disabled subscription must not take the places of others.
+    await subscriptions.update('subscription-1', { enabled: false, updatedAt: 2 })
+    expect(await repository.listDue(75, 10, 3)).toEqual([])
+    await subscriptions.update('subscription-1', { enabled: true, updatedAt: 3 })
+
+    expect(await repository.claim('older', 75, 135)).toBe(true)
+    expect(await repository.claim('older', 75, 135)).toBe(false)
+    expect(await repository.listDue(75, 10, 3)).toEqual([])
+    expect(await repository.claim('newer', 75, 135)).toBe(false)
+    expect(await repository.claim('done', 75, 135)).toBe(false)
 
     await repository.update('older', {
       status: 'succeeded',

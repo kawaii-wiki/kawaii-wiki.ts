@@ -19,8 +19,8 @@ export interface PageEditorDraft {
   pinned: boolean
 }
 
-const dateInputValue = (value: number | null): string =>
-  value ? new Date(value).toISOString().slice(0, 10) : ''
+// The field is read back as local midnight, so it must show the local day too.
+const dateInputValue = (value: number | null): string => dateTimeInputValue(value).slice(0, 10)
 
 const dateTimeInputValue = (value: number | null): string => {
   if (!value) return ''
@@ -116,6 +116,27 @@ export const usePageEditor = () => {
     return Number.isFinite(parsed) ? Math.trunc(parsed) : null
   }
 
+  /** Only the fields edited here, so that a save leaves other people's changes to the rest alone. */
+  const changes = () => {
+    const edited = captureDraft()
+    const saved = savedDraft.value
+    const changed = (key: keyof PageEditorDraft): boolean => edited[key] !== saved[key]
+    return {
+      ...(changed('title') ? { title: title.value } : {}),
+      ...(changed('content') ? { content: content.value } : {}),
+      ...(changed('labelsText') ? { labels: labels() } : {}),
+      ...(changed('icon') ? { icon: icon.value } : {}),
+      ...(changed('coverUrl') ? { coverUrl: coverUrl.value } : {}),
+      ...(changed('coverPosition') ? { coverPosition: coverPosition.value } : {}),
+      ...(changed('status') ? { status: status.value } : {}),
+      ...(changed('reviewAtDate') ? { reviewAt: reviewAt() } : {}),
+      ...(changed('publishAtDateTime') ? { publishAt: publishAt() } : {}),
+      ...(changed('locale') ? { locale: locale.value } : {}),
+      ...(changed('navOrderText') ? { navOrder: navOrder() } : {}),
+      ...(changed('pinned') ? { pinned: pinned.value } : {}),
+    }
+  }
+
   return {
     title,
     path,
@@ -142,6 +163,7 @@ export const usePageEditor = () => {
     reviewAt,
     publishAt,
     navOrder,
+    changes,
     dateInputValue,
   }
 }

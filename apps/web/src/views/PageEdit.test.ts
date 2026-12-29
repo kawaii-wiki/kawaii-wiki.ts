@@ -59,8 +59,9 @@ vi.mock('@/lib/markdownEnhance', () => ({
 vi.mock('vue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue')>()
   const AsyncStub = actual.defineComponent({
+    name: 'EditorStub',
     props: ['modelValue'],
-    emits: ['update:modelValue'],
+    emits: ['update:modelValue', 'version', 'session', 'detached'],
     template: '<textarea aria-label="Editor content" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   })
   return {
@@ -192,11 +193,51 @@ describe('PageEdit', () => {
     await saveButton(mounted.wrapper).trigger('click')
     await settle()
 
-    expect(api.updatePage).toHaveBeenCalledWith('docs/source', expect.objectContaining({
-      title: 'Updated source',
-      expectedUpdatedAt: 10,
-    }))
+    // Only the edited field: the rest may have been changed by someone else.
+    expect(api.updatePage).toHaveBeenCalledWith('docs/source', { title: 'Updated source', expectedUpdatedAt: 10 })
     expect(mounted.router.currentRoute.value.path).toBe('/docs/source')
+  })
+
+  test('a save during shared editing names the session its text is in sync with', async () => {
+    api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    const shared = mounted.wrapper.findAllComponents({ name: 'EditorStub' }).at(-1)!
+    shared.vm.$emit('session', 'session-1')
+    shared.vm.$emit('update:modelValue', '# Shared text')
+    await settle()
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+    expect(api.updatePage).toHaveBeenCalledWith('docs/source', {
+      content: '# Shared text', expectedUpdatedAt: 10, collabSession: 'session-1',
+    })
+  })
+
+  test('shared editing keeps the version current and hands over to solo editing when it ends', async () => {
+    api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+
+    const shared = mounted.wrapper.findAllComponents({ name: 'EditorStub' }).at(-1)!
+    shared.vm.$emit('update:modelValue', '# Shared text')
+    shared.vm.$emit('version', 25)
+    shared.vm.$emit('detached')
+    await settle()
+
+    expect(mounted.wrapper.text()).toContain('Shared editing ended')
+    // The last stub is the editor; the attachment list is one too.
+    expect((mounted.wrapper.findAll('textarea[aria-label="Editor content"]').at(-1)!.element as HTMLTextAreaElement).value).toBe('# Shared text')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+    expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: '# Shared text', expectedUpdatedAt: 25 })
+  })
+
+  test('shows the review date as the local day it was saved for', async () => {
+    api.getPage.mockResolvedValue(page({ reviewAt: new Date('2026-12-30T00:00:00').getTime() }))
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await openSettings(mounted.wrapper)
+    expect(mounted.wrapper.findAll('input[type="date"]').map((input) => (input.element as HTMLInputElement).value)).toContain('2026-12-30')
   })
 
   test('keeps a conflict draft, loads the latest page, and restores the draft on request', async () => {

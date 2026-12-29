@@ -3,7 +3,7 @@
  * `unwrap()` a Result and, on failure, throw an `HttpError` that the app's
  * single `.onError` hook turns into a typed JSON body + status code.
  */
-import { type AppError, type Result, httpStatus, internal } from '@kawaii-wiki/core'
+import { type AppError, type Result, httpStatus, internal, notFound } from '@kawaii-wiki/core'
 
 export class HttpError extends Error {
   constructor(readonly appError: AppError) {
@@ -27,10 +27,13 @@ export const toErrorResponse = (error: unknown): { status: number; body: ErrorBo
   if (error instanceof HttpError) {
     return { status: httpStatus(error.appError), body: { error: error.appError } }
   }
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
   // Elysia schema validation failure.
-  if (error && typeof error === 'object' && (error as { code?: string }).code === 'VALIDATION') {
+  if (code === 'VALIDATION') {
     const message = (error as { message?: string }).message ?? 'Invalid request'
     return { status: 422, body: { error: { kind: 'validation', message } } }
   }
+  if (code === 'NOT_FOUND') return { status: 404, body: { error: notFound() } }
+  if (code === 'PARSE') return { status: 400, body: { error: { kind: 'validation', message: 'Request body could not be read' } } }
   return { status: 500, body: { error: internal() } }
 }

@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import type { Principal } from '@kawaii-wiki/core'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { PageInput, Principal } from '@kawaii-wiki/core'
 import { createDb } from '../db/client.ts'
 import { createServices } from '../db/services.ts'
 import { createEventBus, type WikiEvent } from '../realtime/bus.ts'
 import { createGitSyncHandlers, startGitSyncScheduler } from './git-sync.ts'
-import type { GitStorage } from './git.ts'
+import { createGitStorage, type GitStorage } from './git.ts'
 
 const admin: Principal = { id: 'admin', role: 'admin' }
 
@@ -17,8 +20,8 @@ describe('git sync runtime wiring', () => {
     bus.subscribe((event) => events.push(event))
     const handlers = createGitSyncHandlers({ services, bus, systemPrincipal: admin })
 
-    await handlers.upsert('docs/git', { title: 'Git', description: 'from git', content: 'first' })
-    await handlers.upsert('docs/git', { title: 'Git v2', description: 'updated', content: 'second' })
+    await handlers.upsert('docs/git', { title: 'Git', description: 'from git', content: 'first' }, true)
+    await handlers.upsert('docs/git', { title: 'Git v2', description: 'updated', content: 'second' }, true)
 
     const page = await services.pages.getByPath('docs/git')
     expect(page.ok).toBe(true)
@@ -71,14 +74,82 @@ describe('git sync runtime wiring', () => {
     await services.pages.remove('docs/restored', admin)
     const handlers = createGitSyncHandlers({ services, bus: createEventBus(), systemPrincipal: admin, authoritative: true })
 
-    await handlers.upsert('docs/restored', { title: 'Restored', description: '', content: 'from git' })
-    await handlers.upsert('docs/new', { title: 'New', description: '', content: 'from git' })
+    await handlers.upsert('docs/restored', { title: 'Restored', description: '', content: 'from git' }, true)
+    await handlers.upsert('docs/new', { title: 'New', description: '', content: 'from git' }, true)
 
     const restored = await services.pages.getByPath('docs/restored')
     const created = await services.pages.getByPath('docs/new')
     expect(restored.ok && restored.value.title).toBe('Restored')
     expect(restored.ok && restored.value.status).toBe('verified')
     expect(created.ok && created.value.status).toBe('verified')
+    db.$client.close()
+  })
+
+  test('a restart with Git as the source of truth keeps drafts private and leaves unchanged pages alone', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'kw-git-sync-'))
+    const db = createDb(':memory:')
+    const services = createServices(db)
+    const publishAt = Date.UTC(2999, 0, 2, 3, 4, 5)
+    const create = async (path: string, input: Partial<PageInput> = {}) => {
+      const created = await services.pages.create({ path, title: path, content: '# Text\n', ...input }, admin)
+      if (!created.ok) throw new Error(created.error.message)
+      return created.value
+    }
+    const pages = [
+      await create('docs/published', { status: 'verified' }),
+      await create('docs/draft', { status: 'draft' }),
+      await create('docs/scheduled', { status: 'verified', publishAt }),
+      await create('docs/no-outline', { status: 'verified', content: '---\ntoc: false\n---\n\n# Text\n' }),
+    ]
+    const start = () => createGitStorage({
+      enabled: true, sourceOfTruth: true, dir: join(root, 'repo'), branch: 'main', remote: null,
+      authorName: 'Test', authorEmail: 'test@localhost', markerFile: join(root, 'marker.json'),
+    })
+    const first = start()
+    await first.init()
+    for (const page of pages) await first.savePage(page)
+
+    const events: WikiEvent[] = []
+    const bus = createEventBus()
+    bus.subscribe((event) => events.push(event))
+    const handlers = createGitSyncHandlers({ services, bus, systemPrincipal: admin, authoritative: true })
+    const restarted = start()
+    await restarted.init()
+    await restarted.sync(handlers)
+    expect(events).toEqual([])
+    for (const page of pages) expect(await services.pages.getByPath(page.path)).toEqual({ ok: true, value: page })
+
+    // A new database gets the same states out of the files.
+    const freshDb = createDb(':memory:')
+    const fresh = createServices(freshDb)
+    const other = start()
+    await other.init()
+    await other.sync(createGitSyncHandlers({ services: fresh, bus: createEventBus(), systemPrincipal: admin, authoritative: true }))
+    const states = await Promise.all(pages.map(async ({ path }) => {
+      const page = await fresh.pages.getByPath(path)
+      return page.ok ? [page.value.status, page.value.publishAt, page.value.content.includes('toc: false')] : null
+    }))
+    expect(states).toEqual([['verified', null, false], ['draft', null, false], ['verified', publishAt, false], ['verified', null, true]])
+    db.$client.close()
+    freshDb.$client.close()
+    rmSync(root, { recursive: true, force: true })
+  }, 15_000)
+
+  test('files written before the status key existed do not publish drafts, and a later change in Git does', async () => {
+    const db = createDb(':memory:')
+    const services = createServices(db)
+    await services.pages.create({ path: 'docs/draft', title: 'Draft', content: 'text\n', status: 'draft' }, admin)
+    const handlers = createGitSyncHandlers({ services, bus: createEventBus(), systemPrincipal: admin, authoritative: true })
+    const file = { title: 'Draft', description: '', content: 'text\n', toc: true }
+    const status = async () => {
+      const page = await services.pages.getByPath('docs/draft')
+      return page.ok ? page.value.status : null
+    }
+
+    await handlers.upsert('docs/draft', file, false)
+    expect(await status()).toBe('draft')
+    await handlers.upsert('docs/draft', { ...file, content: 'reviewed\n' }, true)
+    expect(await status()).toBe('verified')
     db.$client.close()
   })
 

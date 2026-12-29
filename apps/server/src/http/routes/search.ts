@@ -1,22 +1,16 @@
 import { t } from 'elysia'
-import { can, type Principal } from '@kawaii-wiki/core'
+import type { Principal } from '@kawaii-wiki/core'
 import type { BaseApp } from '../base.ts'
 
 export interface SearchRoutesContext {
   readonly requireSearchRead: (principal: Principal | null) => void
-  readonly canReadPage: (principal: Principal | null, path?: string) => Promise<boolean>
 }
 
-export const createSearchRoutes = ({ requireSearchRead, canReadPage }: SearchRoutesContext) => (app: BaseApp) =>
+export const createSearchRoutes = ({ requireSearchRead }: SearchRoutesContext) => (app: BaseApp) =>
   app.get('/api/search', async ({ query, services, principal }) => {
     requireSearchRead(principal)
-    const pages = await services.pages.list()
-    const publicationByPath = new Map(pages.map((page) => [page.path, page]))
-    const readablePaths = new Set((await Promise.all(pages.map(async (page) => {
-      if (!await canReadPage(principal, page.path)) return null
-      const published = page.status !== 'draft' && (page.publishAt === null || page.publishAt <= Date.now())
-      return published || can(principal, 'page:update', { path: page.path }) ? page.path : null
-    }))).filter((path): path is string => path !== null))
+    const visible = await services.pageAccess.visible(principal, await services.pages.list())
+    const readablePaths = new Set(visible.map((page) => page.path))
     return await services.search.search(
       query.q ?? '',
       {
@@ -37,10 +31,7 @@ export const createSearchRoutes = ({ requireSearchRead, canReadPage }: SearchRou
       },
       {
         readablePaths: [...readablePaths],
-        canRead: (path) => {
-          const page = publicationByPath.get(path)
-          return readablePaths.has(path) && Boolean(page)
-        },
+        canRead: (path) => readablePaths.has(path),
       },
     )
   }, {

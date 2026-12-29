@@ -50,6 +50,8 @@ describe.skipIf(!testPostgresUrl)('postgres webhook repository contracts', () =>
 
   test('deliveries: crud, status filter, and due selection', async () => {
     const repo = createPostgresWebhookDeliveryRepository(harness.db)
+    const subscriptions = createPostgresWebhookSubscriptionRepository(harness.db)
+    await subscriptions.insert(subscription({ id: 's1', enabled: true }))
     await repo.insert(delivery({ id: 'd1', status: 'pending', createdAt: 1, nextAttemptAt: 10, attempts: 0 }))
     await repo.insert(delivery({ id: 'd2', status: 'failed', createdAt: 2, nextAttemptAt: 5, attempts: 2 }))
     await repo.insert(delivery({ id: 'd3', status: 'succeeded', createdAt: 3, nextAttemptAt: 1, attempts: 1 }))
@@ -65,6 +67,12 @@ describe.skipIf(!testPostgresUrl)('postgres webhook repository contracts', () =>
     await repo.update('d1', { status: 'succeeded', attempts: 1, updatedAt: 9, deliveredAt: 9 })
     expect((await repo.findById('d1'))?.deliveredAt).toBe(9)
     expect((await repo.listDue(10, 10, 5)).map((d) => d.id)).toEqual(['d2'])
+
+    expect(await repo.claim('d2', 10, 70)).toBe(true)
+    expect(await repo.claim('d2', 10, 70)).toBe(false)
+    expect(await repo.listDue(10, 10, 5)).toEqual([])
+    await subscriptions.update('s1', { enabled: false, updatedAt: 9 })
+    expect(await repo.listDue(100, 10, 5)).toEqual([])
   })
 
   test('automation: page lookups and rule ordering/crud', async () => {

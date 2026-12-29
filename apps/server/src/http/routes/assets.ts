@@ -2,7 +2,6 @@ import { Buffer } from 'node:buffer'
 import { t } from 'elysia'
 import {
   type Principal,
-  unauthorized,
   validationError,
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
@@ -85,8 +84,7 @@ export interface AssetRoutesContext {
   readonly logger: StructuredLogger
   readonly assetStorage: AssetStorage
   readonly assetPolicy: () => { readonly maxBytes: number }
-  readonly privateWiki: () => boolean
-  readonly canReadPage: (principal: Principal | null, path?: string) => Promise<boolean>
+  readonly requireAssetRead: (principal: Principal | null) => Promise<void>
   readonly enforceAssetUploadLimit: (
     request: Request,
     server: RequestIpServer | null | undefined,
@@ -99,8 +97,7 @@ export const createAssetRoutes = ({
   logger,
   assetStorage,
   assetPolicy,
-  privateWiki,
-  canReadPage,
+  requireAssetRead,
   enforceAssetUploadLimit,
   publishAutomation,
 }: AssetRoutesContext) => {
@@ -133,11 +130,11 @@ export const createAssetRoutes = ({
   return (app: BaseApp) =>
     app
       .get('/api/assets', async ({ query, services, principal }) => {
-        requireHttpPermission(principal, 'asset:read')
+        await requireAssetRead(principal)
         return pagedAssets(unwrap(await services.assets.list(principal, query.folder, query.q)), query.limit, query.offset)
       }, { query: t.Object({ folder: t.Optional(t.String()), q: t.Optional(t.String()), limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
       .get('/api/assets/folders', async ({ services, principal }) => {
-        requireHttpPermission(principal, 'asset:read')
+        await requireAssetRead(principal)
         return { folders: unwrap(await services.assets.folders(principal)) }
       })
       .get('/api/assets/trash', async ({ query, services, principal }) => {
@@ -147,7 +144,7 @@ export const createAssetRoutes = ({
       .get(
         '/api/assets/usage',
         async ({ query, services, principal }) => {
-          requireHttpPermission(principal, 'asset:read')
+          await requireAssetRead(principal)
           return { usage: unwrap(await services.assets.usage(principal, query.path)) }
         },
         { query: t.Object({ path: t.Optional(t.String()) }) },
@@ -324,11 +321,12 @@ export const createAssetRoutes = ({
         },
       )
       .get('/assets/*', async ({ params, query, principal, services }) => {
-        if (privateWiki() && !principal) throw new HttpError(unauthorized())
+        await requireAssetRead(principal)
         const storageName = safeAssetRequestPath(params['*'])
         if (!storageName) return new Response('Not found', { status: 404 })
         const accessPaths = await services.assets.accessPaths(storageName)
-        if (accessPaths.length > 0 && !(await Promise.all(accessPaths.map((path) => canReadPage(principal, path)))).some(Boolean)) {
+        const usedBy = (await Promise.all(accessPaths.map((path) => services.pages.findAny(path)))).flatMap((page) => page ?? [])
+        if (usedBy.length > 0 && !(await services.pageAccess.visible(principal, usedBy)).length) {
           return new Response('Not found', { status: 404 })
         }
         const thumbnail = query.size === 'thumb'

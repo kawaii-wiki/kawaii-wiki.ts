@@ -24,7 +24,7 @@ export const createMysqlAssetRepository = (db: MysqlDb): AssetRepository => ({
   },
   async listActivePages() {
     return db
-      .select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content })
+      .select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content, status: pages.status, publishAt: pages.publishAt })
       .from(pages)
       .where(eq(pages.lifecycle, 'active'))
       .orderBy(asc(pages.path))

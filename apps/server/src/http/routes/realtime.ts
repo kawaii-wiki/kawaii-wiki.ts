@@ -1,7 +1,8 @@
 import { t } from 'elysia'
 import { type Principal, requirePermission, unauthorized } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
-import type { EventBus } from '../../realtime/bus.ts'
+import { isPublished } from '../../services/page-access.ts'
+import type { EventBus, WikiEvent } from '../../realtime/bus.ts'
 import { createCollabRuntime, createPresenceRuntime } from '../../realtime/runtime.ts'
 import type { CollabSeed } from '../../realtime/collab.ts'
 import { HttpError } from '../errors.ts'
@@ -13,9 +14,26 @@ export interface RealtimeRoutesContext {
   readonly bus: EventBus
   readonly presenceRuntime: ReturnType<typeof createPresenceRuntime>
   readonly collab: ReturnType<typeof createCollabRuntime>
-  readonly privateWiki: () => boolean
   readonly mintRealtimeTicket: (principal: Principal | null) => Promise<{ ticket: string; expiresAt: number }>
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
+}
+
+/** y-websocket reconnects after other codes, but not after 44xx. */
+export const COLLAB_REFUSED = 4403
+export const COLLAB_ROOM_GONE = 4409
+
+/** The event as this principal may see it, or null when it would reveal a hidden page. */
+const visibleEvent = async (services: Services, principal: Principal, event: WikiEvent): Promise<WikiEvent | null> => {
+  const page = await services.pages.findAny(event.path)
+  const known = page
+    ? await services.pageAccess.canKnow(principal, page)
+    : await services.pageAccess.canReadPath(principal, event.path)
+  const fromReadable = Boolean(event.from) && await services.pageAccess.canReadPath(principal, event.from)
+  if (known) return event.from && !fromReadable ? { type: event.type, action: 'created', path: event.path } : event
+  // Moved out of sight: to this reader, the page at the old path is gone.
+  return event.action === 'moved' && event.from && fromReadable && (!page || isPublished(page))
+    ? { type: event.type, action: 'deleted', path: event.from }
+    : null
 }
 
 export const createRealtimeRoutes = ({
@@ -23,7 +41,6 @@ export const createRealtimeRoutes = ({
   bus,
   presenceRuntime,
   collab,
-  privateWiki,
   mintRealtimeTicket,
   consumeRealtimeTicket,
 }: RealtimeRoutesContext) => (app: BaseApp) =>
@@ -36,6 +53,7 @@ export const createRealtimeRoutes = ({
 
       const encoder = new TextEncoder()
       let unsubscribe: (() => void) | null = null
+      let pending: Promise<void> = Promise.resolve()
       let heartbeat: ReturnType<typeof setInterval> | null = null
       const cleanup = () => {
         unsubscribe?.()
@@ -53,7 +71,15 @@ export const createRealtimeRoutes = ({
             }
           }
           sse(': connected\n\n')
-          unsubscribe = bus.subscribe((event) => sse(`data: ${JSON.stringify(event)}\n\n`))
+          unsubscribe = bus.subscribe((event) => {
+            // Events carry paths, so each reader only gets the ones they may see. The chain keeps their order.
+            pending = pending
+              .then(async () => {
+                const visible = await visibleEvent(services, realtimePrincipal, event)
+                if (visible) sse(`data: ${JSON.stringify(visible)}\n\n`)
+              })
+              .catch(() => undefined)
+          })
           heartbeat = setInterval(() => sse(': ping\n\n'), 25000)
           request.signal.addEventListener('abort', () => {
             cleanup()
@@ -86,12 +112,12 @@ export const createRealtimeRoutes = ({
         void (async () => {
           const { path, ticket, mode } = ws.data.query
           const principal = await consumeRealtimeTicket(ticket)
-          if (privateWiki() && !principal) {
-            ws.close(1008, 'Authentication required')
-            return
-          }
-          if (!requirePermission(principal, 'page:read', { path }).ok) {
-            ws.close(1008, 'Read access required')
+          const page = await services.pages.findAny(path)
+          const readable = page
+            ? await services.pageAccess.canSee(principal, page)
+            : await services.pageAccess.canReadPath(principal, path)
+          if (!readable) {
+            ws.close(1008, principal ? 'Read access required' : 'Authentication required')
             return
           }
           const user = principal ? await services.users.findById(principal.id) : null
@@ -109,21 +135,29 @@ export const createRealtimeRoutes = ({
     .ws('/api/collab/:room', {
       query: t.Object({
         ticket: t.Optional(t.String()),
+        /** The room a reconnecting client was in, from the document's `meta` map. */
+        session: t.Optional(t.String()),
       }),
       open(ws) {
+        collab.connecting(ws.id)
         void (async () => {
           const principal = await consumeRealtimeTicket(ws.data.query.ticket)
           const room = decodeURIComponent(ws.data.params.room)
-          if (!principal || !requirePermission(principal, 'page:write', { path: room }).ok) {
+          if (!principal) {
+            // Also a ticket used twice, so the client comes back with a new one.
             ws.close(1008, 'Authentication required')
             return
           }
           const current = await services.pages.getByPath(room)
-          const seed = (): CollabSeed => ({
-            text: current.ok ? current.value.content : '',
-            updatedAt: current.ok ? current.value.updatedAt : null,
-          })
-          collab.open(ws.id, room, (data) => ws.raw.send(data), seed, principal)
+          if (!current.ok || !requirePermission(principal, 'page:update', { path: room }).ok) {
+            ws.close(COLLAB_REFUSED, 'This page cannot be edited')
+            return
+          }
+          const { content: text, updatedAt } = current.value
+          const seed = (): CollabSeed => ({ text, updatedAt })
+          if (!collab.open(ws.id, room, (data) => ws.raw.send(data), seed, principal, ws.data.query.session)) {
+            ws.close(COLLAB_ROOM_GONE, 'This editing session has ended')
+          }
         })().catch(() => ws.close(1011, 'Collab authentication failed'))
       },
       message(ws, message) {

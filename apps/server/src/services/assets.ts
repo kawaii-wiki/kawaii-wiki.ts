@@ -16,6 +16,7 @@ import {
   validationError,
 } from '@kawaii-wiki/core'
 import type { AssetRecord, AssetRepository } from '../repositories/assets.ts'
+import type { PageVisibility } from './page-access.ts'
 import type { SearchIndexer } from './search.ts'
 import { assetStorageNamesFromContent } from './asset-references.ts'
 
@@ -214,6 +215,8 @@ export interface AssetService {
 export interface AssetServiceOptions {
   readonly urlForStorageName?: (storageName: string) => string
   readonly searchIndexer?: SearchIndexer
+  /** Page visibility for listings. Defaults to the principal's own path rules. */
+  readonly canSeePage?: (principal: Principal | null, page: PageVisibility) => Promise<boolean>
 }
 
 const encodeAssetPath = (storageName: string): string =>
@@ -255,27 +258,31 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
   const deletedRecords = () => repository.listDeleted()
   const findActive = (id: string) => repository.findActive(id)
   const findDeleted = (id: string) => repository.findDeleted(id)
-  const usageFor = async (principal: Principal | null, path?: string): Promise<AssetUsageView[]> => {
-    const targetPath = path ? normalizePath(path) : null
-    const visiblePages = (await repository.listActivePages())
-      .filter((page) => (!targetPath || page.path === targetPath) && can(principal, 'page:read', { path: page.path }))
+  const canSeePage = options.canSeePage
+    ?? (async (principal: Principal | null, page: PageVisibility) => can(principal, 'page:read', { path: page.path }))
+  /**
+   * Assets the principal may list, with the pages that use them. An asset used
+   * only by hidden pages is hidden too, and an asset that no page uses yet is
+   * only listed for people who can manage assets.
+   */
+  const visibleUsage = async (principal: Principal | null, records: readonly AssetRecord[]): Promise<AssetUsageView[]> => {
+    const activePages = await repository.listActivePages()
+    const seen = await Promise.all(activePages.map((page) => canSeePage(principal, page)))
+    const visibleById = new Map(activePages.filter((_, index) => seen[index]).map((page) => [page.id, page]))
+    const pageIdsByAsset = new Map<string, string[]>()
+    for (const { assetId, pageId } of await repository.listReferences(activePages.map((page) => page.id))) {
+      pageIdsByAsset.set(assetId, [...(pageIdsByAsset.get(assetId) ?? []), pageId])
+    }
+    const managesAssets = can(principal, 'asset:write')
 
-    const pageById = new Map(visiblePages.map((page) => [page.id, page]))
-    const references = visiblePages.length
-      ? await repository.listReferences(visiblePages.map((page) => page.id))
-      : []
-
-    return (await activeRecords()).map((asset) => {
-      const view = toView(asset, urlForStorageName)
-      return {
-        asset: view,
-        pages: references
-          .filter((reference) => reference.assetId === asset.id)
-          .flatMap((reference) => {
-            const page = pageById.get(reference.pageId)
-            return page ? [{ path: page.path, title: page.title }] : []
-          }),
-      }
+    return records.flatMap((asset) => {
+      const pageIds = pageIdsByAsset.get(asset.id) ?? []
+      const usedBy = pageIds.flatMap((id) => {
+        const page = visibleById.get(id)
+        return page ? [{ path: page.path, title: page.title }] : []
+      })
+      const listed = pageIds.length ? usedBy.length > 0 : managesAssets
+      return listed ? [{ asset: toView(asset, urlForStorageName), pages: usedBy }] : []
     })
   }
   const attachExistingPages = async (asset: AssetRecord): Promise<void> => {
@@ -310,12 +317,13 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     async list(principal, folder, query) {
       const allowed = requireAssetPermission(principal, 'asset:read')
       if (!allowed.ok) return allowed
-      return ok((await activeRecords(folder, query)).map((asset) => toView(asset, urlForStorageName)))
+      return ok((await visibleUsage(principal, await activeRecords(folder, query))).map((entry) => entry.asset))
     },
     async folders(principal) {
       const allowed = requireAssetPermission(principal, 'asset:read')
       if (!allowed.ok) return allowed
-      return ok([...new Set((await activeRecords()).map((asset) => asset.folder).filter(Boolean))].sort())
+      const visible = await visibleUsage(principal, await activeRecords())
+      return ok([...new Set(visible.map((entry) => entry.asset.folder).filter(Boolean))].sort())
     },
     async trash(principal) {
       const allowed = requireAssetPermission(principal, 'admin:access')
@@ -331,12 +339,20 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
         if (!pageAllowed.ok) return pageAllowed
       }
 
-      return ok(await usageFor(principal, path))
+      const usage = await visibleUsage(principal, await activeRecords())
+      return ok(targetPath
+        ? usage.map((entry) => ({ ...entry, pages: entry.pages.filter((page) => page.path === targetPath) }))
+        : usage)
     },
     async orphans(principal) {
       const allowed = requireAssetPermission(principal, 'asset:read')
       if (!allowed.ok) return allowed
-      return ok((await usageFor(principal)).filter((entry) => entry.pages.length === 0).map((entry) => entry.asset))
+      // Counts every page, also hidden ones: a page the caller cannot read still needs its assets.
+      const pageIds = (await repository.listActivePages()).map((page) => page.id)
+      const used = new Set((await repository.listReferences(pageIds)).map((reference) => reference.assetId))
+      return ok((await activeRecords())
+        .filter((asset) => !used.has(asset.id))
+        .map((asset) => toView(asset, urlForStorageName)))
     },
     async findById(id, principal) {
       const allowed = requireAssetPermission(principal, 'asset:read')

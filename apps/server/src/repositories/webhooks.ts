@@ -62,7 +62,10 @@ export interface WebhookDeliveryRepository {
   insert(record: WebhookDeliveryRecord): Promise<void>
   update(id: string, changes: WebhookDeliveryChanges): Promise<void>
   list(status: WebhookDeliveryStatus | undefined, limit: number): Promise<WebhookDeliveryRecord[]>
+  /** Deliveries to attempt now. Those of a disabled subscription stay behind until it is enabled again. */
   listDue(dueAt: number, limit: number, maxAttempts: number): Promise<WebhookDeliveryRecord[]>
+  /** Take a due delivery until `leaseUntil`. Only one worker gets `true`. */
+  claim(id: string, dueAt: number, leaseUntil: number): Promise<boolean>
 }
 
 export type AutomationRuleType = 'event-rule' | 'page-updated-metadata'

@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, lt, lte, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, lte, ne } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { webhookDeliveries } from '../schema.ts'
+import { webhookDeliveries, webhookSubscriptions } from '../schema.ts'
 import type { WebhookDeliveryRepository } from '../../repositories/webhooks.ts'
 
 export const createSqliteWebhookDeliveryRepository = (db: DB): WebhookDeliveryRepository => ({
@@ -26,9 +26,20 @@ export const createSqliteWebhookDeliveryRepository = (db: DB): WebhookDeliveryRe
         lte(webhookDeliveries.nextAttemptAt, dueAt),
         ne(webhookDeliveries.status, 'succeeded'),
         lt(webhookDeliveries.attempts, maxAttempts),
+        inArray(
+          webhookDeliveries.subscriptionId,
+          db.select({ id: webhookSubscriptions.id }).from(webhookSubscriptions).where(eq(webhookSubscriptions.enabled, true)),
+        ),
       ))
       .orderBy(asc(webhookDeliveries.nextAttemptAt))
       .limit(limit)
       .all()
+  },
+  async claim(id, dueAt, leaseUntil) {
+    return db.update(webhookDeliveries).set({ nextAttemptAt: leaseUntil }).where(and(
+      eq(webhookDeliveries.id, id),
+      lte(webhookDeliveries.nextAttemptAt, dueAt),
+      ne(webhookDeliveries.status, 'succeeded'),
+    )).returning({ id: webhookDeliveries.id }).all().length > 0
   },
 })

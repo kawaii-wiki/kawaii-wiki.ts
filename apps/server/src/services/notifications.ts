@@ -1,6 +1,7 @@
 import { err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
 import type { NotificationRecord, NotificationRepository } from '../repositories/notifications.ts'
 import type { CommentView } from './comments.ts'
+import { isPublished } from './page-access.ts'
 
 export interface NotificationView {
   readonly id: string
@@ -58,8 +59,7 @@ export const createNotificationService = (repository: NotificationRepository): N
     if (!allowed.ok) return allowed
     const page = await repository.findPage(path)
     if (!page) return err(notFound(`No page at "${path}"`))
-    const unpublished = page.status === 'draft' || (page.publishAt !== null && page.publishAt > Date.now())
-    if (unpublished && !requirePermission(principal, 'page:update', { path }).ok) {
+    if (!isPublished(page) && !requirePermission(principal, 'page:update', { path }).ok) {
       return err(notFound(`No page at "${path}"`))
     }
     return ok(undefined)
@@ -70,8 +70,15 @@ export const createNotificationService = (repository: NotificationRepository): N
       const user = requireUser(principal)
       if (!user.ok) return user
       const capped = Math.min(Math.max(Math.trunc(limit), 1), 100)
-      const rows = (await repository.listByUser(user.value.id, capped))
+      const readable = (await repository.listByUser(user.value.id, capped))
         .filter((row) => !row.path || requirePermission(principal, 'page:read', { path: row.path }).ok)
+      // A page that went back to draft hides its title from people who cannot edit it.
+      const hiddenPaths = new Set<string>()
+      for (const path of new Set(readable.flatMap((row) => row.path ?? []))) {
+        const page = await repository.findPage(path)
+        if (page && !isPublished(page) && !requirePermission(principal, 'page:update', { path }).ok) hiddenPaths.add(path)
+      }
+      const rows = readable.filter((row) => !row.path || !hiddenPaths.has(row.path))
       const unread = rows.filter((row) => row.readAt === null).length
       return ok({
         notifications: rows.map((row) => ({ ...row, payload: parsePayload(row.payload) })),
@@ -140,6 +147,9 @@ export const createNotificationService = (repository: NotificationRepository): N
       const watchers = await repository.listWatchers(path)
       for (const watcher of watchers) {
         if (watcher.userId === actorId) continue
+        // Autosaves update a page every few seconds; one unread entry says enough.
+        if (action === 'updated' && (await repository.listByUser(watcher.userId, 50)).some((row) =>
+          row.readAt === null && row.kind === 'page' && row.path === path && parsePayload(row.payload).action === 'updated')) continue
         await insert(watcher.userId, 'page', path, `${title} was ${action}`, { action, from: from ?? null, title })
       }
       if (action === 'deleted') await repository.deleteWatchers(path)

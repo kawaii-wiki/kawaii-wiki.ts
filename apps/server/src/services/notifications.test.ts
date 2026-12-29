@@ -35,6 +35,8 @@ describe('notification service', () => {
       value: { path: page.value.path, watching: true },
     })
     await services.notifications.pageChanged('updated', page.value.path, undefined, actor.id)
+    // Autosaves follow each other every few seconds.
+    await services.notifications.pageChanged('updated', page.value.path, undefined, actor.id)
 
     const listed = await services.notifications.list(watcher)
     expect(listed.ok).toBe(true)

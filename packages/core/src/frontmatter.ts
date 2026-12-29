@@ -14,6 +14,7 @@
  * We hand-roll a tiny frontmatter reader/writer so the core stays dependency-free;
  * it's lenient enough for hand-edited files.
  */
+import { isPageStatus, type PageStatus } from './page.ts'
 import { normalizePath } from './slug.ts'
 
 export interface PageFileData {
@@ -25,6 +26,10 @@ export interface PageFileData {
   readonly content: string
   readonly toc?: boolean
   readonly tocDepth?: number
+  /** Left out of the file for a published (`verified`) page. */
+  readonly status?: PageStatus
+  /** Stored as an ISO 8601 date in the file. */
+  readonly publishAt?: number | null
 }
 
 export interface MarkdownFrontmatter extends PageFileData {}
@@ -83,6 +88,8 @@ export const serializePageFile = (data: PageFileData): string => {
     data.coverUrl ? `coverUrl: ${escapeYaml(data.coverUrl)}` : '',
     data.coverPosition ? `coverPosition: ${escapeYaml(data.coverPosition)}` : '',
     ...tocFrontmatterLines({ toc, tocDepth }),
+    data.status && data.status !== 'verified' ? `status: ${data.status}` : '',
+    data.publishAt == null ? '' : `publishAt: ${new Date(data.publishAt).toISOString()}`,
     '---',
   ].filter(Boolean).join('\n')
   const body = parsedContent.content.endsWith('\n') ? parsedContent.content : `${parsedContent.content}\n`
@@ -100,6 +107,8 @@ export const parseMarkdownFrontmatter = (raw: string): MarkdownFrontmatter => {
   let coverPosition = ''
   let toc: boolean | undefined
   let tocDepth: number | undefined
+  let status: PageStatus | undefined
+  let publishAt: number | undefined
   let content = text
 
   if (match) {
@@ -114,6 +123,14 @@ export const parseMarkdownFrontmatter = (raw: string): MarkdownFrontmatter => {
       else if (kv[1] === 'coverPosition') coverPosition = unquoteYaml(kv[2] ?? '')
       else if (kv[1] === 'toc') toc = parseYamlBoolean(kv[2] ?? '')
       else if (kv[1] === 'tocDepth') tocDepth = parseTocDepth(kv[2] ?? '')
+      else if (kv[1] === 'status') {
+        // Files from other tools use this key for their own states; ignore those.
+        const value = unquoteYaml(kv[2] ?? '').trim().toLowerCase()
+        status = isPageStatus(value) ? value : undefined
+      } else if (kv[1] === 'publishAt') {
+        const value = Date.parse(unquoteYaml(kv[2] ?? ''))
+        publishAt = Number.isNaN(value) ? undefined : value
+      }
     }
   }
 
@@ -126,6 +143,8 @@ export const parseMarkdownFrontmatter = (raw: string): MarkdownFrontmatter => {
     content,
     ...(toc === undefined ? {} : { toc }),
     ...(tocDepth === undefined ? {} : { tocDepth }),
+    ...(status === undefined ? {} : { status }),
+    ...(publishAt === undefined ? {} : { publishAt }),
   }
 }
 

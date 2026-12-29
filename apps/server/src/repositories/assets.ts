@@ -15,6 +15,8 @@ export interface AssetPageRecord {
   readonly path: string
   readonly title: string
   readonly content: string
+  readonly status: string
+  readonly publishAt: number | null
 }
 
 export interface PageAssetReferenceRecord {

@@ -112,8 +112,6 @@ export interface StaticRoutesContext {
   readonly services: Services
   readonly hasWebDist: boolean
   readonly webIndex: string
-  readonly privateWiki: () => boolean
-  readonly canReadPage: (principal: Principal | null, path?: string) => Promise<boolean>
 }
 
 export const createStaticRoutes = ({
@@ -121,8 +119,6 @@ export const createStaticRoutes = ({
   services,
   hasWebDist,
   webIndex,
-  privateWiki,
-  canReadPage,
 }: StaticRoutesContext) => {
   let webIndexHtmlCache: string | null = null
   const webIndexHtml = async (): Promise<string> => {
@@ -134,9 +130,7 @@ export const createStaticRoutes = ({
     const shareToken = shareTokenForShellRequest(pathname)
     const shared = shareToken ? await services.shares.resolve(shareToken) : null
     const pagePath = shared?.ok ? null : pagePathForShellRequest(pathname, services.settings.public().homePath)
-    const resolved = pagePath && (principal || !privateWiki()) && await canReadPage(principal, pagePath)
-      ? await services.pages.resolveByPath(pagePath)
-      : null
+    const resolved = pagePath ? await services.pageAccess.read(principal, pagePath) : null
     const page = shared?.ok ? shared.value.page : resolved?.ok ? resolved.value.page : null
     const html = injectSeoIntoHtml(
       await webIndexHtml(),

@@ -70,6 +70,14 @@ export class DuplicatePagePathError extends Error {
   }
 }
 
+/** The page changed between reading it and writing it, so nothing was written. */
+export class StalePageWriteError extends Error {
+  constructor() {
+    super('Page changed since it was read')
+    this.name = 'StalePageWriteError'
+  }
+}
+
 export interface PageRevisionRecord {
   readonly id: string
   readonly pageId: string
@@ -86,6 +94,8 @@ export interface ExistingPageWrite {
   readonly pageId: string
   readonly changes: Partial<Omit<PageRecord, 'id'>>
   readonly revision: PageRevisionRecord | null
+  /** Write only while the stored page still has this version; otherwise throw StalePageWriteError. */
+  readonly expectedUpdatedAt?: number
 }
 
 export interface PageLifecycleWrite {
