@@ -107,21 +107,24 @@ export const useBase = (source: () => BaseSource) => {
 
   const reload = async (settings?: ViewConfig | null): Promise<void> => {
     const { base: baseId, view: viewId } = source()
+    const shown = view.value?.id
+    /** Another view was chosen while this one was read. The choice counts, so read that one instead. */
+    const overtaken = (): boolean => view.value?.id !== shown
     try {
       if (view.value || viewId) {
-        const wanted = view.value?.id ?? viewId!
+        const wanted = shown ?? viewId!
         const found = await Api.bases.view(wanted).catch((cause: unknown) => {
           if (!baseId || !(cause instanceof ApiClientError) || cause.kind !== 'not_found') throw cause
           return null
         })
-        if (found && (!baseId || found.base.id === baseId)) {
-          base.value = found.base
-          view.value = found.view
-        } else {
-          // The view was deleted while it was shown, or a link names one of another Base: go on with the first one.
-          base.value = await Api.bases.get(baseId!)
-          view.value = base.value.views[0] ?? null
-        }
+        const kept = found && (!baseId || found.base.id === baseId) ? found : null
+        // The view was deleted while it was shown, or a link names one of another Base: go on with the first one.
+        const next = kept ? kept.base : await Api.bases.get(baseId!)
+        if (overtaken()) return await reload()
+        base.value = next
+        view.value = kept ? kept.view : next.views[0] ?? null
+        // Unsaved settings of a view that is gone do not belong to the one that takes its place.
+        if (!kept) draft.value = null
       } else if (baseId) {
         base.value = await Api.bases.get(baseId)
         view.value = base.value.views[0] ?? null
@@ -129,6 +132,7 @@ export const useBase = (source: () => BaseSource) => {
       missing.value = false
       if (settings && base.value && view.value?.id === viewId) draft.value = readViewConfig(settings, base.value.properties)
     } catch (cause) {
+      if (overtaken()) return await reload()
       missing.value = cause instanceof ApiClientError && (cause.kind === 'not_found' || cause.kind === 'forbidden')
       error.value = friendlyError(cause)
       return

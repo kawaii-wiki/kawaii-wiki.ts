@@ -73,6 +73,19 @@ describe('useBase', () => {
     expect(state.findRow('a')!.values).toEqual({ n: 9 })
   })
 
+  test('a view chosen while the Base is read again stays chosen', async () => {
+    const { state } = await open()
+    let arrive!: (value: object) => void
+    bases.view.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve }))
+    news.base!({ type: 'base:changed', base: 'b' })
+    await later(600)
+    await state.showView(view('v2'))
+    arrive({ base, view: view('v1') })
+    await flushPromises()
+    expect(state.view.value!.id).toBe('v2')
+    expect(bases.query.mock.lastCall![1]).toMatchObject({ view: 'v2' })
+  })
+
   test('reads once after many announcements, and not while a change is on its way', async () => {
     const { state } = await open()
     bases.query.mockClear()
