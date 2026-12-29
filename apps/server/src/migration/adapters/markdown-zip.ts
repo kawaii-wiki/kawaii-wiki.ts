@@ -50,7 +50,7 @@ interface Manifest {
   readonly pages: ReadonlyMap<string, Fields>
   /** By name in the archive. */
   readonly assets: ReadonlyMap<string, Fields>
-  readonly bases: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  readonly bases: ReadonlyArray<readonly [id: string, name: string]>
 }
 
 interface Loaded {
@@ -72,7 +72,7 @@ const parseManifest = (text: string): Manifest | null => {
     return {
       pages: new Map(listOf(value.pages).map((page) => [normalizePath(stringOf(page.path) ?? ''), withoutText(page)])),
       assets: new Map(listOf(value.assets).map((asset) => [stringOf(asset.archivePath) ?? '', asset])),
-      bases: listOf(value.bases).flatMap(({ id, name }) => (stringOf(id) ? [{ id: String(id), name: stringOf(name) ?? '' }] : [])),
+      bases: [...new Map(listOf(value.bases).map((base) => [stringOf(base.id) ?? '', stringOf(base.name) ?? '']))],
     }
   } catch {
     return null
@@ -245,7 +245,7 @@ async function* read(context: ArchiveContext<unknown>, cursor: string | null): A
     const base = bases[at - archive.entries.length]
     if (base) {
       items.push({
-        kind: 'unsupported', externalId: `base:${base.id}`, title: base.name,
+        kind: 'unsupported', externalId: `base:${base[0]}`, title: base[1],
         code: 'base', message: 'The archive contains the pages of the Base, but not the table itself. A JSON backup brings both.',
       })
     } else if (name !== MANIFEST) {

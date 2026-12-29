@@ -72,7 +72,7 @@ describe('Markdown archives', () => {
   })
 
   test('name the Bases of an export, which stay behind', async () => {
-    const { inventory, items } = await read({ 'manifest.json': manifestOf([], [], [{ id: 'b1', name: 'Tasks' }]), 'a.md': 'A' })
+    const { inventory, items } = await read({ 'manifest.json': manifestOf([], [], [{ id: 'b1', name: 'Tasks' }, { id: 'b1', name: 'Tasks' }]), 'a.md': 'A' })
     expect(inventory).toMatchObject({ pages: 1, unsupported: 1 })
     expect(items.find(({ kind }) => kind === 'unsupported')).toMatchObject({ externalId: 'base:b1', title: 'Tasks', code: 'base' })
   })

@@ -1,0 +1,410 @@
+<!-- i18n: language-switcher -->
+[English](MIGRATION.md) | [日本語](MIGRATION.ja.md)
+
+# Import jobs
+
+An import job brings many pages and files into the wiki in the background. It
+shows what would change before it writes anything, goes on where it stopped when
+the server restarts, and can be rolled back. Only administrators can use it:
+**Admin → Import jobs**, or the [HTTP API](#http-api).
+
+The first half of this document is for people who import. The second half, from
+[Write an adapter](#write-an-adapter), is for people who add a kind of source.
+
+| Source | What to upload |
+| --- | --- |
+| Markdown files in a ZIP archive | A Markdown ZIP from this wiki, or a folder of notes from another tool |
+
+A Markdown ZIP does not contain Bases, comments, accounts or the history of
+pages. To move a whole wiki, restore a [backup](UPGRADING.md#backup-and-restore-matrix)
+instead.
+
+## Import
+
+1. **Choose the source.** Set the folder for the pages, the status of new pages,
+   and what happens when a page exists already. Then upload the archive. A
+   connection that breaks does not matter: the upload goes on where it stopped.
+2. **Check source.** The wiki counts pages and files, checks the archive, and
+   says what it cannot import. It only reads.
+3. **Preview changes.** The wiki reads everything into a space of its own and
+   lists each page and file with what would happen to it. Nothing of this is
+   visible outside the job: not in the navigation, the search, the feeds or the
+   file list. You can leave single items out, or give a page another path.
+4. **Import into the wiki.** You have to confirm that you have a backup. Pages
+   are written the same way as by people, so links, search, webhooks, automation
+   rules and the Git mirror work for them.
+5. **Read the report.** Download it as a web page, as CSV or as JSON.
+
+### Pages that exist already
+
+| The page in the wiki | Keep | Replace |
+| --- | --- | --- |
+| None at this path | Create | Create |
+| Came from an earlier import, and nobody changed it since | Update | Update |
+| Came from an earlier import, and is the same in the source | Leave it alone | Leave it alone |
+| Came from an earlier import, and people changed it | Leave it alone | Update, if the source changed too |
+| Was there before any import | Leave it alone | Update |
+| Is in the trash or archived | Leave it alone | Leave it alone |
+
+An updated page keeps its history. The decision is made again right before each
+page is written, because someone may have edited it since the preview.
+
+### Import the same source again
+
+Every imported page and file remembers its id in the source. The next import to
+the same folder finds it by that id, also when it was renamed or moved here.
+Items that did not change are not written, so they get no new revision and nobody
+is notified. A page that is missing in a newer export stays in the wiki. When the
+same archive was imported before with the same settings, the job says so.
+
+### The result
+
+| Result | Meaning |
+| --- | --- |
+| Imported in full | Everything in the source is in the wiki |
+| Imported, some content simplified | Every page and file came, but some details did not, such as an unknown value at the top of a file, or the wiki has no place for something in the source |
+| Imported in part | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
+
+The report names each item with its result and the reason. An item that failed for
+a passing reason can be tried again with **Resume**; the others are not touched.
+
+### Cancel, resume and restart
+
+You can cancel a job at any time. What it has written so far stays, and you can
+resume the job or roll it back. A server that stops in the middle is no problem:
+the job goes on at the next start or in another server process, and does nothing
+twice. After five attempts without progress it stops and waits for you.
+
+When the source is busy, the job waits and tries again by itself.
+
+### Roll back
+
+A rollback takes back what the job brought, and nothing else.
+
+| What the job did | What the rollback does |
+| --- | --- |
+| Created a page | Deletes it for good |
+| Updated a page | Restores what it was before, as a new revision |
+| Added a file | Moves it to the trash of the files |
+
+It leaves these alone and names them in the report:
+
+- pages that people changed, moved or deleted after the import
+- new pages that have a comment, a review, a share link, a redirect, or that
+  have become part of a Base
+- pages that a later job imported again; roll that job back first
+- files that were renamed or that a page still uses
+
+A rollback is not a backup. Notifications and webhooks that were sent stay sent.
+Restore the backup if the import itself went wrong in a way that you cannot see
+through.
+
+### Backups and exports
+
+`GET /api/export/site` contains `origins` for each page: where it was imported
+from. After `POST /api/import/site`, a later import still recognizes these
+pages. The jobs themselves, their reports and their credentials are not part of
+an export. A backup of the database contains the jobs, with encrypted
+credentials.
+
+## What is kept, and for how long
+
+The content of a job is deleted 30 days after anyone last used it: the upload and
+the preview. After that it can no longer be applied or rolled back. The job, its
+numbers, and its report without the staged text stay until you delete the job.
+Deleting a job does not change the pages it brought. See
+[Import jobs](CONFIGURATION.md#import-jobs) for the limits and how to change them.
+
+The staged files are in `DATA_DIR/migrations`, or below `migrations/` in the R2
+bucket. They cannot be reached through the address of a file.
+
+## Security
+
+- **Archives are not trusted.** The job stops when a file name leads out of the
+  archive, when files overlap or are protected with a password, or when the
+  archive exceeds the limits for its size, its size when unpacked, the number of
+  its files, or the ratio between packed and unpacked size (200 times). Symbolic
+  links are ignored. Files are unpacked one at a time, never all in memory.
+- **Imported text is treated like any other.** It is sanitized when it is shown.
+  A file is stored only when its type is allowed for uploads and its content
+  matches its name.
+- **Credentials** are encrypted with AES-256-GCM, bound to their job, and deleted
+  when it is finished. They need `KAWAII_WIKI_MIGRATION_SECRET` or a configured
+  `JWT_SECRET`. They are removed from messages, logs, reports, audit entries and
+  imported text, and no route returns them.
+- **Pages that only some people may see in the source** are held back until an
+  administrator includes them one by one. The wiki does not copy permissions, so
+  set page rules for the folder first.
+- **Connections** only read. They do not reach addresses in private networks
+  unless an operator allows it, and keep to a rate limit.
+- **The audit log** has an entry for every step and for the end of a job, with the
+  person and the numbers. The pages are in the report of the job.
+
+A step runs with the permissions that the person who started it has at that
+moment. When they are no longer an administrator, the job stops, and another
+administrator can resume it.
+
+## HTTP API
+
+All routes need an administrator. A job that does not allow a step answers `409`;
+`actions` in the job lists what it allows now.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/admin/migration-sources` | Kinds of sources with their `fields` and `capabilities` |
+| `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
+| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`), `options`, `secrets` |
+| `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
+| `DELETE /api/admin/migrations/{id}` | Delete the job and its files; the pages stay |
+| `PUT /api/admin/migrations/{id}/source?offset=` | One part of the archive as the raw body. All parts except the last have `partSize` bytes; continue at `sourceSize` |
+| `POST /api/admin/migrations/{id}/check` | Look at the source |
+| `POST /api/admin/migrations/{id}/prepare` | Read the source and plan the changes, or plan them again |
+| `POST /api/admin/migrations/{id}/apply` | Write to the wiki; `{"backupConfirmed": true}` |
+| `POST /api/admin/migrations/{id}/cancel` | Stop at the next item |
+| `POST /api/admin/migrations/{id}/resume` | Go on after a stop, or try failed items again |
+| `POST /api/admin/migrations/{id}/roll-back` | Take back what the job brought |
+| `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues` |
+| `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, or `path` of a page; only before the job is applied |
+| `GET /api/admin/migrations/{id}/log` | Log; `after`, `limit`, `format` (`json` or `text`) |
+| `GET /api/admin/migrations/{id}/report` | Report; `format` (`json`, `csv` or `html`), `lang` (`en` or `ja`) |
+
+A job is described by three values:
+
+| Field | Values |
+| --- | --- |
+| `phase` | `source` → `preflight` → `stage` → `apply` → `rollback` |
+| `status` | `waiting` for a person, `active`, `done`, `failed`, `cancelled` |
+| `outcome` | `complete`, `lossy` or `partial`, once `status` is `done` |
+
+## Write an adapter
+
+An adapter knows one kind of source. It says what is in there and hands over pages
+and files. It never writes. Uploads, credentials, conflicts, links between pages,
+sanitizing, retries, reports and rollback are the work of the platform.
+
+The contract is `apps/server/src/migration/adapter.ts`. `adapters/markdown-zip.ts`
+is a complete example. A new adapter needs four things:
+
+1. a file in `apps/server/src/migration/adapters/`, and a line in
+   `adapters/index.ts`
+2. a test that calls `checkMigrationAdapter`
+3. its name, fields and remarks in `apps/web/src/lib/migrations.ts`, with the
+   texts in both languages; anything missing there appears as the server wrote it
+4. a row in the table at the top of this document
+
+```ts
+import { ok } from '@kawaii-wiki/core'
+import type { ArchiveAdapter } from '../adapter.ts'
+
+export const textZipAdapter: ArchiveAdapter<null> = {
+  id: 'text-zip',
+  version: 1,
+  input: 'archive',
+  fields: [],
+  capabilities: [{ feature: 'text', support: 'full' }, { feature: 'files', support: 'none' }],
+  parseOptions: () => ok(null),
+  async preflight({ archive }) {
+    return {
+      pages: archive.entries.length, assets: 0, unsupported: 0,
+      bytes: archive.entries.reduce((sum, { size }) => sum + size, 0), findings: [],
+    }
+  },
+  async *read({ archive, limits, signal }, cursor) {
+    for (let at = Number(cursor ?? 0); at < archive.entries.length; at += 1) {
+      signal.throwIfAborted()
+      const { name = '' } = archive.entries[at] ?? {}
+      const content = await archive.text(name, limits.pageBytes)
+      yield { items: [{ kind: 'page', externalId: name, title: name, path: name, content }], cursor: String(at + 1) }
+    }
+  },
+}
+```
+
+### Archive or connection
+
+| `input` | The adapter gets | For |
+| --- | --- | --- |
+| `archive` | `context.archive`: `entries`, `findings`, `has`, `stream`, `bytes`, `text` | A ZIP file that an administrator uploads |
+| `connection` | `context.http.get` and `context.secrets` | Another system over HTTP |
+
+`archive` has been checked before the adapter sees it. Use `stream` for large
+files, for example an XML export; `bytes` and `text` refuse a file that is larger
+than the limit you pass.
+
+`http.get` is the only way to the network. It waits for the rate limit, follows
+redirects without sending headers to another host, and repeats a request that was
+answered with 408, 425, 429, 500, 502, 503 or 504, after the time that
+`Retry-After` asks for. When that is more than 30 seconds, the job waits instead
+and goes on from the last cursor. All other statuses come back to the adapter, so
+a 401, 403 or 404 is yours to explain. An answer may have 32 MiB; pass `maxBytes`
+for another limit.
+
+### Options and secrets
+
+`fields` describes what the administrator enters: `text`, `url`, `choice`, `flag`
+or `secret`. The platform checks required values and choices. `parseOptions` gets
+the values without the secrets and returns your options, or a refusal as an
+`AppError`.
+
+Declare every credential as a `secret`. It then reaches you as
+`context.secrets.<name>` and exists nowhere else in plain text. Send it in a
+header, never in an address. Do not put it into messages: the platform removes the
+secrets it knows, but not what a system makes of them, such as a session token.
+
+### Preflight
+
+`preflight` looks at the source without reading all of it, and returns the
+numbers of pages, files and unsupported things. The harness compares them with
+what `read` gives. Its `findings` appear above the preview:
+
+- `blocker`: the job cannot go on, for example because a permission is missing or
+  the version of the export is unknown
+- `warning`: it can, but something will be missing
+- `info`: worth knowing
+
+`sourceId` names the source, such as the address and the key of a space. Two jobs
+with the same `sourceId` and folder update the same pages. Leave it out when the
+source has no name of its own. `sourceVersion` is the version of the other system
+or of the export format.
+
+### Items
+
+| `kind` | For |
+| --- | --- |
+| `page` | Title, path, Markdown, and optional details such as labels and status |
+| `asset` | A file; `load(maxBytes)` fetches its content |
+| `unsupported` | Something the wiki has no place for, such as a whiteboard |
+| `unreadable` | A page or file that is damaged or protected, while the rest is fine |
+
+- **`externalId`** must be unique in the source and the same in every export. Use
+  the id that the other system has, not the title: this is what makes a second
+  import update the page. Prefix it when two kinds of things could have the same
+  id, such as `page:12` and `file:12`.
+- **`path`** is a wish. The platform makes it valid, puts it into the folder, and
+  adds a number when two pages want the same path.
+- **`content`** is Markdown. Do not sanitize it; do convert it. For something that
+  Markdown cannot express, write the text that is left and add an issue.
+- **`issues`** say what was lost in an item: `info`, `lossy` or `unsupported`, a
+  stable `code`, a message in English, and the `position` in the source, such as a
+  heading, a page number or the name of a macro. Any `lossy` or `unsupported` issue
+  keeps the item, and so the job, from counting as imported in full. Never drop anything silently.
+- **`metadata`** is for authors and dates of the source. It is kept with the origin
+  of the page and appears in the report. It does not make anyone the author of a
+  page here.
+- **`restricted`** must be set when the source shows an item to some people only,
+  also when you cannot find out whether it does.
+- **`load`** is called once, right after the batch was received. An address that
+  expires after a few minutes therefore still works.
+
+### Links
+
+A page cannot know the address that another page will get. Write a placeholder:
+
+```ts
+const target = migrationReference({
+  kind: 'page', externalId: 'page:42', fallback: 'https://old.example.com/pages/42', suffix: '#setup',
+})
+const content = `See [the setup](${target}).`
+```
+
+The order of the pages does not matter. The platform puts in the address when all
+pages have one, also for a page that an earlier job brought. When the target did
+not come, it writes `fallback` and adds the issue `broken-link`. The same works
+for files, for `coverUrl`, and for `[[placeholder|label]]`.
+
+### Batches and the cursor
+
+`read` yields batches of a few dozen items with a `cursor`. The platform stores the
+items and the cursor together. After a restart it calls `read` with the last
+cursor, perhaps in another process, and expects the items that follow: no item
+twice, none missing. So the cursor must contain everything you need to go on, such
+as an index or the token of the next page of an API. Keep nothing in variables of
+the module.
+
+The same source must give the same items in the same order. Sort where the source
+does not. Put parents before children.
+
+Keep little in memory: a batch, an index of names, but not all pages. Call
+`signal.throwIfAborted()` between items.
+
+### Errors
+
+| What happened | What to do |
+| --- | --- |
+| The whole source cannot be read | `throw new MigrationSourceError(code, message)` |
+| The source is busy or away | `throw new MigrationSourceError(code, message, { retryable: true, retryAfterMs })` |
+| One page or file cannot be read | Yield an `unreadable` item |
+| One file is gone when `load` is called | Throw `MigrationSourceError` from `load`; only this file fails |
+
+Any other exception counts as a mistake in the adapter. The job tries again a few
+times and then stops with `unexpected`.
+
+Codes are short, stable and lower case. Messages are in English, for the log and
+the report, and contain neither credentials nor whole pages.
+
+### Binary files
+
+Do not parse PDF, DOCX and the like inside the server. Pass them to a script of
+yours with `context.isolated(script, bytes, args)`. It runs in a process of its own
+without environment variables, for at most 60 seconds and with at most 1 GiB of
+memory, gets the file on standard input, and gives back what it wrote to standard
+output, up to 256 MiB. When it is stopped, the call throws a
+`MigrationSourceError` that you can turn into an `unreadable` item. A script that
+crashes gives incomplete output, so check that it ends as it should.
+
+`apps/server/src/attachments/extraction-process.ts` is an example of such a script.
+
+### Test it
+
+```ts
+import { checkMigrationAdapter } from '../adapter-contract.ts'
+
+test('keeps the contract', async () => {
+  const { items } = await checkMigrationAdapter({ adapter: textZipAdapter, archive: zipOf({ 'a.txt': 'A' }) })
+  expect(items).toMatchObject([{ kind: 'page', content: 'A' }])
+})
+```
+
+For a connection, pass `fetcher`, which answers the requests, and `secrets`. The
+harness checks that
+
+- the description, the fields and the capabilities are valid
+- `preflight` gives the same answer twice, and its numbers match what `read` gives
+- `read` gives the same items in the same order, and the right rest from every
+  cursor
+- ids are unique and usable, and no batch is too large
+- secrets are in no item, no file and no finding
+- `read` stops when the job is cancelled
+
+It returns `inventory`, `items` and `files` for the checks that are about your
+source: the conversion of each element, broken input, and what is reported as
+lost. Use small sources made for the test, without content or names from a real
+system. `apps/server/src/migration/test-support.ts` runs a whole job in a test.
+
+### Change an adapter
+
+Raise `version` when the same source would give other items or another order. Jobs
+that are being read with the old version then stop with `adapter-changed` instead
+of mixing the two. Pages that were imported before stay connected as long as
+`externalId` and `sourceId` stay the same.
+
+## How a job works
+
+The table `migration_jobs` is the queue. A server process claims a job for a
+minute and renews the claim while it works; every write of the job depends on that
+claim. When the process dies, the claim runs out and another process goes on from
+the checkpoint. One process works on one job at a time.
+
+Each item notes what it is about to do before it does it, and has the id of its
+page or file from the start:
+
+`staged` → `writing` → `written` → `applied`, and for a rollback
+`applied` → `withdrawing` → `withdrawn` or `kept`
+
+After a crash the next attempt looks at the wiki to see whether the write had
+happened. Webhooks may be called again, with the same event id. Notifications are
+sent at most once.
+
+`content_origins` connects a page or file with its id in the source, the hash of
+its content there, and the version that the import wrote. This is how a second
+import finds the page, and how a rollback notices that people changed it.

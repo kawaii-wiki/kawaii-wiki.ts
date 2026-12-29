@@ -121,6 +121,19 @@ people who approved. After `POST /api/import/site` they appear under `external`
 in `GET /api/page/review` with the address of the wiki they came from. They never
 verify a page, not even on the wiki that they were exported from.
 
+## Import jobs
+
+Imports that run in the background, with a preview and a rollback, have routes
+below `/api/admin/migrations`. They are described in
+[MIGRATION.md](MIGRATION.md#http-api) and follow the stability policy above.
+`code`, `reason` and the `metadata` of an item may get new values at any time.
+
+`GET /api/export/site` includes `origins` for each page: the source, the id there,
+the hash of the imported text, and when it was imported. `POST /api/import/site`
+accepts them, so that a later import of the same source updates the page instead
+of finding a stranger at its path. A page that was changed after its import is
+still known as changed.
+
 ## Breaking changes
 
 Breaking changes require a new major application release. Versioned webhook
