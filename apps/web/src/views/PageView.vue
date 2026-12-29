@@ -307,10 +307,13 @@ onUnmounted(stopRealtime)
           class="btn-ghost gap-1 px-2 py-1 text-xs"
           type="button"
           :aria-pressed="commenting"
+          :aria-label="t('commentOnText')"
           @click="commenting = !commenting"
         >
           <AppIcon name="comment" :size="16" />
-          {{ t('commentOnText') }}
+          <!-- On a phone, all three buttons have to fit in one row above the text. -->
+          <span class="sm:hidden">{{ t('commentOnSelection') }}</span>
+          <span class="max-sm:hidden">{{ t('commentOnText') }}</span>
         </button>
         <button
           class="btn-ghost gap-1 px-2 py-1 text-xs"
