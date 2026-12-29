@@ -22,6 +22,7 @@ import { createSqliteWebhookAutomationRepository } from './webhook-automation.ts
 import { createSqliteAssetRepository } from './assets.ts'
 import { createSqliteSettingsRepository } from './settings.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
+import { createSqliteReviewRepository } from './reviews.ts'
 
 /**
  * Repository composition boundary for the active database driver.
@@ -52,4 +53,5 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   assets: createSqliteAssetRepository(db),
   settings: createSqliteSettingsRepository(db),
   pageReads: createSqlitePageReadRepository(db),
+  reviews: createSqliteReviewRepository(db),
 })

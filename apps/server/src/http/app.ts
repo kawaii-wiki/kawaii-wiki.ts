@@ -44,6 +44,7 @@ import {
 import { createBaseApp, type JwtVerifier } from './base.ts'
 import { pageSnapshot } from './representations.ts'
 import type { PageChangedAction, PageWriteEffectsInput } from './page-write.ts'
+import { announceReviewReminder } from './review-events.ts'
 import { unrefTimer } from '../utils/timers.ts'
 import { createAdminRoutes } from './routes/admin.ts'
 import { createAssetRoutes } from './routes/assets.ts'
@@ -54,6 +55,7 @@ import { createPageRoutes } from './routes/pages.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
 import { createNotificationRoutes } from './routes/notifications.ts'
 import { createRealtimeRoutes } from './routes/realtime.ts'
+import { createReviewRoutes } from './routes/reviews.ts'
 import { createSearchRoutes } from './routes/search.ts'
 import { createSetupRoutes } from './routes/setup.ts'
 import { createStaticRoutes } from './routes/static.ts'
@@ -410,6 +412,15 @@ export const createApp = ({
   }, 60_000)
   unrefTimer(webhookRetryTimer)
 
+  const reviewReminderTimer = setInterval(() => {
+    void services.reviewReminders
+      .sendDue((event) => announceReviewReminder(event, { logger, publish: services.webhooks.publish }))
+      .catch((error) => logger.warn({
+        type: 'review', action: 'reminder_failed', error: error instanceof Error ? error.message : String(error),
+      }))
+  }, 60_000)
+  unrefTimer(reviewReminderTimer)
+
   const bus = database.createRealtimeBus(env.realtime)
   const presenceRuntime = createPresenceRuntime()
 
@@ -613,10 +624,12 @@ export const createApp = ({
       publishAutomation,
       enforceCommentLimit,
     }))
+    .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
     .use(createNotificationRoutes())
     .use(createTemplateRoutes({ logger }))
     .use(createExportImportRoutes({
+      publicOrigin: env.auth.publicOrigin,
       pageWriteEffects,
       assetStorage,
       consumeRealtimeTicket,

@@ -22,6 +22,7 @@ import { createPostgresAssetRepository } from './assets.ts'
 import { createPostgresSettingsRepository } from './settings.ts'
 import { createPostgresPageTemplateRepository } from './page-templates.ts'
 import { createPostgresPageReadRepository } from './pages.ts'
+import { createPostgresReviewRepository } from './reviews.ts'
 
 /** PostgreSQL composition of the driver-neutral repository surface. */
 export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepositories => ({
@@ -47,4 +48,5 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   assets: createPostgresAssetRepository(db),
   settings: createPostgresSettingsRepository(db),
   pageReads: createPostgresPageReadRepository(db),
+  reviews: createPostgresReviewRepository(db),
 })
