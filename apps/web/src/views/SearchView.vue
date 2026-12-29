@@ -262,16 +262,16 @@ onMounted(async () => {
     <p v-if="resultSummary" class="mb-3 text-sm text-[var(--c-text-muted)]">{{ resultSummary }}</p>
 
     <ul id="search-results" class="space-y-3" role="listbox">
-      <li
-        v-for="(h, index) in search.hits.value"
-        :id="`search-result-${index}`"
-        :key="`${h.path}:${h.anchor ?? ''}`"
-        role="option"
-        :aria-selected="index === navigation.selected.value"
-        class="rounded-md border p-4 transition"
-        :class="index === navigation.selected.value ? 'accent-selection' : 'accent-border-hover border-[var(--c-border)]'"
-      >
-        <RouterLink :to="{ path: '/' + h.path, hash: h.anchor ? '#' + h.anchor : '' }" class="grid gap-3 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
+      <li v-for="(h, index) in search.hits.value" :key="`${h.path}:${h.anchor ?? ''}`" role="presentation">
+        <!-- The link is the option, because an option cannot hold a control of its own. -->
+        <RouterLink
+          :id="`search-result-${index}`"
+          :to="{ path: '/' + h.path, hash: h.anchor ? '#' + h.anchor : '' }"
+          role="option"
+          :aria-selected="index === navigation.selected.value"
+          class="grid gap-3 rounded-md border p-4 transition sm:grid-cols-[4.5rem_minmax(0,1fr)]"
+          :class="index === navigation.selected.value ? 'accent-selection' : 'accent-border-hover border-[var(--c-border)]'"
+        >
           <div
             class="grid h-16 w-18 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--c-surface-muted)] bg-cover text-2xl"
             :style="coverStyle(h)"
@@ -302,7 +302,7 @@ onMounted(async () => {
 
 <style>
 .search-snippet mark {
-  background: rgba(139, 92, 246, 0.25);
+  background: color-mix(in srgb, var(--c-accent) 25%, transparent);
   color: inherit;
   border-radius: 2px;
   padding: 0 2px;

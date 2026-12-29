@@ -276,3 +276,29 @@ test('every theme is readable, and the default one looks as it did', async ({ pa
   }
   expect([...new Set(problems)]).toEqual([])
 })
+
+test('on a phone the text is on the first screen, and the settings are a step away by keyboard', async ({ page }) => {
+  await page.goto('/_login')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/_edit/e2e-release-page')
+
+  const text = page.locator('.cm-content')
+  await expect(text).toBeInViewport()
+  await text.click()
+  await page.keyboard.type('Draft from the phone. ')
+
+  // The settings open as a step of their own. Going back returns to the draft.
+  await page.getByRole('button', { name: 'Page settings' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/view=settings/)
+  await expect(page.getByRole('heading', { name: 'Page settings' })).toBeFocused()
+  await expect(text).toBeHidden()
+  await page.goBack()
+  await expect(page).not.toHaveURL(/view=settings/)
+  await expect(text).toContainText('Draft from the phone.')
+  await expect(page.getByRole('heading', { name: 'E2E Release Page', level: 1 })).toBeFocused()
+})

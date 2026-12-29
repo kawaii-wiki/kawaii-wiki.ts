@@ -172,11 +172,11 @@ watch(path, load, { immediate: true })
           </label>
           <SegmentedControl v-model="diffMode" :options="diffModes" :label="t('diffLayout')" />
         </div>
-        <pre v-if="diffMode === 'unified'" class="m-0 max-h-[70vh] overflow-auto whitespace-pre-wrap p-4 text-sm leading-6"><template v-for="(part, index) in diff" :key="index"><component
+        <pre v-if="diffMode === 'unified'" tabindex="0" role="region" :aria-label="t('changes')" class="m-0 max-h-[70vh] overflow-auto whitespace-pre-wrap p-4 text-sm leading-6"><template v-for="(part, index) in diff" :key="index"><component
           :is="part.added ? 'ins' : part.removed ? 'del' : 'span'"
           :class="part.added ? 'history-added' : part.removed ? 'history-removed' : 'history-same'"
         >{{ part.value }}</component></template></pre>
-        <div v-else class="grid max-h-[70vh] divide-y divide-[var(--c-border)] overflow-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+        <div v-else tabindex="0" role="region" :aria-label="t('changes')" class="grid max-h-[70vh] divide-y divide-[var(--c-border)] overflow-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           <section><h3 class="sticky top-0 bg-[var(--c-surface-muted)] px-3 py-2 text-xs font-semibold">{{ selectedRevision?.title || t('from') }}</h3><pre class="m-0 whitespace-pre-wrap p-3 text-sm">{{ selectedRevision?.content }}</pre></section>
           <section><h3 class="sticky top-0 bg-[var(--c-surface-muted)] px-3 py-2 text-xs font-semibold">{{ compareRevision?.title || t('currentPage') }}</h3><pre class="m-0 whitespace-pre-wrap p-3 text-sm">{{ newerContent }}</pre></section>
         </div>
