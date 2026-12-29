@@ -38,6 +38,7 @@ import yaml from 'highlight.js/lib/languages/yaml'
 import { slugifyHeading } from './slug.ts'
 import { parseMarkdownFrontmatter } from './frontmatter.ts'
 import { renderEventCard, type MarkdownDateTimeOptions } from './calendar.ts'
+import { extractMentionedUserIdsWith } from './mentions.ts'
 import { extractPageLinksWith, installWikiLinkRule, type PageLink } from './links.ts'
 import { explicitFenceId, renderBuiltInBlock } from './blocks.ts'
 import { BLOCK_ID_ATTRIBUTE, blockIdFrom, SOURCE_LINE_ATTRIBUTE } from './anchors/blocks.ts'
@@ -237,6 +238,8 @@ export const renderMarkdown = (content: string): RenderResult => renderMarkdownW
 
 /** Extract internal page links for graph/backlinks features. */
 export const extractPageLinks = (content: string): PageLink[] => extractPageLinksWith(md, content)
+
+export const extractMentionedUserIds = (content: string): string[] => extractMentionedUserIdsWith(md, content)
 
 /** Strip Markdown/HTML to plain text — used for search indexing & descriptions. */
 export const toPlainText = (content: string): string =>
