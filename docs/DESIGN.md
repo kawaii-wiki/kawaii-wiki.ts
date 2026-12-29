@@ -157,8 +157,18 @@ DATABASE_PATH=./data/ts-wiki.sqlite JWT_SECRET=dev PORT=4000 KAWAII_WIKI_INSTANC
 DATABASE_PATH=./data/ts-wiki.sqlite JWT_SECRET=dev PORT=4001 KAWAII_WIKI_INSTANCE_ID=kawaii-wiki.ts-2 bun run dev:server
 ```
 
-For single-process tests or very small local runs, `KAWAII_WIKI_EVENT_BUS=memory` restores the old
-in-process-only event bus.
+Shared editing uses the same database. Each page has at most one editing session, and every instance
+appends the changes of its own clients to that session's log and polls for the others', so people
+connected to different instances edit one text and see each other's cursors. A session also outlives a
+restart: clients that come back within five minutes continue where they were. This works on SQLite,
+PostgreSQL, and MySQL. On libSQL, where a remote write would block the server while people type, a
+session stays within one instance; route the editors of a page to the same instance there.
+
+`KAWAII_WIKI_EVENT_POLL_MS` (default 250) is how long a change may take to reach another instance.
+Presence, the list of who is viewing a page, is still kept per instance.
+
+For single-process tests or very small local runs, `KAWAII_WIKI_EVENT_BUS=memory` keeps events and
+editing sessions within the process.
 
 ## Realtime, Presence, And Collaboration
 

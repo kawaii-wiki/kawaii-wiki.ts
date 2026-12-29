@@ -1,56 +1,6 @@
 import { describe, test, expect } from 'bun:test'
-import * as Y from 'yjs'
-import * as syncProtocol from 'y-protocols/sync'
-import * as decoding from 'lib0/decoding'
-import * as encoding from 'lib0/encoding'
-import type { Principal } from '@kawaii-wiki/core'
-import { createCollabHub, type CollabConn, type CollabHub, type CollabSeed } from './collab.ts'
-
-const noopConn = (): CollabConn => ({ send: () => {} })
-const editor: Principal = { id: 'editor', role: 'editor' }
-
-/** A browser client: one document that survives reconnects, speaking the y-websocket protocol. */
-const createClient = (hub: CollabHub, room: string, seed: () => CollabSeed) => {
-  const doc = new Y.Doc()
-  const content = doc.getText('content')
-  let conn: CollabConn | null = null
-  const send = (write: (encoder: encoding.Encoder) => void): void => {
-    if (!conn) return
-    const encoder = encoding.createEncoder()
-    encoding.writeVarUint(encoder, 0)
-    write(encoder)
-    hub.message(room, conn, encoding.toUint8Array(encoder))
-  }
-  doc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== 'server') send((encoder) => syncProtocol.writeUpdate(encoder, update))
-  })
-  return {
-    connect(session: string | null = null, principal: Principal | null = null): boolean {
-      const own: CollabConn = {
-        send(data) {
-          const decoder = decoding.createDecoder(data)
-          if (decoding.readVarUint(decoder) !== 0) return
-          const reply = encoding.createEncoder()
-          encoding.writeVarUint(reply, 0)
-          syncProtocol.readSyncMessage(decoder, reply, doc, 'server')
-          if (encoding.length(reply) > 1) hub.message(room, own, encoding.toUint8Array(reply))
-        },
-      }
-      if (!hub.open(room, own, seed, principal, session)) return false
-      conn = own
-      send((encoder) => syncProtocol.writeSyncStep1(encoder, doc))
-      return true
-    },
-    disconnect(): void {
-      if (conn) hub.close(room, conn)
-      conn = null
-    },
-    type: (text: string) => content.insert(content.length, text),
-    text: () => content.toString(),
-    meta: (key: string) => doc.getMap('meta').get(key),
-    session: () => doc.getMap('meta').get('room') as string,
-  }
-}
+import { createCollabHub } from './collab.ts'
+import { createClient, editor, noopConn } from './collab-test-support.ts'
 
 describe('collab hub', () => {
   test('seeds a room from the DB content on first open', () => {
@@ -118,7 +68,7 @@ describe('collab hub', () => {
   })
 
   test('an empty room whose last save was refused is not joined again', async () => {
-    const hub = createCollabHub({ debounceMs: 1, maxWaitMs: 1, persist: () => 'conflict' })
+    const hub = createCollabHub({ debounceMs: 1, maxWaitMs: 1, persist: () => ({ stored: { content: 'someone else', updatedAt: 5 } }) })
     const seed = () => ({ text: 'stored', updatedAt: 1 })
     const first = createClient(hub, 'docs/a', seed)
     first.connect()
@@ -138,8 +88,8 @@ describe('collab hub', () => {
     const hub = createCollabHub({
       debounceMs: 1,
       maxWaitMs: 1,
-      persist: (_room, text, expected) => {
-        if (expected.updatedAt !== stored.updatedAt) return 'conflict'
+      persist: (_room, text, expectedUpdatedAt) => {
+        if (expectedUpdatedAt !== stored.updatedAt) return { stored: { content: stored.text, updatedAt: stored.updatedAt } }
         stored = { text, updatedAt: stored.updatedAt + 1 }
         saved.push(text)
         return stored.updatedAt
@@ -171,8 +121,8 @@ describe('collab hub', () => {
     const hub = createCollabHub({
       debounceMs: 1,
       maxWaitMs: 1,
-      persist: (_room, text, expected) => {
-        if (expected.updatedAt !== stored.updatedAt) return 'conflict'
+      persist: (_room, text, expectedUpdatedAt) => {
+        if (expectedUpdatedAt !== stored.updatedAt) return { stored: { content: stored.text, updatedAt: stored.updatedAt } }
         stored = { text, updatedAt: stored.updatedAt + 1 }
         return stored.updatedAt
       },
@@ -185,9 +135,9 @@ describe('collab hub', () => {
     expect(stored).toEqual({ text: 'ab', updatedAt: 2 })
 
     // Opened at version 1, autosaved to version 2: still this editor's own text.
-    expect(hub.baseVersion(page(), 1, client.session())).toBe(2)
+    expect(await hub.baseVersion(page(), 1, client.session())).toBe(2)
     // The same save from another tab or an API client is not.
-    expect(hub.baseVersion(page(), 1)).toBe(1)
+    expect(await hub.baseVersion(page(), 1)).toBe(1)
 
     const previous = page()
     stored = { text: 'ab', updatedAt: 7 }
@@ -198,7 +148,7 @@ describe('collab hub', () => {
 
     // A change by someone outside the room is a real conflict.
     stored = { text: 'other', updatedAt: 9 }
-    expect(hub.baseVersion(page(), 1, client.session())).toBe(1)
+    expect(await hub.baseVersion(page(), 1, client.session())).toBe(1)
   })
 
   test('autosave tries again when the database does not answer', async () => {

@@ -20,6 +20,7 @@ import {
   LINK_PREVIEW_KINDS,
   WIKI_EVENT_TYPES,
   WIKI_EVENT_ACTIONS,
+  COLLAB_CHANGE_KINDS,
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
@@ -425,6 +426,27 @@ export const wikiEvents = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('wiki_events_id_idx').on(t.id)],
+)
+
+// Shared editing sessions (one per page) and the changes made in them, so that
+// several server processes can serve the same session. Pruned when unused.
+export const collabSessions = sqliteTable('collab_sessions', {
+  path: text('path').primaryKey(),
+  id: text('id').notNull(),
+  activeAt: integer('active_at').notNull(),
+})
+
+export const collabChanges = sqliteTable(
+  'collab_changes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id').notNull(),
+    sourceId: text('source_id').notNull(),
+    kind: text('kind', { enum: COLLAB_CHANGE_KINDS }).notNull(),
+    data: text('data').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('collab_changes_session_idx').on(t.sessionId, t.id)],
 )
 
 // Durable queue of pending Elasticsearch index operations. Written in the page

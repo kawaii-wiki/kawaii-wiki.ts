@@ -6,7 +6,7 @@ import * as Y from 'yjs'
 import { createCollabRuntime } from './runtime.ts'
 
 const editor = { id: 'editor', role: 'editor' as const }
-const seed = () => ({ text: 'stored text', updatedAt: 1 })
+const readPage = async () => ({ text: 'stored text', updatedAt: 1 })
 
 const handshake = (doc: Y.Doc): Uint8Array => {
   const encoder = encoding.createEncoder()
@@ -20,20 +20,20 @@ const receive = (doc: Y.Doc) => (data: Uint8Array): void => {
   if (decoding.readVarUint(decoder) === 0) syncProtocol.readSyncMessage(decoder, encoding.createEncoder(), doc, 'server')
 }
 
-test('a handshake that arrives while the reader is being checked is answered', () => {
+test('a handshake that arrives while the reader is being checked is answered', async () => {
   const runtime = createCollabRuntime()
   const doc = new Y.Doc()
   runtime.connecting('socket')
   runtime.message('socket', handshake(doc))
-  expect(runtime.open('socket', 'docs/a', receive(doc), seed, editor)).toBe(true)
+  expect(await runtime.open('socket', 'docs/a', receive(doc), readPage, editor)).toBe(true)
   expect(doc.getText('content').toString()).toBe('stored text')
 })
 
-test('a socket that closes while the reader is being checked does not stay in the room', () => {
+test('a socket that closes while the reader is being checked does not stay in the room', async () => {
   const runtime = createCollabRuntime()
   const sent: Uint8Array[] = []
   runtime.connecting('socket')
   runtime.close('socket')
-  runtime.open('socket', 'docs/a', (data) => sent.push(data), seed, editor)
+  await runtime.open('socket', 'docs/a', (data) => sent.push(data), readPage, editor)
   expect(sent).toEqual([])
 })

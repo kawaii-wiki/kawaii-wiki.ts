@@ -10,6 +10,7 @@ import type { PostgresClient } from '../db/postgres/client.ts'
 import { createPostgresServices } from '../db/postgres/services.ts'
 import { createPostgresDbEventBus } from '../db/postgres/event-bus.ts'
 import { createPostgresAuditLogRepository } from '../db/postgres/repositories/audit-log.ts'
+import { createPostgresCollabStore } from '../db/postgres/repositories/collab.ts'
 import { createPostgresRealtimeTicketRepository } from '../db/postgres/repositories/realtime-tickets.ts'
 import { createPostgresElasticsearchDataSource } from '../db/postgres/repositories/elasticsearch.ts'
 import { createEventBus } from '../realtime/bus.ts'
@@ -26,6 +27,7 @@ export const createPostgresDatabaseAdapter = (client: PostgresClient): DatabaseA
           pollIntervalMs: realtime.pollIntervalMs,
         })
       : createEventBus(),
+  createCollabStore: (realtime) => (realtime.eventBus === 'db' ? createPostgresCollabStore(client.db) : null),
   auditLogRepo: createPostgresAuditLogRepository(client.db),
   realtimeTicketRepo: createPostgresRealtimeTicketRepository(client.db),
   elasticsearch: createPostgresElasticsearchDataSource(client.db),

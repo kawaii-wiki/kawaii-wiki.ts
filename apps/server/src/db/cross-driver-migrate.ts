@@ -34,7 +34,7 @@ const INSERT_CHUNK = 500
 
 // Tables whose `id` is an auto-increment/serial in the server drivers; their
 // Postgres sequences must be advanced past the copied ids after a migration.
-const SERIAL_ID_TABLES = ['wiki_events', 'audit_log'] as const
+const SERIAL_ID_TABLES = ['wiki_events', 'audit_log', 'collab_changes'] as const
 
 export type TargetDriver = 'postgres' | 'mysql'
 export type MigrationMode = 'apply' | 'dry-run'

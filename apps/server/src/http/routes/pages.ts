@@ -414,7 +414,9 @@ export const createPageRoutes = ({
         const { expectedUpdatedAt = null, collabSession, ...patch } = body
         const attempt = async () => {
           const previous = valueIfOk(await services.pages.getByPath(query.path))
-          const base = previous ? collab.baseVersion(previous, expectedUpdatedAt, collabSession) : expectedUpdatedAt
+          const base = previous
+            ? await collab.baseVersion(previous, expectedUpdatedAt, collabSession, patch.content)
+            : expectedUpdatedAt
           return { previous, base, result: await services.pages.update(query.path, { ...patch, expectedUpdatedAt: base }, principal) }
         }
         let outcome = await attempt()

@@ -105,8 +105,9 @@ Appearance bootstrap variables are `KAWAII_WIKI_SITE_TITLE`,
 
 Audit retention uses `KAWAII_WIKI_AUDIT_DB`,
 `KAWAII_WIKI_AUDIT_RETENTION_DAYS`, and `KAWAII_WIKI_AUDIT_MAX_ROWS`.
-Multi-instance realtime uses `KAWAII_WIKI_EVENT_BUS`,
-`KAWAII_WIKI_INSTANCE_ID`, and `KAWAII_WIKI_EVENT_POLL_MS`.
+Multi-instance realtime, including shared editing, uses `KAWAII_WIKI_EVENT_BUS`,
+`KAWAII_WIKI_INSTANCE_ID`, and `KAWAII_WIKI_EVENT_POLL_MS`. See
+[Multi-instance mode](DESIGN.md#multi-instance-mode).
 
 Git mirroring uses `KAWAII_WIKI_GIT_ENABLED`, `KAWAII_WIKI_GIT_DIR`,
 `KAWAII_WIKI_GIT_BRANCH`, `KAWAII_WIKI_GIT_REMOTE`,

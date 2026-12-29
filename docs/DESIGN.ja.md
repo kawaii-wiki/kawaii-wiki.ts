@@ -99,7 +99,11 @@ DATABASE_PATH=./data/ts-wiki.sqlite JWT_SECRET=dev PORT=4000 KAWAII_WIKI_INSTANC
 DATABASE_PATH=./data/ts-wiki.sqlite JWT_SECRET=dev PORT=4001 KAWAII_WIKI_INSTANCE_ID=kawaii-wiki.ts-2 bun run dev:server
 ```
 
-単一プロセスのテストや非常に小規模なローカル実行では、`KAWAII_WIKI_EVENT_BUS=memory`で旧来のプロセス内イベントバスを復活させます。
+共同編集も同じデータベースを使います。編集セッションは1ページにつき1つで、各インスタンスは自分に接続している人の変更をセッションのログに書き込み、ほかのインスタンスの変更を読み取ります。別々のインスタンスにつながっている人同士でも、同じ本文を編集でき、互いのカーソルが見えます。セッションは再起動後も残り、5分以内に戻れば続きから編集できます。SQLite、PostgreSQL、MySQLで動作します。libSQLでは、リモートへの書き込みが入力中のサーバーを止めてしまうため、セッションは1つのインスタンスの中だけで共有します。同じページを編集する人は同じインスタンスに振り分けてください。
+
+変更がほかのインスタンスに届くまでの時間は`KAWAII_WIKI_EVENT_POLL_MS`（既定は250）で決まります。ページを見ている人の一覧（プレゼンス）は、これまでどおりインスタンスごとです。
+
+単一プロセスのテストや非常に小規模なローカル実行では、`KAWAII_WIKI_EVENT_BUS=memory`にすると、イベントと編集セッションをプロセスの中だけで扱います。
 
 ## リアルタイム、プレゼンス、コラボレーション
 

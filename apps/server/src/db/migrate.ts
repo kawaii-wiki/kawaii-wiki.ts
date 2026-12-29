@@ -503,6 +503,22 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     );
     CREATE INDEX IF NOT EXISTS wiki_events_id_idx ON wiki_events(id);
 
+    CREATE TABLE IF NOT EXISTS collab_sessions (
+      path      TEXT PRIMARY KEY,
+      id        TEXT NOT NULL,
+      active_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS collab_changes (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      source_id  TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      data       TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS collab_changes_session_idx ON collab_changes(session_id, id);
+
     CREATE TABLE IF NOT EXISTS search_outbox (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
       page_id         TEXT NOT NULL,

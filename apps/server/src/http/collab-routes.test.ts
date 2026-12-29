@@ -1,0 +1,111 @@
+/** Two server processes on one database, with editors connected over real WebSockets. */
+import { afterEach, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import * as decoding from 'lib0/decoding'
+import * as encoding from 'lib0/encoding'
+import * as syncProtocol from 'y-protocols/sync'
+import * as Y from 'yjs'
+import { createDb, type DB } from '../db/client.ts'
+import { createApp, type App } from './app.ts'
+import { createSqliteDatabaseAdapter } from './database-adapter.ts'
+import { testEnv } from './test-support.ts'
+
+const open: { db?: DB; dir?: string; apps: App[]; sockets: WebSocket[] } = { apps: [], sockets: [] }
+afterEach(() => {
+  for (const socket of open.sockets.splice(0)) socket.close()
+  for (const app of open.apps.splice(0)) app.server?.stop(true)
+  open.db?.$client.close()
+  if (open.dir) rmSync(open.dir, { recursive: true, force: true })
+})
+
+const startServer = (): App => {
+  const env = testEnv(open.dir!)
+  const app = createApp({
+    database: createSqliteDatabaseAdapter(open.db!),
+    env: { ...env, realtime: { ...env.realtime, eventBus: 'db', pollIntervalMs: 25 } },
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  app.listen(0)
+  open.apps.push(app)
+  return app
+}
+
+const call = async (app: App, method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; json: any }> => {
+  const response = await fetch(new URL(path, app.server!.url), {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  return { status: response.status, json: await response.json() }
+}
+
+const eventually = async (check: () => boolean | Promise<boolean>): Promise<void> => {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    if (await check()) return
+    await Bun.sleep(20)
+  }
+  throw new Error('condition was not met in time')
+}
+
+const edit = async (app: App, path: string, token: string) => {
+  const { ticket } = (await call(app, 'POST', '/api/realtime/ticket', {}, token)).json
+  const url = new URL(`/api/collab/${encodeURIComponent(path)}?ticket=${encodeURIComponent(ticket)}`, app.server!.url)
+  const socket = new WebSocket(url.href.replace(/^http/, 'ws'))
+  socket.binaryType = 'arraybuffer'
+  open.sockets.push(socket)
+  const doc = new Y.Doc()
+  const send = (write: (encoder: encoding.Encoder) => void): void => {
+    const encoder = encoding.createEncoder()
+    encoding.writeVarUint(encoder, 0)
+    write(encoder)
+    if (encoding.length(encoder) > 1) socket.send(encoding.toUint8Array(encoder))
+  }
+  socket.onopen = () => send((encoder) => syncProtocol.writeSyncStep1(encoder, doc))
+  socket.onmessage = ({ data }) => {
+    const decoder = decoding.createDecoder(new Uint8Array(data as ArrayBuffer))
+    if (decoding.readVarUint(decoder) === 0) send((encoder) => syncProtocol.readSyncMessage(decoder, encoder, doc, 'server'))
+  }
+  doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== 'server') send((encoder) => syncProtocol.writeUpdate(encoder, update))
+  })
+  const content = doc.getText('content')
+  await eventually(() => doc.getMap('meta').has('room'))
+  return {
+    text: () => content.toString(),
+    type: (text: string) => content.insert(content.length, text),
+    meta: (key: string) => doc.getMap('meta').get(key),
+  }
+}
+
+test('editors on two servers share one session, and can save by hand through either', async () => {
+  open.dir = mkdtempSync(join(tmpdir(), 'collab-routes-'))
+  open.db = createDb(':memory:')
+  const one = startServer()
+  const two = startServer()
+  const { token } = (await call(one, 'POST', '/api/auth/register', { email: 'a@example.com', name: 'A', password: 'password' })).json
+  await call(one, 'POST', '/api/pages', { path: 'docs/a', title: 'A', content: 'text' }, token)
+
+  const ada = await edit(one, 'docs/a', token)
+  const bob = await edit(two, 'docs/a', token)
+  const opened = ada.meta('updatedAt')
+  expect(bob.text()).toBe('text')
+  ada.type(' 1')
+  await eventually(() => bob.text() === 'text 1')
+  bob.type(' 2')
+  await eventually(() => ada.text() === 'text 1 2')
+  await eventually(async () => (await call(one, 'GET', '/api/page?path=docs/a', undefined, token)).json.page?.content === 'text 1 2')
+
+  // Ada's save reaches the other server, and still names the version she opened.
+  const save = { title: 'New title', content: 'text 1 2', expectedUpdatedAt: opened }
+  expect((await call(two, 'PUT', '/api/page?path=docs/a', save, token)).status).toBe(409)
+  expect((await call(two, 'PUT', '/api/page?path=docs/a', { ...save, collabSession: ada.meta('room') }, token)).status).toBe(200)
+
+  ada.type(' 3')
+  await eventually(async () => {
+    const { page } = (await call(two, 'GET', '/api/page?path=docs/a', undefined, token)).json
+    return page?.content === 'text 1 2 3' && page.title === 'New title'
+  })
+  expect([ada.meta('stale'), bob.meta('stale')]).toEqual([undefined, undefined])
+}, 30_000)
