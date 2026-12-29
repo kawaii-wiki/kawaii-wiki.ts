@@ -167,6 +167,12 @@ export const createApp = ({
       if (action === 'base.export') return
       // A new or released row concerns the whole Base, for example its totals.
       bus.emit({ type: 'base:changed', base: baseId, ...(action === 'base.row.update' && row ? { row: row.id } : {}) })
+      // Webhooks and automation rules hear of it too. A row is a page, so rules find it like any other.
+      void publishAutomation({
+        type: action,
+        actorId,
+        data: { base: { id: baseId, page: home }, ...(row ? { page: { id: row.id, path: row.path } } : {}), changes: data ?? {} },
+      })
     },
   })
   const settingsReady = services.settings.initialize()

@@ -21,12 +21,12 @@ afterEach(() => {
 type Answer = { readonly status: number; readonly body: any }
 type Send = (method: string, path: string, body?: unknown) => Promise<Answer>
 
-const start = async () => {
+const start = async (options: Pick<NonNullable<Parameters<typeof createApp>[0]>, 'webhookFetcher' | 'webhookResolver'> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'bases-http-'))
   mkdirSync(join(dir, 'web-dist'), { recursive: true })
   writeFileSync(join(dir, 'web-dist', 'index.html'), '<!doctype html><html><head><title>t</title></head><body></body></html>')
   const db = createDb(':memory:', { ftsTokenizer: 'unicode61' })
-  const app = createApp({ database: createSqliteDatabaseAdapter(db), env: testEnv(dir), logger: { info: () => {}, warn: () => {}, error: () => {} } })
+  const app = createApp({ database: createSqliteDatabaseAdapter(db), env: testEnv(dir), logger: { info: () => {}, warn: () => {}, error: () => {} }, ...options })
   opened.push({ db, app, dir })
   const request = (token: string | undefined, method: string, path: string, body?: unknown): Promise<Response> => app.handle(new Request(`http://localhost${path}`, {
     method,
@@ -278,4 +278,26 @@ test('a file goes out and comes back, with nothing in it that the reader may not
   expect((await admin.send('POST', path, { columns: ['title'], rows: Array(101).fill(['x']) })).status).toBe(422)
   expect((await admin.send('POST', path, { columns: ['title'], rows: [['x']], format: { dateOrder: 'dym' } })).status).toBe(422)
   expect(await rows(admin.send)).toHaveLength(6)
+}, TIMEOUT_MS)
+
+test('webhooks hear of changes to a Base, and nothing of a file that is saved from it', async () => {
+  const sent: Array<{ type: string; data: any }> = []
+  const context = await start({
+    webhookFetcher: async (_url, init) => {
+      sent.push(JSON.parse(String(init.body)))
+      return new Response('ok', { status: 202 })
+    },
+    webhookResolver: async () => ['93.184.216.34'],
+  })
+  const { admin, request, must } = context
+  await must(admin.send('POST', '/api/admin/webhooks', { name: 'All', targetUrl: 'https://hooks.example.com/wiki', secret: 'quiet-secret', eventTypes: ['*'] }))
+  const { base, pages, first } = await library(context)
+  await must(admin.send('PATCH', `/api/bases/${base.id}/rows/${first.id}`, { values: { [pages]: 120 } }))
+  expect((await request(admin.token, 'POST', `/api/bases/${base.id}/export`, {})).status).toBe(200)
+  // Delivery runs beside the request that made the change.
+  for (let waited = 0; waited < 100 && !sent.some(({ type }) => type === 'base.row.update'); waited += 1) await Bun.sleep(20)
+  const update = sent.find(({ type }) => type === 'base.row.update')!
+  expect(update.data).toMatchObject({ base: { id: base.id, page: 'books' }, page: { id: first.id, path: first.path }, changes: { after: { Pages: 120 } } })
+  expect(sent.map(({ type }) => type)).toEqual(expect.arrayContaining(['base.create', 'base.row.create', 'page.created']))
+  expect(sent.some(({ type }) => type === 'base.export')).toBe(false)
 }, TIMEOUT_MS)

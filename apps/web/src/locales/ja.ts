@@ -1302,6 +1302,8 @@ export const ja = {
   triggerReviewExpiring: '承認の期限が近い',
   triggerReviewExpired: '承認の期限切れ',
   triggerReviewOutdated: '承認後のページの変更',
+  triggerBaseRowCreated: 'データベースへの行の追加',
+  triggerBaseRowUpdated: 'データベースの行の変更',
   notificationReviewRequested: '{author}さんが「{title}」のレビューを依頼しています',
   notificationReviewApproved: '{author}さんが「{title}」を承認しました',
   notificationReviewChangesRequested: '{author}さんが「{title}」の修正を依頼しました',

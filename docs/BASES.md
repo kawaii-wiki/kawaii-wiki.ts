@@ -199,6 +199,12 @@ to those who may see it. It carries no values; read the rows again.
 **Audit.** Every change is in the audit log as `base.*`, changes of cells with the
 value before and after.
 
+**Webhooks and automation.** Webhooks get the same changes, with the event types
+of the audit log (`base.row.create`, `base.row.update`, `base.property.update`
+and so on) and `{base: {id, page}, page?: {id, path}, changes}`; `page` is the
+row. Automation rules can start on `base.row.create` and `base.row.update`, and
+their conditions look at the page of the row. An export sends nothing.
+
 ## CSV
 
 **Export** saves the rows and properties that a view shows, in its order, as

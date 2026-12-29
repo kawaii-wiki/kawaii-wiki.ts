@@ -269,6 +269,8 @@ export const AUTOMATION_TRIGGERS = [
   'page.review_expiring',
   'page.review_expired',
   'page.review_outdated',
+  'base.row.create',
+  'base.row.update',
 ] as const
 
 const cleanTrigger = (value: unknown): AutomationTrigger | null =>

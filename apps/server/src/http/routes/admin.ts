@@ -50,6 +50,8 @@ const automationTriggerSchema = t.Union([
   t.Literal('page.review_expiring'),
   t.Literal('page.review_expired'),
   t.Literal('page.review_outdated'),
+  t.Literal('base.row.create'),
+  t.Literal('base.row.update'),
 ])
 
 const automationConditionsSchema = t.Object({

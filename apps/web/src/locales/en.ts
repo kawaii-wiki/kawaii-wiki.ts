@@ -1303,6 +1303,8 @@ export const en = {
   triggerReviewExpiring: 'Approval ends soon',
   triggerReviewExpired: 'Approval expired',
   triggerReviewOutdated: 'Page changed after its approval',
+  triggerBaseRowCreated: 'Row added to a Base',
+  triggerBaseRowUpdated: 'Row of a Base changed',
   notificationReviewRequested: '{author} asks you to review {title}',
   notificationReviewApproved: '{author} approved {title}',
   notificationReviewChangesRequested: '{author} requested changes to {title}',
