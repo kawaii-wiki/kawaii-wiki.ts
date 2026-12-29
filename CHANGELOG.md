@@ -18,6 +18,11 @@ Versioning; API compatibility details are in `docs/API.md`.
   says that it is there.
 - Files in the trash are served only to administrators, who can restore them.
 
+### Fixed
+
+- On MySQL, pages longer than 64 KiB (about 20,000 Japanese characters) can be
+  saved. Existing databases are widened when the server starts.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added
