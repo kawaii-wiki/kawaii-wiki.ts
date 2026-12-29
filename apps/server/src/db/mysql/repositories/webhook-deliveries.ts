@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, lt, lte, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, lte, ne } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
-import { webhookDeliveries } from '../schema.ts'
+import { webhookDeliveries, webhookSubscriptions } from '../schema.ts'
 import type { WebhookDeliveryRepository } from '../../../repositories/webhooks.ts'
 
 /** MySQL implementation of the driver-neutral webhook-delivery contract. */
@@ -28,8 +28,20 @@ export const createMysqlWebhookDeliveryRepository = (db: MysqlDb): WebhookDelive
         lte(webhookDeliveries.nextAttemptAt, dueAt),
         ne(webhookDeliveries.status, 'succeeded'),
         lt(webhookDeliveries.attempts, maxAttempts),
+        inArray(
+          webhookDeliveries.subscriptionId,
+          db.select({ id: webhookSubscriptions.id }).from(webhookSubscriptions).where(eq(webhookSubscriptions.enabled, true)),
+        ),
       ))
       .orderBy(asc(webhookDeliveries.nextAttemptAt))
       .limit(limit)
+  },
+  async claim(id, dueAt, leaseUntil) {
+    const [result] = await db.update(webhookDeliveries).set({ nextAttemptAt: leaseUntil }).where(and(
+      eq(webhookDeliveries.id, id),
+      lte(webhookDeliveries.nextAttemptAt, dueAt),
+      ne(webhookDeliveries.status, 'succeeded'),
+    ))
+    return result.affectedRows > 0
   },
 })

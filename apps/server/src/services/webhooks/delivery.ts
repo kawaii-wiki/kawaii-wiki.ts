@@ -22,6 +22,9 @@ import {
 
 const MAX_REDIRECTS = 5
 
+/** Longer than one attempt can take. A delivery whose worker died is tried again after this. */
+const CLAIM_MS = 60_000
+
 export interface WebhookDeliveryPolicy {
   readonly maxAttempts: number
   readonly backoffMs: readonly number[]
@@ -267,7 +270,7 @@ export const createWebhookDelivery = (
       if (!subscription.enabled) return err(validationError('Webhook subscription is disabled', 'subscriptionId'))
 
       const updatedAt = now()
-      await repository.update(id, { status: 'pending', nextAttemptAt: updatedAt, error: null, updatedAt })
+      await repository.update(id, { status: 'pending', nextAttemptAt: updatedAt + CLAIM_MS, error: null, updatedAt })
       const queued = await findDelivery(id)
       if (!queued) return err(notFound('Webhook delivery not found after queueing'))
       return ok(await deliver(queued, subscription))
@@ -280,7 +283,10 @@ export const createWebhookDelivery = (
       const tasks: Array<Promise<WebhookDeliveryView>> = []
       for (const delivery of rows) {
         const subscription = await findSubscription(delivery.subscriptionId)
-        if (subscription?.enabled) tasks.push(deliver(delivery, subscription))
+        // Every publish and a timer start this, on every instance, so the same row can be listed twice.
+        if (subscription?.enabled && await repository.claim(delivery.id, dueAt, dueAt + CLAIM_MS)) {
+          tasks.push(deliver(delivery, subscription))
+        }
       }
       return Promise.all(tasks)
     },

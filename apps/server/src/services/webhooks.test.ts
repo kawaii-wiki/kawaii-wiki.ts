@@ -86,4 +86,37 @@ describe('webhook service', () => {
     })
     expect(calls).toHaveLength(2)
   })
+
+  test('sends a delivery once when several workers look for due deliveries at the same time', async () => {
+    let sent = 0
+    let release = (): void => {}
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const db = createDb(':memory:')
+    const webhooks = createWebhookService(
+      createSqliteWebhookSubscriptionRepository(db),
+      createSqliteWebhookDeliveryRepository(db),
+      createSqliteWebhookAutomationRepository(db),
+      {
+        fetcher: async () => {
+          sent += 1
+          await blocked
+          return new Response('ok')
+        },
+        resolver: async () => ['93.184.216.34'],
+      },
+    )
+    const subscription = await webhooks.createSubscription(admin, {
+      name: 'Hook', targetUrl: 'https://example.com/hook', secret: 'super-secret', eventTypes: ['page.updated'],
+    })
+    expect(subscription.ok).toBe(true)
+    await webhooks.publish({ type: 'page.updated', actorId: null, data: {} })
+    const workers = Promise.all([webhooks.processDueDeliveries(), webhooks.processDueDeliveries()])
+    await Bun.sleep(5)
+    release()
+    await workers
+    await Bun.sleep(5)
+    expect(sent).toBe(1)
+    const deliveries = await webhooks.listDeliveries(admin)
+    expect(deliveries.ok && deliveries.value.map((row) => row.status)).toEqual(['succeeded'])
+  })
 })
