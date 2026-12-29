@@ -1,6 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
-import { pageCommentAnchors, pageCommentReplies, pageComments, pageCommentSources, pages, users } from '../schema.ts'
+import { pageCommentAnchors, pageCommentReplies, pageComments, pageCommentSources, users } from '../schema.ts'
 import type { CommentRepository } from '../../../repositories/comments.ts'
 
 type Tx = Parameters<Parameters<MysqlDb['transaction']>[0]>[0]
@@ -45,15 +45,6 @@ export const createMysqlCommentRepository = (db: MysqlDb): CommentRepository => 
       .where(eq(pageCommentReplies.threadId, threadId)).limit(1)).length > 0
 
   return {
-    async findActivePage(path) {
-      const [row] = await db
-        .select({ id: pages.id, path: pages.path, labels: pages.labels })
-        .from(pages)
-        .where(and(eq(pages.path, path), eq(pages.lifecycle, 'active')))
-        .limit(1)
-      return row
-    },
-
     async findById(id) {
       const [row] = await db.select().from(pageComments).where(eq(pageComments.id, id)).limit(1)
       return row

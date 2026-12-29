@@ -46,15 +46,12 @@ const seedContext = (db: DB): void => {
 }
 
 describe.each(drivers)('%s comment repository contract', (_driver, create) => {
-  test('loads active page context and comments with ordered author joins', async () => {
+  test('loads comments with ordered author joins', async () => {
     const db = create()
     databases.push(db)
     seedContext(db)
     const repository = createSqliteCommentRepository(db)
 
-    expect(await repository.findActivePage('docs/comments')).toEqual({
-      id: 'page-1', path: 'docs/comments', labels: '["kawaii-wiki-comments-open"]',
-    })
     expect(await repository.findAuthorName('user-1')).toBe('Author')
     expect(await repository.findAuthorName('missing')).toBeNull()
     await repository.insert(comment)

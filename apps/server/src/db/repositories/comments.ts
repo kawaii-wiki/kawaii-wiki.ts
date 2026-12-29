@@ -1,6 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { pageCommentAnchors, pageCommentReplies, pageComments, pageCommentSources, pages, users } from '../schema.ts'
+import { pageCommentAnchors, pageCommentReplies, pageComments, pageCommentSources, users } from '../schema.ts'
 import type { CommentRepository } from '../../repositories/comments.ts'
 
 export const createSqliteCommentRepository = (db: DB): CommentRepository => {
@@ -18,13 +18,6 @@ export const createSqliteCommentRepository = (db: DB): CommentRepository => {
       .where(eq(pageCommentReplies.commentId, id)).get()?.threadId ?? null
 
   return {
-    async findActivePage(path) {
-      return db.select({ id: pages.id, path: pages.path, labels: pages.labels })
-        .from(pages)
-        .where(and(eq(pages.path, path), eq(pages.lifecycle, 'active')))
-        .get()
-    },
-
     async findById(id) {
       return db.select().from(pageComments).where(eq(pageComments.id, id)).get()
     },

@@ -9,7 +9,6 @@ import {
 import type { Services } from '../../services/index.ts'
 import type { PageSummary } from '../../services/pages.ts'
 import { isUserActive } from '../../services/users.ts'
-import type { AutomationEvent } from '../../services/webhooks.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
@@ -17,14 +16,11 @@ import {
   removedPagePayload,
   runPageWrite,
   valueIfOk,
-  type PageChangedAction,
   type PageWriteEffectsInput,
 } from '../page-write.ts'
-import { commentSnapshot } from '../representations.ts'
 import { publicUserProfile } from '../representations.ts'
 import type { PageCommands } from '../page-commands.ts'
 import type { BaseApp } from '../base.ts'
-import type { RequestIpServer } from '../rate-limit.ts'
 
 const pageOf = <T>(items: T[], limit = 100, offset = 0) => {
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 1_000)
@@ -54,19 +50,13 @@ const shareTokenAuditId = (token: string): string =>
 export interface PageRoutesContext {
   readonly logger: StructuredLogger
   readonly commands: PageCommands
-  readonly emitPageChanged: (action: PageChangedAction, path: string, from?: string) => void
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
-  readonly publishAutomation: (event: AutomationEvent) => Promise<void>
-  readonly enforceCommentLimit: (request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
 }
 
 export const createPageRoutes = ({
   logger,
   commands,
-  emitPageChanged,
   pageWriteEffects,
-  publishAutomation,
-  enforceCommentLimit,
 }: PageRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/pages', async ({ query, services, principal }) => {
@@ -310,79 +300,6 @@ export const createPageRoutes = ({
         return { revisions: unwrap(await services.pages.history(page.path)) }
       },
       { query: t.Object({ path: t.String() }) },
-    )
-    .get(
-      '/api/page/comments',
-      async ({ query, services, principal }) => {
-        const page = unwrap(await services.pageAccess.readExact(principal, query.path))
-        const policy = unwrap(await services.comments.policy(page.path, principal))
-        return { comments: policy.visible ? unwrap(await services.comments.list(page.path)) : [], policy }
-      },
-      { query: t.Object({ path: t.String() }) },
-    )
-    .post(
-      '/api/page/comments',
-      async ({ body, principal, request, server }) => {
-        enforceCommentLimit(request, server, principal)
-        return unwrap(await commands.addComment(body.path, body.body, principal))
-      },
-      { body: t.Object({ path: t.String(), body: t.String() }) },
-    )
-    .put(
-      '/api/page/comments/:id',
-      async ({ params, body, services, principal }) => {
-        const comment = unwrap(await services.comments.update(params.id, body.body, principal))
-        emitPageChanged('updated', comment.path)
-        audit(logger, 'comment.update', {
-          userId: principal?.id ?? null,
-          path: comment.path,
-          commentId: comment.id,
-          mentions: comment.mentions,
-        })
-        await publishAutomation({
-          type: 'comment.updated',
-          actorId: principal?.id ?? null,
-          data: { comment: commentSnapshot(comment) },
-        })
-        return { comment }
-      },
-      {
-        params: t.Object({ id: t.String() }),
-        body: t.Object({ body: t.String() }),
-      },
-    )
-    .post(
-      '/api/page/comments/:id/resolve',
-      async ({ params, services, principal }) => {
-        const comment = unwrap(await services.comments.resolve(params.id, principal))
-        emitPageChanged('updated', comment.path)
-        audit(logger, 'comment.resolve', {
-          userId: principal?.id ?? null,
-          path: comment.path,
-          commentId: comment.id,
-        })
-        await publishAutomation({
-          type: 'comment.resolved',
-          actorId: principal?.id ?? null,
-          data: { comment: commentSnapshot(comment) },
-        })
-        return { comment }
-      },
-      { params: t.Object({ id: t.String() }) },
-    )
-    .delete(
-      '/api/page/comments/:id',
-      async ({ params, services, principal }) => {
-        const result = unwrap(await services.comments.remove(params.id, principal))
-        audit(logger, 'comment.delete', { userId: principal?.id ?? null, commentId: result.id })
-        await publishAutomation({
-          type: 'comment.deleted',
-          actorId: principal?.id ?? null,
-          data: { comment: result },
-        })
-        return result
-      },
-      { params: t.Object({ id: t.String() }) },
     )
     .put(
       '/api/page',

@@ -12,12 +12,6 @@ export interface CommentRecord {
   readonly updatedAt: number
 }
 
-export interface CommentPageRecord {
-  readonly id: string
-  readonly path: string
-  readonly labels: string
-}
-
 export interface CommentWithAuthorRecord {
   readonly comment: CommentRecord
   readonly authorName: string | null
@@ -61,7 +55,6 @@ export interface CommentImport {
 }
 
 export interface CommentRepository {
-  findActivePage(path: string): Promise<CommentPageRecord | undefined>
   findById(id: string): Promise<CommentRecord | undefined>
   listByPageId(pageId: string): Promise<CommentWithAuthorRecord[]>
   /** Of one page, or of all. */
