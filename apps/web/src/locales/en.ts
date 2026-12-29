@@ -906,6 +906,8 @@ export const en = {
   importedFilesPartly: 'Imported {imported}/{total} Markdown files; {failed} failed.',
   importedPages: 'Imported {imported}/{total} pages.',
   importedPagesPartly: 'Imported {imported}/{total} pages; {failed} failed.',
+  importedBases: 'Restored {imported}/{total} Bases.',
+  importedBasesSkipped: 'Left out {rows} rows without a page and {values} values that no longer fit.',
 
   // Admin: users and groups
   addNamedUser: 'Add {name}',

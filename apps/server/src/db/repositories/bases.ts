@@ -44,6 +44,16 @@ export const forgetPageInBases = (tx: SqliteTx, pageId: string): void => {
   tx.delete(baseViews).where(eq(baseViews.pageId, pageId)).run()
 }
 
+const linkedPage = {
+  id: pages.id,
+  path: pages.path,
+  title: pages.title,
+  icon: pages.icon,
+  status: pages.status,
+  publishAt: pages.publishAt,
+  lifecycle: pages.lifecycle,
+}
+
 const rowEntry = {
   id: baseRows.pageId,
   baseId: baseRows.baseId,
@@ -187,6 +197,9 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
       for (const { id, position } of places) tx.update(baseRows).set({ position }).where(eq(baseRows.pageId, id)).run()
     })
     await db.$syncAfterWrite?.()
+  },
+  async findPages(ids) {
+    return chunksOf(ids).flatMap((chunk) => db.select(linkedPage).from(pages).where(inArray(pages.id, chunk)).all())
   },
   async removeRow(pageId) {
     db.transaction((tx) => {

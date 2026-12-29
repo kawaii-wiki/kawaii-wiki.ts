@@ -23,7 +23,34 @@ export const VALUE_LIMITS = {
   propertyName: 100,
 } as const
 
-const invalid = (property: Pick<BaseProperty, 'name'>, expected: string): Result<never, AppError> =>
+/** What a value or a setting may turn out not to be. The web app has a translation for each. */
+export const EXPECTATIONS = [
+  'text',
+  'at most 2,000 characters',
+  'at most 50,000 characters',
+  'a web address that starts with https:// or http://',
+  'an email address',
+  'a phone number',
+  'a number',
+  'yes or no',
+  'one of its options',
+  'some of its options',
+  'at most 100 entries',
+  'a single entry',
+  'a list of ids',
+  'a date such as 2026-12-29, or a date and time with a time zone',
+  'an end of the same kind as the start',
+  'an end that is not before the start',
+  'settings',
+  'options with an id',
+  'options that differ',
+  'at most 200 options',
+  'option names of 1 to 100 characters',
+  '0 to 10 decimal places',
+] as const
+type Expectation = (typeof EXPECTATIONS)[number]
+
+const invalid = (property: Pick<BaseProperty, 'name'>, expected: Expectation): Result<never, AppError> =>
   err(validationError(`"${property.name}" needs ${expected}`, property.name))
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -39,7 +66,7 @@ const ID = /^[\w.:-]{1,100}$/
 const parseText = (property: BaseProperty, input: unknown, limit: number): Result<Json, AppError> => {
   if (typeof input !== 'string') return invalid(property, 'text')
   const text = input.replace(/\r\n?/g, '\n').trim()
-  if (text.length > limit) return invalid(property, `at most ${limit} characters`)
+  if (text.length > limit) return invalid(property, limit === VALUE_LIMITS.text ? 'at most 2,000 characters' : 'at most 50,000 characters')
   return ok(text || null)
 }
 
@@ -55,16 +82,16 @@ const parseUrl = (property: BaseProperty, input: unknown): Result<Json, AppError
   return invalid(property, 'a web address that starts with https:// or http://')
 }
 
-const parsePattern = (property: BaseProperty, input: unknown, pattern: RegExp, expected: string): Result<Json, AppError> => {
+const parsePattern = (property: BaseProperty, input: unknown, pattern: RegExp, expected: Expectation): Result<Json, AppError> => {
   const text = parseText(property, input, VALUE_LIMITS.text)
   return !text.ok || text.value === null || pattern.test(text.value as string) ? text : invalid(property, expected)
 }
 
-const parseIds = (property: BaseProperty, input: unknown, multiple: boolean, known: (id: string) => boolean, expected: string): Result<Json, AppError> => {
+const parseIds = (property: BaseProperty, input: unknown, multiple: boolean, known: (id: string) => boolean, expected: Expectation): Result<Json, AppError> => {
   const ids = Array.isArray(input) ? input : [input]
   if (!ids.every((id): id is string => typeof id === 'string' && ID.test(id) && known(id))) return invalid(property, expected)
   const unique = [...new Set(ids)]
-  if (unique.length > VALUE_LIMITS.items) return invalid(property, `at most ${VALUE_LIMITS.items} entries`)
+  if (unique.length > VALUE_LIMITS.items) return invalid(property, 'at most 100 entries')
   if (!multiple && unique.length > 1) return invalid(property, 'a single entry')
   return ok(unique)
 }
@@ -118,7 +145,7 @@ export const parseValue = (property: BaseProperty, input: unknown): Result<Json,
 const parseOption = (property: { name: string }, type: string, input: unknown): Result<SelectOption, AppError> => {
   if (!isObject(input) || typeof input.id !== 'string' || !ID.test(input.id)) return invalid(property, 'options with an id')
   const name = typeof input.name === 'string' ? input.name.trim() : ''
-  if (!name || name.length > VALUE_LIMITS.optionName) return invalid(property, `option names of 1 to ${VALUE_LIMITS.optionName} characters`)
+  if (!name || name.length > VALUE_LIMITS.optionName) return invalid(property, 'option names of 1 to 100 characters')
   const color = OPTION_COLORS.find((item) => item === input.color) ?? 'gray'
   if (type !== 'status') return ok({ id: input.id, name, color })
   return ok({ id: input.id, name, color, group: STATUS_GROUPS.find((item) => item === input.group) ?? 'todo' })
@@ -143,7 +170,7 @@ export const parseConfig = (property: Omit<BaseProperty, 'config'>, input: unkno
   const config: { -readonly [Key in keyof PropertyConfig]: PropertyConfig[Key] } = {}
   if (type === 'select' || type === 'status' || type === 'multi_select') {
     const options = input.options ?? []
-    if (!Array.isArray(options) || options.length > VALUE_LIMITS.options) return invalid(property, `at most ${VALUE_LIMITS.options} options`)
+    if (!Array.isArray(options) || options.length > VALUE_LIMITS.options) return invalid(property, 'at most 200 options')
     const parsed: SelectOption[] = []
     for (const candidate of options) {
       const option = parseOption(property, type, candidate)

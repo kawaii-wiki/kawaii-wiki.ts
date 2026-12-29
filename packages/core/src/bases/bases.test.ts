@@ -23,7 +23,9 @@ import {
   parseFilter,
   parseSorts,
   parseValue,
+  parseViewConfig,
   planConversion,
+  readViewConfig,
   valueText,
   windowDays,
 } from './index.ts'
@@ -381,4 +383,55 @@ describe('changing a type', () => {
     expect(planConversion(property('text'), { type: 'created_at' }, [], () => 'x').ok).toBe(false)
     expect(valueText(property('hologram'), { deep: [1] })).toBe('{"deep":[1]}')
   })
+})
+
+describe('the settings of a view', () => {
+  const list: BaseProperty[] = [
+    { id: 'n', name: 'N', type: 'number', config: {} },
+    { id: 's', name: 'S', type: 'select', config: { options: [{ id: 'a', name: 'A', color: 'gray' }] } },
+    { id: 't', name: 'T', type: 'text', config: {} },
+  ]
+  const full = {
+    filter: { and: [{ property: 'n', operator: 'gt', value: 1 }, { or: [{ property: 's', operator: 'any_of', value: ['a'] }] }] },
+    sorts: [{ property: 'n', direction: 'desc' }, { property: 'title', direction: 'asc' }],
+    groupBy: ['s'],
+    aggregates: [{ property: 'n', function: 'sum' }],
+    columns: [{ property: 'n', width: 120 }, { property: 's', hidden: true }],
+  }
+
+  test('are kept, and empty parts left out', () => {
+    expect(parseViewConfig(full, list)).toEqual({ ok: true, value: full } as never)
+    expect(parseViewConfig({ filter: null, sorts: [], other: 1 }, list)).toEqual({ ok: true, value: {} })
+    expect(parseViewConfig({ columns: [{ property: 'n', width: 5 }, { property: 'n' }, { property: 'title', hidden: true, width: 9_999 }] }, list))
+      .toEqual({ ok: true, value: { columns: [{ property: 'n', width: 60 }, { property: 'title', width: 1_000 }] } })
+  })
+
+  test('are refused as a whole when a part does not fit', () => {
+    for (const wrong of [null, [], { filter: 1 }, { sorts: [{ property: 'x' }] }, { groupBy: ['t'] }, { groupBy: ['s', 's'] }, { aggregates: [{ property: 't', function: 'sum' }] }, { columns: [{ property: 'x' }] }]) {
+      expect(parseViewConfig(wrong, list).ok).toBe(false)
+    }
+  })
+
+  test('lose only what names a deleted property when they are read again', () => {
+    expect(readViewConfig(full, list)).toEqual(full as never)
+    expect(readViewConfig(full, list.filter(({ id }) => id !== 'n'))).toEqual({
+      filter: { and: [{ or: [{ property: 's', operator: 'any_of', value: ['a'] }] }] },
+      sorts: [{ property: 'title', direction: 'asc' }], groupBy: ['s'], columns: [{ property: 's', hidden: true }],
+    } as never)
+    expect(readViewConfig(full, [])).toEqual({ sorts: [{ property: 'title', direction: 'asc' }] } as never)
+    expect(readViewConfig('broken', list)).toEqual({})
+  })
+})
+
+test('new settings of the same type keep what still fits', () => {
+  const from: BaseProperty = { id: 'm', name: 'M', type: 'multi_select', config: { options: [{ id: 'a', name: 'A', color: 'gray' }, { id: 'b', name: 'B', color: 'gray' }] } }
+  const cells = [{ rowId: '1', value: ['a'] }, { rowId: '2', value: ['a', 'b'] }, { rowId: '3', value: ['b'] }]
+  const plan = planConversion(from, { type: 'multi_select', config: { options: [{ id: 'a', name: 'New name' }] } }, cells, () => 'x')
+  expect(plan).toMatchObject({ ok: true, value: {
+    values: [{ rowId: '1', value: ['a'] }, { rowId: '2', value: ['a'] }],
+    failures: [{ rowId: '2', text: 'A, B' }, { rowId: '3', text: 'B' }],
+  } })
+  const people: BaseProperty = { id: 'p', name: 'P', type: 'person', config: {} }
+  expect(planConversion(people, { type: 'person', config: { multiple: false } }, [{ rowId: '1', value: ['u', 'v'] }], () => 'x'))
+    .toMatchObject({ ok: true, value: { values: [{ rowId: '1', value: ['u'] }], failures: [{ rowId: '1' }] } })
 })

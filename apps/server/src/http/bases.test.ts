@@ -1,0 +1,176 @@
+/** Bases over HTTP: who may do what, what the others are told, and what a backup brings back. */
+import { afterEach, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDb, type DB } from '../db/client.ts'
+import { type App, createApp } from './app.ts'
+import { createSqliteDatabaseAdapter } from './database-adapter.ts'
+import { testEnv } from './test-support.ts'
+
+const TIMEOUT_MS = 30_000
+const opened: Array<{ db: DB; app: App; dir: string }> = []
+afterEach(() => {
+  for (const { db, app, dir } of opened.splice(0)) {
+    app.server?.stop(true)
+    db.$client.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+type Answer = { readonly status: number; readonly body: any }
+type Send = (method: string, path: string, body?: unknown) => Promise<Answer>
+
+const start = async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bases-http-'))
+  mkdirSync(join(dir, 'web-dist'), { recursive: true })
+  writeFileSync(join(dir, 'web-dist', 'index.html'), '<!doctype html><html><head><title>t</title></head><body></body></html>')
+  const db = createDb(':memory:', { ftsTokenizer: 'unicode61' })
+  const app = createApp({ database: createSqliteDatabaseAdapter(db), env: testEnv(dir), logger: { info: () => {}, warn: () => {}, error: () => {} } })
+  opened.push({ db, app, dir })
+  const request = (token: string | undefined, method: string, path: string, body?: unknown): Promise<Response> => app.handle(new Request(`http://localhost${path}`, {
+    method,
+    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  }))
+  const as = (token?: string): Send => async (method, path, body) => {
+    const response = await request(token, method, path, body)
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+  const register = async (name: string): Promise<{ id: string; token: string; send: Send }> => {
+    const { body } = await as()('POST', '/api/auth/register', { email: `${name}@example.com`, name, password: 'password' })
+    return { id: body.user.id, token: body.token, send: as(body.token) }
+  }
+  const admin = await register('admin')
+  const must = async (answer: Promise<Answer>): Promise<any> => {
+    const { status, body } = await answer
+    if (status !== 200) throw new Error(`${status} ${JSON.stringify(body)}`)
+    return body
+  }
+  const hide = async (user: { id: string }, pattern: string) => {
+    await must(admin.send('POST', '/api/admin/page-rules', { subjectType: 'user', subjectId: user.id, action: 'page:read', effect: 'deny', matcher: 'prefix', pattern }))
+  }
+  return { app, request, as, register, admin, must, hide }
+}
+
+/** "books" with three rows, one of them below a path that can be hidden. */
+const library = async (context: Awaited<ReturnType<typeof start>>) => {
+  const { admin, must } = context
+  await must(admin.send('POST', '/api/pages', { path: 'books', title: 'Books', content: 'x', status: 'verified' }))
+  const { base } = await must(admin.send('POST', '/api/bases', {
+    page: 'books', properties: [{ name: 'Pages', type: 'number' }, { name: 'Next', type: 'page' }, { name: 'Tag', type: 'select', config: { options: [{ id: 'new', name: 'New' }] } }],
+  }))
+  const [pages, next, tag] = base.properties.map(({ id }: { id: string }) => id)
+  const add = async (title: string, values: Record<string, unknown>) => (await must(admin.send('POST', `/api/bases/${base.id}/rows`, { title, values }))).row
+  const first = await add('First', { [pages]: 100, [tag]: 'new' })
+  const secret = await add('Secret', { [pages]: 7 })
+  const second = await add('Second', { [pages]: 200, [next]: [first.id, secret.id] })
+  return { base, pages, next, tag, first, second, secret }
+}
+
+test('a reader gets no trace of a hidden row, and cannot change anything', async () => {
+  const context = await start()
+  const { admin, as, register, hide, must } = context
+  const reader = await register('reader')
+  const { base, pages, next, second, secret, first } = await library(context)
+  await hide(reader, 'books/secret')
+
+  const answers = await Promise.all([
+    reader.send('POST', `/api/bases/${base.id}/query`, { count: true, aggregates: [{ property: pages, function: 'sum' }] }),
+    reader.send('GET', `/api/bases/${base.id}`), reader.send('GET', `/api/bases/${base.id}/rows/${second.id}`),
+    reader.send('GET', '/api/bases'), reader.send('GET', '/api/page/bases?path=books'), reader.send('GET', '/api/page/bases?path=books/second'),
+  ])
+  expect(answers.map(({ status }) => status)).toEqual(answers.map(() => 200))
+  expect(JSON.stringify(answers)).not.toContain('Secret')
+  expect(answers[0]!.body).toMatchObject({ total: 2, aggregates: [{ value: 300 }], references: { pages: { [first.id]: { title: 'First' } } } })
+  expect(answers[2]!.body.row.values[next]).toEqual([first.id, secret.id])
+  expect((await reader.send('GET', `/api/bases/${base.id}/rows/${secret.id}`)).status).toBe(404)
+  // The answer is the same whether there is such a page or not.
+  const [existing, missing] = await Promise.all(['books/secret', 'books/secret/none'].map((path) => reader.send('GET', `/api/page/bases?path=${path}`)))
+  expect(existing).toEqual(missing!)
+
+  const view = `/api/base-views/${base.views[0].id}`
+  const writes: Array<[string, string, unknown?]> = [
+    ['PATCH', `/api/bases/${base.id}`, { name: 'x' }], ['DELETE', `/api/bases/${base.id}`], ['POST', '/api/bases', { page: 'books' }],
+    ['POST', `/api/bases/${base.id}/properties`, { name: 'x', type: 'text', expectedVersion: 1 }], ['PATCH', `/api/bases/${base.id}/properties/${pages}`, { name: 'x', expectedVersion: 1 }],
+    ['DELETE', `/api/bases/${base.id}/properties/${pages}?expectedVersion=1`], ['POST', `/api/bases/${base.id}/views`, { name: 'x' }],
+    ['PATCH', view, { name: 'x', expectedVersion: 1 }], ['DELETE', view], ['GET', `/api/bases/${base.id}/people?q=a`],
+    ['POST', `/api/bases/${base.id}/rows`, { title: 'x' }], ['POST', `/api/bases/${base.id}/rows/adopt`, { path: 'books/second' }],
+    ['PATCH', `/api/bases/${base.id}/rows/${second.id}`, { values: { [pages]: 1 } }], ['DELETE', `/api/bases/${base.id}/rows/${second.id}`],
+  ]
+  for (const [method, path, body] of writes) expect([method, path, (await reader.send(method, path, body)).status]).toEqual([method, path, 403])
+
+  // Someone who may not see the page of the Base learns nothing at all.
+  const stranger = await register('stranger')
+  await hide(stranger, 'books')
+  expect((await stranger.send('GET', '/api/bases')).body).toEqual({ bases: [] })
+  const known = writes.filter(([, path]) => path !== '/api/bases')
+  for (const [method, path, body] of [...known, ['GET', `/api/bases/${base.id}`], ['GET', view], ['POST', `/api/bases/${base.id}/query`, {}]] as typeof writes) {
+    expect([method, path, (await stranger.send(method, path, body)).status]).toEqual([method, path, 404])
+  }
+  await must(admin.send('PUT', '/api/admin/settings', { privateWiki: true }))
+  expect((await as()('GET', `/api/bases/${base.id}`)).status).toBe(401)
+  expect((await as()('GET', '/api/bases')).status).toBe(401)
+}, TIMEOUT_MS)
+
+test('changes reach those who may see them, and the audit log', async () => {
+  const context = await start()
+  const { admin, request, register, hide, must } = context
+  const reader = await register('reader')
+  const { base, pages, first, secret } = await library(context)
+  await hide(reader, 'books/secret')
+  const stream = await request(reader.token, 'GET', '/api/events')
+  const events = stream.body!.getReader()
+  await events.read()
+  await must(admin.send('PATCH', `/api/bases/${base.id}/rows/${secret.id}`, { values: { [pages]: 8 } }))
+  await must(admin.send('PATCH', `/api/bases/${base.id}/rows/${first.id}`, { values: { [pages]: 101 } }))
+  const { value } = await events.read()
+  await events.cancel()
+  expect(JSON.parse(new TextDecoder().decode(value).replace('data: ', ''))).toEqual({ type: 'base:changed', base: base.id, row: first.id })
+
+  const log = await must(admin.send('GET', '/api/admin/audit?limit=100&action=base.row.update'))
+  const updates = (Object.values(log).find(Array.isArray) ?? []) as Array<{ action: string }>
+  expect(updates).toHaveLength(2)
+  expect(JSON.stringify(updates)).toContain('101')
+}, TIMEOUT_MS)
+
+test('a backup brings a Base back, also on another server', async () => {
+  const context = await start()
+  const { admin, must } = context
+  const { base, pages, next, second, first } = await library(context)
+  await must(admin.send('POST', '/api/pages', { path: 'later', title: 'Later', content: 'x', status: 'verified', publishAt: 4_102_444_800_000, reviewAt: 4_102_444_800_001 }))
+  const { view } = await must(admin.send('POST', `/api/bases/${base.id}/views`, { name: 'Thick', page: 'later', config: { filter: { property: pages, operator: 'gt', value: 150 } } }))
+  const backup = await must(admin.send('GET', '/api/export/site'))
+  const all = async (send: Send) => (await must(send('POST', `/api/bases/${base.id}/query`, {})))
+  const before = await all(admin.send)
+
+  const elsewhere = await start()
+  const restored = await elsewhere.must(elsewhere.admin.send('POST', '/api/import/site', { pages: backup.pages, bases: backup.bases }))
+  expect(restored.results.every(({ ok }: { ok: boolean }) => ok)).toBe(true)
+  expect(restored.bases).toEqual([{ id: base.id, name: 'Books', ok: true, rows: 3, skippedRows: 0, skippedValues: 0 }])
+  const after = await all(elsewhere.admin.send)
+  const cells = ({ rows }: typeof before) => rows.map(({ path, title, values }: any) => [path, title, values[pages]])
+  expect(cells(after)).toEqual(cells(before))
+  // The pages have new ids, and the links between the rows follow them.
+  const linked = after.rows.find(({ title }: { title: string }) => title === 'Second').values[next].map((id: string) => after.references.pages[id].path)
+  expect(linked).toEqual(['books/first', 'books/secret'])
+  expect((await elsewhere.must(elsewhere.admin.send('POST', `/api/bases/${base.id}/query`, { view: view.id }))).rows).toHaveLength(1)
+  // A page that is planned for later stays unpublished.
+  expect((await elsewhere.must(elsewhere.admin.send('GET', '/api/page?path=later'))).page).toMatchObject({ publishAt: 4_102_444_800_000, reviewAt: 4_102_444_800_001 })
+  expect((await elsewhere.as()('GET', '/api/page?path=later')).status).toBe(404)
+
+  // On the same server, it undoes what happened since; with "skip", it leaves the Base alone.
+  await must(admin.send('PATCH', `/api/bases/${base.id}/rows/${first.id}`, { values: { [pages]: 1 } }))
+  await must(admin.send('DELETE', `/api/bases/${base.id}/rows/${second.id}`))
+  await must(admin.send('POST', '/api/import/site', { ...backup, conflictPolicy: 'skip' }))
+  expect((await all(admin.send)).rows).toHaveLength(2)
+  await must(admin.send('POST', '/api/import/site', backup))
+  expect(cells(await all(admin.send))).toEqual(cells(before))
+
+  // A damaged one does not replace what is there.
+  const damaged = { ...backup.bases[0], views: [] }
+  const refused = await must(admin.send('POST', '/api/import/site', { pages: [], bases: [damaged] }))
+  expect(refused.bases).toMatchObject([{ ok: false, error: 'The backup of this Base is damaged' }])
+  expect(cells(await all(admin.send))).toEqual(cells(before))
+}, TIMEOUT_MS)

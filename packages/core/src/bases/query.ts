@@ -99,12 +99,15 @@ const propertyFinder = (properties: readonly BaseProperty[]): ((id: string) => B
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const refuse = (message: string): Result<never, AppError> => err(validationError(message, 'filter'))
+const refuse = (error: AppError): Result<never, AppError> => err({ ...error, field: 'filter' })
 
 const isShortText = (value: unknown): value is string => typeof value === 'string' && value.length <= QUERY_LIMITS.valueLength
 
+/** What a condition may need instead of the value it has. The web app has a translation for each. */
+export const FILTER_EXPECTATIONS = ['a value', 'a list of values', 'a number', 'yes or no', 'a known period', 'two days', 'a day such as 2026-12-29'] as const
+
 /** Whether the value fits the operator. Returns what is expected instead, if not. */
-const expectedValue = (kind: Kind, operator: string, value: unknown): string | null => {
+const expectedValue = (kind: Kind, operator: string, value: unknown): (typeof FILTER_EXPECTATIONS)[number] | null => {
   if (operator === 'empty' || operator === 'not_empty') return null
   if (kind === 'checkbox') return typeof value === 'boolean' ? null : 'yes or no'
   if (kind === 'number') return typeof value === 'number' && Number.isFinite(value) ? null : 'a number'
@@ -127,8 +130,8 @@ export const parseFilter = (input: unknown, properties: readonly BaseProperty[])
   const find = propertyFinder(properties)
   let conditions = 0
   const parse = (node: unknown, depth: number): Result<Filter, AppError> => {
-    if (depth > QUERY_LIMITS.depth) return refuse('The filter is nested too deeply')
-    if (!isObject(node)) return refuse('The filter is malformed')
+    if (depth > QUERY_LIMITS.depth) return refuse(validationError('The filter is nested too deeply'))
+    if (!isObject(node)) return refuse(validationError('The filter is malformed'))
     const joiner = Array.isArray(node.and) ? 'and' : Array.isArray(node.or) ? 'or' : null
     if (joiner) {
       const parts: Filter[] = []
@@ -140,16 +143,16 @@ export const parseFilter = (input: unknown, properties: readonly BaseProperty[])
       return ok(joiner === 'and' ? { and: parts } : { or: parts })
     }
     conditions += 1
-    if (conditions > QUERY_LIMITS.conditions) return refuse('The filter has too many conditions')
+    if (conditions > QUERY_LIMITS.conditions) return refuse(validationError('The filter has too many conditions'))
     const property = typeof node.property === 'string' ? find(node.property) : undefined
-    if (!property) return refuse('The filter names a property that does not exist')
+    if (!property) return refuse(validationError('The filter names a property that does not exist'))
     const kind = kindOf(property.type)
     const operator = node.operator
     if (!kind || typeof operator !== 'string' || !(OPERATORS[kind] as readonly string[]).includes(operator)) {
-      return refuse(`"${property.name}" cannot be filtered like this`)
+      return refuse(validationError(`"${property.name}" cannot be filtered like this`))
     }
     const expected = expectedValue(kind, operator, node.value)
-    if (expected) return refuse(`The filter on "${property.name}" needs ${expected}`)
+    if (expected) return refuse(validationError(`The filter on "${property.name}" needs ${expected}`))
     const condition = { property: property.id, operator }
     return ok(operator === 'empty' || operator === 'not_empty' ? condition : { ...condition, value: node.value as Json })
   }
@@ -158,7 +161,7 @@ export const parseFilter = (input: unknown, properties: readonly BaseProperty[])
 
 export const parseSorts = (input: unknown, properties: readonly BaseProperty[]): Result<Sort[], AppError> => {
   if (input === null || input === undefined) return ok([])
-  if (!Array.isArray(input) || input.length > QUERY_LIMITS.sorts) return err(validationError(`Sort by at most ${QUERY_LIMITS.sorts} properties`, 'sort'))
+  if (!Array.isArray(input) || input.length > QUERY_LIMITS.sorts) return err(validationError('Sort by at most 10 properties', 'sort'))
   const find = propertyFinder(properties)
   const sorts: Sort[] = []
   for (const candidate of input) {

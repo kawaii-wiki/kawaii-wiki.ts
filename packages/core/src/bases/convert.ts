@@ -43,6 +43,24 @@ const toInput = (from: BaseProperty, to: BaseProperty, value: Json, names: Value
   }
 }
 
+/** New settings for the same type: options are told apart by id, so a new name keeps the cells, and a missing option empties them. */
+const refit = (from: BaseProperty, to: BaseProperty, cells: readonly CellValue[], names: ValueNames): Conversion => {
+  const values: CellValue[] = []
+  const failures: ConversionFailure[] = []
+  for (const { rowId, value } of cells) {
+    if (value === null) continue
+    if (parseValue(to, value).ok) {
+      values.push({ rowId, value })
+      continue
+    }
+    failures.push({ rowId, text: valueText(from, value, names).slice(0, 200) })
+    const kept = Array.isArray(value) ? (value as string[]).filter((item) => parseValue(to, [item]).ok) : []
+    const rest = to.config.multiple === false ? kept.slice(0, 1) : kept
+    if (rest.length) values.push({ rowId, value: rest })
+  }
+  return { config: to.config, values, failures }
+}
+
 /**
  * Works out the whole change without making it: the new settings, the converted cells, and the cells
  * whose content the new type cannot hold. Texts become new options when the new type has options.
@@ -60,6 +78,7 @@ export const planConversion = (
     : defaultConfig(to.type, newId)
   const parsed = parseConfig({ id: from.id, name: from.name, type: to.type }, to.config ?? inherited)
   if (!parsed.ok) return parsed
+  if (from.type === to.type) return ok(refit(from, { ...from, config: parsed.value }, cells, names))
   const options: SelectOption[] = [...(parsed.value.options ?? [])]
   const optionFor = (name: string): string | null => {
     const known = options.find((option) => option.name === name)

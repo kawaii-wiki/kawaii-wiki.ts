@@ -36,7 +36,7 @@ export const PAGE_REVISION_ACTIONS = ['created', 'updated', 'moved', 'deleted', 
 export const LINK_PREVIEW_KINDS = ['unfurl', 'youtube-latest'] as const
 
 /** wiki_events.event_type */
-export const WIKI_EVENT_TYPES = ['page:changed'] as const
+export const WIKI_EVENT_TYPES = ['page:changed', 'base:changed'] as const
 
 /** wiki_events.action */
 export const WIKI_EVENT_ACTIONS = ['created', 'updated', 'moved', 'deleted'] as const

@@ -1048,11 +1048,16 @@ export const Api = {
   },
   importSite: (manifest: {
     pages: Array<{
+      id?: string; ownerId?: string | null; reviewAt?: number | null; publishAt?: number | null
       path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
       content: string; labels: string; status?: Page['status']; locale?: string; navOrder?: number | null; pinned?: boolean
     }>
+    /** Missing in backups of older versions. */
+    bases?: Parameters<ReturnType<typeof client>['api']['import']['site']['post']>[0]['bases']
   }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>
-    call<{ results: Array<{ path: string; ok: boolean; error?: string }> }>(client().api.import.site.post({ pages: manifest.pages, conflictPolicy })),
+    call<{ results: Array<{ path: string; ok: boolean; error?: string }>; bases: Array<{ name: string; ok: boolean; skippedRows?: number; skippedValues?: number }> }>(
+      client().api.import.site.post({ pages: manifest.pages, bases: manifest.bases, conflictPolicy }),
+    ),
   importBulk: (files: File[]) =>
     call<{ results: Array<{ file: string; path: string; ok: boolean; error?: string }> }>(client().api.import.bulk.post({ files })),
   importMarkdown: (body: {

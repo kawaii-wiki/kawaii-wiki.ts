@@ -68,7 +68,7 @@ describe.skipIf(!testMysqlUrl)('mysql db event bus', () => {
       await Bun.sleep(80)
 
       busB.emit({ type: 'page:changed', action: 'created', path: 'before-subscribe' })
-      await Bun.sleep(100)
+      while (!(await harness.db.select().from(wikiEvents)).length) await Bun.sleep(5)
       busA.subscribe((event) => seenA.push(event))
       await Bun.sleep(100)
       expect(seenA).toEqual([]) // history emitted before subscribe is not replayed

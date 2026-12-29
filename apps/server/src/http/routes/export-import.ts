@@ -12,7 +12,11 @@ import { requireHttpPermission } from '../permissions.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
 import type { BaseApp } from '../base.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
+import type { RestoredBase } from '../../services/base-backup.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
+
+const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
+const optionalNumber = t.Optional(t.Union([t.Number(), t.Null()]))
 
 const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -84,7 +88,9 @@ export const createExportImportRoutes = ({
     .get('/api/export/site', async ({ query, services, principal }) => {
       requireHttpPermission(principal, 'admin:access')
       const exportedAt = new Date().toISOString()
-      const exportedPages = (await services.pages.allActive()).map((page) => ({
+      const activePages = await services.pages.allActive()
+      const exportedPages = activePages.map((page) => ({
+          id: page.id,
           path: page.path,
           title: page.title,
           description: page.description,
@@ -113,6 +119,7 @@ export const createExportImportRoutes = ({
         exportedAt,
         pages: exportedPages,
         assets: exportedAssets,
+        bases: await services.baseBackup.export(activePages),
       }
       if (query.format !== 'zip') return manifest
       const entries: Record<string, Uint8Array> = {
@@ -136,6 +143,7 @@ export const createExportImportRoutes = ({
     .post('/api/import/site', async ({ body, services, principal }) => {
       requireHttpPermission(principal, 'admin:access')
       const results: Array<{ path: string; ok: boolean; error?: string }> = []
+      const accounts = new Set(unwrap(await services.admin.listUsers(principal)).map(({ id }) => id))
       for (const source of body.pages) {
         try {
           const existing = await services.pages.getByPath(source.path)
@@ -151,6 +159,10 @@ export const createExportImportRoutes = ({
             coverPosition: source.coverPosition,
             labels: parseJsonStringArray(source.labels),
             status: source.status,
+            // An owner from another server is nobody here.
+            ownerId: source.ownerId && !accounts.has(source.ownerId) ? undefined : source.ownerId,
+            reviewAt: source.reviewAt,
+            publishAt: source.publishAt,
             locale: source.locale,
             navOrder: source.navOrder,
             pinned: source.pinned,
@@ -165,16 +177,34 @@ export const createExportImportRoutes = ({
           results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
         }
       }
-      return { results }
+      const paths = new Map(body.pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
+      const bases: Array<{ id: string; name: string; ok: boolean; error?: string } & Partial<RestoredBase>> = []
+      for (const { id, name, ...rest } of body.bases ?? []) {
+        if (body.conflictPolicy === 'skip' && await services.baseBackup.exists(id)) {
+          bases.push({ id, name, ok: true })
+          continue
+        }
+        const restored = await services.baseBackup.restore(principal, { id, name, ...rest }, (oldId) => paths.get(oldId))
+        bases.push({ id, name, ...(restored.ok ? { ok: true, ...restored.value } : { ok: false, error: restored.error.message }) })
+      }
+      return { results, bases }
     }, {
       body: t.Object({
         conflictPolicy: t.Optional(t.Union([t.Literal('upsert'), t.Literal('skip')])),
         pages: t.Array(t.Object({
-          path: t.String(), title: t.String(), description: t.Optional(t.String()), icon: t.Optional(t.String()),
+          id: t.Optional(t.String()), path: t.String(), title: t.String(), description: t.Optional(t.String()), icon: t.Optional(t.String()),
           coverUrl: t.Optional(t.String()), coverPosition: t.Optional(t.String()), content: t.String(), labels: t.String(),
           status: t.Optional(t.Union([t.Literal('draft'), t.Literal('in-review'), t.Literal('verified'), t.Literal('outdated')])),
           locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
+          ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
         })),
+        bases: t.Optional(t.Array(t.Object({
+          id: t.String(), page: t.String(), name: t.String(), description: t.String(), createdAt: t.Number(),
+          kind: t.Union([t.Literal('page'), t.Literal('inline')]), lifecycle: t.Union([t.Literal('active'), t.Literal('archived')]),
+          properties: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown() })),
+          views: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown(), page: t.Union([t.String(), t.Null()]) })),
+          rows: t.Array(t.Object({ page: t.String(), values: t.Record(t.String(), t.Unknown()) })),
+        }))),
       }),
     })
     .post('/api/import/official-docs', async ({ services, principal }) => {

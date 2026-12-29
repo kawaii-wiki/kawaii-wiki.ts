@@ -41,6 +41,16 @@ export const forgetPageInBases = async (tx: MysqlTx, pageId: string): Promise<vo
   await tx.delete(baseViews).where(eq(baseViews.pageId, pageId))
 }
 
+const linkedPage = {
+  id: pages.id,
+  path: pages.path,
+  title: pages.title,
+  icon: pages.icon,
+  status: pages.status,
+  publishAt: pages.publishAt,
+  lifecycle: pages.lifecycle,
+}
+
 const rowEntry = {
   id: baseRows.pageId,
   baseId: baseRows.baseId,
@@ -172,6 +182,10 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     await db.transaction(async (tx) => {
       for (const { id, position } of places) await tx.update(baseRows).set({ position }).where(eq(baseRows.pageId, id))
     })
+  },
+  async findPages(ids) {
+    const found = await Promise.all(chunksOf(ids).map((chunk) => db.select(linkedPage).from(pages).where(inArray(pages.id, chunk))))
+    return found.flat()
   },
   async removeRow(pageId) {
     await db.transaction(async (tx) => {

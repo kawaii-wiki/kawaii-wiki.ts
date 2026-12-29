@@ -87,6 +87,17 @@ export interface BaseRowEntry {
   readonly pageUpdatedAt: number
 }
 
+/** What is needed to show a link to a page, and to decide who may see it. */
+export interface LinkedPage {
+  readonly id: string
+  readonly path: string
+  readonly title: string
+  readonly icon: string
+  readonly status: PageStatus
+  readonly publishAt: number | null
+  readonly lifecycle: PageLifecycle
+}
+
 export interface RowPlace {
   readonly position: string
   readonly id: string
@@ -152,6 +163,8 @@ export interface BaseRepository {
   changeRow(change: BaseRowChange): Promise<number | null>
   /** Spreads the rows out again when there is no room left between two of them. */
   setPositions(places: readonly RowPlace[]): Promise<void>
+  /** Titles for the pages that cells refer to, whether they are rows or not. */
+  findPages(ids: readonly string[]): Promise<LinkedPage[]>
   /** The page stays, but is no longer a row. */
   removeRow(pageId: string): Promise<void>
 }

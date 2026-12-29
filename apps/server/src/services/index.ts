@@ -11,6 +11,8 @@ import { createSearchService, type SearchIndexer, type SearchService } from './s
 import { createUserService, type UserService } from './users.ts'
 import { createAssetService, type AssetService } from './assets.ts'
 import { createAdminService, type AdminService } from './admin.ts'
+import { createBaseBackupService, type BaseBackupService } from './base-backup.ts'
+import { createBaseService, type BaseChange, type BaseService } from './bases.ts'
 import { createCommentService, type CommentService } from './comments.ts'
 import { createAnalyticsService, type AnalyticsService } from './analytics.ts'
 import { createSettingsService, type SettingsService } from './settings.ts'
@@ -51,11 +53,15 @@ export interface ServiceOptions {
   readonly webhookResolver?: WebhookHostnameResolver
   readonly allowPrivateWebhookTargets?: boolean
   readonly webhookPolicy?: Omit<WebhookEnv, 'allowPrivateTargets'>
+  /** Told about every change to a Base, for the audit log and for everyone who has it open. */
+  readonly onBaseChange?: (change: BaseChange) => void
 }
 
 export interface Services {
   readonly pages: PageService
   readonly pageAccess: PageAccessService
+  readonly bases: BaseService
+  readonly baseBackup: BaseBackupService
   readonly search: SearchService
   readonly users: UserService
   readonly assets: AssetService
@@ -186,16 +192,27 @@ export const createServiceLayer = (
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
     registration: () => settings.public().registration,
   })
+  const assets = createAssetService(repositories.assets, {
+    urlForStorageName: options.assetUrl,
+    searchIndexer,
+    canSeePage: pageAccess.canSee,
+  })
   return {
     pages: pageService,
     pageAccess,
+    bases: createBaseService({
+      repository: repositories.bases,
+      pages: pageService,
+      access: pageAccess,
+      assets,
+      users: () => repositories.admin.listUsers(),
+      timeZone: () => settings.public().timezone,
+      onChange: options.onBaseChange,
+    }),
+    baseBackup: createBaseBackupService({ repository: repositories.bases, pages: pageService, onChange: options.onBaseChange }),
     search: createSearchService(searchIndexer),
     users: createUserService(repositories.users),
-    assets: createAssetService(repositories.assets, {
-      urlForStorageName: options.assetUrl,
-      searchIndexer,
-      canSeePage: pageAccess.canSee,
-    }),
+    assets,
     admin: createAdminService(repositories.admin, authz),
     comments: createCommentService(repositories.comments, searchIndexer),
     analytics: createAnalyticsService(repositories.analytics),
@@ -232,4 +249,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

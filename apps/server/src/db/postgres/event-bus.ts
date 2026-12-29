@@ -18,6 +18,8 @@ import {
   type DbEventBusOptions,
   type EventBus,
   type Listener,
+  fromStoredEvent,
+  toStoredEvent,
 } from '../../realtime/bus.ts'
 import type { PostgresClient } from './client.ts'
 import { wikiEvents } from './schema.ts'
@@ -37,7 +39,8 @@ export const createPostgresDbEventBus = (client: PostgresClient, options: DbEven
   const maxStoredEvents = maxStoredEventsFrom(options.maxStoredEvents)
 
   let lastSeenId = 0
-  let ready = false
+  /** Reads of the current tail under way. Polling waits for all of them, or it would deliver history. */
+  let seeking = 0
   let polling = false
 
   // Serialize persistence so the stored `wiki_events.id` order matches the emit
@@ -53,8 +56,13 @@ export const createPostgresDbEventBus = (client: PostgresClient, options: DbEven
     return Number(row?.id ?? 0)
   }
 
+  const skipToTail = (): void => {
+    seeking += 1
+    fireAndForget(maxEventId().then((id) => { lastSeenId = Math.max(lastSeenId, id) }).finally(() => { seeking -= 1 }))
+  }
+
   // Start from the current tail so a fresh bus never replays existing history.
-  fireAndForget(maxEventId().then((id) => { lastSeenId = id }).finally(() => { ready = true }))
+  skipToTail()
 
   const prune = async (): Promise<void> => {
     const pruneThroughId = (await maxEventId()) - maxStoredEvents
@@ -64,19 +72,14 @@ export const createPostgresDbEventBus = (client: PostgresClient, options: DbEven
   const pruneBestEffort = (): void => fireAndForget(prune())
 
   const poll = async (): Promise<void> => {
-    if (!ready || listeners.size === 0 || polling) return
+    if (seeking > 0 || listeners.size === 0 || polling) return
     polling = true
     try {
       const rows = await db.select().from(wikiEvents).where(gt(wikiEvents.id, lastSeenId)).orderBy(asc(wikiEvents.id)).limit(100)
       for (const row of rows) {
         lastSeenId = Math.max(lastSeenId, row.id)
         if (row.sourceId === sourceId) continue // own events were delivered in emit
-        deliver(listeners, {
-          type: row.eventType,
-          action: row.action,
-          path: row.path,
-          ...(row.fromPath ? { from: row.fromPath } : {}),
-        })
+        deliver(listeners, fromStoredEvent(row))
       }
       pruneBestEffort()
     } finally {
@@ -96,23 +99,15 @@ export const createPostgresDbEventBus = (client: PostgresClient, options: DbEven
       enqueueWrite(() =>
         db.insert(wikiEvents).values({
           sourceId,
-          eventType: event.type,
-          action: event.action,
-          path: event.path,
-          fromPath: event.from ?? null,
+          ...toStoredEvent(event),
           createdAt: Date.now(),
         }),
       )
     },
     subscribe(listener) {
       // Resume from the current tail so joining after an idle period doesn't
-      // replay events emitted while there were no subscribers. Gate polling
-      // (`ready = false`) until the tail is read, or a poll could race the
-      // async reset and deliver history with the stale `lastSeenId`.
-      if (listeners.size === 0) {
-        ready = false
-        fireAndForget(maxEventId().then((id) => { if (id > lastSeenId) lastSeenId = id }).finally(() => { ready = true }))
-      }
+      // replay events emitted while there were no subscribers.
+      if (listeners.size === 0) skipToTail()
       listeners.add(listener)
       return () => {
         listeners.delete(listener)

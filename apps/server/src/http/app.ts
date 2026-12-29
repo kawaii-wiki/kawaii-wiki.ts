@@ -48,6 +48,7 @@ import { unrefTimer } from '../utils/timers.ts'
 import { createAdminRoutes } from './routes/admin.ts'
 import { createAssetRoutes } from './routes/assets.ts'
 import { createAuthRoutes } from './routes/auth.ts'
+import { createBaseRoutes } from './routes/bases.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
 import { createGitRoutes } from './routes/git.ts'
 import { createPageRoutes } from './routes/pages.ts'
@@ -152,6 +153,11 @@ export const createApp = ({
       backoffMs: env.webhooks.backoffMs,
       maxResponseBytes: env.webhooks.maxResponseBytes,
       maxErrorBytes: env.webhooks.maxErrorBytes,
+    },
+    onBaseChange: ({ action, actorId, baseId, home, row, data }) => {
+      audit(logger, action, { userId: actorId, path: row?.path ?? home, baseId, ...(row ? { rowId: row.id } : {}), ...data })
+      // A new or released row concerns the whole Base, for example its totals.
+      bus.emit({ type: 'base:changed', base: baseId, ...(action === 'base.row.update' && row ? { row: row.id } : {}) })
     },
   })
   const settingsReady = services.settings.initialize()
@@ -366,7 +372,7 @@ export const createApp = ({
   ])
 
   const isPrivateAnonymousReadPath = (pathname: string): boolean =>
-    privateAnonymousReadPaths.has(pathname) || pathname.startsWith('/assets/') || pathname.startsWith('/api/shared/')
+    privateAnonymousReadPaths.has(pathname) || pathname.startsWith('/api/bases') || pathname.startsWith('/assets/') || pathname.startsWith('/api/shared/')
 
   const enforcePrivateAnonymousReadLimit = (
     request: Request,
@@ -613,6 +619,7 @@ export const createApp = ({
       publishAutomation,
       enforceCommentLimit,
     }))
+    .use(createBaseRoutes({ pageWriteEffects }))
     .use(createPreferenceRoutes())
     .use(createNotificationRoutes())
     .use(createTemplateRoutes({ logger }))

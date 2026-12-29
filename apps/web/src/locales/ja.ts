@@ -905,6 +905,8 @@ export const ja = {
   importedFilesPartly: 'Markdownファイル{total}件中{imported}件を取り込みました。{failed}件は失敗しました。',
   importedPages: '{total}ページ中{imported}ページを取り込みました。',
   importedPagesPartly: '{total}ページ中{imported}ページを取り込みました。{failed}ページは失敗しました。',
+  importedBases: 'データベースは{total}件中{imported}件を復元しました。',
+  importedBasesSkipped: 'ページのない行{rows}件と、種類に合わない値{values}件は取り込んでいません。',
 
   // Admin: users and groups
   addNamedUser: '{name}を追加',
