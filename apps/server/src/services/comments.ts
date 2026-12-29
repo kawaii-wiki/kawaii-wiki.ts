@@ -2,8 +2,8 @@
  * Comments on pages, as threads about the page, one of its blocks, or a few words.
  *
  * A comment is found by its id, but whether somebody may touch or even know it is
- * a question about its page. Losing access to a page also ends access to one's own
- * comments on it: they quote it.
+ * a question about its page. Losing access to a page, or to its comments, also ends
+ * access to one's own comments on it: they quote it.
  */
 import {
   can,
@@ -33,7 +33,7 @@ import {
 } from './comment-anchors.ts'
 import { canManageComments, commentPolicyFor, type CommentPolicyView } from './comment-policy.ts'
 import { exportComments, readTransferredComments, type TransferredComment } from './comment-transfer.ts'
-import type { MentionedUserView, MentionService } from './mentions.ts'
+import { handleOf, type MentionedUserView, type MentionService } from './mentions.ts'
 import type { PageAccessService } from './page-access.ts'
 import type { PageService } from './pages.ts'
 import type { SearchIndexer } from './search.ts'
@@ -48,7 +48,7 @@ export interface CommentView {
   readonly authorId: string | null
   /** Display name of the author, or null if unknown/deleted. */
   readonly authorName: string | null
-  /** Names that were typed as `@name`. */
+  /** Names that were typed as `@name`, and in the same form those of the people who were chosen from the list. */
   readonly mentions: string[]
   readonly resolvedAt: number | null
   readonly createdAt: number
@@ -105,7 +105,7 @@ export interface CommentUpdate {
 export interface CommentServiceOptions {
   readonly comments: CommentRepository
   readonly pages: Pick<PageService, 'findAny'>
-  readonly access: Pick<PageAccessService, 'readExact'>
+  readonly access: Pick<PageAccessService, 'readExact' | 'canReadComments'>
   readonly mentions: Pick<MentionService, 'directory'>
   readonly searchIndexer?: SearchIndexer
 }
@@ -127,11 +127,23 @@ const commentGone = (): Result<never, AppError> => err(notFound('Comment not fou
 const mentionsSomebody = ({ body }: CommentRecord): boolean =>
   mentionedUserIds(body).length > 0 || mentionedHandles(body).length > 0
 
+/** People who may not read the page are not among `mentioned`, so they are not named here either. */
+const namesIn = (body: string, mentioned: readonly MentionedUserView[]): string[] => {
+  const chosen = new Set(mentionedUserIds(body))
+  return [...new Set([
+    ...mentionedHandles(body),
+    ...mentioned.flatMap(({ id, name }) => (chosen.has(id) ? handleOf(name) ?? [] : [])),
+  ])]
+}
+
 export const createCommentService = ({ comments, pages, access, mentions, searchIndexer }: CommentServiceOptions): CommentService => {
   const activePage = async (path: string): Promise<Result<PageRecord, AppError>> => {
     const page = await pages.findAny(normalizePath(path))
     return page?.lifecycle === 'active' ? ok(page) : err(notFound(`No page at "${path}"`))
   }
+
+  const policyOf = async (page: PageRecord, principal: Principal | null): Promise<CommentPolicyView> =>
+    commentPolicyFor(page, principal, await access.canReadComments(principal, page.path))
 
   /** The comment with its page. A refusal does not name the page. */
   const openComment = async (id: string, principal: Principal | null): Promise<Result<{ comment: CommentRecord; page: PageRecord }, AppError>> => {
@@ -139,8 +151,8 @@ export const createCommentService = ({ comments, pages, access, mentions, search
     if (!comment) return commentGone()
     const page = await access.readExact(principal, comment.path)
     if (!page.ok) return page.error.kind === 'not_found' ? commentGone() : page
-    const isShown = page.value.id === comment.pageId && page.value.lifecycle === 'active'
-    return isShown ? ok({ comment, page: page.value }) : commentGone()
+    if (page.value.id !== comment.pageId || page.value.lifecycle !== 'active') return commentGone()
+    return await access.canReadComments(principal, page.value.path) ? ok({ comment, page: page.value }) : err(forbidden())
   }
 
   /** The first comment of the thread that `id` is in, for people who may change its state. */
@@ -166,6 +178,7 @@ export const createCommentService = ({ comments, pages, access, mentions, search
     const threadOf = new Map(replies.map(({ commentId, threadId }) => [commentId, threadId]))
     const sourceOf = new Map(sources.map((source) => [source.commentId, source]))
     return Promise.all(rows.map(async ({ comment, authorName }) => {
+      const mentionedUsers = directory && mentionsSomebody(comment) ? (await directory.peopleIn(comment.body, page)).named : []
       const anchor = anchorOf.get(comment.id)
       const source = sourceOf.get(comment.id)
       return {
@@ -174,13 +187,13 @@ export const createCommentService = ({ comments, pages, access, mentions, search
         body: comment.body,
         authorId: comment.authorId,
         authorName: authorName ?? source?.authorName ?? null,
-        mentions: mentionedHandles(comment.body),
+        mentions: namesIn(comment.body, mentionedUsers),
         resolvedAt: comment.resolvedAt,
         createdAt: comment.createdAt,
         updatedAt: comment.updatedAt,
         threadId: threadOf.get(comment.id) ?? null,
         anchor: anchor ? anchorView(anchor, blocks) : null,
-        mentionedUsers: directory && mentionsSomebody(comment) ? (await directory.peopleIn(comment.body, page)).named : [],
+        mentionedUsers,
         deleted: comment.body === '',
         importedAt: source?.importedAt ?? null,
       }
@@ -206,7 +219,7 @@ export const createCommentService = ({ comments, pages, access, mentions, search
   return {
     async policy(path, principal) {
       const page = await activePage(path)
-      return page.ok ? ok(commentPolicyFor(page.value, principal)) : page
+      return page.ok ? ok(await policyOf(page.value, principal)) : page
     },
 
     async list(path) {
@@ -220,7 +233,7 @@ export const createCommentService = ({ comments, pages, access, mentions, search
       const found = await activePage(path)
       if (!found.ok) return found
       const page = found.value
-      if (!commentPolicyFor(page, principal).writable) return err(forbidden('Comments are not open to this account'))
+      if (!(await policyOf(page, principal)).writable) return err(forbidden('Comments are not open to this account'))
       const clean = cleanBody(body)
       if (!clean.ok) return clean
       const now = Date.now()

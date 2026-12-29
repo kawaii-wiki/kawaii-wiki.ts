@@ -46,9 +46,12 @@ export interface MentionedPeople {
 }
 
 export interface MentionDirectory {
+  /** Whom a comment on the page means. */
   peopleIn(body: string, page: PageVisibility): Promise<MentionedPeople>
   /** Of these accounts, the active ones that may read the page. */
   readersAmong(ids: Iterable<string>, page: PageVisibility): Promise<string[]>
+  /** Of these, the ones that may read its comments, too. */
+  commentReadersAmong(ids: Iterable<string>, page: PageVisibility): Promise<string[]>
 }
 
 export interface MentionService {
@@ -67,7 +70,7 @@ export interface MentionRequest {
 export interface MentionServiceOptions {
   readonly users: Pick<AdminRepository, 'listUsers' | 'listGroupMemberships'>
   readonly authz: Pick<AuthzService, 'principalsForUsers'>
-  readonly access: Pick<PageAccessService, 'canSee' | 'canReadPath' | 'readExact' | 'visible'>
+  readonly access: Pick<PageAccessService, 'canSee' | 'canReadPath' | 'canReadComments' | 'readExact' | 'visible'>
   readonly pages: Pick<PageReadRepository, 'listActiveSummaries'>
 }
 
@@ -78,6 +81,9 @@ const handlesOf = (name: string): string[] => {
   const lower = name.toLowerCase()
   return [lower.replace(/\s+/g, '.'), lower.replace(/\s+/g, '')]
 }
+
+/** How a person is written after `@`. Some accounts have an address for a name, and that stays private. */
+export const handleOf = (name: string): string | null => (name.includes('@') ? null : handlesOf(name)[0] ?? null)
 
 const matching = <T>(items: readonly T[], query: string, textsOf: (item: T) => readonly string[]): T[] => {
   const rank = (item: T): number => {
@@ -98,22 +104,27 @@ export const createMentionService = ({ users, authz, access, pages }: MentionSer
     return { active, principals }
   }
 
+  const canSeeComments = async (principal: Principal, page: PageVisibility): Promise<boolean> =>
+    await access.canSee(principal, page) && await access.canReadComments(principal, page.path)
+
   const directory = async (): Promise<MentionDirectory> => {
     const { active, principals } = await load()
-    const readersAmong: MentionDirectory['readersAmong'] = async (ids, page) => {
+    const among = (allows: typeof access.canSee): MentionDirectory['readersAmong'] => async (ids, page) => {
       const known = [...new Set(ids)].filter((id) => principals.has(id))
-      const allowed = await Promise.all(known.map((id) => access.canSee(principals.get(id)!, page)))
+      const allowed = await Promise.all(known.map((id) => allows(principals.get(id)!, page)))
       return known.filter((_, index) => allowed[index])
     }
-    /** A typed name counts only when it means one reader of the page. */
+    const commentReadersAmong = among(canSeeComments)
+    /** A typed name counts only when it means one reader of the comments. */
     const onlyReader = async (accounts: typeof active, page: PageVisibility): Promise<string | null> => {
-      const readers = await readersAmong(accounts.map(({ id }) => id), page)
+      const readers = await commentReadersAmong(accounts.map(({ id }) => id), page)
       return readers.length === 1 ? readers[0]! : null
     }
     return {
-      readersAmong,
+      readersAmong: among(access.canSee),
+      commentReadersAmong,
       async peopleIn(body, page) {
-        const named = new Set(await readersAmong(mentionedUserIds(body), page))
+        const named = new Set(await commentReadersAmong(mentionedUserIds(body), page))
         const unnamed = new Set<string>()
         for (const handle of mentionedHandles(body)) {
           const byName = active.filter(({ name }) => handlesOf(name).includes(handle))
@@ -154,7 +165,7 @@ export const createMentionService = ({ users, authz, access, pages }: MentionSer
       const { active, principals } = await load()
       const people = matching(active, query, ({ name }) => [name, ...handlesOf(name), ...name.split(/\s+/)])
       const readers = await Promise.all(people.map(({ id }) => request.inComment && page
-        ? access.canSee(principals.get(id)!, page)
+        ? canSeeComments(principals.get(id)!, page)
         : access.canReadPath(principals.get(id)!, path)))
       const found = matching(await pages.listActiveSummaries(), query, ({ title, path: at }) => [title, at, ...at.split('/')])
       return ok({

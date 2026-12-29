@@ -52,8 +52,8 @@ export const commentRecipients = async (
     return recipients
   }
   add(mentioned, 'mention')
-  if (comment.threadId) add(await directory.readersAmong(participants, page), 'reply')
-  else add(await directory.readersAmong([page.ownerId, page.authorId, ...watchers].flatMap((id) => id ?? []), page), 'comment')
+  if (comment.threadId) add(await directory.commentReadersAmong(participants, page), 'reply')
+  else add(await directory.commentReadersAmong([page.ownerId, page.authorId, ...watchers].flatMap((id) => id ?? []), page), 'comment')
   return recipients
 }
 

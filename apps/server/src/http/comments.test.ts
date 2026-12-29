@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test'
 import { unzipSync, strFromU8 } from 'fflate'
 import { listBlocks, type PageInput, userMention } from '@kawaii-wiki/core'
 import type { CommentView } from '../services/comments.ts'
@@ -10,7 +10,10 @@ import { type Account, callTool, closeWikis, createWiki, type Json, type Wiki } 
 
 // Each account costs a password hash.
 setDefaultTimeout(30_000)
-afterEach(closeWikis)
+afterEach(() => {
+  setSystemTime()
+  closeWikis()
+})
 
 const TEXT = [
   '# Deployment',
@@ -257,6 +260,63 @@ describe('without access to the page', () => {
   })
 })
 
+describe('where a rule hides the comments of a readable page', () => {
+  test('they are not listed, found, changed or announced, and nobody is mentioned to them', async () => {
+    const { wiki, admin, writer, reader, addPage, send, comment, list, notifications, told } = await setUp()
+    await addPage()
+    const own = await comment(reader, { body: 'Mine' })
+    await comment(writer, { body: 'zebrasecret', threadId: own.id })
+    expect(await told(reader)).toEqual(['reply'])
+    const search = async (query: string, account: Account | null = reader) => (await wiki.request('GET', `/api/search?q=${query}`, account?.token)).body
+    expect(await search('zebrasecret')).toMatchObject({ total: 1, hits: [{ kind: 'comment' }] })
+
+    await wiki.deny(admin, 'comment:read', 'docs', 'viewers')
+    const { comments, policy } = await wiki.must('GET', `/api/page/comments?path=${PATH}`, reader.token)
+    expect(comments).toEqual([])
+    expect(policy).toMatchObject({ visible: false, manageable: false })
+    expect(await search('zebrasecret')).toMatchObject({ total: 0, hits: [] })
+    expect(await search('rollback')).toMatchObject({ total: 1, hits: [{ path: PATH, kind: 'page' }] })
+    expect(await notifications(reader)).toEqual([])
+    for (const { status, body } of await Promise.all([
+      wiki.request('PUT', `/api/page/comments/${own.id}`, reader.token, { body: 'x' }),
+      wiki.request('POST', `/api/page/comments/${own.id}/resolve`, reader.token),
+      wiki.request('POST', `/api/page/comments/${own.id}/reopen`, reader.token),
+      wiki.request('PUT', `/api/page/comments/${own.id}/anchor`, reader.token, { blockId: 'deployment' }),
+      wiki.request('DELETE', `/api/page/comments/${own.id}`, reader.token),
+    ])) {
+      expect(status).toBe(403)
+      expect(JSON.stringify(body)).not.toContain('Mine')
+    }
+
+    const mention = userMention({ id: reader.id, name: 'Rita Reader' })
+    expect((await comment(writer, { body: `${mention} and @rita.reader`, threadId: own.id })).mentionedUsers).toEqual([])
+    expect((await wiki.must('GET', `/api/mentions?path=${PATH}&q=rita&in=comment`, writer.token)).users).toEqual([])
+    expect(await notifications(reader)).toEqual([])
+
+    // Writing is a permission of its own. The answer holds what the person sent.
+    expect((await send(reader, { body: 'A word from me' })).body.comment).toMatchObject({ body: 'A word from me' })
+    // Everybody else goes on as before.
+    expect(await list(writer)).toHaveLength(4)
+    expect(await search('zebrasecret', writer)).toMatchObject({ total: 1 })
+    expect(await list(null)).toHaveLength(4)
+  })
+
+  test('visitors see comments unless a rule is about them', async () => {
+    const { wiki, admin, writer, addPage, comment, list } = await setUp()
+    await addPage()
+    await addPage({ path: 'open/page' })
+    await comment(writer, { body: 'zebrasecret' })
+    await comment(writer, { path: 'open/page', body: 'zebrasecret' })
+    const found = async () => (await wiki.request('GET', '/api/search?q=zebrasecret&limit=1')).body
+    expect(await list(null)).toHaveLength(1)
+    expect(await found()).toMatchObject({ total: 2, hasMore: true })
+    await wiki.must('POST', '/api/admin/page-rules', admin.token, { subjectType: 'anonymous', subjectId: null, action: 'comment:read', effect: 'deny', matcher: 'prefix', pattern: 'docs' })
+    expect(await list(null)).toEqual([])
+    expect(await list(null, 'open/page')).toHaveLength(1)
+    expect(await found()).toMatchObject({ total: 1, hasMore: false, hits: [{ path: 'open/page' }] })
+  })
+})
+
 describe('mentions', () => {
   test('of a chosen account reach that account, also when names are alike', async () => {
     const { wiki, writer, addPage, comment, told } = await setUp()
@@ -304,6 +364,59 @@ describe('mentions', () => {
     await comment(writer, { body: 'Four', threadId: thread.id })
     expect(await told(reader)).toEqual(['reply', 'reply', 'mention'])
     expect(JSON.stringify(await notifications(reader))).not.toContain('Four')
+  })
+
+  test('answers are announced after an unread one was deleted', async () => {
+    const { wiki, writer, reader, addPage, comment, told } = await setUp()
+    await addPage()
+    const thread = await comment(reader, { body: 'A question' })
+    const first = await comment(writer, { body: 'One', threadId: thread.id })
+    await wiki.must('DELETE', `/api/page/comments/${first.id}`, writer.token)
+    expect(await told(reader)).toEqual([])
+    await comment(writer, { body: 'Two', threadId: thread.id })
+    await comment(writer, { body: 'Three', threadId: thread.id })
+    expect(await told(reader)).toEqual(['reply'])
+  })
+
+  test('are told to somebody who heard of the comment before the edit that names them', async () => {
+    const { writer, reader, addPage, comment, change, told } = await setUp()
+    await addPage()
+    const { id } = await comment(reader, { body: 'Hello' })
+    expect(await told(writer)).toEqual(['comment'])
+    const mention = userMention({ id: writer.id, name: 'Writer' })
+    for (const body of [`Hello ${mention}`, 'Hello', `Hello again ${mention}`]) await change(reader, 'PUT', id, { body })
+    expect(await told(writer)).toEqual(expect.arrayContaining(['comment', 'mention']))
+    expect(await told(writer)).toHaveLength(2)
+  })
+
+  test('are listed by name for programs, chosen or typed, without any address', async () => {
+    const { wiki, admin, writer, reader, addPage, comment, change } = await setUp()
+    await addPage()
+    const mention = userMention({ id: reader.id, name: 'Rita Reader' })
+    const written = await comment(writer, { body: `${mention}, @writer and @rita.reader` })
+    expect(written.mentions).toEqual(['writer', 'rita.reader'])
+    expect((await change(writer, 'PUT', written.id, { body: `Only ${mention}` })).mentions).toEqual(['rita.reader'])
+    expect(await audited(wiki, admin, 'comment.create')).toMatchObject([{ data: { mentions: ['writer', 'rita.reader'] } }])
+
+    // Nobody is behind a link to an unknown account, and a name that is an address stays private.
+    const { body } = await wiki.request('POST', '/api/auth/register', undefined, { email: 'solo@example.test', name: 'solo@example.test', password: 'password' })
+    const solo = (body.user as Json).id as string
+    expect((await comment(writer, { body: `${userMention({ id: solo, name: 'S' })} ${userMention({ id: 'nobody', name: 'Nobody' })}` })).mentions).toEqual([])
+  })
+
+  test('in a page that comes back from the trash are not told again', async () => {
+    const { wiki, admin, reader, addPage, edit, told } = await setUp()
+    const mention = userMention({ id: reader.id, name: 'Rita Reader' })
+    await addPage({ content: `Ask ${mention} first.` })
+    expect(await told(reader)).toEqual(['mention'])
+    // The next day, the same mention would be news.
+    setSystemTime(new Date(Date.now() + 3 * 86_400_000))
+    await wiki.must('DELETE', `/api/page?path=${PATH}`, admin.token)
+    await wiki.must('POST', '/api/page/restore', admin.token, { path: PATH })
+    expect(await told(reader)).toEqual(['mention'])
+    await edit('Ask nobody.')
+    await edit(`Ask ${mention} after all.`)
+    expect(await told(reader)).toEqual(['mention', 'mention'])
   })
 
   test('in the text of a page tell people when they can read it, and not again', async () => {

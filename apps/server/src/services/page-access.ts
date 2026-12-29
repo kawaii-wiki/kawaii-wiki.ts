@@ -11,6 +11,7 @@ import {
   type Principal,
   type Result,
   can,
+  denies,
   err,
   forbidden,
   notFound,
@@ -40,6 +41,8 @@ export interface PageAccessService {
   canKnow(principal: Principal | null, page: PageVisibility): Promise<boolean>
   /** Whether the page itself may be read. Pages in the trash need `page:delete`. */
   canSee(principal: Principal | null, page: PageVisibility): Promise<boolean>
+  /** Whether no rule hides the comments of the pages at this path. Whether the page may be read is another question. */
+  canReadComments(principal: Principal | null, path: string): Promise<boolean>
   visible<T extends PageVisibility>(principal: Principal | null, pages: readonly T[]): Promise<T[]>
   requireRead(principal: Principal | null, path?: string): Promise<Result<true, AppError>>
   /** Load an active page, following redirects, and check every page rule on the final path. */
@@ -50,7 +53,7 @@ export interface PageAccessService {
 }
 
 export interface PageAccessOptions {
-  readonly authz: Pick<AuthzService, 'canAnonymous'>
+  readonly authz: Pick<AuthzService, 'canAnonymous' | 'deniesAnonymous'>
   readonly pages: Pick<PageService, 'findAny' | 'resolveByPath' | 'recentChanges'>
   readonly privateWiki: () => boolean
 }
@@ -82,6 +85,10 @@ export const createPageAccessService = ({ authz, pages, privateWiki }: PageAcces
     canKnow,
     canSee,
     requireRead,
+
+    async canReadComments(principal, path) {
+      return !(principal ? denies(principal, 'comment:read', { path }) : await authz.deniesAnonymous('comment:read', path))
+    },
 
     async visible(principal, candidates) {
       const allowed = await Promise.all(candidates.map((page) => canSee(principal, page)))

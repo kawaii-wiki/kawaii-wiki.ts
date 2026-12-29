@@ -138,6 +138,8 @@ export const createPostgresSearchIndexer = (
       WHERE (ps.tsv @@ websearch_to_tsquery('simple', ${tsquery}) OR ps.searchable LIKE ${like})
         AND (${request.scope}::text <> 'page'
              OR left(ps.searchable, length(ps.title) + length(ps.description) + length(ps.content) + 2) LIKE ${like})
+        AND (${request.scope}::text <> 'uncommented'
+             OR lower(concat_ws(E'\n', ps.title, ps.description, ps.content, ps.assets)) LIKE ${like})
         AND (${readable}::text IS NULL OR p.path IN (SELECT json_array_elements_text((${readable}::text)::json)))
         AND p.lifecycle = 'active'
         AND (${pathPrefix}::text IS NULL OR p.path LIKE ${pathPrefix ? `${escapeLike(pathPrefix)}%` : null})
@@ -157,7 +159,7 @@ export const createPostgresSearchIndexer = (
     const chosen = likeSnippet(
       { title: row.sTitle, description: row.sDescription, content: row.sContent },
       matchTerms,
-      scope === 'page' ? '' : row.sComments,
+      scope === 'all' ? row.sComments : '',
       scope === 'page' ? '' : row.sAssets,
     )
     return {

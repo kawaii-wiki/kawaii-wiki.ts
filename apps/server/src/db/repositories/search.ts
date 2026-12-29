@@ -153,13 +153,14 @@ const commentTextForPage = (db: DB, pageId: string): string =>
     .map((comment) => toPlainText(comment.body))
     .join('\n')
 
-const supplementalTextForPages = (db: DB, pageIds: readonly string[]) => {
+const supplementalTextForPages = (db: DB, pageIds: readonly string[], withComments: boolean) => {
   const comments = new Map<string, string[]>()
   const assetText = new Map<string, string[]>()
   if (!pageIds.length) return { comments, assetText }
-  for (const row of db.select({ pageId: pageComments.pageId, body: pageComments.body })
+  const commentRows = withComments ? db.select({ pageId: pageComments.pageId, body: pageComments.body })
     .from(pageComments).innerJoin(pages, eq(pages.id, pageComments.pageId))
-    .where(and(inArray(pageComments.pageId, [...pageIds]), notLike(pages.labels, COMMENTS_OFF_PATTERN))).all()) {
+    .where(and(inArray(pageComments.pageId, [...pageIds]), notLike(pages.labels, COMMENTS_OFF_PATTERN))).all() : []
+  for (const row of commentRows) {
     const values = comments.get(row.pageId) ?? []
     values.push(toPlainText(row.body))
     comments.set(row.pageId, values)
@@ -390,7 +391,11 @@ export const createFtsSearchIndexer = (
           content: string
           updatedAt: number
         }>
-        const supplemental = supplementalTextForPages(db, request.scope === 'all' ? rows.map((row) => row.id) : [])
+        const supplemental = supplementalTextForPages(
+          db,
+          request.scope === 'all' || request.scope === 'uncommented' ? rows.map((row) => row.id) : [],
+          request.scope === 'all',
+        )
         const hits = sortHits(
           rows
             .filter((row) => canReadSearchPath(access, row.path))

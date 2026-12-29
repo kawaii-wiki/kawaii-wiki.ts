@@ -35,15 +35,17 @@ export const canManageComments = (path: string, principal: Principal | null): bo
 export const commentPolicyFor = (
   page: { readonly path: string; readonly labels: string },
   principal: Principal | null,
+  /** No rule hides the comments from them. */
+  readable: boolean,
 ): CommentPolicyView => {
   const labels = parseJsonStringArray(page.labels)
   const groupKey = labels.find((label) => label.startsWith(GROUP_PREFIX))?.slice(GROUP_PREFIX.length).trim() || null
   const mode = modeOf(labels, groupKey)
   return {
     mode,
-    visible: mode !== 'off',
+    visible: readable && mode !== 'off',
     writable: canWrite(mode, groupKey, page.path, principal),
     groupKey,
-    manageable: canManageComments(page.path, principal),
+    manageable: readable && canManageComments(page.path, principal),
   }
 }
