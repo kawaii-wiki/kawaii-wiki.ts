@@ -4,7 +4,7 @@
  * Only one cell is a tab stop, so the keyboard gets past a long table in one step.
  */
 import { computed, nextTick, ref } from 'vue'
-import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor } from '@kawaii-wiki/core'
+import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor, isEditableType } from '@kawaii-wiki/core'
 import type { BaseReferences, BaseRowGroup, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { aggregateLabels, aggregateText, groupText, orderedColumns, titleProperty, typeLabel, valueForGroup, valueIn } from '@/lib/bases'
@@ -64,12 +64,13 @@ const firstRow = computed(() => sections.value.find((section) => section.rows.le
 const isStop = (row: string, column: number): boolean =>
   active.value && props.state.findRow(active.value.row) ? active.value.row === row && active.value.column === column : row === firstRow.value && column === 0
 
-const focusables = (row: Element): HTMLElement[] => [...row.querySelectorAll<HTMLElement>('[data-cell]')]
+/** A cell that only shows a value has nothing in it to focus, so its box takes the focus itself. */
+const hasControl = (row: BaseRowView, property: BaseProperty): boolean => row.canEdit && isEditableType(property.type)
 const onKeydown = (event: KeyboardEvent): void => {
   const target = event.target as HTMLElement
   const cell = target.closest<HTMLElement>('[data-column]')
   const row = target.closest<HTMLElement>('[data-row]')
-  if (!cell || !row || !target.matches('[data-cell]') || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!cell || !row || !(target === cell || target.matches('[data-cell]')) || event.ctrlKey || event.metaKey || event.altKey) return
   const rows = [...table.value?.querySelectorAll<HTMLElement>('[data-row]') ?? []]
   const column = Number(cell.dataset.column)
   const last = allColumns.value.length - 1
@@ -80,10 +81,8 @@ const onKeydown = (event: KeyboardEvent): void => {
   const next = rows[rows.indexOf(row) + step[0]]
   if (!next || step[1] < 0 || step[1] > last) return
   active.value = { row: next.dataset.row!, column: step[1] }
-  // A cell that only shows a value cannot take the focus itself, so its box does.
   const box = next.querySelector<HTMLElement>(`[data-column="${step[1]}"]`)
-  const inner = box ? focusables(box)[0] : undefined
-  ;(inner ?? box)?.focus()
+  ;(box?.querySelector<HTMLElement>('[data-cell]:not([disabled])') ?? box)?.focus()
 }
 const onFocus = (row: string, column: number): void => { active.value = { row, column } }
 
@@ -168,7 +167,7 @@ const add = async (section: Section): Promise<void> => {
   adding.value = false
   if (added) newTitle.value = { ...newTitle.value, [section.key]: '' }
   await nextTick()
-  table.value?.querySelector<HTMLElement>(`[data-new="${CSS.escape(section.key)}"]`)?.focus()
+  ;[...table.value?.querySelectorAll<HTMLElement>('[data-new]') ?? []].find(({ dataset }) => dataset.new === section.key)?.focus()
 }
 
 const save = (row: BaseRowView, property: BaseProperty, value: Json, names?: BaseReferences): void => { void props.state.setValues(row.id, { [property.id]: value }, names) }
@@ -249,7 +248,7 @@ const setTotal = (id: string, name: string): void => {
               </th>
               <td
                 v-for="(column, index) in columns" :key="column.property.id" :data-column="index + 1" class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"
-                :tabindex="canEdit ? -1 : undefined" @focusin="onFocus(row.id, index + 1)"
+                :tabindex="!canEdit ? undefined : isStop(row.id, index + 1) && !hasControl(row, column.property) ? 0 : -1" @focusin="onFocus(row.id, index + 1)"
               >
                 <BaseCell
                   :base-id="state.base.value!.id" :property="column.property" :value="valueIn(row, column.property)" :references="state.references.value"

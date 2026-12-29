@@ -114,6 +114,37 @@ test('a reader gets no trace of a hidden row, and cannot change anything', async
   expect((await as()('GET', '/api/bases')).status).toBe(401)
 }, TIMEOUT_MS)
 
+test('the interface can tell rows from pages, and Bases in the text from the others', async () => {
+  const context = await start()
+  const { admin, register, hide, must } = context
+  const reader = await register('reader')
+  const { base, first } = await library(context)
+  const paths = async (send: Send, query: string): Promise<string[]> => (await must(send('GET', `/api/pages${query}`))).pages.map(({ path }: { path: string }) => path).sort()
+  expect((await paths(admin.send, '')).filter((path) => path.startsWith('books'))).toEqual(['books', 'books/first', 'books/second', 'books/secret'])
+  const listed = await must(admin.send('GET', '/api/pages?rows=exclude'))
+  expect(listed.pages.map(({ path }: { path: string }) => path)).toContain('books')
+  expect(listed.pages.filter(({ path }: { path: string }) => path.startsWith('books/'))).toEqual([])
+  expect(listed.total).toBe(listed.pages.length)
+  expect(listed.pages[0]).not.toHaveProperty('content')
+  await hide(reader, 'books')
+  expect(await paths(reader.send, '?rows=exclude')).not.toContain('books')
+
+  const inText = async (): Promise<boolean[]> => (await must(admin.send('GET', '/api/page/bases?path=books'))).bases.map((item: { inText: boolean }) => item.inText)
+  expect(await inText()).toEqual([false])
+  await must(admin.send('PUT', '/api/page?path=books', { content: `\`\`\`base\nview: ${base.views[0].id}\n\`\`\`` }))
+  expect(await inText()).toEqual([true])
+
+  // A page that is chosen as a value can be found by its title or its path, but only by people who may see it.
+  const found = async (send: Send, search: string): Promise<string[]> => (await must(send('GET', `/api/bases/${base.id}/pages?q=${encodeURIComponent(search)}`))).pages.map(({ path }: { path: string }) => path)
+  expect(await found(admin.send, 'FIRST')).toEqual(['books/first'])
+  expect(await found(admin.send, 'books/se')).toEqual(expect.arrayContaining(['books/second', 'books/secret']))
+  const editor = await register('editor')
+  await hide(editor, 'books/secret')
+  expect(await found(editor.send, 'books/se')).toEqual(['books/second'])
+  await must(admin.send('DELETE', `/api/page?path=${first.path}`))
+  expect(await found(admin.send, 'first')).toEqual([])
+}, TIMEOUT_MS)
+
 test('changes reach those who may see them, and the audit log', async () => {
   const context = await start()
   const { admin, request, register, hide, must } = context
