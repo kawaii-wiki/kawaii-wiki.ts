@@ -618,7 +618,8 @@ export interface PageRuleView {
   id: string
   subjectType: 'user' | 'group' | 'anonymous'
   subjectId: string | null
-  action: Action
+  /** Who manages a space is decided by its members, not by a rule. */
+  action: Exclude<Action, 'space:manage'>
   effect: 'allow' | 'deny'
   matcher: 'exact' | 'prefix' | 'suffix' | 'regex'
   pattern: string
@@ -1286,7 +1287,7 @@ export const Api = {
   adminCreatePageRule: (body: {
     subjectType: PageRuleView['subjectType']
     subjectId?: string | null
-    action: Exclude<Action, 'space:manage'>
+    action: PageRuleView['action']
     effect: PageRuleView['effect']
     matcher: PageRuleView['matcher']
     pattern: string
