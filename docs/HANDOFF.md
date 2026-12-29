@@ -31,6 +31,7 @@ things are the way they are, what bit us, and exactly where to plug in the next 
 | Vue app: view/edit/search/graph/login | ✅ | breadcrumbs, page header actions and insights, page icons/covers, desktop tree sidebar plus mobile drawer, keyboard-traversable graph view, empty states, runtime branding |
 | Markdown editor (CodeMirror + visual mode) | ✅ | Markdown remains canonical; visual mode round-trips common blocks |
 | Webhooks + automation | ✅ | signed deliveries, retry history, event automation rules with priority/conditions/actions |
+| Page reviews | ✅ | approval of one revision, policies by path, separation of duties, expiry, reminders, admin overview |
 | Site configuration | ✅ | runtime branding, theme presets/fonts/backgrounds, nav settings, daily notes path, site policy, default locale/timezone/date format, webhook retry policy, shared `PublicSettings` shape |
 | Tests / typecheck / build | ✅ | core/server Bun tests, direct service coverage, and web Vitest tests; all 3 packages typecheck; web builds |
 | Mobile shell | ✅ | compact header, touch-visible command palette trigger, focus-managed navigation drawer, collapsible page TOC below `xl`, full-height mobile editor Write/Preview panes |

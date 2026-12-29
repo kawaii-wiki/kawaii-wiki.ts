@@ -236,6 +236,10 @@ export const isAboutPage = (
   textMatches && (submittedPath === page.path || submittedPath === null
     || reviewPolicyFor(policies, submittedPath)?.id === reviewPolicyFor(policies, page.path)?.id)
 
+/** The review of the page as it was read. If the page changed since, the comparison is about another text. */
+const reviewOfVersion = (current: CurrentReview, page: PageListingRecord): CurrentReview =>
+  ({ ...current, page, textMatches: current.textMatches && current.page.updatedAt === page.updatedAt })
+
 export const summarizeReview = (
   current: CurrentReview,
   policies: readonly ReviewPolicyRecord[],
@@ -561,18 +565,30 @@ export const createReviewService = ({ repository, pageReads, people, access, now
   return {
     async summary(page) {
       const current = await repository.current(page.id)
-      return current ? summarizeReview({ ...current, page }, await repository.listPolicies(), clock()) : null
+      return current ? summarizeReview(reviewOfVersion(current, page), await repository.listPolicies(), clock()) : null
     },
 
     async forPage(principal, path) {
       const found = await access.readExact(principal, normalizePath(path))
       if (!found.ok) return found
       const page = found.value
-      const [current, policies, external] = await Promise.all([
+      const [stored, policies, imported] = await Promise.all([
         repository.current(page.id), repository.listPolicies(), repository.listExternal(page.id),
       ])
+      const current = stored && reviewOfVersion(stored, page)
+      const external = externalReviewViews(imported, page)
       const review = current ? summarizeReview(current, policies, clock()) : null
-      const reader = { pageUpdatedAt: page.updatedAt, review, details: null, lastApproval: null, actions: [], blocked: null, rules: null, external: externalReviewViews(external, page) }
+      const reader: PageReviewView = {
+        pageUpdatedAt: page.updatedAt,
+        review,
+        details: null,
+        lastApproval: null,
+        actions: [],
+        blocked: null,
+        rules: null,
+        // Who approved is for the people who work on the page, here as in a local review.
+        external: external.map((item) => ({ ...item, approvals: [] })),
+      }
       const canSubmit = can(principal, 'page:update', { path: page.path })
       if (!principal || page.lifecycle !== 'active' || !(canSubmit || can(principal, 'page:review', { path: page.path }))) return ok(reader)
 
@@ -583,6 +599,7 @@ export const createReviewService = ({ repository, pageReads, people, access, now
       const rules = rulesFor(policies, page.path)
       return ok({
         ...reader,
+        external,
         details: current && participants ? detailsOf(current.review, participants, directory) : null,
         lastApproval: approved?.decidedAt ? { revisionId: approved.revisionId, approvedAt: approved.decidedAt } : null,
         actions: actor ? actionsFor(actor, page, current, participants, policies) : [],

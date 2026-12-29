@@ -622,6 +622,7 @@ describe('export and import', () => {
     const view = await target.reviewOf('docs/a', target.admin)
     expect(view).toMatchObject({ review: null, lastApproval: null, details: null })
     expect(view.external).toEqual([{ ...exportedReview, origin: 'https://old.example', importedAt: expect.any(Number) }])
+    expect((await target.reviewOf('docs/a', null)).external).toMatchObject([{ state: 'verified', approvals: [] }])
     expect((await target.send<ReviewOverview>('GET', '/api/admin/reviews?show=verified', target.admin)).pages).toEqual([])
 
     // It keeps its origin on the way to a third wiki, and says when it is about another text.
