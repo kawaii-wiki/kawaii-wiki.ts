@@ -24,6 +24,8 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  BASE_KINDS,
+  BASE_LIFECYCLES,
   REVIEW_STEPS,
   REVIEW_PERSON_ROLES,
   REVIEWER_TYPES,
@@ -626,6 +628,81 @@ export const collabChanges = sqliteTable(
 // Durable queue of pending Elasticsearch index operations. Written in the page
 // transaction and drained by the background worker, so a page save never fails
 // or is lost when the search backend is unavailable.
+// Bases: tables whose rows are pages. One record per cell, so that a column can
+// be read on its own and an edit does not rewrite the row.
+export const bases = sqliteTable(
+  'bases',
+  {
+    id: text('id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    kind: text('kind', { enum: BASE_KINDS }).notNull(),
+    lifecycle: text('lifecycle', { enum: BASE_LIFECYCLES }).notNull(),
+    schemaVersion: integer('schema_version').notNull(),
+    createdBy: text('created_by'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('bases_page_idx').on(t.pageId)],
+)
+
+export const baseProperties = sqliteTable(
+  'base_properties',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    config: text('config').notNull(),
+    position: text('position').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('base_properties_base_idx').on(t.baseId)],
+)
+
+export const baseViews = sqliteTable(
+  'base_views',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    pageId: text('page_id'),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    config: text('config').notNull(),
+    position: text('position').notNull(),
+    version: integer('version').notNull(),
+    createdBy: text('created_by'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('base_views_base_idx').on(t.baseId)],
+)
+
+export const baseRows = sqliteTable(
+  'base_rows',
+  {
+    pageId: text('page_id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    position: text('position').notNull(),
+    version: integer('version').notNull(),
+    updatedBy: text('updated_by'),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('base_rows_order_idx').on(t.baseId, t.position, t.pageId)],
+)
+
+export const baseCells = sqliteTable(
+  'base_cells',
+  {
+    rowId: text('row_id').notNull(),
+    propertyId: text('property_id').notNull(),
+    value: text('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.rowId, t.propertyId] }), index('base_cells_property_idx').on(t.propertyId)],
+)
+
 export const searchOutbox = sqliteTable(
   'search_outbox',
   {

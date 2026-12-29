@@ -29,7 +29,7 @@ describe('git sync runtime wiring', () => {
       expect(page.value.title).toBe('Git v2')
       expect(page.value.content).toBe('second')
     }
-    expect(events.map((event) => event.action)).toEqual(['created', 'updated'])
+    expect(events).toMatchObject([{ action: 'created' }, { action: 'updated' }])
     db.$client.close()
   })
 

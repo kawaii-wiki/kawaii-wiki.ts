@@ -42,6 +42,8 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  BASE_KINDS,
+  BASE_LIFECYCLES,
   REVIEW_STEPS,
   REVIEW_PERSON_ROLES,
   REVIEWER_TYPES,
@@ -643,6 +645,81 @@ export const collabChanges = mysqlTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('collab_changes_session_idx').on(t.sessionId, t.id)],
+)
+
+// Bases: tables whose rows are pages. One record per cell, so that a column can
+// be read on its own and an edit does not rewrite the row.
+export const bases = mysqlTable(
+  'bases',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    kind: varchar('kind', { length: 32, enum: BASE_KINDS }).notNull(),
+    lifecycle: varchar('lifecycle', { length: 32, enum: BASE_LIFECYCLES }).notNull(),
+    schemaVersion: millis('schema_version').notNull(),
+    createdBy: varchar('created_by', { length: 255 }),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('bases_page_idx').on(t.pageId)],
+)
+
+export const baseProperties = mysqlTable(
+  'base_properties',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    type: varchar('type', { length: 255 }).notNull(),
+    config: longtext('config').notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_properties_base_idx').on(t.baseId)],
+)
+
+export const baseViews = mysqlTable(
+  'base_views',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    pageId: varchar('page_id', { length: 255 }),
+    name: text('name').notNull(),
+    type: varchar('type', { length: 255 }).notNull(),
+    config: longtext('config').notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    version: millis('version').notNull(),
+    createdBy: varchar('created_by', { length: 255 }),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_views_base_idx').on(t.baseId)],
+)
+
+export const baseRows = mysqlTable(
+  'base_rows',
+  {
+    pageId: varchar('page_id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    version: millis('version').notNull(),
+    updatedBy: varchar('updated_by', { length: 255 }),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_rows_order_idx').on(t.baseId, t.position, t.pageId)],
+)
+
+export const baseCells = mysqlTable(
+  'base_cells',
+  {
+    rowId: varchar('row_id', { length: 255 }).notNull(),
+    propertyId: varchar('property_id', { length: 255 }).notNull(),
+    value: longtext('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.rowId, t.propertyId] }), index('base_cells_property_idx').on(t.propertyId)],
 )
 
 export const searchOutbox = mysqlTable(

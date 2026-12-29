@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { downloadBlob } from '@/lib/download'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { ref } from 'vue'
 import { Api, type Page } from '@/lib/api'
@@ -18,15 +19,6 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const resultMessage = ref('')
 const installingDocs = ref(false)
-
-const downloadBlob = (blob: Blob, filename: string): void => {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
-}
 
 async function exportSite(): Promise<void> {
   loading.value = true
@@ -67,13 +59,21 @@ async function importBackup(files: FileList | null): Promise<void> {
     const manifest = JSON.parse(await file.text()) as Parameters<typeof Api.importSite>[0]
     const result = await Api.importSite(manifest)
     const { failed, ...counts } = importCounts(result.results)
-    resultMessage.value = failed ? t('importedPagesPartly', { ...counts, failed }) : t('importedPages', counts)
+    const pagesText = failed ? t('importedPagesPartly', { ...counts, failed }) : t('importedPages', counts)
+    resultMessage.value = result.bases.length ? `${pagesText} ${basesText(result.bases)}` : pagesText
     await pagesStore.refresh()
   } catch (e) {
     error.value = friendlyError(e)
   } finally {
     importing.value = false
   }
+}
+
+function basesText(bases: Awaited<ReturnType<typeof Api.importSite>>['bases']): string {
+  const { imported, total } = importCounts(bases)
+  const sumOf = (key: 'skippedRows' | 'skippedValues'): number => bases.reduce((sum, base) => sum + (base[key] ?? 0), 0)
+  const [rows, values] = [sumOf('skippedRows'), sumOf('skippedValues')]
+  return [t('importedBases', { imported, total }), ...(rows + values ? [t('importedBasesSkipped', { rows, values })] : [])].join(' ')
 }
 
 async function importBulk(files: FileList | null): Promise<void> {

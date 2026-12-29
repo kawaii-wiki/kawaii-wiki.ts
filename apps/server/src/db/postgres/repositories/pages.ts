@@ -19,6 +19,7 @@ import {
   searchOutbox,
   users,
 } from '../schema.ts'
+import { forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -178,6 +179,7 @@ export const createPostgresPageWriteRepository = (
           .onConflictDoUpdate({ target: [pageTextAuthors.pageId, pageTextAuthors.userId], set: { changedAt } })
       }
       await tx.update(pages).set(input.changes).where(eq(pages.id, input.pageId))
+      if (input.editorId !== undefined) await touchBaseRow(tx, input.pageId, input.editorId, input.changes.updatedAt ?? Date.now())
       const [updated] = await tx.select().from(pages).where(eq(pages.id, input.pageId)).limit(1)
       if (updated && externalSearch) await enqueueSearchOutbox(tx, updated.id, 'index')
       return updated
@@ -186,12 +188,13 @@ export const createPostgresPageWriteRepository = (
     return page
   },
 
-  async create(page, revision) {
+  async create(page, revision, asRow) {
     try {
       const created = await db.transaction(async (tx) => {
         await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path))
         await tx.insert(pages).values(page)
         await insertRevision(tx, revision)
+        if (asRow) await insertBaseRow(tx, asRow)
         const [row] = await tx.select().from(pages).where(eq(pages.id, page.id)).limit(1)
         if (row && externalSearch) await enqueueSearchOutbox(tx, row.id, 'index')
         return row
@@ -296,6 +299,7 @@ export const createPostgresPageWriteRepository = (
         await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath))
         await tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath))
       }
+      await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
       for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) {

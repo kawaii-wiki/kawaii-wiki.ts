@@ -25,6 +25,8 @@ const triggers = [
   { value: 'page.review_expiring', label: 'triggerReviewExpiring' },
   { value: 'page.review_expired', label: 'triggerReviewExpired' },
   { value: 'page.review_outdated', label: 'triggerReviewOutdated' },
+  { value: 'base.row.create', label: 'triggerBaseRowCreated' },
+  { value: 'base.row.update', label: 'triggerBaseRowUpdated' },
 ] as const satisfies ReadonlyArray<{ value: AutomationRuleView['config']['trigger']; label: MessageKey }>
 const triggerLabel = (value: string): string => {
   const known = triggers.find((option) => option.value === value)

@@ -202,6 +202,15 @@ flowchart TD
     expect(html).toContain('A --&gt; B')
   })
 
+  test('leaves a place for a view of a Base, and shows a fence without one as it is written', () => {
+    const fence = (body: string): string => renderMarkdown(`\`\`\`base\n${body}\n\`\`\``).html
+    expect(fence('view: 0b7c-a_1')).toContain('data-wiki-base="0b7c-a_1"')
+    for (const body of ['', 'view: a"><script>', 'view: ../x', `view: ${'a'.repeat(65)}`]) {
+      expect(fence(body)).not.toContain('data-wiki-base')
+      expect(fence(body)).not.toContain('<script')
+    }
+  })
+
   test('renders YouTube fences as inert click-to-load cards', () => {
     const { html } = renderMarkdown(`\`\`\`youtube
 url: https://www.youtube.com/watch?v=dQw4w9WgXcQ

@@ -6,7 +6,7 @@ import { useI18n } from '@/lib/i18n'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
 import { useDialogs } from '@/composables/useDialogs'
-import { blockActions, matchesEditorAction, mediaActions, type EditorAction } from '@/lib/editorActions'
+import { baseActions, blockActions, matchesEditorAction, mediaActions, type EditorAction } from '@/lib/editorActions'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import { editableDomToMarkdown, escapeAttr, escapeHtml, markdownToEditableHtml } from '@/lib/visualMarkdown'
 import { useImageUpload } from '@/composables/useImageUpload'
@@ -216,6 +216,7 @@ const visualActions: readonly EditorAction[] = [
   { id: 'bullets', group: 'text', label: 'toolbarUnorderedList', icon: '-', detail: 'toolbarUnorderedListDetail', keywords: ['list', '箇条書き'], run: () => replaceCurrentBlockWithList(false) },
   { id: 'numbers', group: 'text', label: 'toolbarOrderedList', icon: '1.', detail: 'toolbarOrderedListDetail', keywords: ['numbered', '番号'], run: () => replaceCurrentBlockWithList(true) },
   ...blockActions(insertMarkdownSnippet),
+  ...baseActions(insertMarkdownSnippet),
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
 ]
 
