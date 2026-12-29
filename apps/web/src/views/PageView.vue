@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { friendlyError } from '@/lib/friendlyErrors'
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Api, ApiClientError, type AssetView, type Page, type PageBacklink } from '@/lib/api'
+import { Api, ApiClientError, type AssetView, type Page, type PageBacklink, type PageBases } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { onWikiEvent } from '@/lib/realtime'
@@ -12,6 +12,7 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { attachmentsForPage } from '@/lib/assets'
+import { settingsFromLink } from '@/lib/bases'
 import { setPageMeta } from '@/lib/meta'
 import EmptyState from '@/components/EmptyState.vue'
 import InteractiveGraph from '@/components/InteractiveGraph.vue'
@@ -24,6 +25,10 @@ import type { PageGraph } from '@/lib/api'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useReadingPreferences } from '@/composables/useReadingPreferences'
 import AppIcon from '@/components/AppIcon.vue'
+
+const BaseBlock = defineAsyncComponent(() => import('@/components/bases/BaseBlock.vue'))
+const BaseEmbeds = defineAsyncComponent(() => import('@/components/bases/BaseEmbeds.vue'))
+const BasePageProperties = defineAsyncComponent(() => import('@/components/bases/BasePageProperties.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -47,6 +52,12 @@ const page = ref<Page | null>(null)
 const graph = ref<PageGraph>({ nodes: [], edges: [] })
 const backlinks = ref<PageBacklink[]>([])
 const attachments = ref<AssetView[]>([])
+const NO_BASES: PageBases = { bases: [], row: null }
+const bases = ref<PageBases>(NO_BASES)
+const contentElement = ref<HTMLElement | null>(null)
+const linkedView = computed(() => typeof route.query.view === 'string' ? route.query.view : undefined)
+const linkedSettings = computed(() => settingsFromLink(route.query.settings))
+const separateBases = computed(() => bases.value.bases.filter(({ inText }) => !inText))
 const error = ref<string | null>(null)
 const missing = ref(false)
 const loading = ref(false)
@@ -86,6 +97,13 @@ const renderedContent = computed(() => {
   return template.innerHTML
 })
 
+async function refreshBases(): Promise<void> {
+  const shown = page.value?.path
+  if (!shown) return
+  const next = await Api.bases.ofPage(shown).catch(() => null)
+  if (next && page.value?.path === shown) bases.value = next
+}
+
 async function setGraphVisible(next: boolean): Promise<void> {
   graphVisible.value = next
   if (!next || graph.value.nodes.length || graphLoading.value) return
@@ -108,22 +126,25 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
     graph.value = { nodes: [], edges: [] }
     backlinks.value = []
     attachments.value = []
+    bases.value = NO_BASES
     redirectedFrom.value = routeRedirectedFrom.value ? [routeRedirectedFrom.value] : []
   }
   try {
     const result = await Api.getPageResult(path.value)
     const loadGraph = options.showLoading && graphVisible.value
-    const [nextGraph, nextBacklinks, nextUsage] = options.showLoading
+    const [nextGraph, nextBacklinks, nextUsage, nextBases] = options.showLoading
       ? await Promise.all([
           loadGraph ? Api.graph().catch((): PageGraph => ({ nodes: [], edges: [] })) : Promise.resolve({ nodes: [], edges: [] } as PageGraph),
           Api.backlinks(result.page.path).catch(() => []),
           Api.assetUsage(result.page.path).catch(() => []),
+          Api.bases.ofPage(result.page.path).catch(() => NO_BASES),
         ])
-      : [graph.value, backlinks.value, []]
+      : [graph.value, backlinks.value, [], await Api.bases.ofPage(result.page.path).catch(() => bases.value)]
     page.value = result.page
     missing.value = false
     graph.value = nextGraph
     backlinks.value = nextBacklinks
+    bases.value = nextBases
     if (options.showLoading) attachments.value = attachmentsForPage(nextUsage, result.page.path)
     setPageMeta(result.page)
     redirectedFrom.value = result.redirectedFrom.length ? [...result.redirectedFrom] : redirectedFrom.value
@@ -162,7 +183,7 @@ onUnmounted(stopRealtime)
 
   <div v-else-if="page" class="flex min-w-0 max-w-full gap-4 xl:gap-8">
     <article class="w-full min-w-0 flex-1">
-      <PageHeader :page="page" :can-edit="auth.canEdit" :home-path="homePath" />
+      <PageHeader :page="page" :can-edit="auth.canEdit" :home-path="homePath" @base-added="refreshBases" />
       <p v-if="publicationNotice" class="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
         {{ publicationNotice }}
       </p>
@@ -189,6 +210,7 @@ onUnmounted(stopRealtime)
           <template v-else>{{ t('viewingNow', { count: viewers.length }) }}</template>
         </span>
       </div>
+      <BasePageProperties v-if="bases.row" :entry="bases.row" />
       <details
         v-if="contentToc.length"
         class="mb-4 xl:hidden"
@@ -238,6 +260,7 @@ onUnmounted(stopRealtime)
         <InteractiveGraph v-else :graph="graph" :focus-path="page.path" compact />
       </div>
       <div
+        ref="contentElement"
         v-markdown-enhance="markdownFeatures"
         class="prose dark:prose-invert"
         :class="[
@@ -246,6 +269,11 @@ onUnmounted(stopRealtime)
         ]"
         v-html="renderedContent"
       ></div>
+      <BaseEmbeds v-if="renderedContent.includes('data-wiki-base')" :container="contentElement" :html="renderedContent" :page="page.path" :linked-view="linkedView" :linked-settings="linkedSettings" />
+      <BaseBlock
+        v-for="base in separateBases" :key="base.id" class="mt-8" :base="base.id" :view="linkedView" :settings="linkedSettings" :page="page.path"
+        :linked="Boolean(linkedView) && separateBases.length === 1 && !renderedContent.includes(linkedView!)" @removed="refreshBases"
+      />
       <PageAttachments :assets="attachments" />
       <section v-if="backlinks.length" class="mt-10 border-t border-[var(--c-border)] pt-5">
         <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('linkedFrom') }}</h2>

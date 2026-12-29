@@ -23,9 +23,19 @@ import type {
   CommentView as ServerCommentView,
   AdminUserView as ServerAdminUserView,
   WebhookDeliveryView as ServerWebhookDeliveryView,
+  BaseDetail,
+  BaseOfPage,
+  BaseQueryAnswer,
+  BaseReferences,
+  BaseRowView,
+  BaseSummary,
+  BaseView,
+  PropertyChange,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
+  Json,
+  ViewConfig,
   ExtractedCalendarEvent,
   PublicAuthProvider,
   PublicSettings,
@@ -313,6 +323,42 @@ export interface SearchHit {
   kind: 'page' | 'comment' | 'asset'
   anchor?: string
   updatedAt: number
+}
+export type {
+  BaseDetail, BaseOfPage, BaseQueryAnswer, BaseReferences, BaseRowGroup, BaseRowView, BaseSummary, BaseView, PropertyChange,
+} from '@kawaii-wiki/server/contracts'
+export interface BaseRowAnswer {
+  row: BaseRowView
+  references: BaseReferences
+}
+/** What a page has to do with Bases: those that belong to it, and the one it is a row of. */
+export interface PageBases {
+  bases: BaseOfPage[]
+  row: (BaseRowAnswer & { base: BaseDetail }) | null
+}
+export interface PropertyBody {
+  name: string
+  type: string
+  config?: unknown
+}
+export interface PropertyPatchBody extends Partial<PropertyBody> {
+  after?: string | null
+  expectedVersion: number
+  dryRun?: boolean
+  acceptLoss?: boolean
+}
+export interface BaseQueryBody {
+  view?: string
+  filter?: unknown
+  sorts?: unknown
+  groupBy?: unknown
+  aggregates?: unknown
+  group?: (string | null)[]
+  search?: string
+  cursor?: string | null
+  limit?: number
+  count?: boolean
+  timeZone?: string
 }
 export type SearchScope = 'all' | 'title'
 export type SearchSort = 'relevance' | 'recent'
@@ -789,11 +835,11 @@ type ApiContracts = [
 void (0 as unknown as ApiContracts)
 
 /** The server answers with at most 1,000 pages at a time. */
-const allPages = async (): Promise<PageSummary[]> => {
+const allPages = async (options: { withoutBaseRows?: boolean } = {}): Promise<PageSummary[]> => {
   const pages = new Map<string, PageSummary>()
   for (let offset = 0; ;) {
     const batch = await call<{ pages: RawPageSummary[]; total: number }>(
-      client().api.pages.get({ query: { fields: 'summary', limit: 1_000, offset } }),
+      client().api.pages.get({ query: { fields: 'summary', limit: 1_000, offset, ...(options.withoutBaseRows ? { rows: 'exclude' } : {}) } }),
     )
     // A page created in the meantime moves the others along, so one can come twice.
     for (const page of batch.pages) pages.set(page.path, pageSummaryOf(page))
@@ -1101,6 +1147,45 @@ export const Api = {
     call<{ asset: AssetView }>(client().api.assets({ id }).patch(body)).then((d) => d.asset),
   renameAsset: (id: string, filename: string) =>
     Api.updateAsset(id, { filename }),
+
+  // Bases
+  bases: {
+    list: () => call<{ bases: BaseSummary[] }>(client().api.bases.get()).then((d) => d.bases),
+    get: (id: string) => call<{ base: BaseDetail }>(client().api.bases({ id }).get()).then((d) => d.base),
+    ofPage: (path: string) => call<PageBases>(client().api.page.bases.get({ query: { path } })),
+    create: (body: { page: string; name?: string; kind?: 'page' | 'inline'; viewName?: string; properties?: PropertyBody[] }) =>
+      call<{ base: BaseDetail }>(client().api.bases.post(body)).then((d) => d.base),
+    update: (id: string, body: { name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived' }) =>
+      call<{ base: BaseDetail }>(client().api.bases({ id }).patch(body)).then((d) => d.base),
+    remove: (id: string) => call<{ id: string }>(client().api.bases({ id }).delete()),
+
+    addProperty: (id: string, body: PropertyBody & { after?: string | null; expectedVersion: number }) =>
+      call<PropertyChange>(client().api.bases({ id }).properties.post(body)),
+    updateProperty: (id: string, propertyId: string, body: PropertyPatchBody) =>
+      call<PropertyChange>(client().api.bases({ id }).properties({ propertyId }).patch(body)),
+    removeProperty: (id: string, propertyId: string, expectedVersion: number) =>
+      call<{ base: BaseDetail }>(client().api.bases({ id }).properties({ propertyId }).delete(undefined, { query: { expectedVersion } })).then((d) => d.base),
+
+    view: (viewId: string) => call<{ base: BaseDetail; view: BaseView }>(client().api['base-views']({ viewId }).get()),
+    addView: (id: string, body: { name: string; type?: string; config?: ViewConfig; page?: string; copyOf?: string }) =>
+      call<{ view: BaseView }>(client().api.bases({ id }).views.post(body)).then((d) => d.view),
+    updateView: (viewId: string, body: { name?: string; type?: string; config?: ViewConfig; after?: string | null; expectedVersion: number }) =>
+      call<{ view: BaseView }>(client().api['base-views']({ viewId }).patch(body)).then((d) => d.view),
+    removeView: (viewId: string) => call<{ id: string }>(client().api['base-views']({ viewId }).delete()),
+
+    query: (id: string, body: BaseQueryBody) => call<BaseQueryAnswer>(client().api.bases({ id }).query.post(body)),
+    people: (id: string, q: string) => call<{ people: { id: string; name: string }[] }>(client().api.bases({ id }).people.get({ query: { q } })).then((d) => d.people),
+    pages: (id: string, q: string) =>
+      call<{ pages: { id: string; path: string; title: string; icon: string }[] }>(client().api.bases({ id }).pages.get({ query: { q } })).then((d) => d.pages),
+
+    row: (id: string, rowId: string) => call<BaseRowAnswer>(client().api.bases({ id }).rows({ rowId }).get()),
+    addRow: (id: string, body: { title: string; content?: string; values?: Record<string, Json>; after?: string | null }) =>
+      call<BaseRowAnswer>(client().api.bases({ id }).rows.post(body)),
+    adoptPage: (id: string, path: string) => call<BaseRowAnswer>(client().api.bases({ id }).rows.adopt.post({ path })),
+    updateRow: (id: string, rowId: string, body: { values?: Record<string, Json>; expected?: Record<string, Json>; after?: string | null }) =>
+      call<BaseRowAnswer>(client().api.bases({ id }).rows({ rowId }).patch(body)),
+    releaseRow: (id: string, rowId: string) => call<{ id: string; path: string }>(client().api.bases({ id }).rows({ rowId }).delete()),
+  },
 
   // Search
   search: (

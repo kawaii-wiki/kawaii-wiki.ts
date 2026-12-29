@@ -78,6 +78,11 @@ export interface BaseSummary {
   readonly updatedAt: number
 }
 
+/** A Base on its page. One that the text does not show is shown below the text, so that it is never out of reach. */
+export interface BaseOfPage extends BaseSummary {
+  readonly inText: boolean
+}
+
 export interface BaseView {
   readonly id: string
   readonly baseId: string
@@ -227,7 +232,7 @@ export interface BaseService {
   /** Whether someone may know of the Base, and of the row if one is given. */
   canSee(principal: Principal | null, id: string, rowId?: string): Promise<boolean>
   /** What a page has to do with Bases: those that belong to it, and the one it is a row of. */
-  ofPage(principal: Principal | null, path: string): Promise<Result<{ bases: BaseSummary[]; row: { base: BaseDetail; row: BaseRowView; references: BaseReferences } | null }, AppError>>
+  ofPage(principal: Principal | null, path: string): Promise<Result<{ bases: BaseOfPage[]; row: { base: BaseDetail; row: BaseRowView; references: BaseReferences } | null }, AppError>>
   create(principal: Principal | null, input: { page: string; name?: string; description?: string; kind?: BaseKind; viewName?: string; properties?: readonly PropertyInput[] }): Promise<Result<BaseDetail, AppError>>
   update(principal: Principal | null, id: string, patch: { name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle }): Promise<Result<BaseDetail, AppError>>
   remove(principal: Principal | null, id: string): Promise<Result<{ id: string }, AppError>>
@@ -252,11 +257,13 @@ export interface BaseService {
   releaseRow(principal: Principal | null, id: string, rowId: string): Promise<Result<{ id: string; path: string }, AppError>>
   /** People to choose from in a cell. */
   people(principal: Principal | null, id: string, search: string): Promise<Result<{ id: string; name: string }[], AppError>>
+  /** Pages to choose from in a cell, by their title or path. */
+  linkable(principal: Principal | null, id: string, search: string): Promise<Result<{ id: string; path: string; title: string; icon: string }[], AppError>>
 }
 
 export interface BaseServiceOptions {
   readonly repository: BaseRepository
-  readonly pages: Pick<PageService, 'create' | 'findAny'>
+  readonly pages: Pick<PageService, 'create' | 'findAny' | 'list'>
   readonly access: Pick<PageAccessService, 'canSee' | 'visible' | 'requireRead' | 'readExact'>
   readonly assets: Pick<AssetService, 'findById'>
   readonly users: () => Promise<readonly { readonly id: string; readonly name: string; readonly disabledAt: number | null }[]>
@@ -566,7 +573,9 @@ export const createBaseService = ({
       const [entry] = await repository.findRows([page.id])
       const opened = entry ? await attempt(() => open(principal, entry.baseId)) : null
       return {
-        bases: own.map((base) => summaryOf(principal, base, page)),
+        bases: await Promise.all(own.map(async (base) => ({
+          ...summaryOf(principal, base, page), inText: (await repository.listViews(base.id)).some(({ id }) => page.content.includes(id)),
+        }))),
         row: entry && opened?.ok ? { base: await detailOf(principal, opened.value), ...await showRow(principal, opened.value, entry.id) } : null,
       }
     }),
@@ -868,6 +877,19 @@ export const createBaseService = ({
         .filter(({ name, disabledAt }) => disabledAt === null && name.normalize('NFKC').toLowerCase().includes(wanted))
         .slice(0, BASE_LIMITS.people)
         .map(({ id: userId, name }) => ({ id: userId, name }))
+    }),
+
+    linkable: (principal, id, search) => attempt(async () => {
+      await open(principal, id)
+      const wanted = search.trim().normalize('NFKC').toLowerCase()
+      const matching = (await pages.list()).filter(({ title, path }) => `${title}\n${path}`.normalize('NFKC').toLowerCase().includes(wanted))
+      const found = []
+      for (const { path } of matching) {
+        if (found.length >= BASE_LIMITS.people) break
+        const page = await pages.findAny(path)
+        if (page?.lifecycle === 'active' && await access.canSee(principal, page)) found.push({ id: page.id, path, title: page.title, icon: page.icon })
+      }
+      return found
     }),
   }
 }

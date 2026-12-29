@@ -62,7 +62,7 @@ export interface PageRevisionContributorRecord {
 export interface PageReadRepository {
   listActive(): Promise<PageRecord[]>
   /** The same pages, without reading their text from the database. */
-  listActiveSummaries(): Promise<PageListingRecord[]>
+  listActiveSummaries(options?: { readonly withoutBaseRows?: boolean }): Promise<PageListingRecord[]>
   listInactive(): Promise<PageRecord[]>
   listRecentRevisions(before: number | null, limit: number): Promise<PageRevisionWithAuthorRecord[]>
   listRedirects(): Promise<PageRedirectRecord[]>

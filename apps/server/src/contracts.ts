@@ -47,3 +47,14 @@ export type {
 export type { AnalyticsSummary, PageInsight } from './services/analytics.ts'
 export type { NotificationView, NotificationList } from './services/notifications.ts'
 export type { GitStatus } from './storage/git.ts'
+export type {
+  BaseDetail,
+  BaseOfPage,
+  BaseQueryAnswer,
+  BaseReferences,
+  BaseRowGroup,
+  BaseRowView,
+  BaseSummary,
+  BaseView,
+  PropertyChange,
+} from './services/bases.ts'

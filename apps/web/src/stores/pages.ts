@@ -9,7 +9,8 @@ export const usePages = defineStore('pages', () => {
 
   async function refresh(): Promise<void> {
     try {
-      list.value = await Api.listPages()
+      // Rows of a Base can be many, and are found through their table.
+      list.value = await Api.listPages({ withoutBaseRows: true })
     } catch {
       list.value = []
     }

@@ -107,6 +107,11 @@ export const createBaseRoutes = ({ pageWriteEffects }: BaseRoutesContext) => (ap
       params: baseId,
       query: t.Object({ q: t.Optional(t.String()) }),
     })
+    .get('/api/bases/:id/pages', async ({ params, query, services, principal }) =>
+      ({ pages: unwrap(await services.bases.linkable(principal, params.id, query.q ?? '')) }), {
+      params: baseId,
+      query: t.Object({ q: t.Optional(t.String()) }),
+    })
     .post('/api/bases/:id/rows', async ({ params, body, services, principal }) => {
       const { page, row, references } = unwrap(await services.bases.addRow(principal, params.id, body))
       await runPageWrite(pageWriteEffects, { action: 'created', page, principal, auditAction: 'page.create', automationType: 'page.created' })

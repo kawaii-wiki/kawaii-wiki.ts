@@ -1,0 +1,54 @@
+<script setup lang="ts">
+/** On the page of a row: which Base it belongs to, and its properties. */
+import { onUnmounted, shallowRef, watch } from 'vue'
+import type { BaseProperty, Json } from '@kawaii-wiki/core'
+import { Api, type BaseReferences, type PageBases } from '@/lib/api'
+import { useToast } from '@/composables/useToast'
+import { friendlyError } from '@/lib/friendlyErrors'
+import { useI18n } from '@/lib/i18n'
+import { onBaseEvent } from '@/lib/realtime'
+import BaseRowProperties from './BaseRowProperties.vue'
+
+type Entry = NonNullable<PageBases['row']>
+const props = defineProps<{ entry: Entry }>()
+const { t } = useI18n()
+const toast = useToast()
+const entry = shallowRef<Entry>(props.entry)
+watch(() => props.entry, (next) => { entry.value = next })
+
+const refresh = async (): Promise<void> => {
+  const { base, row } = entry.value
+  try {
+    const [nextBase, next] = await Promise.all([Api.bases.get(base.id), Api.bases.row(base.id, row.id)])
+    if (entry.value.row.id === row.id) entry.value = { base: nextBase, ...next }
+  } catch {
+    // The row was taken out, or the Base deleted. The next visit of the page shows that.
+  }
+}
+onUnmounted(onBaseEvent((event) => { if (event.base === entry.value.base.id && (!event.row || event.row === entry.value.row.id)) void refresh() }))
+
+const save = async (property: BaseProperty, value: Json, names?: BaseReferences): Promise<void> => {
+  const before = entry.value
+  const expected = { [property.id]: before.row.values[property.id] ?? null }
+  if (JSON.stringify(expected[property.id]) === JSON.stringify(value)) return
+  const values = Object.fromEntries(Object.entries({ ...before.row.values, [property.id]: value }).filter(([, item]) => item !== null))
+  const references = names ? { users: { ...before.references.users, ...names.users }, pages: { ...before.references.pages, ...names.pages }, files: { ...before.references.files, ...names.files } } : before.references
+  entry.value = { ...before, references, row: { ...before.row, values } }
+  try {
+    entry.value = { base: before.base, ...await Api.bases.updateRow(before.base.id, before.row.id, { values: { [property.id]: value }, expected }) }
+  } catch (cause) {
+    entry.value = before
+    toast.error(friendlyError(cause))
+    await refresh()
+  }
+}
+</script>
+
+<template>
+  <section class="mb-5 max-w-[72ch] border-b border-[var(--c-border)] pb-4" :aria-label="t('baseProperties')">
+    <p class="mb-1 px-2 text-sm text-[var(--c-text-muted)]">
+      {{ t('baseRowOf') }} <RouterLink class="link-quiet" :to="`/${entry.base.page.path}`">{{ entry.base.name }}</RouterLink>
+    </p>
+    <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" @save="save" />
+  </section>
+</template>
