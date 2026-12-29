@@ -234,12 +234,14 @@ export interface PageService {
    * Lightweight content save (no revision) — used by collaborative autosave.
    * `expectedContent` lets a save continue after a change that left the text
    * alone, such as a label that an automation rule added.
+   * `authorIds` are the people whose changes are saved, which no revision names.
    */
   saveContent(
     path: string,
     content: string,
     principal: Principal | null,
     expectedUpdatedAt?: number | null,
+    authorIds?: readonly string[],
   ): Promise<Result<PageRecord, AppError>>
   restoreRevision(path: string, revisionId: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   archive(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
@@ -359,6 +361,7 @@ export const createPageService = (
     principal: Principal | null,
     revisionAction: 'updated' | null,
     onlyIfUnchanged = false,
+    textAuthorIds: readonly string[] = [],
   ): Promise<PageRecord | undefined> => {
     const { html, toc } = renderPageMarkdown(next.content)
     // `updatedAt` is also the version that editors compare, so every write must move it.
@@ -368,6 +371,7 @@ export const createPageService = (
       pageId: current.id,
       ...(onlyIfUnchanged ? { expectedUpdatedAt: current.updatedAt } : {}),
       revision: revisionAction ? revisionFor(current, principal, revisionAction, now) : null,
+      textAuthorIds,
       changes: {
           title: next.title,
           description: next.description,
@@ -748,7 +752,7 @@ export const createPageService = (
       return ok({ page: page.value, created: true })
     },
 
-    async saveContent(path, content, principal, expectedUpdatedAt = null) {
+    async saveContent(path, content, principal, expectedUpdatedAt = null, authorIds = principal ? [principal.id] : []) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:update', current.path)
@@ -777,7 +781,7 @@ export const createPageService = (
       // Lightweight save for collaborative autosave: refresh content + render +
       // search index WITHOUT snapshotting a revision (explicit Save does that).
       try {
-        const page = await writeExistingPage(current, validated.value, principal, null, expectedUpdatedAt !== null)
+        const page = await writeExistingPage(current, validated.value, principal, null, expectedUpdatedAt !== null, authorIds)
         return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being saved`))
       } catch (error) {
         if (error instanceof StalePageWriteError) return err(changedOutside)

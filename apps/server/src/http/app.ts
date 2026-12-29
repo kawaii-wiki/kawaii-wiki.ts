@@ -527,8 +527,8 @@ export const createApp = ({
   const collabStore = database.createCollabStore(env.realtime)
   const collab = createCollabRuntime({
     sharing: collabStore && { store: collabStore, pollIntervalMs: env.realtime.pollIntervalMs },
-    persist: async (room, text, expectedUpdatedAt, principal) => {
-      const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt)
+    persist: async (room, text, expectedUpdatedAt, principal, editors) => {
+      const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt, editors.map(({ id }) => id))
       if (result.ok) {
         void pageWriteEffects({
           action: 'updated',
