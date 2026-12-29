@@ -152,7 +152,7 @@ onBeforeUnmount(() => {
 <template>
   <section>
     <div class="mb-3">
-      <button class="quiet-link mb-3 text-sm" type="button" @click="emit('close')">{{ t('allMigrations') }}</button>
+      <button class="quiet-link mb-3 text-left text-sm" type="button" @click="emit('close')">{{ t('allMigrations') }}</button>
       <h2 v-if="job" ref="heading" class="break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
       <p v-if="job" class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatDateTime(job.createdAt) }}</p>
     </div>

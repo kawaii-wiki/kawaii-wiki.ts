@@ -144,7 +144,7 @@ async function decide(): Promise<void> {
               </details>
             </td>
             <td v-if="editable" class="p-3">
-              <button v-if="canDecide(item)" class="btn-ghost" type="button" :aria-label="t('migrationDecideItem', { name: item.title })" @click="edit(item)">{{ t('migrationDecide') }}</button>
+              <button v-if="canDecide(item)" class="btn-ghost whitespace-nowrap" type="button" :aria-label="t('migrationDecideItem', { name: item.title })" @click="edit(item)">{{ t('migrationDecide') }}</button>
             </td>
           </tr>
         </tbody>

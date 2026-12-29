@@ -1444,6 +1444,7 @@ export const ja = {
   migrationWhyExcluded: '管理者が対象から外しました。',
   migrationWhyTooLarge: '大きすぎます。',
   migrationWhyFileType: 'この種類のファイルは保存できません。',
+  migrationWhyFileContent: '内容がファイル名と合わないか、この種類のファイルは保存できません。',
   migrationWhyMissingFile: 'ファイルがありません。',
   migrationWhyWriteFailed: 'Wikiに保存できませんでした。',
   migrationWhyFollowUpFailed: '書き込みましたが、通知、Webhook、Gitへの反映が抜けている可能性があります。',

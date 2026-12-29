@@ -1445,6 +1445,7 @@ export const en = {
   migrationWhyExcluded: 'An administrator left it out.',
   migrationWhyTooLarge: 'It is too large.',
   migrationWhyFileType: 'Files of this type cannot be stored here.',
+  migrationWhyFileContent: 'Its content does not match its name, or files of this type cannot be stored here.',
   migrationWhyMissingFile: 'The file is missing.',
   migrationWhyWriteFailed: 'The wiki could not store it.',
   migrationWhyFollowUpFailed: 'It was written, but a notification, a webhook or the Git mirror may be missing.',

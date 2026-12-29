@@ -112,7 +112,7 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
       const filename = item.filename.split(/[/\\]/).at(-1)?.trim().slice(0, 200).toWellFormed() || 'file'
       const mime = await acceptedMime(bytes, filename, item.mime)
       if (!mime) {
-        return { ...failed(record, 'asset-type', 'Files of this type cannot be stored here.'), fidelity: 'unsupported', size: bytes.byteLength }
+        return { ...failed(record, 'asset-type', 'The content of the file does not match its name, or files of this type cannot be stored here.'), fidelity: 'unsupported', size: bytes.byteLength }
       }
       const staged: StagedAsset = { filename, mime, folder: item.folder ?? '', metadata: item.metadata }
       await deps.files.putFile(job.sourceKey, record.id, bytes)

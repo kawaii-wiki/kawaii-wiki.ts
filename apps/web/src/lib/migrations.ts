@@ -46,7 +46,7 @@ const remarks: Texts = {
   excluded: 'migrationWhyExcluded',
   // Why it could not be read or written
   'too-large': 'migrationWhyTooLarge',
-  'asset-type': 'migrationWhyFileType',
+  'asset-type': 'migrationWhyFileContent',
   'file-type': 'migrationWhyFileType',
   'missing-file': 'migrationWhyMissingFile',
   'write-failed': 'migrationWhyWriteFailed',
