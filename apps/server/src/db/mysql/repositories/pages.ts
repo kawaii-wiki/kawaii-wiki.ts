@@ -2,7 +2,24 @@ import { and, asc, desc, eq, getTableColumns, lt, ne, notExists, sql } from 'dri
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { SearchIndexer } from '../../../services/search.ts'
 import type { MysqlDb } from '../client.ts'
-import { baseRows, pageAnalytics, pageAssetRefs, pageComments, pageRedirects, pageRevisions, pages, searchOutbox, users } from '../schema.ts'
+import {
+  baseRows,
+  pageAnalytics,
+  pageAssetRefs,
+  pageComments,
+  pageExternalReviews,
+  pageRedirects,
+  pageReviewDecisions,
+  pageReviewPeople,
+  pageReviewReminders,
+  pageReviews,
+  pageRevisions,
+  pages,
+  pageMetadataRevisions,
+  pageTextAuthors,
+  searchOutbox,
+  users,
+} from '../schema.ts'
 import { forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import {
   DuplicatePagePathError,
@@ -154,6 +171,14 @@ export const createMysqlPageWriteRepository = (
         if (current?.updatedAt !== input.expectedUpdatedAt) throw new StalePageWriteError()
       }
       if (input.revision) await insertRevision(tx, input.revision)
+      if (input.revision && input.keepsText) {
+        await tx.insert(pageMetadataRevisions).values({ revisionId: input.revision.id, pageId: input.pageId })
+      }
+      const changedAt = input.changes.updatedAt ?? Date.now()
+      for (const userId of input.textAuthorIds ?? []) {
+        await tx.insert(pageTextAuthors).values({ pageId: input.pageId, userId, changedAt })
+          .onDuplicateKeyUpdate({ set: { changedAt } })
+      }
       await tx.update(pages).set(input.changes).where(eq(pages.id, input.pageId))
       if (input.editorId !== undefined) await touchBaseRow(tx, input.pageId, input.editorId, input.changes.updatedAt ?? Date.now())
       const [updated] = await tx.select().from(pages).where(eq(pages.id, input.pageId)).limit(1)
@@ -275,6 +300,15 @@ export const createMysqlPageWriteRepository = (
       await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
+      for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) {
+        await tx.delete(pageReviewPeople).where(eq(pageReviewPeople.reviewId, id))
+        await tx.delete(pageReviewDecisions).where(eq(pageReviewDecisions.reviewId, id))
+        await tx.delete(pageReviewReminders).where(eq(pageReviewReminders.reviewId, id))
+      }
+      await tx.delete(pageReviews).where(eq(pageReviews.pageId, pageId))
+      await tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId))
+      await tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId))
+      await tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId))
       await tx.delete(pageRevisions).where(eq(pageRevisions.pageId, pageId))
       await tx.delete(pages).where(eq(pages.id, pageId))
       if (externalSearch) await enqueueSearchOutbox(tx, pageId, 'delete')

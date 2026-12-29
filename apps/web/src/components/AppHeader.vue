@@ -101,7 +101,7 @@ onMounted(async () => {
     ref="headerEl"
     class="app-shell-header sticky top-0 z-10 border-b border-[var(--c-border)] bg-[var(--c-surface)]/90 backdrop-blur"
   >
-    <div class="relative mx-auto flex h-14 min-w-0 max-w-7xl items-center gap-1.5 px-2 sm:gap-3 sm:px-4">
+    <div class="relative mx-auto flex min-h-14 min-w-0 max-w-7xl items-center max-md:flex-wrap gap-1.5 px-2 sm:gap-3 sm:px-4">
       <button
         class="btn-ghost icon-control h-9 w-9 shrink-0 px-0 md:hidden"
         type="button"
@@ -114,7 +114,7 @@ onMounted(async () => {
         <AppIcon name="menu" />
       </button>
 
-      <RouterLink :to="homeTo" class="flex min-w-0 items-center gap-1.5 text-lg font-bold">
+      <RouterLink :to="homeTo" :aria-label="settings.siteTitle" class="flex min-w-0 items-center gap-1.5 text-lg font-bold">
         <img v-if="settings.logoUrl" :src="settings.logoUrl" alt="" class="h-7 w-7 rounded object-cover" />
         <span v-else class="brand-mark" aria-hidden="true">
           <AppIcon name="sparkles" :size="18" />
@@ -122,12 +122,12 @@ onMounted(async () => {
         <span class="hidden max-w-[15rem] truncate sm:inline">{{ settings.siteTitle }}</span>
       </RouterLink>
 
-      <form class="app-header-search hidden min-w-0 max-w-md flex-1 sm:block" @submit.prevent="submitSearch">
+      <form class="app-header-search hidden min-w-32 max-w-md flex-1 sm:block" @submit.prevent="submitSearch">
         <input v-model="q" class="input w-full py-1.5 text-sm sm:text-base" :placeholder="t('search')" :aria-label="t('search')" />
       </form>
 
 
-      <div class="app-header-actions ml-auto flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
+      <div class="app-header-actions ml-auto flex min-w-0 max-w-full shrink-0 items-center gap-1 max-md:flex-wrap max-md:justify-end sm:gap-2">
         <span
           class="hidden items-center gap-1.5 text-xs text-[var(--c-text-muted)] 2xl:inline-flex"
           :title="realtimeLabel"
@@ -177,6 +177,7 @@ onMounted(async () => {
                 <span class="block truncate font-semibold">{{ auth.user.name }}</span>
                 <span class="block text-xs text-[var(--c-text-muted)]">{{ t('viewProfile') }}</span>
               </RouterLink>
+              <RouterLink to="/_reviews" class="menu-item">{{ t('waitingReviews') }}</RouterLink>
               <hr class="my-1 border-[var(--c-border)]" />
             </template>
             <label class="flex items-center justify-between gap-3 px-3 py-2 text-sm">

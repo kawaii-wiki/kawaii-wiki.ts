@@ -10,7 +10,7 @@ export const createPostgresWebhookDeliveryRepository = (db: PostgresDb): Webhook
     return row
   },
   async insert(record) {
-    await db.insert(webhookDeliveries).values(record)
+    await db.insert(webhookDeliveries).values(record).onConflictDoNothing()
   },
   async update(id, changes) {
     await db.update(webhookDeliveries).set(changes).where(eq(webhookDeliveries.id, id))

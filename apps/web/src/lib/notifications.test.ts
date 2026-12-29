@@ -12,6 +12,15 @@ describe('notification text', () => {
     expect(notificationMessage({ kind: 'comment', message: 'Someone commented on Home', payload: { title: 'Home', author: null } })).not.toContain('Someone')
   })
 
+  test('names what happened to a review, and when an approval ends', () => {
+    const until = Date.UTC(2030, 0, 2)
+    const review = (payload: Record<string, unknown>) =>
+      notificationMessage({ kind: 'review', message: 'stored', payload: { title: 'Guide', author: null, until: null, ...payload } })
+    expect(review({ event: 'requested', author: 'Aoi' })).toBe('Aoi asks you to review Guide')
+    expect(review({ event: 'expired', until })).toContain('2030')
+    expect(review({ event: 'something new' })).toBe('stored')
+  })
+
   test('falls back to the stored sentence for older rows and unknown kinds', () => {
     setLocale('ja')
     expect(notificationMessage({ kind: 'page', message: 'Home was updated', payload: { action: 'updated' } })).toBe('Home was updated')

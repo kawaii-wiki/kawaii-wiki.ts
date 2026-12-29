@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test'
+import type { Principal } from '@kawaii-wiki/core'
 import { createCollabHub } from './collab.ts'
 import { createClient, editor, noopConn } from './collab-test-support.ts'
 
@@ -114,6 +115,55 @@ describe('collab hub', () => {
     expect(stored.text).toBe('someone else')
     client.disconnect()
     expect(hub.roomCount()).toBe(0) // nobody may come back to the outdated text
+  })
+
+  test('a save names everyone who typed since the last one, also after a member saved by hand', async () => {
+    let stored = { text: 'a', updatedAt: 1 }
+    const saves: string[][] = []
+    let refuse = false
+    const hub = createCollabHub({
+      debounceMs: 1,
+      maxWaitMs: 1,
+      persist: (_room, text, _expected, _principal, editors) => {
+        if (refuse) throw new Error('database is away')
+        stored = { text, updatedAt: stored.updatedAt + 1 }
+        saves.push(editors.map(({ id }) => id).sort())
+        return stored.updatedAt
+      },
+    })
+    const people = ['one', 'two'].map((id): Principal => ({ id, role: 'editor' }))
+    const [one, two] = people.map((principal) => {
+      const client = createClient(hub, 'docs/a', () => stored)
+      client.connect(null, principal)
+      return client
+    })
+    one!.type('b')
+    two!.type('c')
+    await Bun.sleep(10)
+    two!.type('d')
+    await Bun.sleep(10)
+    expect(saves).toEqual([['one', 'two'], ['two']])
+
+    // What could not be saved is still theirs at the next attempt.
+    refuse = true
+    one!.type('e')
+    await Bun.sleep(5)
+    refuse = false
+    await Bun.sleep(10)
+    expect(saves.at(-1)).toEqual(['one'])
+
+    // The revision of a manual save names one of them. The other is saved separately.
+    one!.type('f')
+    two!.type('g')
+    const previous = { path: 'docs/a', content: stored.text, updatedAt: stored.updatedAt }
+    stored = { text: one!.text(), updatedAt: stored.updatedAt + 1 }
+    hub.saved({ path: 'docs/a', content: stored.text, updatedAt: stored.updatedAt }, previous, one!.session(), people[0]!)
+    await Bun.sleep(10)
+    expect(saves.at(-1)).toEqual(['two'])
+    const count = saves.length
+    await Bun.sleep(10)
+    expect(saves).toHaveLength(count)
+    hub.stop()
   })
 
   test('a member can save by hand on top of autosaves, and autosave goes on afterwards', async () => {

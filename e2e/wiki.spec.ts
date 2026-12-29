@@ -411,3 +411,83 @@ test('a Base is made in the text of a page and filled in with the keyboard', asy
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main')).toEqual([])
 })
+
+test('a page is submitted, approved by someone else, and no longer verified after an edit', async ({ page, request }) => {
+  const send = async (method: string, path: string, token: string | null, data?: unknown) => {
+    const response = await request.fetch(path, { method, data, headers: token ? { authorization: `Bearer ${token}` } : {} })
+    expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true)
+    return await response.json()
+  }
+  const signIn = async (token: string): Promise<void> => {
+    await page.goto('/_login')
+    await page.evaluate((value) => localStorage.setItem('token', value), token)
+  }
+  const fitsTheScreen = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    // Nothing is cut off either: a table that is wider scrolls.
+    && [...document.querySelectorAll('main table')].every((table) => {
+      const box = table.parentElement!
+      return box.scrollWidth <= box.clientWidth || getComputedStyle(box).overflowX === 'auto'
+    }))
+
+  const owner = await send('POST', '/api/auth/login', null, { email: 'owner@example.com', password: 'correct horse battery staple' })
+  const reviewer = await send('POST', '/api/auth/register', null, { email: 'reviewer@example.com', name: 'E2E Reviewer', password: 'correct horse battery staple' })
+  await send('PUT', '/api/admin/users/role', owner.token, { userId: reviewer.user.id, role: 'editor' })
+  await send('POST', '/api/pages', owner.token, { path: 'reviewed', title: 'Reviewed Page', content: 'First version', status: 'verified' })
+  await send('PUT', '/api/admin/settings', owner.token, { themePreset: 'classic' })
+  const badge = page.locator('article header')
+  const barriers = async () => {
+    // Colours are only right once a dialog has faded in.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    return await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main, [role="dialog"]')
+  }
+
+  await signIn(owner.token)
+  await page.goto('/reviewed')
+  await page.getByText('More actions', { exact: true }).click()
+  await page.getByRole('button', { name: 'Submit for review' }).click()
+  const submission = page.getByRole('dialog', { name: 'Submit for review' })
+  await submission.getByLabel('E2E Reviewer').check()
+  await submission.getByRole('button', { name: 'Submit for review' }).click()
+  await expect(badge.getByText('In review')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+
+  await signIn(reviewer.token)
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/_reviews')
+  await expect(page.getByRole('main').getByRole('link', { name: 'Reviewed Page' })).toBeVisible()
+  expect(await barriers()).toEqual([])
+  await page.getByRole('main').getByRole('link', { name: 'Reviewed Page' }).click()
+  const approve = page.getByRole('region', { name: 'Review' }).getByRole('button', { name: 'Approve', exact: true })
+  await expect(approve).toBeVisible()
+  expect(await fitsTheScreen()).toBe(true)
+  expect(await barriers()).toEqual([])
+  // The dialog works with the keyboard, and gives the focus back.
+  await approve.press('Enter')
+  const decision = page.getByRole('dialog', { name: 'Approve' })
+  await expect(decision.getByLabel('Comment (optional)')).toBeFocused()
+  expect(await barriers()).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(approve).toBeFocused()
+  await approve.press('Enter')
+  await decision.getByRole('button', { name: 'Approve' }).click()
+  await expect(badge.getByText('Verified')).toBeVisible()
+
+  await send('PUT', '/api/page?path=reviewed', owner.token, { content: 'Second version' })
+  await page.goto('/reviewed')
+  await expect(badge.getByText('Changed since review')).toBeVisible()
+  await expect(badge.getByText('Verified')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Show the reviewed version' }).click()
+  await expect(page).toHaveURL(/\?revision=/)
+  await expect(page.getByRole('combobox', { name: /^From/ })).toHaveValue(new URL(page.url()).searchParams.get('revision')!)
+  await expect(page.locator('del')).toHaveText('First')
+
+  await signIn(owner.token)
+  await page.goto('/_admin#reviews')
+  await expect(page.getByRole('link', { name: 'Reviewed Page' })).toBeVisible()
+  expect(await fitsTheScreen()).toBe(true)
+  expect(await barriers()).toEqual([])
+  await page.goto('/_admin#review-policies')
+  await expect(page.getByRole('heading', { name: 'New review policy' })).toBeVisible()
+  expect(await fitsTheScreen()).toBe(true)
+  expect(await barriers()).toEqual([])
+})

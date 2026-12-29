@@ -88,7 +88,7 @@ const readText = async (app: App, assetId: string, text: string): Promise<void> 
 const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'HIDDEN-ATTACHMENT', 'hidden-file']
 const PATH_TOKEN = 'hidden-path'
 
-/** Everything a hidden page touches: body, label, comment, asset, the text of an attachment, link, revision and an old path. */
+/** Everything a hidden page touches: body, label, comment, asset, the text of an attachment, link, revision, review and an old path. */
 const addHiddenPage = async (app: App, admin: { token: string }, path: string, status: string): Promise<string[]> => {
   const asset = await upload(app, admin.token, 'hidden-file.png', 'hidden-file-folder')
   const attachment = await upload(app, admin.token, 'hidden-file.pdf', 'hidden-file-folder', pdfFile({ pages: ['x'] }), PDF_MIME)
@@ -100,6 +100,10 @@ const addHiddenPage = async (app: App, admin: { token: string }, path: string, s
   await send(app, 'POST', '/api/page/move', { oldPath: `old/${path}`, newPath: path }, admin.token)
   await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, admin.token)
   await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, admin.token)
+  await send(app, 'POST', '/api/admin/review-policies', {
+    pathPrefix: '', requiredApprovals: 1, separateDuties: false, reviewers: [], validDays: null, remindDays: 14,
+  }, admin.token)
+  await send(app, 'POST', '/api/page/review/submit', { path, message: 'HIDDEN-BODY message' }, admin.token)
   return [`old/${path}`, path, asset.url, attachment.url]
 }
 

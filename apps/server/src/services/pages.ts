@@ -239,12 +239,14 @@ export interface PageService {
    * Lightweight content save (no revision) — used by collaborative autosave.
    * `expectedContent` lets a save continue after a change that left the text
    * alone, such as a label that an automation rule added.
+   * `authorIds` are the people whose changes are saved, which no revision names.
    */
   saveContent(
     path: string,
     content: string,
     principal: Principal | null,
     expectedUpdatedAt?: number | null,
+    authorIds?: readonly string[],
   ): Promise<Result<PageRecord, AppError>>
   restoreRevision(path: string, revisionId: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   archive(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
@@ -343,6 +345,9 @@ export const createPageService = (
     action, createdAt: now,
   })
 
+  /** `updatedAt` is also the version that editors and reviews compare, so every write must move it. */
+  const nextVersion = (page: Pick<PageRecord, 'updatedAt'>): number => Math.max(Date.now(), page.updatedAt + 1)
+
   const writeExistingPage = async (
     current: PageRecord,
     next: {
@@ -364,16 +369,18 @@ export const createPageService = (
     principal: Principal | null,
     revisionAction: 'updated' | null,
     onlyIfUnchanged = false,
+    textAuthorIds: readonly string[] = [],
   ): Promise<PageRecord | undefined> => {
     const { html, toc } = renderPageMarkdown(next.content)
-    // `updatedAt` is also the version that editors compare, so every write must move it.
-    const now = Math.max(Date.now(), current.updatedAt + 1)
+    const now = nextVersion(current)
 
     const page = await pageWrites.writeExisting({
       pageId: current.id,
       editorId: principal?.id ?? null,
       ...(onlyIfUnchanged ? { expectedUpdatedAt: current.updatedAt } : {}),
       revision: revisionAction ? revisionFor(current, principal, revisionAction, now) : null,
+      keepsText: next.title === current.title && next.description === current.description && next.content === current.content,
+      textAuthorIds,
       changes: {
           title: next.title,
           description: next.description,
@@ -758,7 +765,7 @@ export const createPageService = (
       return ok({ page: page.value, created: true })
     },
 
-    async saveContent(path, content, principal, expectedUpdatedAt = null) {
+    async saveContent(path, content, principal, expectedUpdatedAt = null, authorIds = principal ? [principal.id] : []) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:update', current.path)
@@ -787,7 +794,7 @@ export const createPageService = (
       // Lightweight save for collaborative autosave: refresh content + render +
       // search index WITHOUT snapshotting a revision (explicit Save does that).
       try {
-        const page = await writeExistingPage(current, validated.value, principal, null, expectedUpdatedAt !== null)
+        const page = await writeExistingPage(current, validated.value, principal, null, expectedUpdatedAt !== null, authorIds)
         return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being saved`))
       } catch (error) {
         if (error instanceof StalePageWriteError) return err(changedOutside)
@@ -832,7 +839,7 @@ export const createPageService = (
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:delete', current.path)
       if (!allowed.ok) return allowed
-      const now = Date.now()
+      const now = nextVersion(current)
       const page = await pageWrites.setLifecycle({
         pageId: current.id,
         lifecycle: 'archived',
@@ -850,7 +857,7 @@ export const createPageService = (
       const allowed = requirePagePermission(principal, 'page:update', current.path)
       if (!allowed.ok) return allowed
       if (current.lifecycle === 'active') return ok(current)
-      const now = Date.now()
+      const now = nextVersion(current)
       const page = await pageWrites.setLifecycle({
         pageId: current.id,
         lifecycle: 'active',
@@ -894,19 +901,20 @@ export const createPageService = (
       const existing = await findByPath(v.path)
       if (existing) return err(pathConflict(existing, v.path))
 
-      const now = Date.now()
+      const now = nextVersion(current)
       const rewrittenPages: RewrittenPageWrite[] = []
       for (const candidate of await pageReads.listActive()) {
         const content = rewritePageLinks(candidate.content, current.path, v.path)
         if (content === candidate.content) continue
         const rendered = renderPageMarkdown(content)
+        const rewrittenAt = nextVersion(candidate)
         rewrittenPages.push({
           pageId: candidate.id,
           content,
           renderedHtml: rendered.html,
           toc: JSON.stringify(rendered.toc),
-          updatedAt: now,
-          revision: revisionFor(candidate, principal, 'updated', now),
+          updatedAt: rewrittenAt,
+          revision: revisionFor(candidate, principal, 'updated', rewrittenAt),
         })
       }
       const page = await pageWrites.move({
@@ -928,7 +936,7 @@ export const createPageService = (
       const allowed = requirePagePermission(principal, 'page:delete', current.path)
       if (!allowed.ok) return allowed
 
-      const now = Date.now()
+      const now = nextVersion(current)
       const deleted = await pageWrites.remove({
         pageId: current.id,
         path: current.path,

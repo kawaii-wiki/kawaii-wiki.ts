@@ -35,6 +35,11 @@ import {
   SEARCH_OUTBOX_OPERATIONS,
   BASE_KINDS,
   BASE_LIFECYCLES,
+  REVIEW_STEPS,
+  REVIEW_PERSON_ROLES,
+  REVIEWER_TYPES,
+  REVIEW_DECISIONS,
+  REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
 } from '../schema-enums'
@@ -311,6 +316,118 @@ export const pageRevisions = pgTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('revisions_page_idx').on(t.pageId), index('revisions_created_idx').on(t.createdAt)],
+)
+
+// One submission of a page for review. The highest number of a page is its current review.
+export const pageReviews = pgTable(
+  'page_reviews',
+  {
+    id: text('id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    number: millis('number').notNull(),
+    revisionId: text('revision_id').notNull(),
+    step: text('step', { enum: REVIEW_STEPS }).notNull(),
+    version: millis('version').notNull(),
+    requiredApprovals: millis('required_approvals').notNull(),
+    separateDuties: boolean('separate_duties').notNull(),
+    validDays: millis('valid_days'),
+    remindDays: millis('remind_days').notNull(),
+    submittedBy: text('submitted_by').notNull(),
+    submittedAt: millis('submitted_at').notNull(),
+    pageVersion: millis('page_version').notNull(),
+    message: text('message').notNull(),
+    decidedAt: millis('decided_at'),
+    expiresAt: millis('expires_at'),
+  },
+  (t) => [
+    index('page_reviews_page_idx').on(t.pageId, t.number),
+    index('page_reviews_step_idx').on(t.step),
+    index('page_reviews_revision_idx').on(t.revisionId),
+  ],
+)
+
+// Who wrote the text under review, and who was asked to review it.
+export const pageReviewPeople = pgTable(
+  'page_review_people',
+  {
+    reviewId: text('review_id').notNull(),
+    role: text('role', { enum: REVIEW_PERSON_ROLES }).notNull(),
+    subjectType: text('subject_type', { enum: REVIEWER_TYPES }).notNull(),
+    subjectId: text('subject_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.reviewId, t.role, t.subjectType, t.subjectId] })],
+)
+
+export const pageReviewDecisions = pgTable(
+  'page_review_decisions',
+  {
+    reviewId: text('review_id').notNull(),
+    userId: text('user_id').notNull(),
+    decision: text('decision', { enum: REVIEW_DECISIONS }).notNull(),
+    comment: text('comment').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.reviewId, t.userId, t.decision] })],
+)
+
+// Reminders that were sent. The key makes sure that only one server instance sends each.
+export const pageReviewReminders = pgTable(
+  'page_review_reminders',
+  {
+    reviewId: text('review_id').notNull(),
+    kind: text('kind', { enum: REVIEW_REMINDER_KINDS }).notNull(),
+    dueAt: millis('due_at').notNull(),
+    claimedAt: millis('claimed_at').notNull(),
+    publishedAt: millis('published_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.reviewId, t.kind, t.dueAt] }),
+    index('page_review_reminders_published_idx').on(t.publishedAt),
+  ],
+)
+
+// Who changed the text of a page without a revision to show for it: shared editing saves without one, and old ones are purged.
+export const pageTextAuthors = pgTable(
+  'page_text_authors',
+  {
+    pageId: text('page_id').notNull(),
+    userId: text('user_id').notNull(),
+    changedAt: millis('changed_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pageId, t.userId] })],
+)
+
+// Revisions of saves that left the text alone. The text can still differ from the next revision, because shared editing saves without one.
+export const pageMetadataRevisions = pgTable('page_metadata_revisions', {
+  revisionId: text('revision_id').primaryKey(),
+  pageId: text('page_id').notNull(),
+}, (t) => [index('page_metadata_revisions_page_idx').on(t.pageId)])
+
+export const reviewPolicies = pgTable('review_policies', {
+  id: text('id').primaryKey(),
+  pathPrefix: text('path_prefix').notNull().unique(),
+  requiredApprovals: millis('required_approvals').notNull(),
+  separateDuties: boolean('separate_duties').notNull(),
+  reviewers: text('reviewers').notNull(),
+  validDays: millis('valid_days'),
+  remindDays: millis('remind_days').notNull(),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+})
+
+// Reviews that came with an import. They are shown for reference and never verify a page.
+export const pageExternalReviews = pgTable(
+  'page_external_reviews',
+  {
+    id: text('id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    origin: text('origin').notNull(),
+    textHash: text('text_hash').notNull(),
+    data: text('data').notNull(),
+    importedBy: text('imported_by'),
+    importedAt: millis('imported_at').notNull(),
+  },
+  (t) => [index('page_external_reviews_page_idx').on(t.pageId)],
 )
 
 export const pageComments = pgTable(

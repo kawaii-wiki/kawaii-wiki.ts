@@ -5,7 +5,7 @@ import {
   valueAfterMove, valueForGroup, valueLabel, viewLink,
 } from './bases'
 
-const property = (type: string, config: BaseProperty['config'] = {}, id = 'p'): BaseProperty => ({ ...{ position: 'a', version: 1 }, id, name: 'Name', type, config } as BaseProperty)
+const property = (type: string, config: BaseProperty['config'] = {}, id = 'p'): BaseProperty => ({ id, name: 'Name', type, config, position: 'a', version: 1 } as unknown as BaseProperty)
 const none = { users: {}, pages: {}, files: {} }
 const options = [{ id: 'a', name: 'Open', color: 'blue' as const }, { id: 'b', name: 'Done', color: 'green' as const }]
 

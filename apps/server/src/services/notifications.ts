@@ -1,5 +1,6 @@
 import { err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
 import type { NotificationRecord, NotificationRepository } from '../repositories/notifications.ts'
+import type { PageListingRecord } from '../repositories/pages.ts'
 import type { CommentView } from './comments.ts'
 import { isPublished } from './page-access.ts'
 
@@ -24,8 +25,45 @@ export interface NotificationService {
   watch(principal: Principal | null, path: string, watching: boolean): Promise<Result<{ path: string; watching: boolean }, AppError>>
   watching(principal: Principal | null, path: string): Promise<Result<{ path: string; watching: boolean }, AppError>>
   notifyComment(comment: CommentView): Promise<void>
+  notifyReview(
+    userIds: readonly string[],
+    event: ReviewNotificationEvent,
+    page: Pick<PageListingRecord, 'path' | 'title'>,
+    author: string | null,
+  ): Promise<void>
   pageChanged(action: string, path: string, from: string | undefined, actorId: string | null): Promise<void>
 }
+
+export type ReviewNotificationEvent =
+  | 'requested' | 'approved' | 'changes-requested' | 'withdrawn' | 'revoked' | 'expiring' | 'expired' | 'outdated'
+
+const REVIEW_MESSAGES: Record<ReviewNotificationEvent, (title: string, author: string) => string> = {
+  requested: (title, author) => `${author} asks you to review ${title}`,
+  approved: (title, author) => `${author} approved ${title}`,
+  'changes-requested': (title, author) => `${author} requested changes to ${title}`,
+  withdrawn: (title, author) => `${author} withdrew ${title} from review`,
+  revoked: (title, author) => `${author} revoked the approval of ${title}`,
+  expiring: (title) => `The approval of ${title} ends soon`,
+  expired: (title) => `The approval of ${title} has ended`,
+  outdated: (title) => `${title} changed after it was approved`,
+}
+
+export const reviewNotification = (
+  userId: string,
+  event: ReviewNotificationEvent,
+  page: Pick<PageListingRecord, 'path' | 'title'>,
+  { author = null, until = null }: { readonly author?: string | null; readonly until?: number | null },
+  createdAt: number,
+): NotificationRecord => ({
+  id: crypto.randomUUID(),
+  userId,
+  kind: 'review',
+  path: page.path,
+  message: REVIEW_MESSAGES[event](page.title, author ?? 'Someone'),
+  payload: JSON.stringify({ event, title: page.title, author, until }),
+  readAt: null,
+  createdAt,
+})
 
 const parsePayload = (value: string): Record<string, unknown> => {
   try {
@@ -136,6 +174,11 @@ export const createNotificationService = (repository: NotificationRepository): N
           author: comment.authorName,
         })
       }
+    },
+
+    async notifyReview(userIds, event, page, author) {
+      const now = Date.now()
+      for (const userId of userIds) await repository.insert(reviewNotification(userId, event, page, { author }, now))
     },
 
     async pageChanged(action, path, from, actorId) {

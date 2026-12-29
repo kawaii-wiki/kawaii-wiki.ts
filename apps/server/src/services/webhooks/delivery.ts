@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { isIP } from 'node:net'
 import { err, notFound, ok, requirePermission, validationError } from '@kawaii-wiki/core'
 import type {
@@ -51,6 +51,10 @@ const errorMessage = (error: unknown, maxErrorBytes: number): string =>
 
 const signPayload = (secret: string, timestamp: string, payload: string): string =>
   `sha256=${createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex')}`
+
+/** The same event to the same subscription is the same delivery. */
+const deliveryId = (eventId: string, subscriptionId: string): string =>
+  createHash('sha256').update(`${eventId}\n${subscriptionId}`).digest('hex').slice(0, 32)
 
 const retryAt = (now: number, attempts: number, policy: WebhookDeliveryPolicy): number | null => {
   if (attempts >= policy.maxAttempts) return null
@@ -228,7 +232,7 @@ export const createWebhookDelivery = (
   const enqueue = async (subscription: WebhookSubscriptionRecord, payload: WebhookPayload): Promise<WebhookDeliveryRecord> => {
     const createdAt = now()
     const delivery: WebhookDeliveryRecord = {
-      id: crypto.randomUUID(),
+      id: deliveryId(payload.id, subscription.id),
       subscriptionId: subscription.id,
       eventId: payload.id,
       eventType: payload.type,

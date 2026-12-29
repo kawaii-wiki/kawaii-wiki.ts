@@ -2,9 +2,10 @@
 import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
 import { starterProperties } from '@/lib/bases'
-import { Api, type Page, type PageExportFormat, type PageInsight, type PageShareView } from '@/lib/api'
+import { Api, type Page, type PageExportFormat, type ReviewSummary, type PageInsight, type PageShareView } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
+import ReviewBadge from '@/components/ReviewBadge.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useAuth } from '@/stores/auth'
 import { useCopyUrl } from '@/composables/useCopyUrl'
@@ -20,8 +21,11 @@ const props = defineProps<{
   page: Page
   canEdit: boolean
   homePath?: string
+  review?: ReviewSummary | null
+  /** The page can be submitted for its first review. */
+  canSubmitReview?: boolean
 }>()
-const emit = defineEmits<{ baseAdded: [] }>()
+const emit = defineEmits<{ submitReview: []; baseAdded: [] }>()
 const auth = useAuth()
 const dialogs = useDialogs()
 const router = useRouter()
@@ -61,6 +65,8 @@ const coverStyle = computed(() =>
     : {},
 )
 
+// A reviewed page shows what the review says. These two say something that it does not.
+const showsStatus = computed(() => !props.review || props.page.status === 'draft' || props.page.status === 'outdated')
 const childPath = computed(() => `${props.page.path}/new-page`)
 const labels = computed(() => props.page.labels.filter((label) => !label.startsWith('kawaii-wiki-')))
 const reviewDate = computed(() =>
@@ -276,7 +282,8 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
     <div class="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div class="min-w-0">
         <div class="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
-          <StatusBadge :status="page.status" />
+          <ReviewBadge v-if="review" :review="review" />
+          <StatusBadge v-if="showsStatus" :status="page.status" />
           <time :datetime="new Date(page.updatedAt).toISOString()">{{ t('updated', { date: updated }) }}</time>
           <span v-if="reviewDate">{{ t('review', { date: reviewDate }) }}</span>
         </div>
@@ -318,6 +325,7 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
                 <button class="menu-item" type="button" @click="duplicatePage">{{ t('duplicate') }}</button>
                 <button class="menu-item" type="button" @click="movePath = page.path">{{ t('move') }}</button>
               </template>
+              <button v-if="canSubmitReview" class="menu-item" type="button" @click="emit('submitReview')">{{ t('submitForReview') }}</button>
               <hr class="my-1 border-[var(--c-border)]" />
               <RouterLink :to="'/_history/' + page.path" class="menu-item">{{ t('history') }}</RouterLink>
               <button class="menu-item" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>

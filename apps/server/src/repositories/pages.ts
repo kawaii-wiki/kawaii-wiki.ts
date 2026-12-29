@@ -1,4 +1,5 @@
 import type { BaseRowWrite } from './bases.ts'
+import type { PAGE_REVISION_ACTIONS } from '../db/schema-enums.ts'
 
 export type PageLifecycle = 'active' | 'archived' | 'deleted'
 export type PageStatus = 'draft' | 'in-review' | 'verified' | 'outdated'
@@ -42,7 +43,7 @@ export interface PageRevisionWithAuthorRecord {
   readonly content?: string
   readonly authorId: string | null
   readonly authorName: string | null
-  readonly action: 'created' | 'updated' | 'moved' | 'deleted' | 'archived' | 'restored' | 'purged'
+  readonly action: (typeof PAGE_REVISION_ACTIONS)[number]
   readonly createdAt: number
 }
 
@@ -105,6 +106,10 @@ export interface ExistingPageWrite {
   readonly expectedUpdatedAt?: number
   /** Who edits the page. When the page is a row of a Base, the row counts as edited by them. */
   readonly editorId?: string | null
+  /** The save changed other things than title, description and content. */
+  readonly keepsText?: boolean
+  /** People who changed the text, for a write without a revision that names them. */
+  readonly textAuthorIds?: readonly string[]
 }
 
 export interface PageLifecycleWrite {

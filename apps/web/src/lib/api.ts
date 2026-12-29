@@ -14,6 +14,7 @@ import { treaty } from '@elysia/eden'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { App } from '@kawaii-wiki/server/app'
 import type {
+  AutomationTrigger,
   Page as ServerPage,
   PageSummary as ServerPageSummary,
   SearchResponse as ServerSearchResponse,
@@ -34,6 +35,13 @@ import type {
   BaseSummary,
   BaseView,
   PropertyChange,
+  PageReviewView,
+  ReviewerView,
+  ReviewOverview,
+  ReviewOverviewShow,
+  ReviewPolicyView,
+  ReviewSummary,
+  WaitingReview,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
@@ -44,6 +52,7 @@ import type {
   PublicAuthProvider,
   PublicSettings,
   Role,
+  ReviewerRef,
   SettingsPatch,
   SiteSettings,
 } from '@kawaii-wiki/core'
@@ -51,6 +60,17 @@ import { API_BASE_URL } from './url'
 import { friendlyErrorMessage } from './friendlyErrors'
 
 export type { OwnedPersonalApiKeyView, PersonalApiKeyView } from '@kawaii-wiki/server/contracts'
+export type {
+  ExternalReviewView,
+  PageReviewView,
+  ReviewerView,
+  ReviewOverview,
+  ReviewOverviewItem,
+  ReviewOverviewShow,
+  ReviewPolicyView,
+  ReviewSummary,
+  WaitingReview,
+} from '@kawaii-wiki/server/contracts'
 export type {
   BuiltInNavItem,
   BuiltInNavKey,
@@ -247,6 +267,7 @@ export interface Page {
 }
 export interface PageLookup {
   page: Page
+  review?: ReviewSummary | null
   redirectedFrom: string[]
 }
 export interface PageSummary {
@@ -459,7 +480,7 @@ export interface RecentChange {
   id: string
   path: string
   title: string
-  action: 'created' | 'updated' | 'moved' | 'deleted' | 'archived' | 'restored' | 'purged'
+  action: 'created' | 'updated' | 'moved' | 'deleted' | 'archived' | 'restored' | 'purged' | 'submitted'
   authorId: string | null
   authorName: string | null
   createdAt: number
@@ -494,7 +515,7 @@ export interface PageRevision {
   content: string
   authorId: string | null
   authorName: string | null
-  action: 'created' | 'updated' | 'moved' | 'deleted' | 'archived' | 'restored' | 'purged'
+  action: 'created' | 'updated' | 'moved' | 'deleted' | 'archived' | 'restored' | 'purged' | 'submitted'
   createdAt: number
 }
 export type UserPreferenceKey = 'nav:collapsed' | 'nav:starred' | 'nav:page-order' | 'editor:mode'
@@ -692,7 +713,7 @@ export interface AutomationRuleView {
   priority: number
   stopOnMatch: boolean
   config: {
-    trigger: 'page.created' | 'page.updated' | 'page.deleted' | 'page.moved' | 'comment.created'
+    trigger: AutomationTrigger
     conditions: {
       pathPrefix?: string
       label?: string
@@ -973,7 +994,7 @@ export const Api = {
   },
   trashPages: () => call<{ pages: RawPageSummary[] }>(client().api.pages.trash.get({ query: { limit: 1_000 } })).then((d) => d.pages.map(pageSummaryOf)),
   getPageResult: (path: string) =>
-    call<{ page: RawPage; redirectedFrom: string[] }>(client().api.page.get({ query: { path } }), isPageLookupEnvelope)
+    call<{ page: RawPage; redirectedFrom: string[]; review?: ReviewSummary | null }>(client().api.page.get({ query: { path } }), isPageLookupEnvelope)
       .then((result): PageLookup => ({ ...result, page: pageOf(result.page) })),
   getPage: (path: string) =>
     Api.getPageResult(path).then((d) => d.page),
@@ -1137,6 +1158,7 @@ export const Api = {
       id?: string; ownerId?: string | null; reviewAt?: number | null; publishAt?: number | null
       path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
       content: string; labels: string; status?: Page['status']; locale?: string; navOrder?: number | null; pinned?: boolean
+      reviews?: unknown[]
     }>
     /** Missing in backups of older versions. */
     bases?: Parameters<ReturnType<typeof client>['api']['import']['site']['post']>[0]['bases']
@@ -1311,6 +1333,45 @@ export const Api = {
     call<{ userId: string; groupKey: string }>(
       client().api.admin.groups.members.delete(null, { query: { userId, groupKey } }),
     ),
+  pageReview: (path: string) =>
+    call<PageReviewView>(client().api.page.review.get({ query: { path } })),
+  reviewerCandidates: (path: string) =>
+    call<{ reviewers: ReviewerView[] }>(client().api.page.review.reviewers.get({ query: { path } })).then((d) => d.reviewers),
+  submitReview: (body: { path: string; expectedUpdatedAt?: number; reviewers?: ReviewerRef[]; message?: string }) =>
+    call<{ review: ReviewSummary }>(client().api.page.review.submit.post(body)).then((d) => d.review),
+  approveReview: (body: { path: string; revisionId: string; comment?: string }) =>
+    call<{ review: ReviewSummary }>(client().api.page.review.approve.post(body)).then((d) => d.review),
+  requestReviewChanges: (body: { path: string; revisionId: string; comment: string }) =>
+    call<{ review: ReviewSummary }>(client().api.page.review['request-changes'].post(body)).then((d) => d.review),
+  withdrawReview: (body: { path: string; revisionId: string; comment?: string }) =>
+    call<{ review: ReviewSummary }>(client().api.page.review.withdraw.post(body)).then((d) => d.review),
+  revokeApproval: (body: { path: string; revisionId: string; comment: string }) =>
+    call<{ review: ReviewSummary }>(client().api.page.review.revoke.post(body)).then((d) => d.review),
+  waitingReviews: () =>
+    call<{ reviews: WaitingReview[] }>(client().api.reviews.waiting.get()).then((d) => d.reviews),
+  adminReviews: (query: {
+    show?: ReviewOverviewShow
+    state?: string
+    spaceKey?: string
+    ownerId?: string
+    limit?: number
+    offset?: number
+  } = {}) =>
+    call<ReviewOverview>(client().api.admin.reviews.get({ query })),
+  adminReviewPolicies: () =>
+    call<{ policies: ReviewPolicyView[] }>(client().api.admin['review-policies'].get()).then((d) => d.policies),
+  adminSaveReviewPolicy: (body: {
+    id?: string
+    pathPrefix: string
+    requiredApprovals: number
+    separateDuties: boolean
+    reviewers: ReviewerRef[]
+    validDays: number | null
+    remindDays: number
+  }) =>
+    call<{ policy: ReviewPolicyView }>(client().api.admin['review-policies'].post(body)).then((d) => d.policy),
+  adminDeleteReviewPolicy: (id: string) =>
+    call<{ id: string }>(client().api.admin['review-policies']({ id }).delete()),
   adminPageRules: () =>
     call<{ rules: PageRuleView[] }>(client().api.admin['page-rules'].get()).then((d) => d.rules),
   adminCreatePageRule: (body: {

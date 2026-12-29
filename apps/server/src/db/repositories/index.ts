@@ -27,6 +27,7 @@ import { createSqliteAttachmentSearchRepository } from './attachment-search.ts'
 import { createSqliteSettingsRepository } from './settings.ts'
 import { createSqliteBaseRepository } from './bases.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
+import { createSqliteReviewRepository } from './reviews.ts'
 
 /**
  * Repository composition boundary for the active database driver.
@@ -62,4 +63,5 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   settings: createSqliteSettingsRepository(db),
   pageReads: createSqlitePageReadRepository(db),
   bases: createSqliteBaseRepository(db),
+  reviews: createSqliteReviewRepository(db),
 })

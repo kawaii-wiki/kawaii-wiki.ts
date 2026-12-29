@@ -30,4 +30,40 @@ APIキーは`Authorization: Bearer <key>`を使用し、割り当てられたロ
 
 管理者は `GET /api/admin/attachment-texts`（`state`、`limit`、`offset`）で、ファイルごとの本文の状態を確認できます。`state` は `pending`、`done`、`no-text`、`encrypted`、`corrupt`、`too-large`、`failed` のいずれかで、補足があるときは `reason` に理由が入ります。`POST /api/admin/attachment-texts/retry` に `assetIds`（最大100件）または `states` を送ると、ファイルをもう一度読み取ります。
 
+## ページのレビュー
+
+ページの `status` は、これまでどおり編集者が設定します。レビューの状態はそれとは別に、`GET /api/page` の `review` に入ります。一度もレビューに出していないページでは `null` です。
+
+| `review.state` | 意味 |
+| --- | --- |
+| `draft` | 未承認。取り下げか取り消しのあと、または `outdated: true` ならその後に変更あり |
+| `in-review` | 承認待ち |
+| `changes-requested` | 修正の依頼あり。修正したあと、もう一度レビューに出す |
+| `approved` | 承認済みで、まだ公開していない |
+| `verified` | 承認済みで、公開中 |
+| `expired` | 承認の期限切れ |
+
+`review.revisionId` は、レビューに出した版です。状態が承認済みなら、承認した版でもあります。サーバーは読み込みのたびに、この版の題名、説明、本文を今のページと比べます。違いがあれば、だれが何で変更したかに関係なく、承認は無効になります。
+
+| ルート | 用途 |
+| --- | --- |
+| `GET /api/page/review?path=` | レビューの状態。ページに関わる人には、判断の内容とできる操作も返す |
+| `GET /api/page/review/reviewers?path=` | ページをレビューできる人とグループ |
+| `POST /api/page/review/submit` | `path`。任意で `expectedUpdatedAt`、`reviewers`、`message` |
+| `POST /api/page/review/approve` | `path`、`revisionId`。任意で `comment` |
+| `POST /api/page/review/request-changes` | `path`、`revisionId`、`comment` |
+| `POST /api/page/review/withdraw` | `path`。任意で `revisionId`、`comment` |
+| `POST /api/page/review/revoke` | `path`、`comment`。任意で `revisionId` |
+| `GET /api/reviews/waiting` | ログイン中の人のレビュー待ちページ |
+| `GET /api/admin/reviews` | 全ページの一覧。`show`（`all`、`verified`、`unverified`、`stale`）、`state`、`spaceKey`、`ownerId`、`limit`、`offset` で絞り込む |
+| `GET`・`POST /api/admin/review-policies`、`DELETE /api/admin/review-policies/{id}` | パスごとのルール。`POST` に `id` を付けると変更になる |
+
+レビューに出すことと取り下げには `page:update`、ほかの判断には `page:review` の権限が必要です。編集者と管理者は両方を持ち、ページルールでパスごとに許可や拒否ができます。承認は人が行うものなので、APIキーはレビューを読めますが、提出や判断はできません。途中でページかレビューが変わっていた場合、判断は `409` になります。
+
+Webhookと自動化ルールには、`page.review_submitted`、`page.review_approved`（最後の承認で1回）、`page.review_changes_requested`、`page.review_withdrawn`、`page.review_revoked`、`page.review_expiring`、`page.review_expired`、`page.review_outdated` のイベントが届きます。最後のイベントは、承認したページが変更されたときに送ります。失敗のあとに送り直すイベントは `id` が同じで、各Webhookには1回だけ配信します。
+
+`GET /api/export/site` は、ページごとの `reviews` に承認した人の名前も含めます。`POST /api/import/site` で取り込むと、元のWikiのアドレスと一緒に `GET /api/page/review` の `external` に表示されます。書き出した元のWikiに戻した場合も含めて、ページの承認にはなりません。
+
+## 破壊的変更
+
 破壊的変更は新しいメジャーアプリケーションリリースを必要とします。バージョン管理されたWebhookペイロードは、新しいペイロードバージョンを独立して導入でき、古いサポートされているバージョンは変更履歴に記載されたままです。

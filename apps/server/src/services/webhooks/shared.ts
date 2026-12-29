@@ -255,16 +255,24 @@ export const parseEventTypes = (value: string): string[] => parseJsonStringArray
 
 export const parseLabels = (value: string): string[] => normalizeLabels(parseJsonStringArray(value))
 
-const AUTOMATION_TRIGGERS = new Set<AutomationTrigger>([
+export const AUTOMATION_TRIGGERS = [
   'page.created',
   'page.updated',
   'page.deleted',
   'page.moved',
   'comment.created',
-])
+  'page.review_submitted',
+  'page.review_approved',
+  'page.review_changes_requested',
+  'page.review_withdrawn',
+  'page.review_revoked',
+  'page.review_expiring',
+  'page.review_expired',
+  'page.review_outdated',
+] as const
 
 const cleanTrigger = (value: unknown): AutomationTrigger | null =>
-  typeof value === 'string' && AUTOMATION_TRIGGERS.has(value as AutomationTrigger)
+  typeof value === 'string' && AUTOMATION_TRIGGERS.includes(value as AutomationTrigger)
     ? value as AutomationTrigger
     : null
 

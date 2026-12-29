@@ -27,12 +27,15 @@ const contentDisposition = (type: 'inline' | 'attachment', filename: string): st
 }
 
 export interface ExportImportRoutesContext {
+  /** Names this wiki as the origin of its reviews in an export. */
+  readonly publicOrigin: string
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly assetStorage: AssetStorage
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
 }
 
 export const createExportImportRoutes = ({
+  publicOrigin,
   pageWriteEffects,
   assetStorage,
   consumeRealtimeTicket,
@@ -89,26 +92,28 @@ export const createExportImportRoutes = ({
       requireHttpPermission(principal, 'admin:access')
       const exportedAt = new Date().toISOString()
       const activePages = await services.pages.allActive()
+      const reviews = await services.reviews.exportFor(activePages, publicOrigin)
       const exportedPages = activePages.map((page) => ({
-          id: page.id,
-          path: page.path,
-          title: page.title,
-          description: page.description,
-          icon: page.icon,
-          coverUrl: page.coverUrl,
-          coverPosition: page.coverPosition,
-          content: page.content,
-          labels: page.labels,
-          status: page.status,
-          ownerId: page.ownerId,
-          reviewAt: page.reviewAt,
-          publishAt: page.publishAt,
-          navOrder: page.navOrder,
-          pinned: page.pinned,
-          spaceKey: page.spaceKey,
-          locale: page.locale,
-          createdAt: page.createdAt,
-          updatedAt: page.updatedAt,
+        id: page.id,
+        path: page.path,
+        title: page.title,
+        description: page.description,
+        icon: page.icon,
+        coverUrl: page.coverUrl,
+        coverPosition: page.coverPosition,
+        content: page.content,
+        labels: page.labels,
+        status: page.status,
+        ownerId: page.ownerId,
+        reviewAt: page.reviewAt,
+        publishAt: page.publishAt,
+        navOrder: page.navOrder,
+        pinned: page.pinned,
+        spaceKey: page.spaceKey,
+        locale: page.locale,
+        createdAt: page.createdAt,
+        updatedAt: page.updatedAt,
+        reviews: reviews.get(page.id) ?? [],
       }))
       const exportedAssets = unwrap(await services.assets.list(principal)).map((asset) => ({
         ...asset,
@@ -172,6 +177,7 @@ export const createExportImportRoutes = ({
             auditAction: 'page.import_site', automationType: result.created ? 'page.created' : 'page.updated',
             automationData: { source: 'site-import' }, previous: result.previous ?? null,
           })
+          await services.reviews.addImported(result.page, source.reviews ?? [], principal?.id ?? null)
           results.push({ path: result.page.path, ok: true })
         } catch (error) {
           results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -197,6 +203,7 @@ export const createExportImportRoutes = ({
           status: t.Optional(t.Union([t.Literal('draft'), t.Literal('in-review'), t.Literal('verified'), t.Literal('outdated')])),
           locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
           ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
+          reviews: t.Optional(t.Array(t.Unknown())),
         })),
         bases: t.Optional(t.Array(t.Object({
           id: t.String(), page: t.String(), name: t.String(), description: t.String(), createdAt: t.Number(),
