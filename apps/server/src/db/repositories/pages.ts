@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, lt, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
   pageAnalytics,
@@ -12,6 +12,7 @@ import {
   pageReviews,
   pageRevisions,
   pages,
+  pageShares,
   pageMetadataRevisions,
   pageTextAuthors,
   searchOutbox,
@@ -161,16 +162,19 @@ export const createSqlitePageWriteRepository = (
     return page
   },
   async create(page, revision) {
+    return (await this.createAll([{ page, revision }]))[0]
+  },
+  async createAll(entries) {
     try {
-      const created = db.transaction((tx) => {
+      const created = db.transaction((tx) => entries.flatMap(({ page, revision }) => {
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path)).run()
         tx.insert(pages).values(page).run()
         insertRevision(tx, revision)
         if (externalSearch) enqueueSearchOutbox(tx, page.id, 'index')
         else if (!db.$syncAfterWrite) searchIndexer.indexPage(page)
-        return tx.select().from(pages).where(eq(pages.id, page.id)).get()
-      })
-      if (created && db.$syncAfterWrite && !externalSearch) searchIndexer.indexPage(created)
+        return tx.select().from(pages).where(eq(pages.id, page.id)).get() ?? []
+      }))
+      if (db.$syncAfterWrite && !externalSearch) for (const page of created) searchIndexer.indexPage(page)
       await db.$syncAfterWrite?.()
       return created
     } catch (error) {
@@ -208,48 +212,45 @@ export const createSqlitePageWriteRepository = (
     return page
   },
   async move(input) {
-    const pagesToIndex: Array<typeof pages.$inferSelect> = []
-    const page = db.transaction((tx) => {
-      insertRevision(tx, input.revision)
-      tx.update(pages).set({ path: input.newPath, spaceKey: input.spaceKey, updatedAt: input.updatedAt })
-        .where(eq(pages.id, input.pageId)).run()
-      tx.update(pageComments).set({ path: input.newPath, updatedAt: input.updatedAt })
-        .where(eq(pageComments.pageId, input.pageId)).run()
-      tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, input.newPath)).run()
-      tx.update(pageRedirects).set({ toPath: input.newPath }).where(eq(pageRedirects.toPath, input.oldPath)).run()
-      tx.insert(pageRedirects).values({ fromPath: input.oldPath, toPath: input.newPath, createdAt: input.updatedAt })
-        .onConflictDoUpdate({
-          target: pageRedirects.fromPath,
-          set: { toPath: input.newPath, createdAt: input.updatedAt },
-        }).run()
-      for (const rewritten of input.rewrittenPages) {
-        insertRevision(tx, rewritten.revision)
-        tx.update(pages).set({
-          content: rewritten.content,
-          renderedHtml: rewritten.renderedHtml,
-          toc: rewritten.toc,
-          updatedAt: rewritten.updatedAt,
-        }).where(eq(pages.id, rewritten.pageId)).run()
-        const updated = tx.select().from(pages).where(eq(pages.id, rewritten.pageId)).get()
-        if (updated && externalSearch) {
-          enqueueSearchOutbox(tx, updated.id, 'index')
-        } else if (updated) {
-          if (db.$syncAfterWrite) pagesToIndex.push(updated)
-          else searchIndexer.indexPage(updated)
+    const movedIds = new Set(input.pages.map(({ pageId }) => pageId))
+    const changedIds = new Set([...movedIds, ...input.rewrittenPages.map(({ pageId }) => pageId)])
+    try {
+      const changed = db.transaction((tx) => {
+        for (const { pageId, oldPath, newPath, spaceKey, updatedAt, revision } of input.pages) {
+          insertRevision(tx, revision)
+          tx.update(pages).set({ path: newPath, spaceKey, updatedAt }).where(eq(pages.id, pageId)).run()
+          tx.update(pageComments).set({ path: newPath, updatedAt }).where(eq(pageComments.pageId, pageId)).run()
+          tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, newPath)).run()
+          if (input.leaveRedirects) {
+            tx.update(pageRedirects).set({ toPath: newPath }).where(eq(pageRedirects.toPath, oldPath)).run()
+            tx.insert(pageRedirects).values({ fromPath: oldPath, toPath: newPath, createdAt: updatedAt })
+              .onConflictDoUpdate({ target: pageRedirects.fromPath, set: { toPath: newPath, createdAt: updatedAt } }).run()
+          } else {
+            tx.delete(pageRedirects).where(or(eq(pageRedirects.toPath, oldPath), eq(pageRedirects.fromPath, oldPath))).run()
+          }
+          if (input.endSharesAt !== null) {
+            tx.update(pageShares).set({ revokedAt: input.endSharesAt })
+              .where(and(eq(pageShares.path, oldPath), isNull(pageShares.revokedAt))).run()
+          }
         }
-      }
-      const moved = tx.select().from(pages).where(eq(pages.id, input.pageId)).get()
-      if (moved && externalSearch) {
-        enqueueSearchOutbox(tx, moved.id, 'index')
-      } else if (moved) {
-        if (db.$syncAfterWrite) pagesToIndex.push(moved)
-        else searchIndexer.indexPage(moved)
-      }
-      return moved
-    })
-    if (!externalSearch) for (const indexedPage of pagesToIndex) searchIndexer.indexPage(indexedPage)
-    await db.$syncAfterWrite?.()
-    return page
+        for (const { pageId, revision, content, renderedHtml, toc, updatedAt } of input.rewrittenPages) {
+          insertRevision(tx, revision)
+          tx.update(pages).set({ content, renderedHtml, toc, updatedAt }).where(eq(pages.id, pageId)).run()
+        }
+        const rows = [...changedIds].flatMap((id) => tx.select().from(pages).where(eq(pages.id, id)).get() ?? [])
+        for (const page of rows) {
+          if (externalSearch) enqueueSearchOutbox(tx, page.id, 'index')
+          else if (!db.$syncAfterWrite) searchIndexer.indexPage(page)
+        }
+        return rows
+      })
+      if (db.$syncAfterWrite && !externalSearch) for (const page of changed) searchIndexer.indexPage(page)
+      await db.$syncAfterWrite?.()
+      return changed.filter(({ id }) => movedIds.has(id))
+    } catch (error) {
+      if (isUniqueConstraintError(error)) throw new DuplicatePagePathError()
+      throw error
+    }
   },
   async remove(input) {
     const page = db.transaction((tx) => {

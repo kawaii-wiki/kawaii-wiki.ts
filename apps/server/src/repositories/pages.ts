@@ -97,6 +97,11 @@ export interface PageRevisionRecord {
   readonly createdAt: number
 }
 
+export interface NewPageWrite {
+  readonly page: PageRecord
+  readonly revision: PageRevisionRecord
+}
+
 export interface ExistingPageWrite {
   readonly pageId: string
   readonly changes: Partial<Omit<PageRecord, 'id'>>
@@ -126,14 +131,23 @@ export interface RewrittenPageWrite {
   readonly revision: PageRevisionRecord
 }
 
-export interface MovePageWrite {
+export interface MovedPageWrite {
   readonly pageId: string
   readonly oldPath: string
   readonly newPath: string
   readonly spaceKey: string
   readonly updatedAt: number
   readonly revision: PageRevisionRecord
+}
+
+export interface MovePagesWrite {
+  /** In an order in which every new path is free when its turn comes. */
+  readonly pages: readonly MovedPageWrite[]
   readonly rewrittenPages: readonly RewrittenPageWrite[]
+  /** Whether the old paths lead to the new ones. Otherwise nothing leads there any more. */
+  readonly leaveRedirects: boolean
+  /** When set, the public links to these pages end at this time. */
+  readonly endSharesAt: number | null
 }
 
 export interface RemovePageWrite {
@@ -150,10 +164,13 @@ export interface PageWriteRepository {
   findRedirect(path: string): Promise<string | null>
   writeExisting(input: ExistingPageWrite): Promise<PageRecord | undefined>
   create(page: PageRecord, revision: PageRevisionRecord): Promise<PageRecord | undefined>
+  /** All or none. */
+  createAll(entries: readonly NewPageWrite[]): Promise<PageRecord[]>
   createRedirect(record: PageRedirectRecord): Promise<void>
   deleteRedirect(fromPath: string): Promise<void>
   setLifecycle(input: PageLifecycleWrite): Promise<PageRecord | undefined>
-  move(input: MovePageWrite): Promise<PageRecord | undefined>
+  /** All or none. Returns the moved pages, and throws DuplicatePagePathError when a new path is taken. */
+  move(input: MovePagesWrite): Promise<PageRecord[]>
   remove(input: RemovePageWrite): Promise<PageRecord | undefined>
   purge(pageId: string, path: string): Promise<void>
 }

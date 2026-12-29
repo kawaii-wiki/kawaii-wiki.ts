@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNull, like, lte, notExists, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, like, lte, notExists, notLike, sql, type SQL } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import { auditLog, groupMemberships, groups, pageMetadataRevisions, pageReviews, pageRevisions, pages, pageTextAuthors, users } from '../schema.ts'
 import type { AdminRepository, AdminUserRecord } from '../../../repositories/admin.ts'
@@ -14,6 +14,10 @@ const userSelection = {
   createdAt: users.createdAt,
 }
 
+/** Statistics and lists leave personal spaces out, because even their number says something. */
+const isShared = notLike(pages.path, '~%')
+const isSharedRevision = notLike(pageRevisions.path, '~%')
+
 const isNotUnderReview = (db: Pick<MysqlDb, 'select'>): SQL =>
   notExists(db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, pageRevisions.id)))
 
@@ -21,13 +25,13 @@ const isNotUnderReview = (db: Pick<MysqlDb, 'select'>): SQL =>
 export const createMysqlAdminRepository = (db: MysqlDb): AdminRepository => ({
   async stats() {
     const [u] = await db.select({ count: sql<number>`count(*)` }).from(users)
-    const [p] = await db.select({ count: sql<number>`count(*)` }).from(pages)
-    const [r] = await db.select({ count: sql<number>`count(*)` }).from(pageRevisions)
+    const [p] = await db.select({ count: sql<number>`count(*)` }).from(pages).where(isShared)
+    const [r] = await db.select({ count: sql<number>`count(*)` }).from(pageRevisions).where(isSharedRevision)
     return { users: Number(u?.count ?? 0), pages: Number(p?.count ?? 0), revisions: Number(r?.count ?? 0) }
   },
 
   async historyStats() {
-    const [r] = await db.select({ count: sql<number>`count(*)` }).from(pageRevisions)
+    const [r] = await db.select({ count: sql<number>`count(*)` }).from(pageRevisions).where(isSharedRevision)
     const [b] = await db
       .select({
         bytes: sql<number>`coalesce(sum(length(${pageRevisions.title}) + length(${pageRevisions.description}) + length(${pageRevisions.content})), 0)`,
@@ -40,7 +44,7 @@ export const createMysqlAdminRepository = (db: MysqlDb): AdminRepository => ({
     // SQLite tie-broke on rowid; MySQL has none, so use the id for a stable,
     // deterministic secondary order.
     return db
-      .select({ id: pageRevisions.id, pageId: pageRevisions.pageId, createdAt: pageRevisions.createdAt })
+      .select({ id: pageRevisions.id, pageId: pageRevisions.pageId, path: pageRevisions.path, createdAt: pageRevisions.createdAt })
       .from(pageRevisions)
       .where(isNotUnderReview(db))
       .orderBy(desc(pageRevisions.createdAt), desc(pageRevisions.id))
@@ -64,6 +68,7 @@ export const createMysqlAdminRepository = (db: MysqlDb): AdminRepository => ({
   async listPages(query) {
     const filters: SQL[] = [
       eq(pages.lifecycle, 'active'),
+      isShared,
       ...(query.status ? [eq(pages.status, query.status)] : []),
       ...(query.label ? [like(pages.labels, `%${query.label}%`)] : []),
       ...(query.spaceKey ? [eq(pages.spaceKey, query.spaceKey)] : []),

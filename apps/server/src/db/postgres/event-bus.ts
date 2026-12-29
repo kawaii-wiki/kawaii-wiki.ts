@@ -18,6 +18,8 @@ import {
   type DbEventBusOptions,
   type EventBus,
   type Listener,
+  fromStoredEvent,
+  toStoredEvent,
 } from '../../realtime/bus.ts'
 import type { PostgresClient } from './client.ts'
 import { wikiEvents } from './schema.ts'
@@ -71,12 +73,7 @@ export const createPostgresDbEventBus = (client: PostgresClient, options: DbEven
       for (const row of rows) {
         lastSeenId = Math.max(lastSeenId, row.id)
         if (row.sourceId === sourceId) continue // own events were delivered in emit
-        deliver(listeners, {
-          type: row.eventType,
-          action: row.action,
-          path: row.path,
-          ...(row.fromPath ? { from: row.fromPath } : {}),
-        })
+        deliver(listeners, fromStoredEvent(row))
       }
       pruneBestEffort()
     } finally {
@@ -96,10 +93,7 @@ export const createPostgresDbEventBus = (client: PostgresClient, options: DbEven
       enqueueWrite(() =>
         db.insert(wikiEvents).values({
           sourceId,
-          eventType: event.type,
-          action: event.action,
-          path: event.path,
-          fromPath: event.from ?? null,
+          ...toStoredEvent(event),
           createdAt: Date.now(),
         }),
       )

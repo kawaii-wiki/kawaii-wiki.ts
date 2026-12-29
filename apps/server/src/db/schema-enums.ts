@@ -36,7 +36,7 @@ export const PAGE_REVISION_ACTIONS = ['created', 'updated', 'moved', 'deleted', 
 export const LINK_PREVIEW_KINDS = ['unfurl', 'youtube-latest'] as const
 
 /** wiki_events.event_type */
-export const WIKI_EVENT_TYPES = ['page:changed'] as const
+export const WIKI_EVENT_TYPES = ['page:changed', 'access:changed'] as const
 
 /** wiki_events.action */
 export const WIKI_EVENT_ACTIONS = ['created', 'updated', 'moved', 'deleted'] as const
@@ -77,3 +77,6 @@ export const ASSET_TEXT_REASONS = [
   'file-size', 'entry-count', 'expanded-size', 'expansion-ratio', 'memory',
   'timeout', 'crash', 'missing-file', 'storage',
 ] as const
+
+/** spaces.type, spaces.access, spaces.state, space_members.subject_type, space_members.role */
+export { SPACE_ACCESS_MODES, SPACE_ROLES, SPACE_STATES, SPACE_SUBJECT_TYPES, SPACE_TYPES } from '@kawaii-wiki/core'

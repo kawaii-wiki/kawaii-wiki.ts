@@ -40,6 +40,11 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  SPACE_ACCESS_MODES,
+  SPACE_ROLES,
+  SPACE_STATES,
+  SPACE_SUBJECT_TYPES,
+  SPACE_TYPES,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -747,4 +752,40 @@ export const auditLog = pgTable(
     index('audit_log_action_idx').on(t.action),
     index('audit_log_user_idx').on(t.userId),
   ],
+)
+
+export const spaces = pgTable('spaces', {
+  /** The first path segment of every page in the space. */
+  key: text('key').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  icon: text('icon').notNull().default(''),
+  type: text('type', { enum: SPACE_TYPES }).notNull().default('team'),
+  access: text('access', { enum: SPACE_ACCESS_MODES }).notNull().default('site'),
+  state: text('state', { enum: SPACE_STATES }).notNull().default('active'),
+  ownerId: text('owner_id'),
+  /** The owner of a personal space. Unique, so nobody has two. */
+  personalOf: text('personal_of').unique(),
+  /** JSON, see `SpaceSettings` in core. */
+  settings: text('settings').notNull(),
+  position: millis('position').notNull().default(0),
+  /** Counts changes, so that two at once cannot overwrite each other. */
+  version: millis('version').notNull().default(1),
+  createdBy: text('created_by'),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+})
+
+export const spaceMembers = pgTable(
+  'space_members',
+  {
+    spaceKey: text('space_key').notNull(),
+    subjectType: text('subject_type', { enum: SPACE_SUBJECT_TYPES }).notNull(),
+    /** Empty for everyone. */
+    subjectId: text('subject_id').notNull(),
+    role: text('role', { enum: SPACE_ROLES }).notNull(),
+    addedBy: text('added_by'),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.spaceKey, t.subjectType, t.subjectId] })],
 )

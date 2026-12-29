@@ -20,6 +20,8 @@ import {
   type DbEventBusOptions,
   type EventBus,
   type Listener,
+  fromStoredEvent,
+  toStoredEvent,
 } from '../../realtime/bus.ts'
 import type { MysqlClient } from './client.ts'
 import { wikiEvents } from './schema.ts'
@@ -73,12 +75,7 @@ export const createMysqlDbEventBus = (client: MysqlClient, options: DbEventBusOp
       for (const row of rows) {
         lastSeenId = Math.max(lastSeenId, Number(row.id))
         if (row.sourceId === sourceId) continue // own events were delivered in emit
-        deliver(listeners, {
-          type: row.eventType,
-          action: row.action,
-          path: row.path,
-          ...(row.fromPath ? { from: row.fromPath } : {}),
-        })
+        deliver(listeners, fromStoredEvent(row))
       }
       pruneBestEffort()
     } finally {
@@ -98,10 +95,7 @@ export const createMysqlDbEventBus = (client: MysqlClient, options: DbEventBusOp
       enqueueWrite(() =>
         db.insert(wikiEvents).values({
           sourceId,
-          eventType: event.type,
-          action: event.action,
-          path: event.path,
-          fromPath: event.from ?? null,
+          ...toStoredEvent(event),
           createdAt: Date.now(),
         }),
       )

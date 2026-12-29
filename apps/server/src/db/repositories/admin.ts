@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNull, like, lte, notExists, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, like, lte, notExists, notLike, sql, type SQL } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { auditLog, groupMemberships, groups, pageMetadataRevisions, pageReviews, pageRevisions, pages, pageTextAuthors, users } from '../schema.ts'
 import type { AdminRepository, AdminUserRecord } from '../../repositories/admin.ts'
@@ -14,28 +14,32 @@ const userSelection = {
   createdAt: users.createdAt,
 }
 
+/** Statistics and lists leave personal spaces out, because even their number says something. */
+const isShared = notLike(pages.path, '~%')
+const isSharedRevision = notLike(pageRevisions.path, '~%')
+
 const isNotUnderReview = (db: Pick<DB, 'select'>): SQL =>
   notExists(db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, pageRevisions.id)))
 
 export const createSqliteAdminRepository = (db: DB): AdminRepository => ({
   async stats() {
     const usersCount = db.select({ count: sql<number>`count(*)` }).from(users).get()?.count ?? 0
-    const pagesCount = db.select({ count: sql<number>`count(*)` }).from(pages).get()?.count ?? 0
-    const revisionsCount = db.select({ count: sql<number>`count(*)` }).from(pageRevisions).get()?.count ?? 0
+    const pagesCount = db.select({ count: sql<number>`count(*)` }).from(pages).where(isShared).get()?.count ?? 0
+    const revisionsCount = db.select({ count: sql<number>`count(*)` }).from(pageRevisions).where(isSharedRevision).get()?.count ?? 0
     return { users: usersCount, pages: pagesCount, revisions: revisionsCount }
   },
 
   async historyStats() {
     return {
-      revisions: db.select({ count: sql<number>`count(*)` }).from(pageRevisions).get()?.count ?? 0,
+      revisions: db.select({ count: sql<number>`count(*)` }).from(pageRevisions).where(isSharedRevision).get()?.count ?? 0,
       historyBytes: db.select({
         bytes: sql<number>`coalesce(sum(length(${pageRevisions.title}) + length(${pageRevisions.description}) + length(${pageRevisions.content})), 0)`,
-      }).from(pageRevisions).get()?.bytes ?? 0,
+      }).from(pageRevisions).where(isSharedRevision).get()?.bytes ?? 0,
     }
   },
 
   async listRevisionCandidates() {
-    return db.select({ id: pageRevisions.id, pageId: pageRevisions.pageId, createdAt: pageRevisions.createdAt })
+    return db.select({ id: pageRevisions.id, pageId: pageRevisions.pageId, path: pageRevisions.path, createdAt: pageRevisions.createdAt })
       .from(pageRevisions)
       .where(isNotUnderReview(db))
       .orderBy(desc(pageRevisions.createdAt), sql`page_revisions.rowid desc`)
@@ -62,6 +66,7 @@ export const createSqliteAdminRepository = (db: DB): AdminRepository => ({
   async listPages(query) {
     const filters: SQL[] = [
       eq(pages.lifecycle, 'active'),
+      isShared,
       ...(query.status ? [eq(pages.status, query.status)] : []),
       ...(query.label ? [like(pages.labels, `%${query.label}%`)] : []),
       ...(query.spaceKey ? [eq(pages.spaceKey, query.spaceKey)] : []),

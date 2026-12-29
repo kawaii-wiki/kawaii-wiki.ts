@@ -22,6 +22,10 @@ export const createMysqlAssetRepository = (db: MysqlDb): AssetRepository => ({
     const [row] = await db.select().from(assets).where(and(eq(assets.id, id), isNotNull(assets.deletedAt))).limit(1)
     return row
   },
+  async findActiveByStorageName(storageName) {
+    const [asset] = await db.select().from(assets).where(and(eq(assets.storageName, storageName), isNull(assets.deletedAt))).limit(1)
+    return asset
+  },
   async listActivePages() {
     return db
       .select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content, status: pages.status, publishAt: pages.publishAt })

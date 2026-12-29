@@ -118,9 +118,13 @@ describe.skipIf(!testMysqlUrl)('mysql page-write contracts', () => {
     await write.createRedirect({ fromPath: 'legacy/a', toPath: 'docs/a', createdAt: 1 })
     spy.indexed.length = 0
 
-    const moved = await write.move({
-      pageId: 'p1', oldPath: 'docs/a', newPath: 'docs/b', spaceKey: 'main', updatedAt: 10,
-      revision: makeRevision({ id: 'rev3', path: 'docs/b', action: 'moved', createdAt: 10 }),
+    const [moved] = await write.move({
+      leaveRedirects: true,
+      endSharesAt: null,
+      pages: [{
+        pageId: 'p1', oldPath: 'docs/a', newPath: 'docs/b', spaceKey: 'main', updatedAt: 10,
+        revision: makeRevision({ id: 'rev3', path: 'docs/b', action: 'moved', createdAt: 10 }),
+      }],
       rewrittenPages: [{ pageId: 'p2', content: 'see docs/b', renderedHtml: '', toc: '[]', updatedAt: 10, revision: makeRevision({ id: 'rev4', pageId: 'p2', path: 'docs/link', action: 'updated', createdAt: 10 }) }],
     })
     expect(moved?.path).toBe('docs/b')

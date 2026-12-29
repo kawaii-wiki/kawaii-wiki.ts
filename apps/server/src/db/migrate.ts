@@ -726,6 +726,34 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at);
     CREATE INDEX IF NOT EXISTS audit_log_action_idx ON audit_log(action);
     CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log(user_id);
+
+    CREATE TABLE IF NOT EXISTS spaces (
+      key         TEXT PRIMARY KEY,
+      name        TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      icon        TEXT NOT NULL DEFAULT '',
+      type        TEXT NOT NULL DEFAULT 'team',
+      access      TEXT NOT NULL DEFAULT 'site',
+      state       TEXT NOT NULL DEFAULT 'active',
+      owner_id    TEXT,
+      personal_of TEXT UNIQUE,
+      settings    TEXT NOT NULL,
+      position    INTEGER NOT NULL DEFAULT 0,
+      version     INTEGER NOT NULL DEFAULT 1,
+      created_by  TEXT,
+      created_at  INTEGER NOT NULL,
+      updated_at  INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS space_members (
+      space_key    TEXT NOT NULL,
+      subject_type TEXT NOT NULL,
+      subject_id   TEXT NOT NULL,
+      role         TEXT NOT NULL,
+      added_by     TEXT,
+      created_at   INTEGER NOT NULL,
+      PRIMARY KEY (space_key, subject_type, subject_id)
+    );
   `)
 
   // The words of attachments, already split by attachments/words.ts. The tokenizer
@@ -760,6 +788,9 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
   addColumn(sqlite, 'pages', 'nav_order', 'INTEGER')
   addColumn(sqlite, 'pages', 'pinned', 'INTEGER NOT NULL DEFAULT 0')
   addColumn(sqlite, 'pages', 'space_key', "TEXT NOT NULL DEFAULT 'main'")
+  // Pages from before this column have its default, but belong to the space their path names.
+  const firstSegment = "substr(path, 1, instr(path || '/', '/') - 1)"
+  sqlite.exec(`UPDATE pages SET space_key = ${firstSegment} WHERE space_key <> ${firstSegment};`)
   addColumn(sqlite, 'pages', 'locale', "TEXT NOT NULL DEFAULT 'und'")
   sqlite.exec('CREATE INDEX IF NOT EXISTS pages_nav_idx ON pages(pinned, nav_order, path);')
   addColumn(sqlite, 'assets', 'storage_name', "TEXT NOT NULL DEFAULT ''")

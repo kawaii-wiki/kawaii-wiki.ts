@@ -29,6 +29,7 @@ export interface AssetRepository {
   listDeleted(): Promise<AssetRecord[]>
   findActive(id: string): Promise<AssetRecord | undefined>
   findDeleted(id: string): Promise<AssetRecord | undefined>
+  findActiveByStorageName(storageName: string): Promise<AssetRecord | undefined>
   listActivePages(): Promise<AssetPageRecord[]>
   listReferences(pageIds: readonly string[]): Promise<PageAssetReferenceRecord[]>
   insertReferences(pageIds: readonly string[], assetId: string): Promise<void>
