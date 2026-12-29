@@ -34,6 +34,10 @@ role. Session JWTs use the same header but are intended for the bundled web app.
 Never put either credential in a URL. Webhook payloads have their own explicit
 `version` field and HMAC signature contract.
 
+Members can create personal API keys on their profile page. These work only at
+the [MCP server](MCP.md) under `/api/mcp`, which has a contract of its own; every
+other route treats them as an unknown credential.
+
 To avoid overwriting someone else's edit, send the `updatedAt` of the version you
 read as `expectedUpdatedAt` in `PUT /api/page`. The answer is `409` with the
 error kind `conflict` when the page has changed since; read it again and

@@ -127,7 +127,7 @@ describe('SearchView', () => {
     expect(results).toHaveLength(3)
     expect(results[1]).toContain('a.pdf')
     expect(results[1]).toContain('Attachment of “Legal”')
-    expect(wrapper.findAll('[role="option"] a')[2]!.attributes('href')).toBe('/docs/legal#attachments')
+    expect(wrapper.findAll('[role="option"]')[2]!.attributes('href')).toBe('/docs/legal#attachments')
     expect(wrapper.find('select[aria-label="File type"]').exists()).toBe(false)
 
     const button = (name: string) => wrapper.find('[aria-label="Kind of result"]').findAll('button').find((item) => item.text() === name)!

@@ -39,6 +39,17 @@ jobs:
       - name: Browser smoke test
         run: bun run test:e2e
 
+      - name: Keep the pictures of a failed browser test
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test
+          path: |
+            test-results
+            e2e/*-snapshots
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Dependency audit
         run: bun audit --production
 

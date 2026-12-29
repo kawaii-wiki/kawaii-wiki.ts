@@ -139,7 +139,7 @@ onMounted(() => {
         {{ t('refresh') }}
       </button>
     </div>
-    <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mb-3 text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" class="mb-3" :label="t('loadingTemplates')" :lines="3" />
 
     <div class="admin-template-layout">

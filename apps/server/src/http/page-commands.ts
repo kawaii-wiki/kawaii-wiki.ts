@@ -1,0 +1,145 @@
+/**
+ * Changes to pages with everything that follows from them: the audit entry,
+ * notifications, webhooks, the git mirror and open editing sessions. The REST
+ * routes and the MCP tools both change pages through here.
+ */
+import type { AppError, PageInput, Principal, Result } from '@kawaii-wiki/core'
+import { ok } from '@kawaii-wiki/core'
+import type { Page } from '../db/schema.ts'
+import { audit, type StructuredLogger } from '../observability/logging.ts'
+import type { createCollabRuntime } from '../realtime/runtime.ts'
+import type { CommentView } from '../services/comments.ts'
+import type { Services } from '../services/index.ts'
+import type { UpdatePagePatch } from '../services/pages.ts'
+import type { AutomationEvent } from '../services/webhooks.ts'
+import {
+  removedPagePayload,
+  runPageWrite,
+  valueIfOk,
+  type PageChangedAction,
+  type PageWriteEffects,
+} from './page-write.ts'
+import { commentSnapshot } from './representations.ts'
+
+export interface PageCommandsContext {
+  readonly services: Services
+  readonly logger: StructuredLogger
+  readonly collab: Pick<ReturnType<typeof createCollabRuntime>, 'baseVersion' | 'saved'>
+  readonly emitPageChanged: (action: PageChangedAction, path: string, from?: string) => void
+  readonly pageWriteEffects: PageWriteEffects
+  readonly publishAutomation: (event: AutomationEvent) => Promise<void>
+}
+
+export interface PageCommands {
+  create(input: PageInput, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
+  /** `collabSession` is the shared editing session whose current text the patch contains. */
+  update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<{ page: Page }, AppError>>
+  move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
+  remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
+  addComment(path: string, body: string, principal: Principal | null): Promise<Result<{ comment: CommentView }, AppError>>
+}
+
+/** `auditData` is added to every audit entry, for example to name the API key behind a change. */
+export const createPageCommands = (
+  { services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation }: PageCommandsContext,
+  auditData: Record<string, unknown> = {},
+): PageCommands => ({
+  async create(input, principal) {
+    const page = await services.pages.create(input, principal)
+    if (!page.ok) return page
+    return ok(await runPageWrite(pageWriteEffects, {
+      action: 'created',
+      page: page.value,
+      principal,
+      auditAction: 'page.create',
+      auditData,
+      automationType: 'page.created',
+    }))
+  },
+
+  async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
+    const attempt = async () => {
+      const previous = valueIfOk(await services.pages.getByPath(path))
+      const base = previous
+        ? await collab.baseVersion(previous, expectedUpdatedAt, collabSession, patch.content)
+        : expectedUpdatedAt
+      return { previous, base, result: await services.pages.update(path, { ...patch, expectedUpdatedAt: base }, principal) }
+    }
+    let outcome = await attempt()
+    // An autosave of the room this person edits in can land between the read and the write.
+    if (!outcome.result.ok && outcome.result.error.kind === 'conflict' && outcome.base !== expectedUpdatedAt) {
+      outcome = await attempt()
+    }
+    const { previous, result } = outcome
+    if (!result.ok) return result
+    if (previous) collab.saved(result.value, previous, collabSession, principal)
+    return ok(await runPageWrite(pageWriteEffects, {
+      action: 'updated',
+      page: result.value,
+      principal,
+      auditAction: 'page.update',
+      auditData,
+      automationType: 'page.updated',
+      previous,
+    }))
+  },
+
+  async move(oldPath, newPath, principal) {
+    const previous = valueIfOk(await services.pages.getByPath(oldPath))
+    const page = await services.pages.move(oldPath, newPath, principal)
+    if (!page.ok) return page
+    return ok(await runPageWrite(pageWriteEffects, {
+      action: 'moved',
+      page: page.value,
+      from: oldPath,
+      principal,
+      auditAction: 'page.move',
+      auditData: { ...auditData, from: oldPath },
+      automationType: 'page.moved',
+      automationData: { previousPath: oldPath },
+      previous,
+    }))
+  },
+
+  async remove(path, principal) {
+    const previous = valueIfOk(await services.pages.getByPath(path))
+    const removed = await services.pages.remove(path, principal)
+    if (!removed.ok) return removed
+    await pageWriteEffects({
+      action: 'deleted',
+      path: removed.value.path,
+      principal,
+      auditAction: 'page.delete',
+      auditData,
+      automation: {
+        type: 'page.deleted',
+        actorId: principal?.id ?? null,
+        data: { path: removed.value.path, ...removedPagePayload(previous) },
+      },
+    })
+    return removed
+  },
+
+  async addComment(path, body, principal) {
+    const page = await services.pageAccess.readExact(principal, path)
+    if (!page.ok) return page
+    const created = await services.comments.create(page.value.path, body, principal)
+    if (!created.ok) return created
+    const comment = created.value
+    await services.notifications.notifyComment(comment)
+    emitPageChanged('updated', comment.path)
+    audit(logger, 'comment.create', {
+      userId: principal?.id ?? null,
+      path: comment.path,
+      commentId: comment.id,
+      mentions: comment.mentions,
+      ...auditData,
+    })
+    await publishAutomation({
+      type: 'comment.created',
+      actorId: principal?.id ?? null,
+      data: { comment: commentSnapshot(comment) },
+    })
+    return ok({ comment })
+  },
+})

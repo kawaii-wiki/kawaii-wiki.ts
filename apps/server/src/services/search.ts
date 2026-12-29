@@ -11,7 +11,8 @@ import { emptyResponse, sortHits } from './search-support.ts'
 export { buildMatchQuery, containsCjk } from './search-query.ts'
 
 export type SearchHitKind = 'page' | 'comment' | 'asset'
-export type SearchScope = 'all' | 'title'
+/** `all` covers comments and file names too, `page` only what the page itself says. */
+export type SearchScope = 'all' | 'title' | 'page'
 export type SearchSort = 'relevance' | 'recent'
 export type SearchResultType = 'page' | 'attachment'
 export type SearchFileType = 'pdf' | 'docx'
@@ -69,11 +70,11 @@ export interface SearchOptions extends SearchRequest {
 /**
  * Authorization context for a search request.
  *
- * `readablePaths` lets external search backends apply ACLs inside the search
- * engine before Elasticsearch computes totals, highlights, or pagination. The
- * optional predicate is retained as a defence-in-depth check and keeps the
- * built-in database indexers compatible with callers that only have a local
- * permission function.
+ * `readablePaths` lets every backend apply ACLs inside the query, before it
+ * limits the candidates or computes totals, highlights and pages. Otherwise the
+ * number of hidden matches would show in the number of visible ones. The
+ * optional predicate is retained as a defence-in-depth check and for callers
+ * that only have a local permission function.
  */
 export type SearchAccess =
   | ((path: string) => boolean)
@@ -83,6 +84,13 @@ export type SearchAccess =
       /** The reader may open attachments. Without it, none are searched. */
       readonly attachments?: boolean
     }
+
+export const canReadNothing = (access: SearchAccess | undefined): boolean =>
+  typeof access === 'object' && access.readablePaths.length === 0
+
+/** The paths a query may match as a JSON array, or null when only the predicate decides. */
+export const readablePathsJson = (access: SearchAccess | undefined): string | null =>
+  typeof access === 'object' ? JSON.stringify(access.readablePaths) : null
 
 export const canReadSearchPath = (access: SearchAccess | undefined, path: string): boolean =>
   !access || (typeof access === 'function' ? access(path) : access.canRead?.(path) ?? access.readablePaths.includes(path))
@@ -159,7 +167,7 @@ const MAX_LIMIT = 100
 const asLimit = (value: number | undefined): number =>
   Math.min(Math.max(Math.trunc(value ?? DEFAULT_LIMIT), 1), MAX_LIMIT)
 const asOffset = (value: number | undefined): number => Math.max(Math.trunc(value ?? 0), 0)
-const isScope = (value: unknown): value is SearchScope => value === 'all' || value === 'title'
+const isScope = (value: unknown): value is SearchScope => value === 'all' || value === 'title' || value === 'page'
 const isSort = (value: unknown): value is SearchSort => value === 'relevance' || value === 'recent'
 
 const normalizeRequest = (options: SearchRequest): Required<SearchRequest> => ({

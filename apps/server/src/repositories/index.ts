@@ -1,6 +1,8 @@
 import type { AdminRepository } from './admin.ts'
 import type { AnalyticsRepository } from './analytics.ts'
 import type { ApiKeyRepository } from './api-keys.ts'
+import type { PersonalApiKeyRepository } from './personal-api-keys.ts'
+import type { IdempotencyKeyRepository } from './idempotency-keys.ts'
 import type { AssetRepository } from './assets.ts'
 import type { AssetTextRepository } from './asset-texts.ts'
 import type { AttachmentSearchRepository } from './attachment-search.ts'
@@ -33,6 +35,8 @@ export interface ServiceRepositories {
   readonly passkeys: PasskeyRepository
   readonly totp: TotpRepository
   readonly apiKeys: ApiKeyRepository
+  readonly personalApiKeys: PersonalApiKeyRepository
+  readonly idempotencyKeys: IdempotencyKeyRepository
   readonly pageShares: PageShareRepository
   readonly analytics: AnalyticsRepository
   readonly linkPreviews: LinkPreviewRepository

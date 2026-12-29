@@ -156,6 +156,9 @@ describe.skipIf(!testElasticsearchUrl)('elasticsearch ACL-safe search indexer', 
     expect((await indexer.search('diagram', request, access)).hits[0]).toMatchObject({
       path: 'docs/alpha', kind: 'asset', anchor: 'attachments',
     })
+    expect(await indexer.search('decision', { ...request, scope: 'page' }, access)).toMatchObject({ total: 0, hits: [] })
+    expect(await indexer.search('diagram', { ...request, scope: 'page' }, access)).toMatchObject({ total: 0, hits: [] })
+    expect((await indexer.search('public', { ...request, scope: 'page' }, access)).total).toBe(3)
     expect((await indexer.search('public', request, access)).hits[0]?.snippet).toContain('<mark>')
   })
 

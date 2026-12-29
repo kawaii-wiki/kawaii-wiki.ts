@@ -181,6 +181,7 @@ onMounted(async () => {
 
 <template>
   <div class="max-w-4xl">
+    <h1 class="page-title mb-4">{{ t('searchHeading') }}</h1>
     <div class="mb-6 space-y-3">
       <div class="flex flex-col gap-2 sm:flex-row">
         <input
@@ -231,7 +232,7 @@ onMounted(async () => {
         <button
           v-for="recent in search.recentSearches.value"
           :key="recent"
-          class="accent-border-hover rounded-full border border-gray-200 px-3 py-1 text-gray-700 dark:border-gray-800 dark:text-gray-200"
+          class="accent-border-hover rounded-full border border-[var(--c-border)] px-3 py-1 text-[var(--c-text)]"
           type="button"
           @click="chooseRecent(recent)"
         >
@@ -239,7 +240,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="filtersOpen" class="rounded-md border border-gray-200 p-3 dark:border-gray-800">
+      <div v-if="filtersOpen" class="rounded-md border border-[var(--c-border)] p-3">
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <input v-model.trim="pathPrefix" class="input text-sm" :placeholder="t('pathPrefix')" :aria-label="t('pathPrefix')" @input="onInput" />
           <select v-model="spaceKey" class="input text-sm" :aria-label="t('spaceFilter')" @change="runNow">
@@ -260,7 +261,7 @@ onMounted(async () => {
             v-for="item in labels.slice(0, 24)"
             :key="item.label"
             class="rounded-full border px-3 py-1 text-sm"
-            :class="label === item.label ? 'accent-chip border-[var(--c-accent)]' : 'accent-border-hover border-gray-200 text-[var(--c-text-muted)] dark:border-gray-800 dark:text-gray-300'"
+            :class="label === item.label ? 'accent-chip border-[var(--c-accent-text)]' : 'accent-border-hover border-[var(--c-border)] text-[var(--c-text-muted)]'"
             type="button"
             :aria-pressed="label === item.label"
             @click="chooseLabel(item.label)"
@@ -286,22 +287,22 @@ onMounted(async () => {
       <p v-if="search.shortQueryHint.value">{{ t('searchHintShort') }}</p>
     </div>
 
-    <p v-if="search.error.value" class="mb-4 text-sm text-red-600 dark:text-red-400">{{ search.error.value }}</p>
+    <p v-if="search.error.value" class="mb-4 text-sm text-red-700 dark:text-red-400">{{ search.error.value }}</p>
     <Skeleton v-if="search.loading.value && !search.hits.value.length" :label="t('searching')" :lines="4" />
     <p v-else-if="search.q.value && !search.hits.value.length" class="text-[var(--c-text-muted)]">{{ t('noResults', { query: search.q.value }) }}</p>
     <p v-if="resultSummary" class="mb-3 text-sm text-[var(--c-text-muted)]">{{ resultSummary }}</p>
 
     <ul id="search-results" class="space-y-3" role="listbox">
-      <li
-        v-for="(h, index) in search.hits.value"
-        :id="`search-result-${index}`"
-        :key="`${h.path}:${h.anchor ?? ''}:${h.attachment?.id ?? ''}`"
-        role="option"
-        :aria-selected="index === navigation.selected.value"
-        class="rounded-md border p-4 transition"
-        :class="index === navigation.selected.value ? 'accent-selection' : 'accent-border-hover border-gray-200 dark:border-gray-800'"
-      >
-        <RouterLink :to="{ path: '/' + h.path, hash: h.anchor ? '#' + h.anchor : '' }" class="grid gap-3 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
+      <li v-for="(h, index) in search.hits.value" :key="`${h.path}:${h.anchor ?? ''}:${h.attachment?.id ?? ''}`" role="presentation">
+        <!-- The link is the option, because an option cannot hold a control of its own. -->
+        <RouterLink
+          :id="`search-result-${index}`"
+          :to="{ path: '/' + h.path, hash: h.anchor ? '#' + h.anchor : '' }"
+          role="option"
+          :aria-selected="index === navigation.selected.value"
+          class="grid gap-3 rounded-md border p-4 transition sm:grid-cols-[4.5rem_minmax(0,1fr)]"
+          :class="index === navigation.selected.value ? 'accent-selection' : 'accent-border-hover border-[var(--c-border)]'"
+        >
           <div
             class="grid h-16 w-18 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--c-surface-muted)] bg-cover text-2xl"
             :style="coverStyle(h)"
@@ -314,12 +315,12 @@ onMounted(async () => {
               <span v-if="h.icon && h.coverUrl" aria-hidden="true">{{ h.icon }}</span>
               <span class="accent-text min-w-0 break-words font-semibold">{{ h.attachment?.filename ?? h.title }}</span>
               <span v-if="h.attachment" class="text-sm text-[var(--c-text-muted)]">{{ t('attachmentOfPage', { title: h.title }) }}</span>
-              <span v-else-if="h.kind !== 'page'" class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:bg-gray-800 dark:text-gray-300">
+              <span v-else-if="h.kind !== 'page'" class="rounded-full bg-[var(--c-surface-muted)] px-2 py-0.5 text-xs text-[var(--c-text-muted)]">
                 {{ h.kind === 'comment' ? t('inComments') : t('inAssets') }}
               </span>
             </div>
             <div class="mb-1 font-mono text-xs text-[var(--c-text-muted)]">/{{ h.path }}</div>
-            <div class="search-snippet text-sm text-gray-700 dark:text-gray-300" v-html="h.snippet"></div>
+            <div class="search-snippet text-sm text-[var(--c-text)]" v-html="h.snippet"></div>
           </div>
         </RouterLink>
       </li>
@@ -333,7 +334,7 @@ onMounted(async () => {
 
 <style>
 .search-snippet mark {
-  background: rgba(139, 92, 246, 0.25);
+  background: color-mix(in srgb, var(--c-accent) 25%, transparent);
   color: inherit;
   border-radius: 2px;
   padding: 0 2px;

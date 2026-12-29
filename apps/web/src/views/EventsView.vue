@@ -35,7 +35,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
         <div class="inline-flex overflow-hidden rounded-[var(--radius)] border border-[var(--c-border)] bg-[var(--c-surface)]">
           <button
             class="px-3 py-1.5 text-sm font-medium"
-            :class="filter === 'all' ? 'bg-[var(--c-accent)] text-white' : 'text-[var(--c-text-muted)]'"
+            :class="filter === 'all' ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : 'text-[var(--c-text-muted)]'"
             type="button"
             :aria-pressed="filter === 'all'"
             @click="filter = 'all'"
@@ -44,7 +44,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
           </button>
           <button
             class="px-3 py-1.5 text-sm font-medium"
-            :class="filter === 'streams' ? 'bg-[var(--c-accent)] text-white' : 'text-[var(--c-text-muted)]'"
+            :class="filter === 'streams' ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : 'text-[var(--c-text-muted)]'"
             type="button"
             :aria-pressed="filter === 'streams'"
             @click="filter = 'streams'"
@@ -56,7 +56,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingEvents')" :lines="4" />
 
     <section v-if="upcoming.length" class="space-y-3">
@@ -73,7 +73,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
             <template v-if="event.timezone"> {{ event.timezone }}</template>
           </p>
           <p v-if="event.location" class="text-sm text-[var(--c-text-muted)] truncate">{{ event.location }}</p>
-          <p v-if="event.platform" class="mt-2 inline-flex rounded-full bg-[color-mix(in_srgb,var(--c-accent)_12%,var(--c-surface-muted))] px-2 py-0.5 text-xs font-semibold text-[var(--c-accent)]">
+          <p v-if="event.platform" class="mt-2 inline-flex rounded-full bg-[color-mix(in_srgb,var(--c-accent)_12%,var(--c-surface-muted))] px-2 py-0.5 text-xs font-semibold text-[var(--c-accent-text)]">
             {{ event.platform }}
           </p>
         </div>
@@ -90,7 +90,7 @@ const icsUrl = (event: ExtractedCalendarEvent): string =>
       <div
         v-for="event in past"
         :key="event.id"
-        class="rounded-md border border-gray-200 dark:border-gray-800 p-3 flex flex-wrap items-center justify-between gap-3"
+        class="rounded-md border border-[var(--c-border)] p-3 flex flex-wrap items-center justify-between gap-3"
       >
         <div class="min-w-0">
           <h3 class="font-medium truncate">{{ event.title }}</h3>

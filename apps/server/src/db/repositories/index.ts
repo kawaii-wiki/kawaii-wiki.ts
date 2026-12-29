@@ -10,6 +10,8 @@ import { createSqliteOidcStateRepository } from './oidc-states.ts'
 import { createSqlitePasskeyRepository } from './passkeys.ts'
 import { createSqliteTotpRepository } from './totp.ts'
 import { createSqliteApiKeyRepository } from './api-keys.ts'
+import { createSqlitePersonalApiKeyRepository } from './personal-api-keys.ts'
+import { createSqliteIdempotencyKeyRepository } from './idempotency-keys.ts'
 import { createSqlitePageShareRepository } from './page-shares.ts'
 import { createSqliteAnalyticsRepository } from './analytics.ts'
 import { createSqliteLinkPreviewRepository } from './link-previews.ts'
@@ -42,6 +44,8 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   passkeys: createSqlitePasskeyRepository(db),
   totp: createSqliteTotpRepository(db),
   apiKeys: createSqliteApiKeyRepository(db),
+  personalApiKeys: createSqlitePersonalApiKeyRepository(db),
+  idempotencyKeys: createSqliteIdempotencyKeyRepository(db),
   pageShares: createSqlitePageShareRepository(db),
   analytics: createSqliteAnalyticsRepository(db),
   linkPreviews: createSqliteLinkPreviewRepository(db),

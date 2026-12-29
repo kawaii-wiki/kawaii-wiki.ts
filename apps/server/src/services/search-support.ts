@@ -15,6 +15,7 @@ import type {
   SearchHitKind,
   SearchRequest,
   SearchResponse,
+  SearchScope,
   SearchShortQueryHint,
   SearchSort,
   SearchTokenizer,
@@ -98,6 +99,15 @@ export const EXCERPT_LENGTH = 400
 export const excerptAround = (text: string, term: string): string => {
   const start = Math.max(text.toLowerCase().indexOf(term) - EXCERPT_BEFORE, 0)
   return text.slice(start, start + EXCERPT_LENGTH).toWellFormed()
+}
+
+/** What a stored search row is matched against. `searchable` is everything, already in lower case. */
+export const searchedText = (
+  row: { readonly sTitle: string; readonly sDescription: string; readonly sContent: string; readonly searchable: string },
+  scope: SearchScope,
+): string => {
+  if (scope === 'all') return row.searchable
+  return (scope === 'title' ? row.sTitle : `${row.sTitle}\n${row.sDescription}\n${row.sContent}`).toLowerCase()
 }
 
 export interface SnippetChoice {

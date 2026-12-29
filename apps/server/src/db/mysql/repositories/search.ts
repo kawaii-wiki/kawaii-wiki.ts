@@ -22,10 +22,12 @@ import {
   indexedText,
   likeRank,
   likeSnippet,
+  searchedText,
   sortHits,
   tokenizerHint,
 } from '../../../services/search-support.ts'
 import {
+  canReadNothing,
   canReadSearchPath,
   type SearchAccess,
   type SearchHit,
@@ -33,6 +35,7 @@ import {
   type SearchIndexer,
   type SearchRequest,
   type SearchResponse,
+  type SearchScope,
   type SearchTokenizer,
 } from '../../../services/search.ts'
 import type { MysqlClient, MysqlDb } from '../client.ts'
@@ -113,6 +116,7 @@ export const createMysqlSearchIndexer = (
     like: string,
     request: Required<SearchRequest>,
     limit: number,
+    readable: readonly string[] | null,
   ): Promise<CandidateRow[]> => {
     const f = request.filters
     const pathPrefix = f.pathPrefix?.trim() || null
@@ -136,6 +140,9 @@ export const createMysqlSearchIndexer = (
        JOIN \`pages\` p ON p.id = ps.page_id
        LEFT JOIN \`users\` u ON u.id = p.author_id
        WHERE (MATCH(ps.searchable) AGAINST(? IN BOOLEAN MODE) OR ps.searchable LIKE ?)
+         AND (? <> 'page'
+              OR left(ps.searchable, char_length(ps.title) + char_length(ps.description) + char_length(ps.content) + 2) LIKE ?)
+         AND (? OR p.path IN (?))
          AND p.lifecycle = 'active'
          AND (? IS NULL OR p.path LIKE ?)
          AND (? IS NULL OR p.labels LIKE ?)
@@ -150,6 +157,10 @@ export const createMysqlSearchIndexer = (
       [
         against,
         like,
+        request.scope,
+        like,
+        readable === null,
+        readable,
         pathPrefix,
         pathPrefix ? `${escapeLike(pathPrefix)}%` : null,
         label,
@@ -173,12 +184,12 @@ export const createMysqlSearchIndexer = (
     return rows as CandidateRow[]
   }
 
-  const toHit = (row: CandidateRow, matchTerms: readonly string[], query: string, now: number): SearchHit => {
+  const toHit = (row: CandidateRow, matchTerms: readonly string[], query: string, now: number, scope: SearchScope): SearchHit => {
     const chosen = likeSnippet(
       { title: row.sTitle, description: row.sDescription, content: row.sContent },
       matchTerms,
-      row.sComments,
-      row.sAssets,
+      scope === 'page' ? '' : row.sComments,
+      scope === 'page' ? '' : row.sAssets,
     )
     return {
       path: row.path,
@@ -216,21 +227,21 @@ export const createMysqlSearchIndexer = (
       const parsed = parseSearchQuery(query)
       const matchTerms = [...parsed.positive, ...parsed.phrases].map((term) => term.toLowerCase())
       const excludeTerms = parsed.negative.map((term) => term.toLowerCase())
-      if (matchTerms.length === 0) return emptyResponse(query, request, hint)
+      if (matchTerms.length === 0 || canReadNothing(access)) return emptyResponse(query, request, hint)
 
       const now = Date.now()
       const against = booleanQuery(matchTerms)
       const like = `%${escapeLike(matchTerms[0] ?? '')}%`
       try {
-        const rows = await fetchCandidates(against, like, request, clampCandidate(request.offset, request.limit))
+        const rows = await fetchCandidates(against, like, request, clampCandidate(request.offset, request.limit), typeof access === 'object' ? access.readablePaths : null)
         const hits = sortHits(
           rows
             .filter((row) => canReadSearchPath(access, row.path))
             .filter((row) => {
-              const haystack = request.scope === 'title' ? row.sTitle.toLowerCase() : row.searchable
+              const haystack = searchedText(row, request.scope)
               return matchTerms.every((term) => haystack.includes(term)) && !excludeTerms.some((term) => haystack.includes(term))
             })
-            .map((row) => toHit(row, matchTerms, query, now)),
+            .map((row) => toHit(row, matchTerms, query, now, request.scope)),
           request.sort,
         )
         const total = hits.length

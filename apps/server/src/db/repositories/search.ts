@@ -23,6 +23,7 @@ import {
 } from '../../services/search-support.ts'
 import {
   canReadSearchPath,
+  readablePathsJson,
   type SearchAccess,
   type SearchFilters,
   type SearchHit,
@@ -79,6 +80,8 @@ const labelsPattern = (label: string | undefined): string | null => {
   const clean = label?.trim().replace(/[%_"]/g, '')
   return clean ? `%"${clean}"%` : null
 }
+
+const readableSql = 'AND (? IS NULL OR p.path IN (SELECT value FROM json_each(?)))'
 
 const filterArgs = (filters: SearchFilters): unknown[] => {
   const pathPrefix = filters.pathPrefix?.trim()
@@ -218,6 +221,7 @@ export const createFtsSearchIndexer = (
     LEFT JOIN users u ON u.id = p.author_id
     WHERE pages_fts MATCH ?
       AND p.lifecycle = 'active'
+      ${readableSql}
       ${filterSql}
     ORDER BY rank
     LIMIT ?
@@ -242,8 +246,9 @@ export const createFtsSearchIndexer = (
         lower(p.title) LIKE ? ESCAPE '\\'
         OR lower(p.description) LIKE ? ESCAPE '\\'
         OR lower(p.content) LIKE ? ESCAPE '\\'
-        OR lower(coalesce((SELECT group_concat(pc.body, char(10)) FROM page_comments pc WHERE pc.page_id = p.id), '')) LIKE ? ESCAPE '\\'
+        OR (? AND lower(coalesce((SELECT group_concat(pc.body, char(10)) FROM page_comments pc WHERE pc.page_id = p.id), '')) LIKE ? ESCAPE '\\')
       ))
+      ${readableSql}
       ${filterSql}
     ORDER BY p.updated_at DESC, p.path
     LIMIT ?
@@ -356,6 +361,7 @@ export const createFtsSearchIndexer = (
       const parsed = parseSearchQuery(query)
       const shortTerms = trigramShortTerms(parsed.terms, tokenizer)
       const now = Date.now()
+      const readable = readablePathsJson(access)
       if (parsed.terms.length > 0 && shortTerms.length > 0) {
         const terms = parsed.terms
         const firstTerm = terms[0]
@@ -366,7 +372,10 @@ export const createFtsSearchIndexer = (
           like,
           like,
           like,
+          request.scope === 'all' ? 1 : 0,
           like,
+          readable,
+          readable,
           ...filterArgs(request.filters),
           candidateLimit,
         ) as Array<{
@@ -380,14 +389,16 @@ export const createFtsSearchIndexer = (
           content: string
           updatedAt: number
         }>
-        const supplemental = supplementalTextForPages(db, rows.map((row) => row.id))
+        const supplemental = supplementalTextForPages(db, request.scope === 'all' ? rows.map((row) => row.id) : [])
         const hits = sortHits(
           rows
             .filter((row) => canReadSearchPath(access, row.path))
             .filter((row) => {
               const commentText = (supplemental.comments.get(row.id) ?? []).join('\n')
               const assetText = (supplemental.assetText.get(row.id) ?? []).join('\n')
-              const searchable = `${row.title}\n${row.description}\n${row.content}\n${commentText}\n${assetText}`.toLowerCase()
+              const searchable = (request.scope === 'title'
+                ? row.title
+                : `${row.title}\n${row.description}\n${row.content}\n${commentText}\n${assetText}`).toLowerCase()
               return terms.every((term) => searchable.includes(term.toLowerCase()))
             })
             .map((row) => {
@@ -431,7 +442,7 @@ export const createFtsSearchIndexer = (
       if (!match) return emptyResponse(query, request, hint)
       try {
         const candidateLimit = Math.min(Math.max((request.offset + request.limit) * 4, 100), 2_000)
-        const rows = stmt.all(match, ...filterArgs(request.filters), candidateLimit) as Array<{
+        const rows = stmt.all(match, readable, readable, ...filterArgs(request.filters), candidateLimit) as Array<{
           path: string
           title: string
           icon: string

@@ -21,7 +21,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
       type="button"
       class="rounded px-3 py-1 text-sm font-medium transition-colors"
       :class="modelValue === option.value
-        ? 'bg-[var(--c-accent)] text-white'
+        ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]'
         : 'text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]'"
       :aria-pressed="modelValue === option.value"
       @click="emit('update:modelValue', option.value)"

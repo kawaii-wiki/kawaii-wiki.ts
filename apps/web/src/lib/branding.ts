@@ -1,4 +1,6 @@
+import { setAlwaysDark } from '@/composables/useTheme'
 import type { PublicSettings } from './api'
+import { accentShades } from './contrast'
 
 const customCssId = 'kawaii-wiki-custom-css'
 const customHeadId = 'kawaii-wiki-custom-head'
@@ -86,10 +88,16 @@ const applyFavicon = (href: string): void => {
 export const applyBranding = (settings: PublicSettings): void => {
   document.documentElement.style.setProperty('--accent', settings.accentColor)
   document.documentElement.style.setProperty('--c-accent', settings.accentColor)
+  const shades = accentShades(settings.accentColor)
+  document.documentElement.style.setProperty('--accent-on-light', shades.onLight)
+  document.documentElement.style.setProperty('--accent-on-dark', shades.onDark)
+  document.documentElement.style.setProperty('--c-on-accent', shades.text)
+  document.documentElement.style.setProperty('--accent-hover', shades.hover)
   document.documentElement.style.setProperty('--site-background', backgroundCss(settings))
   document.documentElement.style.setProperty('--site-background-size', backgroundSize(settings))
   document.documentElement.style.setProperty('--site-background-overlay-opacity', String(settings.background?.overlayOpacity ?? 0))
   document.documentElement.dataset.themePreset = settings.themePreset
+  setAlwaysDark(settings.themePreset === 'gamer')
   document.documentElement.dataset.fontFamily = settings.fontFamily
   if (document.documentElement.dataset.kawaiiWikiMeta !== 'page') {
     document.title = settings.siteTitle

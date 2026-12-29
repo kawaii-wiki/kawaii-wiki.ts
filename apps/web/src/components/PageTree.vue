@@ -513,7 +513,7 @@ const rows = computed<TreeRow[]>(() => {
     <template v-for="row in rows" :key="row.key">
       <div
         class="page-tree-line group"
-        :class="draggingPath && draggingPath !== row.path ? 'outline outline-1 outline-[var(--c-accent)]/40' : ''"
+        :class="draggingPath && draggingPath !== row.path ? 'outline outline-1 outline-[var(--c-accent-text)]/40' : ''"
         :style="{ paddingLeft: 0.25 + row.depth * 0.75 + 'rem' }"
         :draggable="auth.canEdit && row.isPage"
         @dragstart="onDragStart(row, $event)"

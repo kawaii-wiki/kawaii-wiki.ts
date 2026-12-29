@@ -6,8 +6,8 @@ defineProps<{
 </script>
 
 <template>
-  <section class="border border-dashed border-gray-300 dark:border-gray-700 rounded-lg p-8 text-center bg-gray-50/60 dark:bg-gray-900/40">
-    <h2 class="text-base font-semibold text-gray-800 dark:text-gray-100">{{ title }}</h2>
+  <section class="border border-dashed border-[var(--c-border)] rounded-lg p-8 text-center bg-[var(--c-surface-muted)]">
+    <h2 class="text-base font-semibold text-[var(--c-text)]">{{ title }}</h2>
     <p v-if="message" class="text-sm text-[var(--c-text-muted)] mt-1">{{ message }}</p>
     <slot />
     <div v-if="$slots.actions" class="mt-5 flex justify-center gap-2">

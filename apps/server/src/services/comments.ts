@@ -79,7 +79,7 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     return ok(clean)
   }
 
-  const policyFor = (page: { labels: string }, principal: Principal | null): CommentPolicyView => {
+  const policyFor = (page: { path: string; labels: string }, principal: Principal | null): CommentPolicyView => {
     const labels = new Set<string>()
     try {
       const parsed = JSON.parse(page.labels) as unknown
@@ -99,7 +99,7 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
             ? 'group'
             : 'authenticated'
     const writable = mode === 'open'
-      || (mode === 'authenticated' && Boolean(principal && requirePermission(principal, 'comment:write').ok))
+      || (mode === 'authenticated' && Boolean(principal && requirePermission(principal, 'comment:write', { path: page.path }).ok))
       || (mode === 'group' && Boolean(principal?.groups?.includes(groupKey ?? '')))
     return { mode, visible: mode !== 'off', writable, groupKey }
   }
