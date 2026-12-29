@@ -280,6 +280,9 @@ const mentionList = `mentions-${Math.random().toString(36).slice(2)}`
 const { options: mentions, active: activeMention, look: lookForMention, close: closeMentions, step: stepMention } =
   useMentionSuggestions(() => props.mentionPath ?? '', 'page')
 const mentionPlace = ref({ top: '0px', left: '0px' })
+watch(() => mentions.value.length > 0, (shown) => {
+  if (shown) document.getElementById(mentionList)?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 
 /** The `@` and what follows it up to the cursor. */
 function typedMention(): { range: Range; query: string } | null {
@@ -313,8 +316,12 @@ function chooseMention(option: MentionOption): void {
   const typed = typedMention()
   closeMentions()
   if (!typed) return
+  const { endContainer, endOffset } = typed.range
+  const spaced = /^\s/.test(endContainer.textContent?.slice(endOffset) ?? '')
   typed.range.deleteContents()
-  insertHtml(`${markdownToEditableHtml(option.kind === 'user' ? userMention(option.user) : option.insert).replace(/^<p>|<\/p>$/g, '')} `)
+  restoreSelectionRange(typed.range)
+  const link = markdownToEditableHtml(option.kind === 'user' ? userMention(option.user) : option.insert).replace(/^<p>|<\/p>$/g, '')
+  insertHtml(spaced ? link : `${link} `)
 }
 
 function onMentionKey(event: KeyboardEvent): void {

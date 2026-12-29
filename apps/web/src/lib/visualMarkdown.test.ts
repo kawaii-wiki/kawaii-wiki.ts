@@ -37,4 +37,9 @@ describe('visual Markdown conversion', () => {
     const markdown = '```event\ntitle: Release\nstart: 2026-07-10 12:00\n```\n'
     expect(roundTrip(markdown)).toBe(markdown)
   })
+
+  test('keeps the id of a callout, by which comments find it', () => {
+    const markdown = '```callout\nid: release-note\ntype: info\ntitle: Release\n\nOn Monday\n```\n'
+    expect(roundTrip(markdown)).toBe(markdown)
+  })
 })

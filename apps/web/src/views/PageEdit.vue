@@ -242,6 +242,10 @@ const openThreadCount = computed(() => draftThreads.value.filter(({ root }) => !
 const commentsShown = ref(false)
 const editorElement = ref<CommentableEditor | null>(null)
 const editorComments = ref<InstanceType<typeof EditorComments> | null>(null)
+// The source and its preview need the width that the comments would take beside them.
+const commentLayout = computed(() => editorMode.value === 'visual'
+  ? { columns: 'grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]', list: 'xl:max-h-[75vh] xl:overflow-y-auto' }
+  : { columns: 'grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]', list: '2xl:max-h-[75vh] 2xl:overflow-y-auto' })
 const mentionPath = computed(() => originalPath.value || createPathPreview.value)
 
 async function toggleComments(): Promise<void> {
@@ -902,7 +906,7 @@ async function archive(): Promise<void> {
         readonly
       ></textarea>
     </section>
-    <div :class="commentsShown ? 'grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]' : ''">
+    <div :class="commentsShown ? commentLayout.columns : ''">
       <div class="min-w-0">
         <VisualEditor
           v-if="editorMode === 'visual'"
@@ -942,7 +946,7 @@ async function archive(): Promise<void> {
       <EditorComments
         v-if="commentsShown"
         ref="editorComments"
-        class="2xl:max-h-[75vh] 2xl:overflow-y-auto"
+        :class="commentLayout.list"
         :path="originalPath"
         :comments="comments"
         :threads="draftThreads"

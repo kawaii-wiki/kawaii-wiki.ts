@@ -1339,7 +1339,7 @@ export const ja = {
   resolvedThreads: '解決済み（{count}）',
   showInText: '本文で見る',
   threadsByState: 'コメントの状態',
-  threadsOnBlock: 'コメント{count}件: {text}',
+  threadsOnBlock: { other: 'コメント{count}件: {text}' },
 
   // Notifications about replies and mentions
   notificationReply: '{author}さんが「{title}」のコメントに返信しました',

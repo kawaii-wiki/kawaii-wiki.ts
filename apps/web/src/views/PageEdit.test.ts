@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   createPage: vi.fn(),
   deletePage: vi.fn(),
   archivePage: vi.fn(),
+  comments: vi.fn(),
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -52,7 +53,8 @@ vi.mock('@/composables/useMarkdownFeatures', async () => {
   }
 })
 
-vi.mock('@/lib/markdownEnhance', () => ({
+vi.mock('@/lib/markdownEnhance', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/markdownEnhance')>(),
   vMarkdownEnhance: {},
 }))
 
@@ -171,6 +173,7 @@ describe('PageEdit', () => {
     api.templates.mockResolvedValue([])
     api.getPage.mockResolvedValue(page())
     api.assetUsage.mockResolvedValue([])
+    api.comments.mockResolvedValue({ comments: [], policy: { mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: true } })
     api.backlinks.mockResolvedValue([])
   })
 

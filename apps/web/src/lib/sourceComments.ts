@@ -6,6 +6,8 @@ import type { CommentPlace } from './api'
 import type { CommentMark, EditorCommentMarks } from './editorComments'
 import { t } from './i18n'
 
+const CONTEXT_LENGTH = 60
+
 interface Span {
   readonly from: number
   readonly to: number
@@ -18,14 +20,46 @@ const blockSpan = (doc: Text, block: ContentBlock, blocks: readonly ContentBlock
   return { from: doc.line(block.line + 1).from, to: doc.line(Math.min(next, doc.lines)).to }
 }
 
-/** The words in the source, or the first line of the block when markup stands between them. */
+interface Letters {
+  readonly text: string
+  /** Where each character stands in the original. */
+  readonly origins: readonly number[]
+}
+
+/** Emphasis, code and links, which are in the source but not on the page. */
+const MARKUP = /\]\([^()\s]*\)|[*_~`[\]\\]/g
+const withoutMarkup = (original: string): Letters => {
+  let text = ''
+  const origins: number[] = []
+  let from = 0
+  const keep = (to: number): void => {
+    text += original.slice(from, to)
+    for (let index = from; index < to; index += 1) origins.push(index)
+  }
+  for (const match of original.matchAll(MARKUP)) {
+    keep(match.index)
+    from = match.index + match[0].length
+  }
+  keep(original.length)
+  return { text, origins }
+}
+
+/** Finds words that were read on the page in the source, and the other way round. */
+const findLetters = (original: string, words: Pick<CommentMark, 'exact' | 'prefix' | 'suffix'>): Span | null => {
+  const { text, origins } = withoutMarkup(original)
+  const [exact, prefix, suffix] = [words.exact, words.prefix, words.suffix].map((part) => withoutMarkup(part).text)
+  const range = exact ? findWords(text, { exact, prefix: prefix!, suffix: suffix! })?.range : null
+  return range ? { from: origins[range.start]!, to: origins[range.end - 1]! + 1 } : null
+}
+
+/** The words in the source, or the first line of the block when they are not found there. */
 export const markSpan = (doc: Text, mark: CommentMark, blocks: readonly ContentBlock[]): Span | null => {
   const span = blockSpan(doc, mark.block, blocks)
   if (!span) return null
   const { text, origins } = plainTextOf(doc.sliceString(span.from, span.to))
-  const range = mark.exact ? findWords(text, mark)?.range : null
-  return range
-    ? { from: span.from + origins[range.start]!, to: span.from + origins[range.end - 1]! + 1 }
+  const found = findLetters(text, mark)
+  return found
+    ? { from: span.from + origins[found.from]!, to: span.from + origins[found.to - 1]! + 1 }
     : { from: span.from, to: doc.lineAt(span.from).to }
 }
 
@@ -120,14 +154,12 @@ export const placeAtCursor = (state: EditorState, { blocks }: EditorCommentMarks
   const line = state.doc.lineAt(from).number - 1
   const block = blocks.filter((candidate) => candidate.line !== null && candidate.line <= line).at(-1)
   if (!block) return null
-  const { text } = plainTextOf(state.sliceDoc(from, to))
-  const range = text ? findWords(block.text, { exact: text, prefix: '', suffix: '' })?.range : null
-  return range
-    ? {
-        blockId: block.id,
-        exact: block.text.slice(range.start, range.end),
-        prefix: block.text.slice(Math.max(0, range.start - 60), range.start),
-        suffix: block.text.slice(range.end, range.end + 60),
-      }
-    : { blockId: block.id }
+  const selected = findLetters(block.text, { exact: plainTextOf(state.sliceDoc(from, to)).text, prefix: '', suffix: '' })
+  if (!selected) return { blockId: block.id }
+  return {
+    blockId: block.id,
+    exact: block.text.slice(selected.from, selected.to),
+    prefix: block.text.slice(Math.max(0, selected.from - CONTEXT_LENGTH), selected.from),
+    suffix: block.text.slice(selected.to, selected.to + CONTEXT_LENGTH),
+  }
 }

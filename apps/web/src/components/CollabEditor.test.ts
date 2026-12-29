@@ -37,6 +37,12 @@ vi.mock('@codemirror/state', () => ({
 
 vi.mock('@codemirror/lang-markdown', () => ({ markdown: vi.fn(() => []) }))
 vi.mock('@codemirror/theme-one-dark', () => ({ oneDark: [] }))
+vi.mock('@/lib/sourceComments', () => ({
+  commentMarks: vi.fn(() => []),
+  placeAtCursor: vi.fn(),
+  scrollToMark: vi.fn(),
+  showMarks: vi.fn(),
+}))
 vi.mock('y-codemirror.next', () => ({ yCollab: vi.fn(() => []) }))
 vi.mock('y-websocket', () => ({
   WebsocketProvider: class {
