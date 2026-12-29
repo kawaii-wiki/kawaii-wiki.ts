@@ -15,6 +15,12 @@ export interface PageWriteEffectsInput {
   readonly auditData?: Record<string, unknown>
   readonly automation?: AutomationEvent
   readonly mirror?: 'save' | 'delete' | 'move' | 'none'
+  /**
+   * The effects may have happened already, before the server stopped. Only those
+   * run again that do nothing the second time: the git mirror, and the webhook
+   * of an automation event with an id.
+   */
+  readonly repeated?: boolean
 }
 
 export type PageWriteEffects = (input: PageWriteEffectsInput) => Promise<void>

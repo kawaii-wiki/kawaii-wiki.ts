@@ -220,8 +220,11 @@ export interface PageService {
   getByPath(path: string): Promise<Result<PageRecord, AppError>>
   /** The page at a path in any lifecycle state, including archived and deleted pages. */
   findAny(path: string): Promise<PageRecord | undefined>
+  /** The page with this id in any lifecycle state. */
+  findById(id: string): Promise<PageRecord | undefined>
   resolveByPath(path: string): Promise<Result<ResolvedPage, AppError>>
-  create(input: PageInput, principal: Principal | null): Promise<Result<PageRecord, AppError>>
+  /** With an `id` of the caller's choice, a caller that was interrupted can tell whether the page exists already. */
+  create(input: PageInput, principal: Principal | null, id?: string): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
   update(path: string, patch: UpdatePagePatch, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   upsertFromFile(
@@ -248,7 +251,8 @@ export interface PageService {
   restore(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
-  purge(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
+  /** With `expectedUpdatedAt`, only while the page still has this version. */
+  purge(path: string, principal: Principal | null, expectedUpdatedAt?: number): Promise<Result<{ path: string }, AppError>>
 }
 
 export interface PageServiceOptions {
@@ -593,11 +597,15 @@ export const createPageService = (
       return await findByPath(path)
     },
 
+    async findById(id) {
+      return await pageWrites.findById(id)
+    },
+
     async resolveByPath(path) {
       return await resolvePath(path)
     },
 
-    async create(input, principal) {
+    async create(input, principal, id = crypto.randomUUID()) {
       const validated = validatePageInput({ ...input, locale: input.locale ?? defaultLocale() })
       if (!validated.ok) return validated
       const v = validated.value
@@ -609,7 +617,6 @@ export const createPageService = (
 
       const { html, toc } = renderPageMarkdown(v.content)
       const now = Date.now()
-      const id = crypto.randomUUID()
 
       const candidate: PageRecord = {
         id,
@@ -937,13 +944,18 @@ export const createPageService = (
       return deleted ? ok({ path: deleted.path }) : err(notFound(`Page "${path}" disappeared while it was being deleted`))
     },
 
-    async purge(path, principal) {
+    async purge(path, principal, expectedUpdatedAt) {
       const allowed = requirePagePermission(principal, 'admin:access')
       if (!allowed.ok) return allowed
 
       const current = await findByPath(path)
       if (!current) return err(notFound(`No page at "${path}"`))
-      await pageWrites.purge(current.id, current.path)
+      try {
+        await pageWrites.purge(current.id, current.path, expectedUpdatedAt)
+      } catch (error) {
+        if (error instanceof StalePageWriteError) return err(conflict(`Page "${path}" has changed, so it was not deleted.`))
+        throw error
+      }
       touchDerived()
       return ok({ path: current.path })
     },

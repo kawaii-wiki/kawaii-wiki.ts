@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer'
 import { t } from 'elysia'
 import {
   type Principal,
@@ -8,12 +7,13 @@ import type { Services } from '../../services/index.ts'
 import type { AssetStorage, AssetObject } from '../../storage/assets.ts'
 import {
   ASSET_HARD_MAX_SIZE,
-  isImageAssetMime,
   thumbnailStorageName,
   validateAssetUpload,
   type AssetView,
 } from '../../services/assets.ts'
 import type { AutomationEvent } from '../../services/webhooks.ts'
+import { MIGRATION_OBJECT_PREFIX } from '../../migration/files.ts'
+import { generateImageThumbnail } from '../../storage/thumbnails.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
@@ -63,21 +63,6 @@ const pagedAssets = (assets: AssetView[], limit = 100, offset = 0) => {
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 1_000)
   const safeOffset = Math.max(Math.trunc(offset), 0)
   return { assets: assets.slice(safeOffset, safeOffset + safeLimit), total: assets.length, limit: safeLimit, offset: safeOffset }
-}
-
-const generateImageThumbnail = async (file: File, mime: string): Promise<File | null> => {
-  if (!isImageAssetMime(mime)) return null
-  try {
-    const { default: sharp } = await import('sharp')
-    const output = await sharp(Buffer.from(await file.arrayBuffer()), { animated: false })
-      .rotate()
-      .resize({ width: 360, height: 240, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 76 })
-      .toBuffer()
-    return new File([output], 'thumb.webp', { type: 'image/webp' })
-  } catch {
-    return null
-  }
 }
 
 export interface AssetRoutesContext {
@@ -323,7 +308,8 @@ export const createAssetRoutes = ({
       .get('/assets/*', async ({ params, query, principal, services }) => {
         await requireAssetRead(principal)
         const storageName = safeAssetRequestPath(params['*'])
-        if (!storageName) return new Response('Not found', { status: 404 })
+        // The bucket also holds what migration jobs have read but not yet published.
+        if (!storageName || storageName.startsWith(MIGRATION_OBJECT_PREFIX)) return new Response('Not found', { status: 404 })
         const accessPaths = await services.assets.accessPaths(storageName)
         const usedBy = (await Promise.all(accessPaths.map((path) => services.pages.findAny(path)))).flatMap((page) => page ?? [])
         if (usedBy.length > 0 && !(await services.pageAccess.visible(principal, usedBy)).length) {

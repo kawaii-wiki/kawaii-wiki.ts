@@ -165,6 +165,8 @@ export interface RecordAssetInput {
   readonly mime: string
   readonly size: number
   readonly authorId: string | null
+  /** The storage name was made up just now, so there is no page to look for that uses it. */
+  readonly isUnused?: boolean
 }
 
 export interface UpdateAssetInput {
@@ -313,8 +315,10 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
         deletedAt: null,
       }
       await repository.insert(asset)
-      await attachExistingPages(asset)
-      await refreshPagesForAsset(asset)
+      if (!input.isUnused) {
+        await attachExistingPages(asset)
+        await refreshPagesForAsset(asset)
+      }
       return ok(toView(asset, urlForStorageName))
     },
     async list(principal, folder, query) {
