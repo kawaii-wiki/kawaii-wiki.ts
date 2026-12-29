@@ -29,7 +29,7 @@ export interface SourceDeps {
 export const sourcePartsOf = (job: Pick<MigrationJobRecord, 'sourceKey' | 'sourceSize' | 'sourceParts'>): SourceParts =>
   ({ key: job.sourceKey, size: job.sourceSize, hashes: parseJson<string[]>(job.sourceParts) })
 
-const runScript = (signal: AbortSignal) =>
+export const runScript = (signal: AbortSignal) =>
   async (script: string, input: Uint8Array, args: readonly string[] = []): Promise<string> => {
     const { output, stopped } = await runIsolated([...scriptCommand(script), ...args], new Blob([Uint8Array.from(input)]), ISOLATED_LIMITS, signal)
     signal.throwIfAborted()

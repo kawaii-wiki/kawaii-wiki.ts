@@ -9,6 +9,7 @@ import type { MigrationAdapter, MigrationBatch, MigrationInventory, MigrationIte
 import { openArchive } from './archive.ts'
 import type { MigrationSecrets } from './credentials.ts'
 import { referencesIn } from './references.ts'
+import { runScript } from './source.ts'
 import { createSourceHttp } from './source-http.ts'
 
 export interface AdapterCase {
@@ -37,8 +38,7 @@ const open = async ({ adapter, options = {}, archive, fetcher, secrets = {}, lim
   const parsed = adapter.parseOptions(options)
   if (!parsed.ok) throw new Error(parsed.error.message)
   const base = {
-    options: parsed.value, limits: { ...LIMITS, ...limits }, signal,
-    isolated: () => Promise.reject(new Error('Pass the result of the parser to the adapter in another way in this test.')),
+    options: parsed.value, limits: { ...LIMITS, ...limits }, signal, isolated: runScript(signal),
   }
   if (adapter.input === 'archive') {
     const bytes = archive ?? new Uint8Array()
@@ -118,7 +118,7 @@ export const checkMigrationAdapter = async (source: AdapterCase): Promise<Adapte
   const aborted = AbortSignal.abort(new Error('cancelled'))
   if (items.length) {
     const reading = open(source, aborted).then(async (opened) => { for await (const _batch of opened.read(null)); })
-    expect(reading).rejects.toThrow('cancelled')
+    await expect(reading).rejects.toThrow('cancelled')
   }
   return { inventory, items, files: new Map(batches.flatMap(({ files }) => [...files])) }
 }
