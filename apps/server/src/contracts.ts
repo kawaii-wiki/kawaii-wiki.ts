@@ -2,7 +2,6 @@
 export type { Page } from './db/schema.ts'
 export type {
   PageSummary,
-  PageSpace,
   PageGraphNode,
   PageGraphEdge,
   PageGraph,
@@ -66,3 +65,10 @@ export type { ReviewerView, ReviewPersonView } from './services/review-people.ts
 export type { ExternalReviewView } from './services/review-transfer.ts'
 export type { NotificationView, NotificationList } from './services/notifications.ts'
 export type { GitStatus } from './storage/git.ts'
+export type {
+  AbandonedSpace,
+  SpaceMemberView,
+  SpaceSubjectView,
+  SpaceView,
+} from './services/spaces.ts'
+export type { AccessEffect, CopyPreview, MovePreview, MovePreviewPage } from './services/page-moves.ts'

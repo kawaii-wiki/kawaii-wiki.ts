@@ -2,6 +2,7 @@ import { t } from 'elysia'
 import { createHash } from 'node:crypto'
 import {
   can,
+  isHiddenBySpace,
   notFound,
   parseJsonStringArray,
   type Principal,
@@ -47,6 +48,10 @@ const listedPages = async (services: Services, principal: Principal | null, fiel
 
 const visiblePaths = async (services: Services, principal: Principal | null): Promise<Set<string>> =>
   new Set((await visiblePages(services, principal)).map((page) => page.path))
+
+/** Versions of a page from before it left a space that the reader is not in stay with the people of that space. */
+const madeInSight = (services: Services, principal: Principal | null) =>
+  async (path: string): Promise<boolean> => !await services.pageAccess.hides(principal, path)
 
 const shareTokenAuditId = (token: string): string =>
   createHash('sha256').update(token).digest('hex').slice(0, 12)
@@ -98,7 +103,13 @@ export const createPageRoutes = ({
       if (!isUserActive(user)) throw new HttpError(notFound('User profile not found'))
       const readablePages = await listedPages(services, principal, query.fields)
       const byPath = new Map(readablePages.map((page) => [page.path, page]))
-      const profile = publicUserProfile(user)
+      const spacePolicy = principal?.policy ?? await services.authz.policy()
+      const known = publicUserProfile(user)
+      // Which pages of a space somebody marked is for the people of that space.
+      const profile = {
+        ...known,
+        profileFavoritePages: known.profileFavoritePages.filter((path) => byPath.has(path) || !isHiddenBySpace(principal, path, spacePolicy)),
+      }
       const favoritePages = profile.profileFavoritePages.flatMap((path) => {
         const page = byPath.get(path)
         return page ? [page] : []
@@ -116,16 +127,6 @@ export const createPageRoutes = ({
       params: t.Object({ id: t.String() }),
       query: t.Object(fieldsQuery),
     })
-    .get('/api/spaces', async ({ query, services, principal }) => {
-      unwrap(await services.pageAccess.requireRead(principal))
-      const spaces = [...(await visiblePages(services, principal)).reduce((map, page) => {
-        const current = map.get(page.spaceKey)
-        map.set(page.spaceKey, { key: page.spaceKey, pages: (current?.pages ?? 0) + 1, updatedAt: Math.max(current?.updatedAt ?? 0, page.updatedAt) })
-        return map
-      }, new Map<string, { key: string; pages: number; updatedAt: number }>()).values()].sort((a, b) => a.key.localeCompare(b.key))
-      const result = pageOf(spaces, query.limit, query.offset)
-      return { spaces: result.items, total: result.total, limit: result.limit, offset: result.offset }
-    }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
     .get('/api/pages/trash', async ({ query, services, principal }) => {
       requireHttpPermission(principal, 'page:delete')
       const deletable = (await services.pages.trash()).filter((page) => can(principal, 'page:delete', { path: page.path }))
@@ -226,18 +227,21 @@ export const createPageRoutes = ({
         }),
       },
     )
-    .post('/api/page/copy', async ({ body, services, principal }) => {
-      const page = unwrap(await services.pages.copy(body.fromPath, body.newPath, principal, body.keepStatus))
-      return runPageWrite(pageWriteEffects, {
-        action: 'created',
-        page,
-        principal,
-        auditAction: 'page.copy',
-        auditData: { fromPath: body.fromPath },
-        automationType: 'page.created',
-      })
-    }, {
-      body: t.Object({ fromPath: t.String(), newPath: t.String(), keepStatus: t.Optional(t.Boolean()) }),
+    .post('/api/page/copy', async ({ body, principal }) => unwrap(body.subtree
+      ? await commands.copyTree(body.fromPath, body.newPath, principal, body.keepStatus)
+      : await commands.copy(body.fromPath, body.newPath, principal, body.keepStatus)), {
+      body: t.Object({
+        fromPath: t.String(),
+        newPath: t.String(),
+        keepStatus: t.Optional(t.Boolean()),
+        /** With the pages below. */
+        subtree: t.Optional(t.Boolean()),
+      }),
+    })
+    .post('/api/page/copy/preview', async ({ body, services, principal }) => ({
+      preview: unwrap(await services.pageMoves.previewCopy(principal, body.fromPath, body.newPath, body.subtree)),
+    }), {
+      body: t.Object({ fromPath: t.String(), newPath: t.String(), subtree: t.Optional(t.Boolean()) }),
     })
     .get(
       '/api/page',
@@ -254,7 +258,7 @@ export const createPageRoutes = ({
         const page = unwrap(await services.pageAccess.readExact(principal, query.path))
         return {
           ...await services.analytics.page(page.path),
-          ...unwrap(await services.pages.revisionInsights(page.path)),
+          ...unwrap(await services.pages.revisionInsights(page.path, madeInSight(services, principal))),
         }
       },
       { query: t.Object({ path: t.String() }) },
@@ -307,7 +311,7 @@ export const createPageRoutes = ({
       '/api/page/history',
       async ({ query, services, principal }) => {
         const page = unwrap(await services.pageAccess.readExact(principal, query.path))
-        return { revisions: unwrap(await services.pages.history(page.path)) }
+        return { revisions: unwrap(await services.pages.history(page.path, madeInSight(services, principal))) }
       },
       { query: t.Object({ path: t.String() }) },
     )
@@ -465,13 +469,24 @@ export const createPageRoutes = ({
     )
     .post(
       '/api/page/move',
-      async ({ body, principal }) => unwrap(await commands.move(body.oldPath, body.newPath, principal)),
+      async ({ body, principal }) => unwrap(body.subtree
+        ? await commands.moveTree(body.oldPath, body.newPath, principal)
+        : await commands.move(body.oldPath, body.newPath, principal)),
       {
         body: t.Object({
           oldPath: t.String(),
           newPath: t.String(),
+          /** With the pages below. */
+          subtree: t.Optional(t.Boolean()),
         }),
       },
+    )
+    .post(
+      '/api/page/move/preview',
+      async ({ body, services, principal }) => ({
+        preview: unwrap(await services.pageMoves.previewMove(principal, body.oldPath, body.newPath, body.subtree)),
+      }),
+      { body: t.Object({ oldPath: t.String(), newPath: t.String(), subtree: t.Optional(t.Boolean()) }) },
     )
     .delete(
       '/api/page',

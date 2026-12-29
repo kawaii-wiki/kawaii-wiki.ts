@@ -15,13 +15,31 @@ import type { DB } from '../db/client.ts'
 import { wikiEvents } from '../db/schema.ts'
 import { unrefTimer } from '../utils/timers.ts'
 
-export interface WikiEvent {
+export interface PageEvent {
   readonly type: 'page:changed'
   readonly action: 'created' | 'updated' | 'moved' | 'deleted'
   readonly path: string
   /** Previous path, present on moves. */
   readonly from?: string
 }
+
+/** Somebody's access changed. It does not say whose, or where: everyone checks again what they show. */
+export interface AccessEvent {
+  readonly type: 'access:changed'
+}
+
+export type WikiEvent = PageEvent | AccessEvent
+
+type StoredEvent = Pick<typeof wikiEvents.$inferSelect, 'eventType' | 'action' | 'path' | 'fromPath'>
+
+/** All kinds of events share the columns of the log. */
+export const toStoredEvent = (event: WikiEvent): StoredEvent => event.type === 'page:changed'
+  ? { eventType: event.type, action: event.action, path: event.path, fromPath: event.from ?? null }
+  : { eventType: event.type, action: 'updated', path: '', fromPath: null }
+
+export const fromStoredEvent = ({ eventType, action, path, fromPath }: StoredEvent): WikiEvent => eventType === 'page:changed'
+  ? { type: eventType, action, path, ...(fromPath ? { from: fromPath } : {}) }
+  : { type: eventType }
 
 export type Listener = (event: WikiEvent) => void
 
@@ -150,12 +168,7 @@ export const createDbEventBus = (db: DB, options: DbEventBusOptions = {}): Event
         lastSeenId = row.id
         const alreadyDeliveredLocally = row.sourceId === sourceId && ownDelivered.delete(row.id)
         if (alreadyDeliveredLocally) continue
-        deliver(listeners, {
-          type: row.eventType,
-          action: row.action,
-          path: row.path,
-          ...(row.fromPath ? { from: row.fromPath } : {}),
-        })
+        deliver(listeners, fromStoredEvent(row))
       }
       pruneBestEffort()
     } catch {
@@ -176,14 +189,8 @@ export const createDbEventBus = (db: DB, options: DbEventBusOptions = {}): Event
     emit(event) {
       // The raw run result exposes lastInsertRowid without issuing a RETURNING
       // read, which would pin a remote libSQL replica's writer snapshot.
-      const inserted = insertEvent.run(
-        sourceId,
-        event.type,
-        event.action,
-        event.path,
-        event.from ?? null,
-        Date.now(),
-      )
+      const { eventType, action, path, fromPath } = toStoredEvent(event)
+      const inserted = insertEvent.run(sourceId, eventType, action, path, fromPath, Date.now())
       const insertedId = Number(inserted.lastInsertRowid)
       if (!Number.isSafeInteger(insertedId) || insertedId <= 0) {
         throw new Error('wiki event insert did not return a valid row id')

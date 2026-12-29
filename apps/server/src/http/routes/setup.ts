@@ -65,6 +65,7 @@ export const createSetupRoutes = ({
           ...(body.locale ? { defaultLocale: body.locale } : {}),
           enableEmoji: true,
           enableMermaid: true,
+          personalSpaces: true,
         }))
 
         const home = unwrap(await services.pages.create({

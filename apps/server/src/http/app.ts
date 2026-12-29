@@ -26,6 +26,7 @@ import {
   createAuditLogger,
   consoleStructuredLogger,
   requestLog,
+  withoutPersonalPaths,
   type StructuredLogger,
 } from '../observability/logging.ts'
 import type { AutomationEvent, WebhookFetcher, WebhookHostnameResolver } from '../services/webhooks.ts'
@@ -43,7 +44,7 @@ import {
 } from './rate-limit.ts'
 import { createBaseApp, type JwtVerifier } from './base.ts'
 import { pageSnapshot } from './representations.ts'
-import type { PageChangedAction, PageWriteEffectsInput } from './page-write.ts'
+import { sharedPageWrite, type PageChangedAction, type PageWriteEffectsInput, type SharedPageWrite } from './page-write.ts'
 import { createPageCommands } from './page-commands.ts'
 import { announceReviewReminder } from './review-events.ts'
 import { unrefTimer } from '../utils/timers.ts'
@@ -61,6 +62,7 @@ import { createRealtimeRoutes } from './routes/realtime.ts'
 import { createReviewRoutes } from './routes/reviews.ts'
 import { createSearchRoutes } from './routes/search.ts'
 import { createSetupRoutes } from './routes/setup.ts'
+import { createSpaceRoutes } from './routes/spaces.ts'
 import { createStaticRoutes } from './routes/static.ts'
 import { createSystemRoutes } from './routes/system.ts'
 import { APP_VERSION } from '../version.ts'
@@ -186,7 +188,7 @@ export const createApp = ({
   ): void => {
     const startedAt = requestStartedAt.get(request) ?? Date.now()
     const url = new URL(request.url)
-    const safePath = url.pathname.replace(/^\/api\/shared\/[^/]+/, '/api/shared/[redacted]')
+    const safePath = withoutPersonalPaths(url.pathname.replace(/^\/api\/shared\/[^/]+/, '/api/shared/[redacted]'))
     requestLog(logger, {
       method: request.method,
       path: safePath,
@@ -194,7 +196,7 @@ export const createApp = ({
       durationMs: Date.now() - startedAt,
       ip: clientIp(request, server, env.trustProxyHeaders),
       userId: principal?.id ?? null,
-      ...(error ? { error } : {}),
+      ...(error ? { error: withoutPersonalPaths(error) } : {}),
     })
   }
 
@@ -219,6 +221,12 @@ export const createApp = ({
     const user = await services.users.findById(userId)
     if (!isUserActive(user)) return null
     return services.authz.principalForUser(user)
+  }
+
+  const renewPrincipal = async (principal: Principal): Promise<Principal | null> => {
+    if (principal.id.startsWith('api-key:')) return services.authz.renewed(principal, null)
+    const user = await services.users.findById(principal.id)
+    return isUserActive(user) ? services.authz.renewed(principal, user) : null
   }
 
   const principalForToken = async (jwt: JwtVerifier, token: string | null | undefined): Promise<Principal | null> => {
@@ -374,7 +382,7 @@ export const createApp = ({
   ])
 
   const isPrivateAnonymousReadPath = (pathname: string): boolean =>
-    privateAnonymousReadPaths.has(pathname) || pathname.startsWith('/assets/') || pathname.startsWith('/api/shared/')
+    privateAnonymousReadPaths.has(pathname) || pathname.startsWith('/api/spaces/') || pathname.startsWith('/assets/') || pathname.startsWith('/api/shared/')
 
   const enforcePrivateAnonymousReadLimit = (
     request: Request,
@@ -428,6 +436,8 @@ export const createApp = ({
   unrefTimer(reviewReminderTimer)
 
   const bus = database.createRealtimeBus(env.realtime)
+  services.authz.onAccessChange(() => bus.emit({ type: 'access:changed' }))
+  bus.subscribe((event) => { if (event.type === 'access:changed') feedCache.clear() })
   const presenceRuntime = createPresenceRuntime()
 
   const gitConfig: GitConfig = {
@@ -450,51 +460,51 @@ export const createApp = ({
     bus.emit({ type: 'page:changed', action, path, ...(from ? { from } : {}) })
   }
 
-  const pageWriteEffects = async ({
-    action,
-    page,
-    path,
-    from,
-    principal,
-    auditAction,
-    auditData = {},
-    automation,
-    mirror = action === 'deleted' ? 'delete' : action === 'moved' ? 'move' : 'save',
-  }: PageWriteEffectsInput): Promise<void> => {
-    const targetPath = path ?? page?.path
-    if (!targetPath) return
-    feedCache.clear()
-    emitPageChanged(action, targetPath, from)
-    await services.notifications.pageChanged(action, targetPath, from, principal?.id ?? null)
+  const reportMirrorFailure = (operation: string, path: string, principal: Principal | null, error: unknown): void => {
+    const message = error instanceof Error ? error.message : String(error)
+    logger.warn({ type: 'git', action: 'mirror_failed', path, error: message })
+    audit(logger, 'git.sync.error', { userId: principal?.id ?? null, path, operation, message })
+  }
+
+  const mirrorPageWrite = async ({ action, page, path, from, principal, mirror }: SharedPageWrite): Promise<void> => {
+    const operation = mirror ?? (action === 'deleted' ? 'delete' : action === 'moved' ? 'move' : 'save')
     const author = await gitAuthor(principal?.id)
-    const mirrorWrite = mirror === 'save' && page
+    const mirrorWrite = operation === 'save' && page
       ? git.savePage(page, author)
-      : mirror === 'delete'
-        ? git.deletePage(targetPath, author)
-        : mirror === 'move' && page && from
+      : operation === 'delete'
+        ? git.deletePage(path, author)
+        : operation === 'move' && page && from
           ? git.movePage(from, page, author)
           : null
-    if (mirrorWrite) {
-      if (env.git.sourceOfTruth) {
-        try {
-          await mirrorWrite
-          await git.sync(gitSyncHandlers)
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          logger.warn({ type: 'git', action: 'mirror_failed', path: targetPath, error: message })
-          audit(logger, 'git.sync.error', { userId: principal?.id ?? null, path: targetPath, operation: mirror, message })
-          throw error
-        }
-      } else {
-        void mirrorWrite.catch((error) => {
-          const message = error instanceof Error ? error.message : String(error)
-          logger.warn({ type: 'git', action: 'mirror_failed', path: targetPath, error: message })
-          audit(logger, 'git.sync.error', { userId: principal?.id ?? null, path: targetPath, operation: mirror, message })
-        })
-      }
+    if (!mirrorWrite) return
+    if (!env.git.sourceOfTruth) {
+      void mirrorWrite.catch((error) => reportMirrorFailure(operation, path, principal, error))
+      return
     }
-    audit(logger, auditAction, { userId: principal?.id ?? null, path: targetPath, ...auditData })
-    if (automation) await publishAutomation(automation)
+    try {
+      await mirrorWrite
+      await git.sync(gitSyncHandlers)
+    } catch (error) {
+      reportMirrorFailure(operation, path, principal, error)
+      throw error
+    }
+  }
+
+  const pageWriteEffects = async (input: PageWriteEffectsInput): Promise<void> => {
+    const { action, page, from, principal } = input
+    const path = input.path ?? page?.path
+    if (!path) return
+    feedCache.clear()
+    // Each reader gets the event as they may see it, also about a personal space.
+    emitPageChanged(action, path, from)
+    if (page?.lifecycle === 'active') await services.assets.settle(page)
+    const shared = sharedPageWrite(input)
+    const told = shared ?? { action, path, from }
+    await services.notifications.pageChanged(told.action, told.path, told.from, principal?.id ?? null)
+    if (!shared) return
+    await mirrorPageWrite(shared)
+    audit(logger, shared.auditAction, { userId: principal?.id ?? null, path: shared.path, ...shared.auditData })
+    if (shared.automation) await publishAutomation(shared.automation)
   }
 
   const gitSyncHandlers = createGitSyncHandlers({
@@ -544,7 +554,8 @@ export const createApp = ({
   const collabStore = database.createCollabStore(env.realtime)
   const collab = createCollabRuntime({
     sharing: collabStore && { store: collabStore, pollIntervalMs: env.realtime.pollIntervalMs },
-    persist: async (room, text, expectedUpdatedAt, principal, editors) => {
+    persist: async (room, text, expectedUpdatedAt, author, editors) => {
+      const principal = author && await renewPrincipal(author)
       const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt, editors.map(({ id }) => id))
       if (result.ok) {
         void pageWriteEffects({
@@ -558,14 +569,14 @@ export const createApp = ({
             data: { page: pageSnapshot(result.value) },
           },
         }).catch((error) => logger.warn({
-          type: 'collab', action: 'autosave_effects_failed', room, error: error instanceof Error ? error.message : String(error),
+          type: 'collab', action: 'autosave_effects_failed', room: withoutPersonalPaths(room), error: error instanceof Error ? error.message : String(error),
         }))
         return result.value.updatedAt
       }
       // Another save was first. The room knows whether it was one of its own; if not, it stops
       // autosaving and lets the editors decide, as it does when the page was moved or deleted.
       const isConflict = result.error.kind === 'conflict'
-      logger[isConflict ? 'info' : 'warn']({ type: 'collab', action: 'autosave_refused', room, error: result.error.message })
+      logger[isConflict ? 'info' : 'warn']({ type: 'collab', action: 'autosave_refused', room: withoutPersonalPaths(room), error: withoutPersonalPaths(result.error.message) })
       const current = await services.pages.getByPath(room)
       return { stored: isConflict && current.ok ? current.value : null }
     },
@@ -652,6 +663,7 @@ export const createApp = ({
     .use(createNotificationRoutes())
     .use(createTemplateRoutes({ logger }))
     .use(createExportImportRoutes({
+      logger,
       publicOrigin: env.auth.publicOrigin,
       pageWriteEffects,
       assetStorage,
@@ -665,6 +677,7 @@ export const createApp = ({
       collab,
       mintRealtimeTicket,
       consumeRealtimeTicket,
+      renewPrincipal,
     }))
     .use(createAdminRoutes({
       logger,
@@ -687,6 +700,13 @@ export const createApp = ({
       requireAssetRead,
       enforceAssetUploadLimit,
       publishAutomation,
+    }))
+    .use(createSpaceRoutes({
+      logger,
+      commands: commandsFor(),
+      pageWriteEffects,
+      publishAutomation,
+      assetStorage,
     }))
     .use(createStaticRoutes({
       env,

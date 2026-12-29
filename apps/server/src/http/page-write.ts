@@ -1,4 +1,4 @@
-import type { AppError, Principal, Result } from '@kawaii-wiki/core'
+import { type AppError, type Principal, type Result, isPersonalPath } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
 import { pageSnapshot } from './representations.ts'
@@ -18,6 +18,46 @@ export interface PageWriteEffectsInput {
 }
 
 export type PageWriteEffects = (input: PageWriteEffectsInput) => Promise<void>
+
+/** A change as everyone but the owner of a personal space is told about it. */
+export interface SharedPageWrite extends Omit<PageWriteEffectsInput, 'path'> {
+  readonly path: string
+}
+
+/**
+ * What a change means outside personal spaces: nothing when it happened inside
+ * one. A page that moves into one is gone for the others, and a page that comes
+ * out of one is new to them. The audit log says about the first where the page
+ * went, because administrators would otherwise look for it.
+ */
+export const sharedPageWrite = (input: PageWriteEffectsInput): SharedPageWrite | null => {
+  const path = input.path ?? input.page?.path
+  if (!path) return null
+  const { from, automation, principal } = input
+  const comesFromPersonal = from !== undefined && isPersonalPath(from)
+  if (isPersonalPath(path)) {
+    if (from === undefined || comesFromPersonal) return null
+    const previous = automation?.data.previous
+    return {
+      action: 'deleted',
+      path: from,
+      principal,
+      auditAction: input.auditAction,
+      auditData: { ...input.auditData, to: 'a personal space' },
+      automation: { type: 'page.deleted', actorId: principal?.id ?? null, data: { path: from, ...(previous ? { page: previous } : {}) } },
+    }
+  }
+  if (!comesFromPersonal) return { ...input, path }
+  const { page } = input
+  return {
+    action: 'created',
+    path,
+    page,
+    principal,
+    auditAction: 'page.create',
+    ...(page ? { automation: pageAutomation('page.created', principal, page) } : {}),
+  }
+}
 
 export const valueIfOk = <T>(result: Result<T, AppError>): T | null =>
   result.ok ? result.value : null

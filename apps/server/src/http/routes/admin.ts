@@ -12,6 +12,7 @@ import { describeSystemBackends } from '../system-backends.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { publicUser } from '../representations.ts'
 import type { BaseApp } from '../base.ts'
+import { replaceMissingSpaceAdmins } from './spaces.ts'
 
 const navLinkSchema = t.Object({
   label: t.String(),
@@ -268,6 +269,7 @@ export const createAdminRoutes = ({
           enableMath: t.Optional(t.Boolean()),
           enableEmoji: t.Optional(t.Boolean()),
           enableMermaid: t.Optional(t.Boolean()),
+          personalSpaces: t.Optional(t.Boolean()),
         }),
       },
     )
@@ -292,6 +294,7 @@ export const createAdminRoutes = ({
       async ({ body, services, principal }) => {
         const user = unwrap(await services.admin.deactivateUser(principal, body.userId))
         audit(logger, 'admin.user.deactivate', { userId: principal?.id ?? null, targetUserId: user.id })
+        await replaceMissingSpaceAdmins(services, logger, principal)
         return { user }
       },
       { body: t.Object({ userId: t.String() }) },
@@ -347,12 +350,21 @@ export const createAdminRoutes = ({
     )
     .post(
       '/api/admin/groups/members',
-      async ({ body, services, principal }) => unwrap(await services.authz.addUserToGroup(principal, body.userId, body.groupKey)),
+      async ({ body, services, principal }) => {
+        const member = unwrap(await services.authz.addUserToGroup(principal, body.userId, body.groupKey))
+        audit(logger, 'admin.group.member.add', { userId: principal?.id ?? null, targetUserId: member.userId, group: member.groupKey })
+        return member
+      },
       { body: t.Object({ userId: t.String(), groupKey: t.String() }) },
     )
     .delete(
       '/api/admin/groups/members',
-      async ({ query, services, principal }) => unwrap(await services.authz.removeUserFromGroup(principal, query.userId, query.groupKey)),
+      async ({ query, services, principal }) => {
+        const member = unwrap(await services.authz.removeUserFromGroup(principal, query.userId, query.groupKey))
+        audit(logger, 'admin.group.member.remove', { userId: principal?.id ?? null, targetUserId: member.userId, group: member.groupKey })
+        await replaceMissingSpaceAdmins(services, logger, principal)
+        return member
+      },
       { query: t.Object({ userId: t.String(), groupKey: t.String() }) },
     )
     .get('/api/admin/page-rules', async ({ services, principal }) => ({
@@ -524,6 +536,7 @@ export const createAdminRoutes = ({
           targetUserId: body.userId,
           role: body.role,
         })
+        await replaceMissingSpaceAdmins(services, logger, principal)
         await publishAutomation({
           type: 'user.role_updated',
           actorId: principal?.id ?? null,
