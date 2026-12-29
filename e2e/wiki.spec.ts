@@ -224,7 +224,7 @@ test('a page is submitted, approved by someone else, and no longer verified afte
   await page.setViewportSize({ width: 320, height: 720 })
   await page.goto('/_reviews')
   await page.getByRole('main').getByRole('link', { name: 'Reviewed Page' }).click()
-  const approve = page.getByRole('button', { name: 'Approve', exact: true })
+  const approve = page.getByRole('region', { name: 'Review' }).getByRole('button', { name: 'Approve', exact: true })
   await expect(approve).toBeVisible()
   expect(await fitsTheScreen()).toBe(true)
   // The dialog works with the keyboard, and gives the focus back.
