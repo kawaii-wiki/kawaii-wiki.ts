@@ -45,11 +45,25 @@ export interface ApiKeyService {
 
 const ROLES: readonly Role[] = ['admin', 'editor', 'viewer']
 
-const hashApiKey = (secret: string): string =>
+export const hashApiKey = (secret: string): string =>
   createHash('sha256').update(secret).digest('hex')
 
-const generateSecret = (): string =>
-  `${API_KEY_PREFIX}${randomBytes(32).toString('base64url')}`
+export const generateApiKeySecret = (prefix: string): string =>
+  `${prefix}${randomBytes(32).toString('base64url')}`
+
+export const cleanApiKeyName = (value: string): Result<string, AppError> => {
+  const name = value.trim()
+  if (!name) return err(validationError('API key name is required', 'name'))
+  if (name.length > 100) return err(validationError('API key name must be 100 characters or fewer', 'name'))
+  return ok(name)
+}
+
+export const cleanExpiration = (value: number | null | undefined): Result<number | null, AppError> => {
+  if (value === null || value === undefined) return ok(null)
+  if (!Number.isFinite(value)) return err(validationError('Expiration must be a timestamp', 'expiresAt'))
+  if (Math.trunc(value) <= Date.now()) return err(validationError('Expiration must be in the future', 'expiresAt'))
+  return ok(Math.trunc(value))
+}
 
 const toView = (row: ApiKeyRecord): ApiKeyView => ({
   id: row.id,
@@ -64,7 +78,7 @@ const toView = (row: ApiKeyRecord): ApiKeyView => ({
 export const createApiKeyService = (repository: ApiKeyRepository, authz: AuthzService): ApiKeyService => {
   const uniqueSecret = async (): Promise<string> => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const secret = generateSecret()
+      const secret = generateApiKeySecret(API_KEY_PREFIX)
       if (!await repository.findByHash(hashApiKey(secret))) return secret
     }
     return `${API_KEY_PREFIX}${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '')}`
@@ -81,29 +95,23 @@ export const createApiKeyService = (repository: ApiKeyRepository, authz: AuthzSe
       const allowed = requirePermission(principal, 'admin:access')
       if (!allowed.ok) return allowed
 
-      const name = input.name.trim()
-      if (!name) return err(validationError('API key name is required', 'name'))
-      if (name.length > 100) return err(validationError('API key name must be 100 characters or fewer', 'name'))
+      const name = cleanApiKeyName(input.name)
+      if (!name.ok) return name
 
       const role = input.role ?? 'viewer'
       if (!ROLES.includes(role)) return err(validationError('Unknown API key role', 'role'))
 
-      const expiresAt = input.expiresAt ?? null
-      if (expiresAt !== null) {
-        if (!Number.isFinite(expiresAt)) return err(validationError('Expiration must be a timestamp', 'expiresAt'))
-        if (Math.trunc(expiresAt) <= Date.now()) {
-          return err(validationError('Expiration must be in the future', 'expiresAt'))
-        }
-      }
+      const expiresAt = cleanExpiration(input.expiresAt)
+      if (!expiresAt.ok) return expiresAt
 
       const secret = await uniqueSecret()
       const now = Date.now()
       const row: ApiKeyRecord = {
         id: crypto.randomUUID(),
-        name,
+        name: name.value,
         keyHash: hashApiKey(secret),
         role,
-        expiresAt: expiresAt === null ? null : Math.trunc(expiresAt),
+        expiresAt: expiresAt.value,
         lastUsedAt: null,
         revokedAt: null,
         createdAt: now,

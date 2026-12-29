@@ -187,6 +187,39 @@ export const apiKeys = mysqlTable(
   ],
 )
 
+// Keys that people make for themselves. `scopes` is a JSON array; `issued_at` is
+// when the current secret was made. Apart from `api_keys` on purpose: a server
+// version that does not know these keys must not take them for role keys.
+export const personalApiKeys = mysqlTable(
+  'personal_api_keys',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    userId: varchar('user_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    keyHash: varchar('key_hash', { length: 255 }).notNull().unique(),
+    scopes: text('scopes').notNull(),
+    expiresAt: millis('expires_at'),
+    lastUsedAt: millis('last_used_at'),
+    revokedAt: millis('revoked_at'),
+    issuedAt: millis('issued_at').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('personal_api_keys_user_idx').on(t.userId)],
+)
+
+// Changes already made for a client-chosen key, so that a repeated request does
+// not repeat them. `result` is null while the change is being made.
+export const idempotencyKeys = mysqlTable(
+  'idempotency_keys',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    requestHash: varchar('request_hash', { length: 255 }).notNull(),
+    result: text('result'),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('idempotency_keys_created_idx').on(t.createdAt)],
+)
+
 export const groups = mysqlTable('groups', {
   id: varchar('id', { length: 255 }).primaryKey(),
   key: varchar('key', { length: 255 }).notNull().unique(),

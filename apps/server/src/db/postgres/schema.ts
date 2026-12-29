@@ -178,6 +178,39 @@ export const apiKeys = pgTable(
   ],
 )
 
+// Keys that people make for themselves. `scopes` is a JSON array; `issued_at` is
+// when the current secret was made. Apart from `api_keys` on purpose: a server
+// version that does not know these keys must not take them for role keys.
+export const personalApiKeys = pgTable(
+  'personal_api_keys',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    name: text('name').notNull(),
+    keyHash: text('key_hash').notNull().unique(),
+    scopes: text('scopes').notNull(),
+    expiresAt: millis('expires_at'),
+    lastUsedAt: millis('last_used_at'),
+    revokedAt: millis('revoked_at'),
+    issuedAt: millis('issued_at').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('personal_api_keys_user_idx').on(t.userId)],
+)
+
+// Changes already made for a client-chosen key, so that a repeated request does
+// not repeat them. `result` is null while the change is being made.
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    id: text('id').primaryKey(),
+    requestHash: text('request_hash').notNull(),
+    result: text('result'),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('idempotency_keys_created_idx').on(t.createdAt)],
+)
+
 export const groups = pgTable('groups', {
   id: text('id').primaryKey(),
   key: text('key').notNull().unique(),

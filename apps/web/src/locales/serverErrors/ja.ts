@@ -96,6 +96,7 @@ export const ja: LocaleServerErrors = {
 
   'API key name is required': 'APIキーの名前を入力してください。',
   'API key name must be 100 characters or fewer': 'APIキーの名前は100文字以内にしてください。',
+  'An API key needs the page:read scope': 'APIキーには「ページを読む」の許可が必要です。',
   'Accent color must be a hex color like #c2185b': 'アクセントカラーは #c2185b のような16進数で指定してください。',
   'At least one event type is required': 'イベントの種類を1つ以上選んでください。',
   'Default editor must be Markdown or visual': '標準のエディターには、Markdownかビジュアルを選んでください。',
@@ -109,7 +110,9 @@ export const ja: LocaleServerErrors = {
   'Rule pattern is required': 'ルールのパターンを入力してください。',
   'Session lifetime must be between 5 minutes and 365 days': 'セッションの有効期間は、5分から365日の間で指定してください。',
   'Site title is required': 'サイト名を入力してください。',
+  'This API key was revoked or has expired; create a new one': 'このAPIキーは無効化されたか、期限が切れています。新しいキーを作ってください。',
   'Unknown API key role': 'APIキーの権限が正しくありません。',
+  'Unknown API key scope': 'APIキーで許可する内容の指定が正しくありません。',
   'Unknown action': '操作の指定が正しくありません。',
   'Unknown auth provider': 'この認証サービスには対応していません。',
   'Unknown automation rule type': '自動化ルールの種類が正しくありません。',

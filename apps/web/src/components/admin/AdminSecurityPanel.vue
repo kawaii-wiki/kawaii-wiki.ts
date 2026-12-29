@@ -4,6 +4,7 @@ import { Api } from '@/lib/api'
 import AdminAccountPanel from './AdminAccountPanel.vue'
 import AdminApiKeysPanel from './AdminApiKeysPanel.vue'
 import AdminPasskeysPanel from './AdminPasskeysPanel.vue'
+import AdminPersonalApiKeysPanel from './AdminPersonalApiKeysPanel.vue'
 import AdminTotpPanel from './AdminTotpPanel.vue'
 import { useI18n } from '@/lib/i18n'
 
@@ -28,6 +29,7 @@ onMounted(async () => {
       <AdminTotpPanel />
       <AdminPasskeysPanel />
       <AdminApiKeysPanel />
+      <AdminPersonalApiKeysPanel />
     </div>
   </section>
 </template>

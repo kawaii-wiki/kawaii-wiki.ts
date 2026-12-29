@@ -3,6 +3,7 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { ref } from 'vue'
 import type { Role } from '@kawaii-wiki/core'
 import { Api, type ApiKeyView } from '@/lib/api'
+import ApiKeySecret from '@/components/ApiKeySecret.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useAsyncData } from '@/composables/useAsyncData'
@@ -13,7 +14,6 @@ const { formatDateTime, t } = useI18n()
 const roles: Role[] = ['viewer', 'editor', 'admin']
 const { data: apiKeys, loading, error, reload: load } = useAsyncData<ApiKeyView[]>(Api.adminApiKeys, { initial: [] })
 const busy = ref(false)
-const message = ref<string | null>(null)
 const name = ref('')
 const role = ref<Role>('viewer')
 const expiresAt = ref('')
@@ -41,7 +41,6 @@ function parsedExpiry(): number | null {
 async function createApiKey(): Promise<void> {
   busy.value = true
   error.value = null
-  message.value = null
   try {
     const created = await Api.adminCreateApiKey({
       name: name.value,
@@ -61,21 +60,10 @@ async function createApiKey(): Promise<void> {
   }
 }
 
-async function copySecret(): Promise<void> {
-  if (!issuedSecret.value) return
-  try {
-    await navigator.clipboard?.writeText(issuedSecret.value)
-    message.value = t('secretCopied')
-  } catch {
-    message.value = t('secretCopyManually')
-  }
-}
-
 async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
   if (!await dialogs.confirm({ message: t('revokeApiKeyConfirm', { name: apiKey.name }), danger: true, confirmLabel: t('revoke') })) return
   busy.value = true
   error.value = null
-  message.value = null
   try {
     const revoked = await Api.adminRevokeApiKey(apiKey.id)
     apiKeys.value = apiKeys.value.map((item) => (item.id === revoked.id ? revoked : item))
@@ -98,17 +86,9 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
     </div>
 
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
-    <p v-if="message" class="text-sm text-emerald-700 dark:text-emerald-400">{{ message }}</p>
     <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
 
-    <div v-if="issuedSecret" class="rounded-md border border-emerald-200 bg-emerald-50 p-3 space-y-2 dark:border-emerald-900 dark:bg-emerald-950">
-      <div class="text-sm font-medium text-emerald-900 dark:text-emerald-100">{{ t('apiKeySecret', { name: issuedName }) }}</div>
-      <div class="flex flex-col sm:flex-row gap-2">
-        <input class="input font-mono text-xs" :value="issuedSecret" :aria-label="t('issuedApiKeySecret')" readonly />
-        <button class="btn-ghost shrink-0" type="button" @click="copySecret">{{ t('copy') }}</button>
-      </div>
-      <p class="text-xs text-emerald-900 dark:text-emerald-100">{{ t('secretShownOnce') }}</p>
-    </div>
+    <ApiKeySecret v-if="issuedSecret" :key="issuedSecret" :name="issuedName" :secret="issuedSecret" />
 
     <form class="grid md:grid-cols-[minmax(0,1fr)_9rem_minmax(12rem,14rem)_auto] gap-2" @submit.prevent="createApiKey">
       <input v-model="name" class="input" :placeholder="t('keyName')" :aria-label="t('keyName')" />

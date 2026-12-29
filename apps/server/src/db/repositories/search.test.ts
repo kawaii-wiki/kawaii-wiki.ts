@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { DB } from '../client.ts'
 import { createLibsqlDb, createSqliteDb } from '../client.ts'
 import { assets, pageComments, pages } from '../schema.ts'
+import { checkSearchAccess, seedSearchAccess } from '../search-access-contract.ts'
 import type { SearchRequest } from '../../services/search.ts'
 import { createFtsSearchIndexer } from './search.ts'
 
@@ -61,5 +62,18 @@ describe.each(drivers)('%s FTS search adapter contract', (_driver, create) => {
     expect(indexer.search('検索', request).hits[0]?.path).toBe('docs/search')
     indexer.removePage('page-1')
     expect(indexer.search('bodyterm', request).hits).toEqual([])
+  })
+  test('applies the reader\'s permissions inside the query', async () => {
+    const db = create()
+    databases.push(db)
+    const indexer = createFtsSearchIndexer(db, { configuredTokenizer: 'unicode61' })
+    await seedSearchAccess(indexer, {
+      insertPages: async (rows) => db.insert(pages).values(rows).run(),
+      insertComment: async (row) => db.insert(pageComments).values(row).run(),
+    })
+    await checkSearchAccess(indexer, { shared: 'sharedterm', comment: 'remarkterm' })
+    // The trigram tokenizer answers terms this short with a substring scan.
+    indexer.rebuild('trigram')
+    await checkSearchAccess(indexer, { shared: 'zq', comment: 'xj' })
   })
 })

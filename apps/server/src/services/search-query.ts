@@ -50,5 +50,6 @@ export const buildMatchQuery = (raw: string, scope: SearchScope = 'all'): string
   if (positives.length === 0) return null
   let body = positives.join(' ')
   for (const term of parsed.negative) body += ` NOT ${term.includes(' ') ? ftsPhrase(term) : ftsTerm(term)}`
-  return scope === 'title' ? `title : (${body})` : body
+  if (scope === 'title') return `title : (${body})`
+  return scope === 'page' ? `{title description content} : (${body})` : body
 }
