@@ -140,7 +140,7 @@ set up.
 | `GET`, `PUT`, `DELETE /api/spaces/{key}/members` | `subjectType` (`everyone`, `group`, `user`), `subjectId`, and for `PUT` the `role` (`viewer`, `editor`, `full`) |
 | `GET /api/spaces/{key}/candidates` | People and groups that can become members |
 | `GET /api/spaces/{key}/export` | The space with its pages; `format=zip` for an archive with the files |
-| `POST /api/spaces/{key}/import` | `pages` of an export; optional `conflictPolicy` (`upsert`, `skip`) |
+| `POST /api/spaces/{key}/import` | `pages` and `bases` of an export; optional `conflictPolicy` (`upsert`, `skip`) |
 | `GET /api/admin/personal-spaces` | Personal spaces of deactivated accounts |
 | `POST /api/admin/personal-spaces/{key}/hand-over`, `DELETE /api/admin/personal-spaces/{key}` | Move the pages to `toPath`, or remove the space for good |
 
@@ -156,7 +156,8 @@ made completely or not at all. `POST /api/page/move/preview` and
 `POST /api/page/copy/preview` take the same body and change nothing. The preview of
 a move names the `pages`, what stands in the way (`conflicts`, `refused`), the
 `links` that follow or break, how many people gain or lose `access`, and the pages
-whose public link ends (`shares`).
+whose public link ends (`shares`) or that stop being rows of their Base
+(`endedRows`).
 
 `POST /api/assets` takes the `path` of the page that the file is for. Send it for a
 page in a members-only or personal space: only then does the file belong to that

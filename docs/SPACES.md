@@ -152,6 +152,7 @@ effect before anything happens:
 - links in other pages that will follow, and those that will lead nowhere
 - whether the old addresses lead to the new ones
 - public links that stop working
+- pages that stop being rows of a [Base](BASES.md)
 - whether versions from before the move stay visible only to people in the old space
 
 A move needs the permission to move the page and to create one at the new place,
@@ -161,6 +162,10 @@ you cannot see stay where they are.
 From a shared space into a personal one nothing leads there afterwards: the old
 addresses stop working and links in shared pages stay as they were. A move within
 a personal space or out of it does leave redirects.
+
+A Base belongs to the space of its page. In a personal space, the Base and its rows
+are all in that space. A move into or out of a personal space that parts them ends
+the row: the page stays, and its values in the Base are deleted.
 
 A copy is a draft, belongs to the person who made it, and has no history, comments
 or public links.
@@ -178,10 +183,12 @@ or public links.
 
 People with full access can export a space as JSON or ZIP, and import a JSON
 export into a space of theirs. Imported pages go into that space, whichever space
-they come from, and links between them follow.
+they come from, and links between them follow. The Bases of the space go along. A
+Base that exists already on a page outside of the space is not replaced; the answer
+names it.
 
 The site export holds the spaces with members and settings. A restore creates the
-spaces first, then the pages. Members whose account or group does not exist are
+spaces first, then the pages, then the Bases. Members whose account or group does not exist are
 left out and named in the answer. A personal space is only restored for an owner
 who exists and has none.
 
