@@ -73,6 +73,16 @@ describe('useBase', () => {
     expect(state.findRow('a')!.values).toEqual({ n: 9 })
   })
 
+  test('sends the value that was seen when the editing began, and answers why that failed', async () => {
+    const { state } = await open()
+    bases.query.mockResolvedValue(answer([row('a', { n: 9 }), row('b', { n: 2 })]))
+    news.base!({ type: 'base:changed', base: 'b', row: 'a' })
+    await later(600)
+    bases.updateRow.mockRejectedValue(new ApiClientError('Somebody changed this cell', 'conflict', 409))
+    expect(await state.saveValue('a', 'n', 5, 1)).toBe('Somebody changed this cell')
+    expect(bases.updateRow).toHaveBeenCalledWith('b', 'a', { values: { n: 5 }, expected: { n: 1 } })
+  })
+
   test('unsaved settings are saved against the version they were made on', async () => {
     const { state } = await open()
     state.changeConfig({ sorts: [{ property: 'n', direction: 'desc' }] })

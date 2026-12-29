@@ -47,6 +47,12 @@ export const aggregateLabels: Readonly<Record<AggregateFunction, MessageKey>> = 
   earliest: 'baseEarliest', latest: 'baseLatest', checked: 'baseChecked', unchecked: 'baseUnchecked', percent_checked: 'baseShareChecked',
 }
 
+/**
+ * Saves one value for an editor. `expected` is the value the editor was opened on, so that a change
+ * by somebody else is noticed. Answers why it did not work, or null.
+ */
+export type SaveValue = (value: Json, expected: Json, references?: BaseReferences) => Promise<string | null>
+
 export const titleProperty = (): BaseProperty => ({ ...TITLE_PROPERTY, name: t('baseTitle') })
 
 /** Properties in the order of the view, first those it lists, then the others as in the Base. */

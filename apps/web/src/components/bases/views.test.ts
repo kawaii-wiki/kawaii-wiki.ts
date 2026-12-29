@@ -28,7 +28,7 @@ const stateWith = (config: ViewConfig = {}, { canEdit = true, groups = false, sh
     base: ref({ id: 'b', properties, canEdit }), view: ref({ id: 'v', name: 'View' }), config: settings, answer, search: ref(''), loading: ref(false),
     references: ref({ users: {}, pages: {}, files: {} }), rows: computed(() => shown), canEditView: ref(canEdit),
     findRow: (id: string) => shown.find((item) => item.id === id),
-    setValues: vi.fn(async () => true), moveRow: vi.fn(async () => true), addRow: vi.fn(async () => row('new')), loadMore: vi.fn(),
+    setValues: vi.fn(async () => true), saveValue: vi.fn(async () => null), moveRow: vi.fn(async () => true), addRow: vi.fn(async () => row('new')), loadMore: vi.fn(),
     changeConfig: vi.fn((patch: ViewConfig) => { settings.value = { ...settings.value, ...patch } }),
   }
   return state as typeof state & BaseState
@@ -120,7 +120,7 @@ describe('BaseBoard', () => {
     await open!.findAll('li')[1]!.trigger('dragstart')
     await done!.trigger('drop')
     await flushPromises()
-    expect(state.setValues).toHaveBeenCalledWith('two', { state: 'done' })
+    expect(state.setValues).toHaveBeenCalledWith('two', { state: 'done' }, undefined, { expected: { state: 'open' } })
     expect(state.moveRow).not.toHaveBeenCalled()
 
     await open!.findAll('li')[1]!.trigger('dragstart')

@@ -30,8 +30,10 @@ const drop = async (to: string | null, before?: BaseRowView): Promise<void> => {
   over.value = undefined
   if (!moved || !property.value || moved.row.id === before?.id) return
   if (moved.from !== to) {
-    const value = valueAfterMove(property.value, moved.row.values[property.value.id] ?? null, moved.from, to)
-    if (value === undefined || !await props.state.setValues(moved.row.id, { [property.value.id]: value })) return
+    const { id } = property.value
+    const seen = moved.row.values[id] ?? null
+    const value = valueAfterMove(property.value, seen, moved.from, to)
+    if (value === undefined || !await props.state.setValues(moved.row.id, { [id]: value }, undefined, { expected: { [id]: seen } })) return
   }
   if (!before || props.state.config.value.sorts?.length) return
   const order = props.state.rows.value.map(({ id }) => id).filter((id) => id !== moved.row.id)

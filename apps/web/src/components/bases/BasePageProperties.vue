@@ -27,19 +27,23 @@ const refresh = async (): Promise<void> => {
 }
 onUnmounted(onBaseEvent((event) => { if (event.base === entry.value.base.id && (!event.row || event.row === entry.value.row.id)) void refresh() }))
 
-const save = async (property: BaseProperty, value: Json, names?: BaseReferences): Promise<void> => {
+const save = async (property: BaseProperty, value: Json, expected: Json, names?: BaseReferences): Promise<string | null> => {
   const before = entry.value
-  const expected = { [property.id]: before.row.values[property.id] ?? null }
-  if (JSON.stringify(expected[property.id]) === JSON.stringify(value)) return
+  if (JSON.stringify(before.row.values[property.id] ?? null) === JSON.stringify(value)) return null
   const values = Object.fromEntries(Object.entries({ ...before.row.values, [property.id]: value }).filter(([, item]) => item !== null))
   const references = names ? { users: { ...before.references.users, ...names.users }, pages: { ...before.references.pages, ...names.pages }, files: { ...before.references.files, ...names.files } } : before.references
-  entry.value = { ...before, references, row: { ...before.row, values } }
+  const optimistic = { ...before, references, row: { ...before.row, values } }
+  entry.value = optimistic
   try {
-    entry.value = { base: before.base, ...await Api.bases.updateRow(before.base.id, before.row.id, { values: { [property.id]: value }, expected }) }
+    entry.value = { base: before.base, ...await Api.bases.updateRow(before.base.id, before.row.id, { values: { [property.id]: value }, expected: { [property.id]: expected } }) }
+    return null
   } catch (cause) {
-    entry.value = before
-    toast.error(friendlyError(cause))
-    await refresh()
+    // What was read in the meantime is newer than what was here before.
+    if (entry.value === optimistic) entry.value = before
+    const reason = friendlyError(cause)
+    toast.error(reason)
+    void refresh()
+    return reason
   }
 }
 </script>
@@ -49,6 +53,6 @@ const save = async (property: BaseProperty, value: Json, names?: BaseReferences)
     <p class="mb-1 px-2 text-sm text-[var(--c-text-muted)]">
       {{ t('baseRowOf') }} <RouterLink class="quiet-link" :to="`/${entry.base.page.path}`">{{ entry.base.name }}</RouterLink>
     </p>
-    <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" @save="save" />
+    <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" :save="save" />
   </section>
 </template>

@@ -19,7 +19,7 @@ import {
   type BaseRowView,
   type BaseView,
 } from '@/lib/api'
-import { friendlyError, isConflict } from '@/lib/friendlyErrors'
+import { friendlyError, friendlyErrorMessage, isConflict } from '@/lib/friendlyErrors'
 import { onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { useToast } from '@/composables/useToast'
 
@@ -207,13 +207,15 @@ export const useBase = (source: () => BaseSource) => {
   }
 
   /** Runs a change and tells the person when it did not work. */
-  const attempt = async <T>(run: () => Promise<T>, undo?: () => void): Promise<T | null> => {
+  const attempt = async <T>(run: () => Promise<T>, undo?: () => void, onError?: (reason: string) => void): Promise<T | null> => {
     saving += 1
     try {
       return await run()
     } catch (cause) {
       undo?.()
-      toast.error(friendlyError(cause))
+      const reason = friendlyError(cause)
+      toast.error(reason)
+      onError?.(reason)
       if (isConflict(cause)) scheduleReload(0)
       return null
     } finally {
@@ -228,20 +230,38 @@ export const useBase = (source: () => BaseSource) => {
     return ids.some((id) => used.includes(JSON.stringify(id)))
   }
 
-  const setValues = async (rowId: string, values: Record<string, Json>, found: BaseReferences = NO_REFERENCES): Promise<boolean> => {
+  /**
+   * `expected` are the values the person saw when they began to change them: the server refuses the
+   * change when somebody else was faster. Without it, what is shown now counts.
+   */
+  const setValues = async (
+    rowId: string, values: Record<string, Json>, found: BaseReferences = NO_REFERENCES,
+    { expected: seen, onError }: { expected?: Record<string, Json>; onError?: (reason: string) => void } = {},
+  ): Promise<boolean> => {
     const current = base.value
     const row = findRow(rowId)
-    if (!current || !row) return false
-    const expected = Object.fromEntries(Object.keys(values).map((id) => [id, row.values[id] ?? null]))
-    if (same(values, expected)) return true
+    if (!current || !row) {
+      onError?.(friendlyErrorMessage({ kind: 'not_found' }))
+      return false
+    }
+    const shown = Object.fromEntries(Object.keys(values).map((id) => [id, row.values[id] ?? null]))
+    if (same(values, shown)) return true
+    const expected = seen ?? shown
     keepReferences(found)
     const filled = Object.fromEntries(Object.entries({ ...row.values, ...values }).filter(([, value]) => value !== null))
     patchRow(rowId, { values: filled })
-    const saved = await attempt(() => Api.bases.updateRow(current.id, rowId, { values, expected }), () => patchRow(rowId, { values: row.values }))
+    const saved = await attempt(() => Api.bases.updateRow(current.id, rowId, { values, expected }), () => patchRow(rowId, { values: row.values }), onError)
     if (!saved) return false
     accept(saved)
     if (mattersForOrder(Object.keys(values))) scheduleReload(0)
     return true
+  }
+
+  /** `setValues` for the editor of one value: answers why it did not work, or null. */
+  const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
+    let reason: string | null = null
+    await setValues(rowId, { [propertyId]: value }, found, { expected: { [propertyId]: expected }, onError: (why) => { reason = why } })
+    return reason
   }
 
   const setTitle = async (rowId: string, title: string): Promise<boolean> => {
@@ -401,7 +421,7 @@ export const useBase = (source: () => BaseSource) => {
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
     findRow, reload, loadMore, attempt, accept, keepReferences,
-    setValues, setTitle, addRow, moveRow, releaseRow, trashRow,
+    setValues, saveValue, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,
   }
 }

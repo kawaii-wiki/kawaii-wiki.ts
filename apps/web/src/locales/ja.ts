@@ -1504,6 +1504,7 @@ export const ja = {
   baseClearSelection: '選択を解除',
   baseSetProperty: 'プロパティを一括設定',
   baseChangedRows: { other: '{count}行を変更しました' },
+  baseClearInSelected: { other: '{count}行のこのプロパティを空にする' },
   baseOpenPage: 'ページを開く',
   baseEmptyPage: 'この行のページには、まだ本文がありません。',
   baseMoveRowUp: '上へ移動',

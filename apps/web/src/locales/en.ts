@@ -1505,6 +1505,7 @@ export const en = {
   baseClearSelection: 'Clear the selection',
   baseSetProperty: 'Set a property',
   baseChangedRows: { one: 'Changed {count} row', other: 'Changed {count} rows' },
+  baseClearInSelected: { one: 'Clear this property in {count} row', other: 'Clear this property in {count} rows' },
   baseOpenPage: 'Open the page',
   baseEmptyPage: 'The page of this row has no text yet.',
   baseMoveRowUp: 'Move up',

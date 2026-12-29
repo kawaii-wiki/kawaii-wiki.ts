@@ -1,28 +1,34 @@
 <script setup lang="ts">
-/** The editor for one value. It lives in a small panel, and saves when the panel closes. */
+/**
+ * The editor for one value. It lives in a small panel, and saves when the panel closes. Only what a
+ * person entered or chose is saved, and what cannot be saved stays in the panel with the reason.
+ */
 import { computed, onMounted, ref, watch } from 'vue'
-import { type BaseProperty, type DateValue, type Json, optionsOf } from '@kawaii-wiki/core'
+import { type BaseProperty, type DateValue, type Json, optionsOf, parseValue } from '@kawaii-wiki/core'
 import { Api, type BaseReferences } from '@/lib/api'
-import { itemsIn } from '@/lib/bases'
+import { type SaveValue, itemsIn } from '@/lib/bases'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
+import { localizeServerError } from '@/lib/serverErrors'
 
 const props = defineProps<{
   baseId: string
   property: BaseProperty
   value: Json
   references: BaseReferences
-}>()
-const emit = defineEmits<{
   /** `references` names what was newly chosen. */
-  save: [value: Json, references?: BaseReferences]
-  close: []
+  save: SaveValue
+  /** For several rows at once: there is no one value to clear, and the saver keeps its own order. */
+  bulk?: boolean
 }>()
+const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 const type = computed(() => props.property.type)
 const isList = computed(() => ['person', 'page', 'file'].includes(type.value))
 const isText = computed(() => ['text', 'url', 'email', 'phone', 'number'].includes(type.value))
+/** Typed into fields, and saved as a whole. Choices are saved one by one, as they are made. */
+const isEntry = computed(() => isText.value || type.value === 'long_text' || type.value === 'date')
 const single = computed(() => ['select', 'status'].includes(type.value) || (isList.value && props.property.config.multiple === false))
 const error = ref<string | null>(null)
 
@@ -54,7 +60,8 @@ const parsedDate = (): { value: Json } => {
 }
 
 // ── Options, people, pages and files ─────────────────────────────────────────
-const chosen = ref<string[]>(Array.isArray(props.value) ? [...props.value as string[]] : typeof props.value === 'string' && single.value ? [props.value] : [])
+const chosenOf = (value: Json): string[] => Array.isArray(value) ? [...value as string[]] : typeof value === 'string' && single.value ? [value] : []
+const chosen = ref<string[]>(chosenOf(props.value))
 const names = ref<BaseReferences>({ users: {}, pages: {}, files: {} })
 const known = computed<BaseReferences>(() => ({
   users: { ...props.references.users, ...names.value.users }, pages: { ...props.references.pages, ...names.value.pages }, files: { ...props.references.files, ...names.value.files },
@@ -104,13 +111,45 @@ onMounted(find)
 
 const chosenItems = computed(() => isList.value ? itemsIn(props.property, chosen.value, known.value) : [])
 
-const saveChosen = (): void => emit('save', !chosen.value.length ? null : ['select', 'status'].includes(type.value) ? chosen.value[0]! : [...chosen.value], names.value)
+// ── Saving ───────────────────────────────────────────────────────────────────
+/** The value as this editor knows it: what it was opened on, then what it saved. */
+let seen = props.value
+const saving = ref(0)
+/** Why what was entered or chosen is not saved. */
+const refusal = ref<string | null>(null)
+let turn = 0
+let lastSave: Promise<boolean> = Promise.resolve(true)
 
-const toggle = (id: string): void => {
+/** One change after the other, so that each knows what the one before it left. Of several that wait, only the last is sent. */
+const send = (value: Json, references?: BaseReferences): Promise<boolean> => {
+  const mine = ++turn
+  const run = async (): Promise<boolean> => {
+    if (mine !== turn) return true
+    const reason = await props.save(value, seen, references)
+    if (reason === null) seen = value
+    if (mine === turn) {
+      refusal.value = reason
+      // A choice that was not saved does not stay ticked.
+      if (reason !== null) chosen.value = chosenOf(seen)
+    }
+    return reason === null
+  }
+  saving.value += 1
+  // For several rows the saver queues by itself, and has to learn at once which rows are meant.
+  lastSave = (props.bulk ? run() : lastSave.then(run)).finally(() => { saving.value -= 1 })
+  return lastSave
+}
+
+const saveChosen = (): Promise<boolean> =>
+  send(!chosen.value.length ? null : ['select', 'status'].includes(type.value) ? chosen.value[0]! : [...chosen.value], names.value)
+
+const toggle = async (id: string): Promise<void> => {
+  // A second click on the one choice that is on its way would take it back again.
+  if (single.value && saving.value && chosen.value.includes(id)) return
   const without = chosen.value.filter((item) => item !== id)
   chosen.value = without.length < chosen.value.length ? without : single.value ? [id] : [...chosen.value, id]
-  saveChosen()
-  if (single.value) emit('close')
+  // The panel closes once the choice is saved. A later one that still waits closes it instead.
+  if (await saveChosen() && single.value && !saving.value) emit('close')
 }
 
 const upload = async (files: FileList | null): Promise<void> => {
@@ -121,8 +160,8 @@ const upload = async (files: FileList | null): Promise<void> => {
     names.value = { ...names.value, files: { ...names.value.files, ...Object.fromEntries(added.map(({ id, filename, url }) => [id, { name: filename, url, mime: '' }])) } }
     const ids = added.map(({ id }) => id)
     chosen.value = single.value ? ids.slice(-1) : [...chosen.value, ...ids]
-    saveChosen()
     error.value = null
+    await saveChosen()
   } catch (cause) {
     error.value = friendlyError(cause)
   } finally {
@@ -142,21 +181,48 @@ const onListKeydown = (event: KeyboardEvent): void => {
   next.focus()
 }
 
-/** What is in the fields, or null when it cannot be saved. */
-const commit = (): boolean => {
-  const next = type.value === 'date' ? parsedDate() : isText.value || type.value === 'long_text' ? parsedText() : undefined
-  if (next === undefined) return true
+// ── Closing ──────────────────────────────────────────────────────────────────
+const entered = (): { value: Json } | null => type.value === 'date' ? parsedDate() : parsedText()
+/** What the fields held when the editor was opened, or when they were saved. */
+let kept = JSON.stringify(entered())
+/** The entry that the server refused last. */
+let refused: string | null = null
+
+/**
+ * Saves what is in the fields, if somebody changed it, and answers whether the panel may close: not
+ * while that cannot be saved. Only `again`, for Save and Enter, sends a refused entry once more.
+ */
+const commit = (again = false): Promise<boolean> => {
+  const pending = saving.value ? lastSave : Promise.resolve(true)
+  if (!isEntry.value) return pending
+  const next = entered()
   if (!next) {
-    error.value = t('baseNeedsNumber')
-    return false
+    refusal.value = t('baseNeedsNumber')
+    return Promise.resolve(false)
   }
-  emit('save', next.value)
-  return true
+  const entry = JSON.stringify(next)
+  if (entry === kept) return pending
+  if (entry === refused && !again) return Promise.resolve(false)
+  const checked = parseValue(props.property, next.value)
+  if (!checked.ok) {
+    refusal.value = localizeServerError(checked.error.message) ?? checked.error.message
+    return Promise.resolve(false)
+  }
+  const before = kept
+  kept = entry
+  refused = null
+  return send(checked.value).then((saved) => {
+    if (!saved) {
+      kept = before
+      refused = entry
+    }
+    return saved
+  })
 }
-const finish = (): void => { if (commit()) emit('close') }
-const clear = (): void => {
-  emit('save', null)
-  emit('close')
+const finish = async (): Promise<void> => { if (await commit(true)) emit('close') }
+const clear = async (): Promise<void> => {
+  chosen.value = []
+  if (await send(null)) emit('close')
 }
 defineExpose({ commit })
 </script>
@@ -164,29 +230,29 @@ defineExpose({ commit })
 <template>
   <div class="grid gap-2" @keydown="onListKeydown">
     <form v-if="isText" @submit.prevent="finish">
-      <input v-model="text" class="input" :type="inputType" :inputmode="type === 'number' ? 'decimal' : undefined" :aria-label="property.name" :aria-invalid="Boolean(error)" data-autofocus />
+      <input v-model="text" class="input" :readonly="saving > 0" :type="inputType" :inputmode="type === 'number' ? 'decimal' : undefined" :aria-label="property.name" :aria-invalid="Boolean(refusal)" data-autofocus />
       <button class="sr-only" type="submit">{{ t('save') }}</button>
     </form>
 
     <template v-else-if="type === 'long_text'">
-      <textarea v-model="text" class="input min-h-32" rows="6" :aria-label="property.name" data-autofocus @keydown.ctrl.enter.prevent="finish" @keydown.meta.enter.prevent="finish"></textarea>
+      <textarea v-model="text" class="input min-h-32" :readonly="saving > 0" rows="6" :aria-label="property.name" data-autofocus @keydown.ctrl.enter.prevent="finish" @keydown.meta.enter.prevent="finish"></textarea>
       <button class="btn-primary justify-self-end" type="button" @click="finish">{{ t('save') }}</button>
     </template>
 
     <form v-else-if="type === 'date'" class="grid gap-2" @submit.prevent="finish">
       <label class="grid gap-1">
         <span>{{ withEnd ? t('baseDateStart') : t('baseTypeDate') }}</span>
-        <input v-model="start" class="input" :type="withTime ? 'datetime-local' : 'date'" data-autofocus />
+        <input v-model="start" class="input" :readonly="saving > 0" :type="withTime ? 'datetime-local' : 'date'" data-autofocus />
       </label>
       <label v-if="withEnd" class="grid gap-1">
         <span>{{ t('baseDateEnd') }}</span>
-        <input v-model="end" class="input" :type="withTime ? 'datetime-local' : 'date'" :min="start" />
+        <input v-model="end" class="input" :readonly="saving > 0" :type="withTime ? 'datetime-local' : 'date'" :min="start" />
       </label>
       <label class="flex items-center gap-2"><input v-model="withEnd" type="checkbox" />{{ t('baseWithEnd') }}</label>
       <label class="flex items-center gap-2"><input v-model="withTime" type="checkbox" />{{ t('baseWithTime') }}</label>
       <p v-if="withTime" class="text-[var(--c-text-muted)]">{{ t('baseTimeZoneNote', { zone: timeZone }) }}</p>
       <div class="flex justify-end gap-2">
-        <button class="btn-ghost" type="button" @click="clear">{{ t('clear') }}</button>
+        <button v-if="!bulk" class="btn-ghost" type="button" @click="clear">{{ t('clear') }}</button>
         <button class="btn-primary" type="submit">{{ t('save') }}</button>
       </div>
     </form>
@@ -227,8 +293,10 @@ defineExpose({ commit })
         </li>
       </ul>
       <p v-if="!found.length && !searching" class="px-2 text-[var(--c-text-muted)]">{{ t('baseNoChoices') }}</p>
-      <button v-if="chosen.length && single" class="btn-ghost justify-self-start" type="button" @click="clear">{{ t('clear') }}</button>
+      <button v-if="chosen.length && single && !bulk" class="btn-ghost justify-self-start" type="button" @click="clear">{{ t('clear') }}</button>
     </template>
-    <p v-if="error" class="text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
+    <p v-if="isEntry && saving" class="text-[var(--c-text-muted)]" role="status">{{ t('saving') }}</p>
+    <p v-if="refusal ?? error" class="text-red-700 dark:text-red-400" role="alert">{{ refusal ?? error }}</p>
+    <button v-if="isEntry && refusal && !saving" class="btn-ghost justify-self-start" type="button" @click="emit('close')">{{ t('discardChanges') }}</button>
   </div>
 </template>
