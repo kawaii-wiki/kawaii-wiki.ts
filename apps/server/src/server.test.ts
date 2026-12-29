@@ -263,7 +263,7 @@ describe('page + search slice (in-memory db)', () => {
 
   test('page metadata supports labels, status, review dates, and filtered search', async () => {
     const db = createDb(':memory:')
-    const { pages, search } = createServices(db)
+    const { pages, search, spaces } = createServices(db)
     const reviewAt = Date.UTC(2026, 6, 10)
 
     const created = await pages.create(
@@ -303,7 +303,7 @@ describe('page + search slice (in-memory db)', () => {
       locale: 'en-us',
     })).hits.length).toBe(1)
     expect((await search.search('banana', 20, { label: 'missing' })).hits.length).toBe(0)
-    expect(await pages.spaces()).toContainEqual(expect.objectContaining({ key: 'docs', pages: 1 }))
+    expect(await spaces.list(admin)).toContainEqual(expect.objectContaining({ key: 'docs', pages: 1 }))
   })
 
   test('search ranks exact titles first and can sort equal hits by recency', async () => {

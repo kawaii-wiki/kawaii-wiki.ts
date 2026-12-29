@@ -227,9 +227,9 @@ export const createPageRoutes = ({
         }),
       },
     )
-    .post('/api/page/copy', async ({ body, principal }) => unwrap(body.subtree
-      ? await commands.copyTree(body.fromPath, body.newPath, principal, body.keepStatus)
-      : await commands.copy(body.fromPath, body.newPath, principal, body.keepStatus)), {
+    .post('/api/page/copy', async ({ body, principal }) => body.subtree
+      ? unwrap(await commands.copyTree(body.fromPath, body.newPath, principal, body.keepStatus))
+      : unwrap(await commands.copy(body.fromPath, body.newPath, principal, body.keepStatus)), {
       body: t.Object({
         fromPath: t.String(),
         newPath: t.String(),
@@ -469,9 +469,9 @@ export const createPageRoutes = ({
     )
     .post(
       '/api/page/move',
-      async ({ body, principal }) => unwrap(body.subtree
-        ? await commands.moveTree(body.oldPath, body.newPath, principal)
-        : await commands.move(body.oldPath, body.newPath, principal)),
+      async ({ body, principal }) => body.subtree
+        ? unwrap(await commands.moveTree(body.oldPath, body.newPath, principal))
+        : unwrap(await commands.move(body.oldPath, body.newPath, principal)),
       {
         body: t.Object({
           oldPath: t.String(),

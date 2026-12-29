@@ -1,4 +1,5 @@
 import type { AppError, PageStatus, Principal, Result } from '@kawaii-wiki/core'
+import { mentionsPersonalSpace } from '../observability/logging.ts'
 import type {
   AutomationRuleType as AutomationRuleTypeValue,
   WebhookAutomationRepository,

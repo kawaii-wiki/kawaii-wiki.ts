@@ -1286,7 +1286,7 @@ export const Api = {
   adminCreatePageRule: (body: {
     subjectType: PageRuleView['subjectType']
     subjectId?: string | null
-    action: PageRuleView['action']
+    action: Exclude<Action, 'space:manage'>
     effect: PageRuleView['effect']
     matcher: PageRuleView['matcher']
     pattern: string

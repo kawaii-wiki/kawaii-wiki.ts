@@ -53,9 +53,10 @@ export const createSpaceRoutes = ({ logger, commands, pageWriteEffects, publishA
 
   /** Everything that a space holds, for good. Returns the number of pages. */
   const purgeContent = async (services: Services, principal: Principal | null, key: string): Promise<number> => {
-    const pages = [...await services.pages.allActive(), ...await services.pages.trash()].filter(({ path }) => spaceKeyOf(path) === key)
-    for (const page of pages) {
-      const { path } = unwrap(await services.pages.purge(page.path, principal))
+    const pages = [...await services.pages.allActive(), ...await services.pages.trash()].filter((page) => spaceKeyOf(page.path) === key)
+    for (const { path } of pages) {
+      const page = await services.pages.findAny(path)
+      unwrap(await services.pages.purge(path, principal))
       await pageWriteEffects({
         action: 'deleted',
         path,

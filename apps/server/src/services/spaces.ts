@@ -38,10 +38,9 @@ import {
 } from '@kawaii-wiki/core'
 import type { AdminRepository, AdminUserRecord } from '../repositories/admin.ts'
 import type { AuthzRepository } from '../repositories/authz.ts'
-import type { PageListingRecord } from '../repositories/pages.ts'
 import type { SpaceChanges, SpaceMemberRecord, SpaceRecord, SpaceRepository } from '../repositories/spaces.ts'
 import type { AuthzService } from './authz.ts'
-import type { PageAccessService } from './page-access.ts'
+import type { PageAccessService, PageVisibility } from './page-access.ts'
 import { isUserActive } from './users.ts'
 
 export interface SpaceView {
@@ -186,7 +185,7 @@ export interface SpaceServiceOptions {
   readonly users: Pick<AdminRepository, 'listUsers' | 'listGroupMemberships'>
   readonly groups: Pick<AuthzRepository, 'listGroups'>
   readonly authz: Pick<AuthzService, 'principalsForUsers' | 'accessChanged' | 'policy' | 'hides'>
-  readonly listPages: () => Promise<PageListingRecord[]>
+  readonly listPages: () => Promise<Array<PageVisibility & { readonly updatedAt: number }>>
   readonly access: Pick<PageAccessService, 'visible'>
   readonly homePath: () => string
   readonly personalSpaces: () => boolean
