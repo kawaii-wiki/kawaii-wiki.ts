@@ -194,6 +194,34 @@ describe('the plan', () => {
     expect(await service.decide(job.id, b!.id, { path: 'x' }, wiki.admin)).toMatchObject({ ok: false, error: { kind: 'conflict' } })
   }, TIMEOUT_MS)
 
+  test('that sends an update to another path adds a page, and never touches the one that is there', async () => {
+    const server = await setup()
+    const { service, wiki } = server
+    await create(server, 'docs/guide', 'By a person')
+    const before = await wiki.services.pages.getByPath('docs/guide')
+    const job = await stageArchive(server, zipOf({ 'guide.md': 'Imported' }), { target: { pathPrefix: 'docs', conflicts: 'replace' } })
+    const [guide] = await itemsOf(server, job.id)
+    expect(guide).toMatchObject({ path: 'docs/guide', action: 'update' })
+    expect(valueOf(await service.decide(job.id, guide!.id, { path: 'docs/other' }, wiki.admin))).toMatchObject({ path: 'docs/other', action: 'create' })
+    expect(await run(server, job.id, 'apply')).toMatchObject({ outcome: 'complete', summary: { pages: { created: 1, updated: 0 } } })
+    expect(await contentOf(server, 'docs/other')).toBe('Imported')
+    expect(await results(server, (await run(server, job.id, 'rollBack')).id)).toEqual({ guide: 'withdrawn' })
+    expect(await contentOf(server, 'docs/other')).toBeNull()
+    expect(await wiki.services.pages.getByPath('docs/guide')).toEqual(before)
+  }, TIMEOUT_MS)
+
+  test('adds a page when the one to update has been moved away since', async () => {
+    const server = await setup()
+    await create(server, 'docs/guide', 'By a person')
+    const job = await stageArchive(server, zipOf({ 'guide.md': 'Imported' }), { target: { pathPrefix: 'docs', conflicts: 'replace' } })
+    valueOf(await server.wiki.services.pages.move('docs/guide', 'docs/handbook', server.wiki.admin))
+    expect(await run(server, job.id, 'apply')).toMatchObject({ outcome: 'complete', summary: { pages: { created: 1 } } })
+    expect(await contentOf(server, 'docs/guide')).toBe('Imported')
+    expect(await contentOf(server, 'docs/handbook')).toBe('By a person')
+    expect(await results(server, (await run(server, job.id, 'rollBack')).id)).toEqual({ guide: 'withdrawn' })
+    expect(await contentOf(server, 'docs/handbook')).toBe('By a person')
+  }, TIMEOUT_MS)
+
   test('is made again right before writing, because the wiki may have changed', async () => {
     const server = await setup()
     const job = await stageArchive(server, zipOf({ 'a.md': 'Theirs' }))

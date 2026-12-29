@@ -65,7 +65,9 @@ export const findWrittenPage = async (
   target: Pick<MigrationTarget, 'pageById'>, item: MigrationItemRecord, content: PageContent,
 ): Promise<PageRecord | null> => {
   const page = await target.pageById(item.targetId)
-  if (!page || item.action === 'create') return page ?? null
+  if (!page) return null
+  // At another path it may be the page of someone else, which a rollback must not take for ours.
+  if (item.action === 'create') return item.state === 'written' || page.path === item.targetPath ? page : null
   const untouched = page.updatedAt === parseJson<PreviousPage>(item.previous ?? '{}').version
   return !untouched && hasText(page, content) ? page : null
 }
@@ -89,7 +91,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     const { path: _path, ...patch } = input
     const page = existing
       ? await target.updatePage(existing, patch, principal)
-      : await target.createPage(item.targetId, input, principal)
+      : await target.createPage(writing.targetId, input, principal)
     return page.ok ? { item: await work.change(writing, { state: 'written' }), error: null } : { item: writing, error: page.error }
   }
 
@@ -138,11 +140,12 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   const applyAsset = async (start: MigrationItemRecord): Promise<void> => {
     let item = start
-    let asset = await target.assetById(item.targetId)
     if (item.state === 'staged') {
       const changes = await planner.decideAsset(item)
       item = await work.change(item, changes.action === 'none' ? leaveOut(changes) : { ...changes, state: 'writing' })
+      if (item.state !== 'writing') return
     }
+    let asset = await target.assetById(item.targetId)
     if (item.state === 'writing' && !asset) {
       const { filename, folder, mime } = parseJson<StagedAsset>(item.data)
       const bytes = await deps.files.getFile(run.job.sourceKey, item.id)

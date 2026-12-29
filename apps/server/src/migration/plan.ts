@@ -66,7 +66,7 @@ export interface Planner {
 export interface PlannerDeps {
   readonly jobs: Pick<MigrationRepository, 'findItems' | 'isPathTaken'>
   readonly origins: Pick<ContentOriginRepository, 'find'>
-  readonly target: Pick<MigrationTarget, 'pageById' | 'pageByPath' | 'assetById' | 'assetUrl' | 'storageNameFor'>
+  readonly target: Pick<MigrationTarget, 'pageById' | 'pageByPath' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'>
 }
 
 const leave = (reason: string, message: string | null = null): MigrationItemChanges => ({ action: 'none', reason, message })
@@ -172,10 +172,11 @@ export const createPlanner = (
     const origin = await originOf(item.externalId)
     const imported = origin && await target.pageById(origin.targetId)
     if (origin && imported) {
-      if (imported.lifecycle !== 'active') return leave('target-deleted')
-      if (imported.updatedAt === origin.targetVersion) return origin.appliedHash === content.hash ? leave('unchanged') : imported
-      if (origin.sourceHash === item.sourceHash) return leave('unchanged')
-      return conflicts === 'replace' ? imported : leave('changed-here')
+      const stay = (reason: string): MigrationItemChanges => ({ ...leave(reason), targetId: imported.id, targetPath: imported.path })
+      if (imported.lifecycle !== 'active') return stay('target-deleted')
+      if (imported.updatedAt === origin.targetVersion) return origin.appliedHash === content.hash ? stay('unchanged') : imported
+      if (origin.sourceHash === item.sourceHash) return stay('unchanged')
+      return conflicts === 'replace' ? imported : stay('changed-here')
     }
     const existing = await target.pageByPath(item.targetPath ?? '')
     if (!existing) return null
@@ -184,6 +185,20 @@ export const createPlanner = (
   }
 
   const isPage = (place: PageRecord | null | MigrationItemChanges): place is PageRecord | null => place === null || 'path' in place
+
+  /**
+   * An earlier plan may have given the item the id of a page or file that is in
+   * the wiki already. What the item adds then needs an id of its own: a rollback
+   * deletes whatever has the id of the item.
+   */
+  const newPageId = async ({ targetId }: MigrationItemRecord): Promise<string> =>
+    await target.pageById(targetId) ? crypto.randomUUID() : targetId
+  const newAsset = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
+    if (!await target.assetById(item.targetId) && !await target.trashedAssetById(item.targetId)) return {}
+    const { filename, mime } = parseJson<StagedAsset>(item.data)
+    const targetId = crypto.randomUUID()
+    return { targetId, targetPath: target.storageNameFor(targetId, filename, mime) }
+  }
 
   return {
     contentOf,
@@ -199,8 +214,11 @@ export const createPlanner = (
       if (!valid.ok) return { changes: { ...remarks, ...leave('invalid', valid.error.message) }, write: null }
       const place = await findPlace(item, content)
       if (!isPage(place)) return { changes: { ...remarks, ...place }, write: null }
+      const goal: MigrationItemChanges = place
+        ? { action: 'update', targetId: place.id, targetPath: place.path }
+        : { action: 'create', targetId: await newPageId(item) }
       return {
-        changes: { ...remarks, action: place ? 'update' : 'create', reason: null, message: null, ...(place ? { targetId: place.id, targetPath: place.path } : {}) },
+        changes: { ...remarks, ...goal, reason: null, message: null },
         write: {
           existing: place,
           input: place ? content.input : { ...content.input, status: content.input.status ?? defaultStatus },
@@ -213,7 +231,7 @@ export const createPlanner = (
       const origin = await originOf(item.externalId)
       return origin?.targetId === item.targetId && await target.assetById(item.targetId)
         ? leave('unchanged')
-        : { action: 'create', reason: null, message: null }
+        : { action: 'create', reason: null, message: null, ...await newAsset(item) }
     },
   }
 }
