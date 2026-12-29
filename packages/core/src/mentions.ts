@@ -61,10 +61,10 @@ const unique = <T>(values: readonly T[]): T[] => [...new Set(values)]
 export const mentionedUserIds = (body: string): string[] =>
   unique(commentParts(body).flatMap((part) => (part.type === 'user' ? [part.id] : [])))
 
-/** Names that were typed as `@name` and not chosen from the list. */
+/** Names that were typed as `@name` and not chosen from the list. A full stop after one ends the sentence. */
 export const mentionedHandles = (body: string): string[] =>
   unique(commentParts(body).flatMap((part) =>
-    part.type === 'text' ? [...part.text.matchAll(/@([A-Za-z0-9._-]{2,80})/g)].map((match) => match[1]!.toLowerCase()) : []))
+    part.type === 'text' ? [...part.text.matchAll(/@([A-Za-z0-9._-]{1,79}[A-Za-z0-9_-])/g)].map((match) => match[1]!.toLowerCase()) : []))
 
 interface MentionToken {
   readonly type: string

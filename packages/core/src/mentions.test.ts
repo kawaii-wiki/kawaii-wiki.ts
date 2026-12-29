@@ -25,7 +25,7 @@ describe('mentions', () => {
   })
 
   test('typed names are told apart from chosen ones', () => {
-    expect(mentionedHandles(`Hi @Alice, @alice, and @bob ${userMention(ana)}`)).toEqual(['alice', 'bob'])
+    expect(mentionedHandles(`Hi @Alice, @alice, and @bob.b ${userMention(ana)}. Ask @carol.`)).toEqual(['alice', 'bob.b', 'carol'])
   })
 
   test('a page mentions people in its text, but not in its code', () => {
