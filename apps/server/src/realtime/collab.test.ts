@@ -117,6 +117,21 @@ describe('collab hub', () => {
     expect(second.text()).toBe('new')
   })
 
+  test('an empty room whose last save was refused is not joined again', async () => {
+    const hub = createCollabHub({ debounceMs: 1, maxWaitMs: 1, persist: () => 'conflict' })
+    const seed = () => ({ text: 'stored', updatedAt: 1 })
+    const first = createClient(hub, 'docs/a', seed)
+    first.connect()
+    first.type(' refused')
+    first.disconnect()
+    await Bun.sleep(5)
+
+    const second = createClient(hub, 'docs/a', seed)
+    second.connect()
+    expect(second.text()).toBe('stored')
+    expect(second.meta('stale')).toBeUndefined()
+  })
+
   test('autosave continues from the version it wrote, and stops when the page changed outside the room', async () => {
     let stored = { text: 'a', updatedAt: 1 }
     const saved: string[] = []

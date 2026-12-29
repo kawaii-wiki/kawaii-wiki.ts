@@ -191,8 +191,9 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
     const existing = rooms.get(name)
     const initial = existing && (existing.conns.size > 0 || existing.saving) ? null : normalizeSeed(seed())
     if (existing) {
-      if (!initial || initial.updatedAt === existing.updatedAt || initial.text === existing.persistedText) return existing
-      // Nobody is in the room and the page moved on, so its text is out of date.
+      const current = !initial || initial.updatedAt === existing.updatedAt || initial.text === existing.persistedText
+      if (current && !(existing.stale && existing.conns.size === 0)) return existing
+      // Nobody is in the room, and its text is out of date or could not be saved.
       discard(existing)
     }
     const { text, updatedAt } = initial ?? normalizeSeed(seed())

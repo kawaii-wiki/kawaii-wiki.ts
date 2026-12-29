@@ -18,7 +18,8 @@ export interface RealtimeRoutesContext {
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
 }
 
-/** y-websocket does not reconnect after a 44xx code. */
+/** y-websocket reconnects after other codes, but not after 44xx. */
+export const COLLAB_REFUSED = 4403
 export const COLLAB_ROOM_GONE = 4409
 
 /** The event as this principal may see it, or null when it would reveal a hidden page. */
@@ -138,18 +139,22 @@ export const createRealtimeRoutes = ({
         session: t.Optional(t.String()),
       }),
       open(ws) {
+        collab.connecting(ws.id)
         void (async () => {
           const principal = await consumeRealtimeTicket(ws.data.query.ticket)
           const room = decodeURIComponent(ws.data.params.room)
-          if (!principal || !requirePermission(principal, 'page:update', { path: room }).ok) {
+          if (!principal) {
+            // Also a ticket used twice, so the client comes back with a new one.
             ws.close(1008, 'Authentication required')
             return
           }
           const current = await services.pages.getByPath(room)
-          const seed = (): CollabSeed => ({
-            text: current.ok ? current.value.content : '',
-            updatedAt: current.ok ? current.value.updatedAt : null,
-          })
+          if (!current.ok || !requirePermission(principal, 'page:update', { path: room }).ok) {
+            ws.close(COLLAB_REFUSED, 'This page cannot be edited')
+            return
+          }
+          const { content: text, updatedAt } = current.value
+          const seed = (): CollabSeed => ({ text, updatedAt })
           if (!collab.open(ws.id, room, (data) => ws.raw.send(data), seed, principal, ws.data.query.session)) {
             ws.close(COLLAB_ROOM_GONE, 'This editing session has ended')
           }

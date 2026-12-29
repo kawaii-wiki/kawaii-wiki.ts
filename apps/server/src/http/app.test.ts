@@ -2804,7 +2804,7 @@ describe('http app realtime', () => {
       const ws = new WebSocket(`${base}api/collab/${encodeURIComponent('docs/ws')}?ticket=${encodeURIComponent(viewerTicket)}`)
       ws.onclose = (event) => resolve(event)
     })
-    expect(viewerClosed.code).toBe(1008)
+    expect(viewerClosed.code).toBe(4403)
 
     const authed = new WebSocket(`${base}api/collab/${encodeURIComponent('docs/ws')}?ticket=${encodeURIComponent(editorTicket)}`)
     await new Promise<void>((resolve, reject) => {
