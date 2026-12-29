@@ -40,6 +40,7 @@ export interface McpServerDeps {
   readonly version: string
   /** Page changes whose audit entries carry `auditData`. */
   readonly commandsFor: (auditData: Record<string, unknown>) => PageCommands
+  readonly toolTimeoutMs?: number
 }
 
 export interface McpCaller {
@@ -70,7 +71,7 @@ const toolContent = (result: ToolResult): JsonObject => {
   return { content: content ?? [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError: false }
 }
 
-export const createMcpServer = ({ services, assetStorage, logger, version, commandsFor }: McpServerDeps): McpServer => {
+export const createMcpServer = ({ services, assetStorage, logger, version, commandsFor, toolTimeoutMs = TOOL_TIMEOUT_MS }: McpServerDeps): McpServer => {
   const serverInfo = { name: 'kawaii-wiki.ts', version }
   /** Running calls of clients of the older revisions, which cancel with a message of their own. */
   const running = new Map<string, AbortController>()
@@ -81,7 +82,7 @@ export const createMcpServer = ({ services, assetStorage, logger, version, comma
     const callId = JSON.stringify([key.keyId, message.id])
     if (message.era === 'legacy') running.set(callId, cancelled)
     // The older revisions say that a lost connection does not cancel a call.
-    const signals = [cancelled.signal, AbortSignal.timeout(TOOL_TIMEOUT_MS), ...(message.era === 'modern' ? [caller.signal] : [])]
+    const signals = [cancelled.signal, AbortSignal.timeout(toolTimeoutMs), ...(message.era === 'modern' ? [caller.signal] : [])]
     const signal = AbortSignal.any(signals)
     const stopped = new Promise<{ result: ToolResult; outcome: Outcome }>((resolve) => {
       const stop = (): void => {

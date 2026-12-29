@@ -547,6 +547,7 @@ describe('permissions', () => {
     expect(can({ ...viewer, role: 'editor' }, 'page:move')).toBe(true)
     expect(can({ ...viewer, role: 'admin' }, 'admin:access')).toBe(false)
     expect(can({ ...viewer, limitedTo: [] }, 'page:read')).toBe(false)
+    expect(can({ ...viewer, role: 'admin', limitedTo: actionsOfScopes(['page:write']) }, 'page:delete')).toBe(false)
   })
 })
 

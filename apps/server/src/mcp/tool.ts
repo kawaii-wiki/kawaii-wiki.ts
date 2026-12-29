@@ -64,7 +64,8 @@ interface ToolText {
 
 const targetOf = (args: unknown): string | null => {
   const path = typeof args === 'object' && args !== null && 'path' in args ? args.path : null
-  return typeof path === 'string' ? normalizePath(path) : null
+  // Not checked yet, so it may be of any length.
+  return typeof path === 'string' ? normalizePath(path.slice(0, 500)) : null
 }
 
 /** `run` gets arguments that match `fields`. */
