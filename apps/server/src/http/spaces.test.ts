@@ -361,6 +361,32 @@ describe('personal spaces', () => {
     }
   }, TIMEOUT_MS)
 
+  test('open to the API keys of their owner only, within their scopes', async () => {
+    const { wiki, admin, editor, addPage, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    await addPage('docs/a', { content: 'needle' })
+    const key = await openPersonal(editor, 'SECRET-NAME')
+    await addPage(`${key}/a`, { title: 'SECRET-TITLE', content: 'needle' }, editor)
+
+    const owner = await wiki.key(editor)
+    expect((await callTool(wiki, owner, 'list_spaces')).data.spaces).toEqual(expect.arrayContaining([expect.objectContaining({ key, name: 'SECRET-NAME', type: 'personal' })]))
+    expect((await callTool(wiki, owner, 'get_page', { path: `${key}/a` })).refusal).toBeNull()
+    expect((await callTool(wiki, owner, 'search', { query: 'needle' })).data.total).toBe(2)
+    const reading = await wiki.key(editor, ['page:read'])
+    const page = { path: `${key}/b`, title: 'B', content: 'x', idempotencyKey: 'personal-1' }
+    expect((await callTool(wiki, reading, 'create_page', page)).refusal).not.toBeNull()
+    expect((await callTool(wiki, owner, 'create_page', page)).refusal).toBeNull()
+
+    const other = await wiki.key(admin)
+    const missing = await callTool(wiki, other, 'get_page', { path: '~0123456789abcdef/a' })
+    const hidden = await callTool(wiki, other, 'get_page', { path: `${key}/a` })
+    expect(hidden.refusal?.replaceAll(key, '~0123456789abcdef')).toBe(missing.refusal)
+    const answers = await Promise.all([callTool(wiki, other, 'list_spaces'), callTool(wiki, other, 'list_pages'), callTool(wiki, other, 'search', { query: 'needle' })])
+    expect(answers.map(({ data }) => data.total)).toEqual([1, 1, 1])
+    expect(JSON.stringify(answers)).not.toContain(key)
+    expect((await callTool(wiki, other, 'create_page', { ...page, path: `${key}/c` })).refusal).not.toBeNull()
+  }, TIMEOUT_MS)
+
   test('leave no trace of where a shared page went, and no way there', async () => {
     const { wiki, admin, editor, addPage, allowPersonal, openPersonal } = await setUp()
     await allowPersonal()

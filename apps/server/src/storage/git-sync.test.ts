@@ -153,6 +153,36 @@ describe('git sync runtime wiring', () => {
     db.$client.close()
   })
 
+  test('leaves personal and archived spaces alone, whatever the repository says', async () => {
+    const db = createDb(':memory:')
+    const services = createServices(db)
+    const user = await services.users.create({ email: 'owner@example.com', name: 'Owner', password: 'password', role: 'admin' })
+    if (!user.ok) throw new Error(user.error.message)
+    const owner = async (): Promise<Principal> => (await services.authz.principalsForUsers([user.value], []))[0]!
+    await services.settings.update(await owner(), { personalSpaces: true })
+    const personal = await services.spaces.openPersonal(await owner())
+    if (!personal.ok) throw new Error(personal.error.message)
+    const notes = `${personal.value.space.key}/notes`
+    for (const path of [notes, 'old/page', 'docs/db-only']) {
+      expect((await services.pages.create({ path, title: 'Mine', content: 'mine' }, await owner())).ok).toBe(true)
+    }
+    expect((await services.spaces.setState(await owner(), 'old', 'archived')).ok).toBe(true)
+    const events: WikiEvent[] = []
+    const bus = createEventBus()
+    bus.subscribe((event) => events.push(event))
+    const handlers = createGitSyncHandlers({ services, bus, authoritative: true })
+    const file = { title: 'From Git', description: '', content: 'from git' }
+
+    for (const path of [notes, `${personal.value.space.key}/planted`, 'old/page', 'old/planted']) await handlers.upsert(path, file, true)
+    await handlers.remove(notes)
+    await handlers.remove('old/page')
+    await handlers.reconcile?.([])
+
+    expect((await services.pages.allActive()).map(({ path, content }) => [path, content]).sort()).toEqual([['old/page', 'mine'], [notes, 'mine']])
+    expect(events).toEqual([{ type: 'page:changed', action: 'deleted', path: 'docs/db-only' }])
+    db.$client.close()
+  })
+
   test('scheduler is inert unless git sync is enabled with a remote interval', async () => {
     let syncCalls = 0
     const git = {

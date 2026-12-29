@@ -49,7 +49,7 @@ export const createWiki = (change: (env: Env) => Env = (env) => env, options: Pa
     }))
     return { status: response.status, body: await response.json() as Json }
   }
-  const must = async (method: string, path: string, token: string, body?: unknown): Promise<Json> => {
+  const must = async (method: string, path: string, token?: string, body?: unknown): Promise<Json> => {
     const answer = await request(method, path, token, body)
     if (answer.status !== 200) throw new Error(`${method} ${path}: ${answer.status} ${JSON.stringify(answer.body)}`)
     return answer.body
