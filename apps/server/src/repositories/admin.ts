@@ -78,7 +78,9 @@ export interface AdminRepository {
   adminExists(): Promise<boolean>
   stats(): Promise<AdminStatsRecord>
   historyStats(): Promise<AdminHistoryStatsRecord>
+  /** Without the revisions that a review is about. They are never purged. */
   listRevisionCandidates(): Promise<AdminRevisionRecord[]>
+  /** Remembers who wrote them: people still may not approve their own changes. */
   deleteRevisions(ids: readonly string[]): Promise<void>
   listPages(query: AdminPageQuery): Promise<{ rows: AdminPageRecord[]; total: number }>
   listAudit(query: AdminAuditQuery): Promise<{ rows: AdminAuditRecord[]; total: number }>

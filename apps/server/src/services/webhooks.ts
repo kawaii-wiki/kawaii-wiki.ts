@@ -8,7 +8,7 @@ import type {
 } from '../repositories/webhooks.ts'
 import { createAutomationRules } from './webhooks/automation.ts'
 import { createWebhookDelivery, type WebhookDeliveryPolicy } from './webhooks/delivery.ts'
-import { defaultFetcher, defaultResolver } from './webhooks/shared.ts'
+import { type AUTOMATION_TRIGGERS, defaultFetcher, defaultResolver } from './webhooks/shared.ts'
 import { createWebhookSubscriptions } from './webhooks/subscriptions.ts'
 
 export interface WebhookFetchTarget {
@@ -21,7 +21,7 @@ export type WebhookHostnameResolver = (hostname: string) => Promise<readonly str
 
 export type WebhookDeliveryStatus = WebhookDeliveryStatusValue
 export type AutomationRuleType = AutomationRuleTypeValue
-export type AutomationTrigger = 'page.created' | 'page.updated' | 'page.deleted' | 'page.moved' | 'comment.created'
+export type AutomationTrigger = (typeof AUTOMATION_TRIGGERS)[number]
 
 export interface WebhookSubscriptionView {
   readonly id: string
@@ -125,6 +125,11 @@ export interface UpdateAutomationRuleInput {
 }
 
 export interface AutomationEvent {
+  /**
+   * Set this when the event may be published again after a failure. Each
+   * webhook then gets it once, however often it is published.
+   */
+  readonly id?: string
   readonly type: string
   readonly actorId?: string | null
   readonly data: Record<string, unknown>
@@ -218,17 +223,17 @@ export const createWebhookService = (
       const applied = await automation.applyRules(event)
       const payload: WebhookPayload = {
         schemaVersion: 1,
-        id: crypto.randomUUID(),
+        id: event.id ?? crypto.randomUUID(),
         type: event.type,
         occurredAt: new Date(now()).toISOString(),
         actor: { id: event.actorId ?? null },
         data: applied.data,
       }
       const deliveries = await delivery.publish(payload, await subscriptions.enabledForEvent(payload.type))
-      for (const extra of applied.extraEvents) {
+      for (const [index, extra] of applied.extraEvents.entries()) {
         const extraPayload: WebhookPayload = {
           schemaVersion: 1,
-          id: crypto.randomUUID(),
+          id: event.id ? `${event.id}:${index}` : crypto.randomUUID(),
           type: extra.type,
           occurredAt: new Date(now()).toISOString(),
           actor: { id: extra.actorId ?? null },

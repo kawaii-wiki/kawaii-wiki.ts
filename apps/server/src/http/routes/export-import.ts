@@ -23,12 +23,15 @@ const contentDisposition = (type: 'inline' | 'attachment', filename: string): st
 }
 
 export interface ExportImportRoutesContext {
+  /** Names this wiki as the origin of its reviews in an export. */
+  readonly publicOrigin: string
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly assetStorage: AssetStorage
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
 }
 
 export const createExportImportRoutes = ({
+  publicOrigin,
   pageWriteEffects,
   assetStorage,
   consumeRealtimeTicket,
@@ -84,7 +87,9 @@ export const createExportImportRoutes = ({
     .get('/api/export/site', async ({ query, services, principal }) => {
       requireHttpPermission(principal, 'admin:access')
       const exportedAt = new Date().toISOString()
-      const exportedPages = (await services.pages.allActive()).map((page) => ({
+      const activePages = await services.pages.allActive()
+      const reviews = await services.reviews.exportFor(activePages, publicOrigin)
+      const exportedPages = activePages.map((page) => ({
           path: page.path,
           title: page.title,
           description: page.description,
@@ -103,6 +108,7 @@ export const createExportImportRoutes = ({
           locale: page.locale,
           createdAt: page.createdAt,
           updatedAt: page.updatedAt,
+          reviews: reviews.get(page.id) ?? [],
       }))
       const exportedAssets = unwrap(await services.assets.list(principal)).map((asset) => ({
         ...asset,
@@ -160,6 +166,7 @@ export const createExportImportRoutes = ({
             auditAction: 'page.import_site', automationType: result.created ? 'page.created' : 'page.updated',
             automationData: { source: 'site-import' }, previous: result.previous ?? null,
           })
+          await services.reviews.addImported(result.page, source.reviews ?? [], principal?.id ?? null)
           results.push({ path: result.page.path, ok: true })
         } catch (error) {
           results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -174,6 +181,7 @@ export const createExportImportRoutes = ({
           coverUrl: t.Optional(t.String()), coverPosition: t.Optional(t.String()), content: t.String(), labels: t.String(),
           status: t.Optional(t.Union([t.Literal('draft'), t.Literal('in-review'), t.Literal('verified'), t.Literal('outdated')])),
           locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
+          reviews: t.Optional(t.Array(t.Unknown())),
         })),
       }),
     })

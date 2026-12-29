@@ -1,9 +1,9 @@
 import { normalizeLabels, parseJsonStringArray } from '@kawaii-wiki/core'
-import type { PageRecord } from '../repositories/pages.ts'
+import type { PageListingRecord } from '../repositories/pages.ts'
 
 export const parsePageLabels = (value: string): string[] => normalizeLabels(parseJsonStringArray(value))
 
-export const pageSnapshot = (page: PageRecord) => ({
+export const pageSnapshot = (page: PageListingRecord) => ({
   id: page.id,
   path: page.path,
   title: page.title,

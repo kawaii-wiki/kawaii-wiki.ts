@@ -1,11 +1,22 @@
 import type { NotificationView } from './api'
-import { t, type MessageKey } from './i18n'
+import { formatDate, t, type MessageKey } from './i18n'
 
 const pageMessages: Record<string, MessageKey> = {
   created: 'notificationPageCreated',
   deleted: 'notificationPageDeleted',
   moved: 'notificationPageMoved',
   updated: 'notificationPageUpdated',
+}
+
+const reviewMessages: Record<string, MessageKey> = {
+  requested: 'notificationReviewRequested',
+  approved: 'notificationReviewApproved',
+  'changes-requested': 'notificationReviewChangesRequested',
+  withdrawn: 'notificationReviewWithdrawn',
+  revoked: 'notificationReviewRevoked',
+  expiring: 'notificationReviewExpiring',
+  expired: 'notificationReviewExpired',
+  outdated: 'notificationReviewOutdated',
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -20,6 +31,13 @@ export const notificationMessage = (item: Pick<NotificationView, 'kind' | 'messa
   if (item.kind === 'comment') {
     const author = text(item.payload.author)
     return author ? t('notificationComment', { author, title }) : t('notificationAnonymousComment', { title })
+  }
+  if (item.kind === 'review') {
+    const { until } = item.payload
+    const reviewKey = reviewMessages[text(item.payload.event)]
+    return reviewKey
+      ? t(reviewKey, { title, author: text(item.payload.author) || t('unknown'), date: typeof until === 'number' ? formatDate(until) : '' })
+      : item.message
   }
   const key = item.kind === 'page' ? pageMessages[text(item.payload.action)] : undefined
   return key ? t(key, { title }) : item.message

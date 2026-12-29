@@ -8,7 +8,7 @@ export const createSqliteWebhookDeliveryRepository = (db: DB): WebhookDeliveryRe
     return db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, id)).get()
   },
   async insert(record) {
-    db.insert(webhookDeliveries).values(record).run()
+    db.insert(webhookDeliveries).values(record).onConflictDoNothing().run()
   },
   async update(id, changes) {
     db.update(webhookDeliveries).set(changes).where(eq(webhookDeliveries.id, id)).run()

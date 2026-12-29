@@ -17,6 +17,7 @@ import type { PageReadRepository, PageWriteRepository } from './pages.ts'
 import type { PageShareRepository } from './page-shares.ts'
 import type { PageTemplateRepository } from './page-templates.ts'
 import type { PasskeyRepository } from './passkeys.ts'
+import type { ReviewRepository } from './reviews.ts'
 import type { SettingsRepository } from './settings.ts'
 import type { TotpRepository } from './totp.ts'
 import type { UserPreferenceRepository } from './user-preferences.ts'
@@ -51,6 +52,7 @@ export interface ServiceRepositories {
   readonly attachmentSearch: AttachmentSearchRepository
   readonly settings: SettingsRepository
   readonly pageReads: PageReadRepository
+  readonly reviews: ReviewRepository
 }
 
 export interface ServiceDataLayer {

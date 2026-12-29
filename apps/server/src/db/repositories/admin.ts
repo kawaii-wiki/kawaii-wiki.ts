@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, isNull, like, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, like, lte, notExists, sql, type SQL } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { auditLog, groupMemberships, groups, pageRevisions, pages, users } from '../schema.ts'
+import { auditLog, groupMemberships, groups, pageMetadataRevisions, pageReviews, pageRevisions, pages, pageTextAuthors, users } from '../schema.ts'
 import type { AdminRepository, AdminUserRecord } from '../../repositories/admin.ts'
 
 const userSelection = {
@@ -13,6 +13,9 @@ const userSelection = {
   tokenInvalidBefore: users.tokenInvalidBefore,
   createdAt: users.createdAt,
 }
+
+const isNotUnderReview = (db: Pick<DB, 'select'>): SQL =>
+  notExists(db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, pageRevisions.id)))
 
 export const createSqliteAdminRepository = (db: DB): AdminRepository => ({
   async stats() {
@@ -34,13 +37,25 @@ export const createSqliteAdminRepository = (db: DB): AdminRepository => ({
   async listRevisionCandidates() {
     return db.select({ id: pageRevisions.id, pageId: pageRevisions.pageId, createdAt: pageRevisions.createdAt })
       .from(pageRevisions)
+      .where(isNotUnderReview(db))
       .orderBy(desc(pageRevisions.createdAt), sql`page_revisions.rowid desc`)
       .all()
   },
 
   async deleteRevisions(ids) {
     db.transaction((tx) => {
-      for (const id of ids) tx.delete(pageRevisions).where(eq(pageRevisions.id, id)).run()
+      for (const id of ids) {
+        const [purged] = tx.delete(pageRevisions).where(and(eq(pageRevisions.id, id), isNotUnderReview(tx))).returning().all()
+        if (!purged) continue
+        const keptText = tx.select().from(pageMetadataRevisions).where(eq(pageMetadataRevisions.revisionId, id)).get()
+        tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.revisionId, id)).run()
+        if (keptText || !purged.authorId || (purged.action !== 'created' && purged.action !== 'updated')) continue
+        tx.insert(pageTextAuthors).values({ pageId: purged.pageId, userId: purged.authorId, changedAt: purged.createdAt })
+          .onConflictDoUpdate({
+            target: [pageTextAuthors.pageId, pageTextAuthors.userId],
+            set: { changedAt: sql`max(${pageTextAuthors.changedAt}, ${purged.createdAt})` },
+          }).run()
+      }
     })
   },
 

@@ -31,6 +31,8 @@ import { createPersonalApiKeyService, type PersonalApiKeyService } from './perso
 import { createIdempotencyService, type IdempotencyService } from './idempotency.ts'
 import { createTotpService, type TotpService } from './totp.ts'
 import { createNotificationService, type NotificationService } from './notifications.ts'
+import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
+import { createReviewService, type ReviewService } from './reviews.ts'
 import {
   createWebhookService,
   type WebhookFetcher,
@@ -85,6 +87,8 @@ export interface Services {
   readonly webhooks: WebhookService
   readonly totp: TotpService
   readonly notifications: NotificationService
+  readonly reviews: ReviewService
+  readonly reviewReminders: ReviewReminderService
   /** Lightweight, schema-free database connectivity probe for health checks. */
   readonly ping: () => Promise<void>
 }
@@ -192,6 +196,7 @@ export const createServiceLayer = (
     pages: pageService,
     privateWiki: () => settings.public().privateWiki,
   })
+  const reviewPeople = { users: repositories.admin, groups: repositories.authz, authz, access: pageAccess }
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
     registration: () => settings.public().registration,
   })
@@ -233,6 +238,13 @@ export const createServiceLayer = (
     idempotency: createIdempotencyService(repositories.idempotencyKeys),
     totp: createTotpService(repositories.totp, auth.siteName),
     notifications: createNotificationService(repositories.notifications),
+    reviews: createReviewService({
+      repository: repositories.reviews,
+      pageReads: repositories.pageReads,
+      people: reviewPeople,
+      access: pageAccess,
+    }),
+    reviewReminders: createReviewReminderService({ repository: repositories.reviews, people: reviewPeople, access: pageAccess }),
     ping: data.ping,
     webhooks: createWebhookService(
       repositories.webhookSubscriptions,
@@ -249,4 +261,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

@@ -53,6 +53,11 @@ export interface UpsertPageRuleInput {
 export interface AuthzService {
   ensureDefaults(): Promise<void>
   principalForUser(user: UserRecord): Promise<Principal>
+  /** The same for many users at once, with their group memberships at hand. */
+  principalsForUsers(
+    users: ReadonlyArray<Pick<UserRecord, 'id' | 'role'>>,
+    memberships: ReadonlyArray<{ readonly userId: string; readonly key: string }>,
+  ): Promise<Principal[]>
   principalForApiKey(apiKeyId: string, role: Role): Promise<Principal>
   canAnonymous(action: Action, path?: string): Promise<boolean>
   syncRoleGroup(userId: string, role: Role): Promise<void>
@@ -88,6 +93,7 @@ const DEFAULT_ACTIONS: Record<'viewers' | 'editors' | 'admins' | 'guests', reado
     'page:write',
     'page:delete',
     'page:move',
+    'page:review',
     'asset:read',
     'asset:write',
     'asset:delete',
@@ -102,6 +108,7 @@ const DEFAULT_ACTIONS: Record<'viewers' | 'editors' | 'admins' | 'guests', reado
     'page:write',
     'page:delete',
     'page:move',
+    'page:review',
     'asset:read',
     'asset:write',
     'asset:delete',
@@ -209,18 +216,30 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
     }
   }
 
+  const principalOf = (
+    user: Pick<UserRecord, 'id' | 'role'>,
+    groups: readonly string[],
+    shared: PermissionPolicy,
+  ): Principal => ({
+    id: user.id,
+    role: user.role,
+    groups: [...new Set([ROLE_GROUPS[user.role], ...groups])],
+    policy: shared,
+  })
+
   return {
     ensureDefaults,
 
     async principalForUser(user) {
       await ensureDefaults()
-      const groups = await repository.groupsForUser(user.id)
-      return {
-        id: user.id,
-        role: user.role,
-        groups: [...new Set([ROLE_GROUPS[user.role], ...groups])],
-        policy: await policy(),
-      }
+      return principalOf(user, await repository.groupsForUser(user.id), await policy())
+    },
+
+    async principalsForUsers(users, memberships) {
+      await ensureDefaults()
+      const shared = await policy()
+      const groups = Map.groupBy(memberships, ({ userId }) => userId)
+      return users.map((user) => principalOf(user, (groups.get(user.id) ?? []).map(({ key }) => key), shared))
     },
 
     async principalForApiKey(apiKeyId, role) {

@@ -177,6 +177,7 @@ onMounted(async () => {
                 <span class="block truncate font-semibold">{{ auth.user.name }}</span>
                 <span class="block text-xs text-[var(--c-text-muted)]">{{ t('viewProfile') }}</span>
               </RouterLink>
+              <RouterLink to="/_reviews" class="menu-item">{{ t('waitingReviews') }}</RouterLink>
               <hr class="my-1 border-[var(--c-border)]" />
             </template>
             <label class="flex items-center justify-between gap-3 px-3 py-2 text-sm">

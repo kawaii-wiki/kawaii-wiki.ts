@@ -42,6 +42,14 @@ const automationTriggerSchema = t.Union([
   t.Literal('page.deleted'),
   t.Literal('page.moved'),
   t.Literal('comment.created'),
+  t.Literal('page.review_submitted'),
+  t.Literal('page.review_approved'),
+  t.Literal('page.review_changes_requested'),
+  t.Literal('page.review_withdrawn'),
+  t.Literal('page.review_revoked'),
+  t.Literal('page.review_expiring'),
+  t.Literal('page.review_expired'),
+  t.Literal('page.review_outdated'),
 ])
 
 const automationConditionsSchema = t.Object({
@@ -364,6 +372,7 @@ export const createAdminRoutes = ({
             t.Literal('page:write'),
             t.Literal('page:delete'),
             t.Literal('page:move'),
+            t.Literal('page:review'),
             t.Literal('asset:read'),
             t.Literal('asset:write'),
             t.Literal('asset:delete'),
