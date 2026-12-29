@@ -10,7 +10,7 @@ import {
   requirePermission,
   validationError,
 } from '@kawaii-wiki/core'
-import type { CommentRecord, CommentRepository } from '../repositories/comments.ts'
+import { COMMENTS_OFF_LABEL, type CommentRecord, type CommentRepository } from '../repositories/comments.ts'
 import type { SearchIndexer } from './search.ts'
 
 export interface CommentView {
@@ -39,6 +39,8 @@ export interface CommentService {
   policy(path: string, principal: Principal | null): Promise<Result<CommentPolicyView, AppError>>
   list(path: string): Promise<Result<CommentView[], AppError>>
   create(path: string, body: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
+  /** The page a comment is on, so that a change can be checked against what its page allows. */
+  pathOf(id: string): Promise<Result<string, AppError>>
   update(id: string, body: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
   resolve(id: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
   remove(id: string, principal: Principal | null): Promise<Result<{ id: string; path: string }, AppError>>
@@ -89,7 +91,7 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     }
     const groupLabel = [...labels].find((label) => label.startsWith('kawaii-wiki-comments-group-'))
     const groupKey = groupLabel?.slice('kawaii-wiki-comments-group-'.length).trim() || null
-    const mode: CommentAccessMode = labels.has('kawaii-wiki-comments-off')
+    const mode: CommentAccessMode = labels.has(COMMENTS_OFF_LABEL)
       ? 'off'
       : labels.has('kawaii-wiki-comments-read-only')
         ? 'read-only'
@@ -139,6 +141,11 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
       await repository.insert(comment)
       await searchIndexer?.indexPageById(page.id)
       return ok(toView(comment, await nameOf(comment.authorId)))
+    },
+
+    async pathOf(id) {
+      const comment = await repository.findById(id)
+      return comment ? ok(comment.path) : err(notFound('Comment not found'))
     },
 
     async update(id, body, principal) {

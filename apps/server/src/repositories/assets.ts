@@ -47,6 +47,8 @@ export interface AssetRepository {
   listDeleted(): Promise<AssetRecord[]>
   findActive(id: string): Promise<AssetRecord | undefined>
   findDeleted(id: string): Promise<AssetRecord | undefined>
+  /** Also a file in the trash. */
+  findByStorageName(storageName: string): Promise<AssetRecord | undefined>
   listActivePages(): Promise<AssetPageRecord[]>
   /** What these pages use: in their text, or as a row or the page of a Base. */
   listReferences(pageIds: readonly string[]): Promise<PageAssetReferenceRecord[]>
