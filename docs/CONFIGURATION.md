@@ -119,6 +119,17 @@ authoritative page set: startup then waits for Git, imports tracked Markdown,
 and removes active database pages that are absent from the repository. Git is
 still not a database backup.
 
+The files hold every page, drafts included, so a public repository publishes
+them. `status: draft` and `publishAt: <ISO 8601 date>` in the front matter mark
+pages that are not public yet. With Git as the source of truth, a new or changed
+file without `status` is a published page. Otherwise such a file leaves the
+status of the page as it is.
+
+When the wiki and the remote changed the same text, the sync undoes the merge,
+imports and pushes nothing, and shows the file names in the admin Git panel. To
+resolve it, run `git pull --no-rebase` in `KAWAII_WIKI_GIT_DIR`, fix the files,
+commit, and sync again.
+
 Example for a public content repository:
 
 ```env

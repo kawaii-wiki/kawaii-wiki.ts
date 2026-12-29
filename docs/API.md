@@ -34,6 +34,11 @@ role. Session JWTs use the same header but are intended for the bundled web app.
 Never put either credential in a URL. Webhook payloads have their own explicit
 `version` field and HMAC signature contract.
 
+To avoid overwriting someone else's edit, send the `updatedAt` of the version you
+read as `expectedUpdatedAt` in `PUT /api/page`. The answer is `409` with the
+error kind `conflict` when the page has changed since; read it again and
+reapply your change. Without the field, the last write wins.
+
 Breaking changes require a new major application release. Versioned webhook
 payloads may introduce a new payload version independently while old supported
 versions remain documented in the changelog.

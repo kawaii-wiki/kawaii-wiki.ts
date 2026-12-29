@@ -3,6 +3,54 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [1.0.37] - 2026-12-29
+
+### Security
+
+- Draft, scheduled, archived, and access-restricted pages no longer appear to
+  people who cannot open them. Feeds, the sitemap, page HTML, recent changes,
+  asset usage, realtime events, notifications, and page copies now follow the
+  same rule as the page itself. A page you may not see answers like a missing
+  one. Update public wikis that hold drafts.
+- In a private wiki, assets need a signed-in reader.
+- Joining a shared editing session needs permission to edit the page, and
+  moving a page needs permission for its destination.
+
+### Added
+
+- The whole interface is available in English and Japanese. A further language
+  is one catalog file and one registration.
+- `PUT /api/page` accepts `expectedUpdatedAt` and answers `409` when the page
+  has changed since that version.
+- Git files and Markdown downloads carry `status` (unless the page is
+  published) and `publishAt`.
+
+### Changed
+
+- Buttons name the action they perform, and saving sends only the fields that
+  were edited.
+- Unknown API routes answer `404`, and unreadable request bodies answer `400`.
+- Moved to TypeScript 6, mermaid 13, and current releases of the other
+  dependencies.
+
+### Fixed
+
+- Two people saving the same page no longer overwrite each other silently, on
+  SQLite, libSQL, PostgreSQL, and MySQL.
+- Shared editing survives a lost connection. It no longer doubles the text, and
+  when someone changes the page elsewhere, the editor keeps your text and
+  continues on your own instead of dropping later edits.
+- Git: pages with Japanese and other non-ASCII names are imported and renamed;
+  a conflict is reported and undone instead of committing and pushing its
+  markers; a save no longer hides commits by others from the next import;
+  `toc: false` is kept.
+- With Git as the source of truth, a restart no longer publishes drafts or
+  rewrites every page.
+- Webhook deliveries are sent once, and deliveries of a disabled subscription no
+  longer hold up the others.
+- Watchers get one unread notification for a series of edits to a page.
+- The review date in the editor shows the day that was chosen in every time zone.
+
 ## [1.0.29] - 2026-07-12
 
 ### Changed
