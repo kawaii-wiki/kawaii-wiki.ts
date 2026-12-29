@@ -21,6 +21,7 @@ import { createPostgresWebhookAutomationRepository } from './webhook-automation.
 import { createPostgresAssetRepository } from './assets.ts'
 import { createPostgresSettingsRepository } from './settings.ts'
 import { createPostgresPageTemplateRepository } from './page-templates.ts'
+import { createPostgresBaseRepository } from './bases.ts'
 import { createPostgresPageReadRepository } from './pages.ts'
 
 /** PostgreSQL composition of the driver-neutral repository surface. */
@@ -47,4 +48,5 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   assets: createPostgresAssetRepository(db),
   settings: createPostgresSettingsRepository(db),
   pageReads: createPostgresPageReadRepository(db),
+  bases: createPostgresBaseRepository(db),
 })

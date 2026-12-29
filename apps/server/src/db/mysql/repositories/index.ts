@@ -21,6 +21,7 @@ import { createMysqlWebhookAutomationRepository } from './webhook-automation.ts'
 import { createMysqlAssetRepository } from './assets.ts'
 import { createMysqlSettingsRepository } from './settings.ts'
 import { createMysqlPageTemplateRepository } from './page-templates.ts'
+import { createMysqlBaseRepository } from './bases.ts'
 import { createMysqlPageReadRepository } from './pages.ts'
 
 /** MySQL composition of the driver-neutral repository surface. */
@@ -47,4 +48,5 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   assets: createMysqlAssetRepository(db),
   settings: createMysqlSettingsRepository(db),
   pageReads: createMysqlPageReadRepository(db),
+  bases: createMysqlBaseRepository(db),
 })

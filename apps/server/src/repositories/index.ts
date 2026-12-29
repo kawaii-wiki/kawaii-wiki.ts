@@ -5,6 +5,7 @@ import type { AssetRepository } from './assets.ts'
 import type { AuthAccountRepository } from './auth-accounts.ts'
 import type { AuthRecoveryRepository } from './auth-recovery.ts'
 import type { AuthzRepository } from './authz.ts'
+import type { BaseRepository } from './bases.ts'
 import type { CommentRepository } from './comments.ts'
 import type { LinkPreviewRepository } from './link-previews.ts'
 import type { NotificationRepository } from './notifications.ts'
@@ -43,6 +44,7 @@ export interface ServiceRepositories {
   readonly assets: AssetRepository
   readonly settings: SettingsRepository
   readonly pageReads: PageReadRepository
+  readonly bases: BaseRepository
 }
 
 export interface ServiceDataLayer {

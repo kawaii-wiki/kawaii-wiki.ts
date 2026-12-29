@@ -21,6 +21,7 @@ import { createSqliteWebhookDeliveryRepository } from './webhook-deliveries.ts'
 import { createSqliteWebhookAutomationRepository } from './webhook-automation.ts'
 import { createSqliteAssetRepository } from './assets.ts'
 import { createSqliteSettingsRepository } from './settings.ts'
+import { createSqliteBaseRepository } from './bases.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
 
 /**
@@ -52,4 +53,5 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   assets: createSqliteAssetRepository(db),
   settings: createSqliteSettingsRepository(db),
   pageReads: createSqlitePageReadRepository(db),
+  bases: createSqliteBaseRepository(db),
 })

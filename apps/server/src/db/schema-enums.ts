@@ -52,3 +52,9 @@ export const AUTOMATION_RULE_TYPES = ['event-rule', 'page-updated-metadata'] as 
 
 /** search_outbox.operation */
 export const SEARCH_OUTBOX_OPERATIONS = ['index', 'delete'] as const
+
+/** bases.kind */
+export const BASE_KINDS = ['page', 'inline'] as const
+
+/** bases.lifecycle */
+export const BASE_LIFECYCLES = ['active', 'archived'] as const
