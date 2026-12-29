@@ -32,6 +32,7 @@ describe('Api client', () => {
 
     expect(eden.treaty).toHaveBeenCalledWith(expect.any(String), {
       headers: { authorization: 'Bearer jwt-token' },
+      parseDate: false,
     })
     expect(health).toHaveBeenCalled()
   })

@@ -79,7 +79,7 @@ async function deleteRedirect(redirect: PageRedirectView): Promise<void> {
             <tr v-for="redirect in redirects" :key="redirect.fromPath" class="border-b border-[var(--c-border)] last:border-0">
               <td class="p-3 font-mono text-[var(--c-text)]">/{{ redirect.fromPath }}</td>
               <td class="p-3">
-                <RouterLink class="link-quiet font-mono" :to="'/' + redirect.toPath">/{{ redirect.toPath }}</RouterLink>
+                <RouterLink class="quiet-link font-mono" :to="'/' + redirect.toPath">/{{ redirect.toPath }}</RouterLink>
               </td>
               <td class="p-3 text-[var(--c-text-muted)]">{{ formatDateTime(redirect.createdAt) }}</td>
               <td class="p-3">

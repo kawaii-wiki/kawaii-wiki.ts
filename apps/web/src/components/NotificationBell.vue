@@ -49,7 +49,7 @@ onBeforeUnmount(() => {
     <div class="absolute inset-x-2 top-full mt-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-2 shadow-lg sm:left-auto sm:right-0 sm:w-88">
       <div class="flex items-center justify-between gap-2 px-2 py-1">
         <strong class="text-sm">{{ t('notifications') }}</strong>
-        <button v-if="state.unread" class="link-quiet text-xs" type="button" @click="markAllRead">{{ t('markAllRead') }}</button>
+        <button v-if="state.unread" class="quiet-link text-xs" type="button" @click="markAllRead">{{ t('markAllRead') }}</button>
       </div>
       <p v-if="!state.notifications.length" class="px-2 py-4 text-sm text-[var(--c-text-muted)]">{{ t('noNotifications') }}</p>
       <RouterLink

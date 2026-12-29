@@ -831,7 +831,7 @@ async function archive(): Promise<void> {
       >
         {{ saveStatus }}
       </span>
-      <RouterLink v-if="isEdit && originalPath" class="link-quiet" :to="'/_history/' + originalPath">
+      <RouterLink v-if="isEdit && originalPath" class="quiet-link" :to="'/_history/' + originalPath">
         {{ t('history') }}
       </RouterLink>
       <Skeleton v-if="templatesLoading" class="w-40" :label="t('loadingTemplates')" :lines="1" />

@@ -31,7 +31,8 @@ const unoConfig = defineConfig({
     input:
       'w-full px-3 py-2 rounded-[var(--radius)] border border-[var(--c-border)] bg-[var(--c-surface)] outline-none focus:border-[var(--c-accent-text)] focus:ring-1 focus:ring-[var(--c-accent-text)] transition',
     card: 'rounded-[var(--radius)] border border-[var(--c-border)] bg-[var(--c-surface)]',
-    'link-quiet': 'rounded-sm text-[var(--c-accent-text)] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-accent-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--c-surface)]',
+    // Not `link-…`: UnoCSS reads that as the `:link` variant and leaves the shortcut out.
+    'quiet-link': 'rounded-sm text-[var(--c-accent-text)] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-accent-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--c-surface)]',
   },
 })
 

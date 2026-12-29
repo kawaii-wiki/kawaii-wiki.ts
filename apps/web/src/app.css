@@ -2463,7 +2463,7 @@ html.dark {
   color: var(--c-text-muted);
 }
 
-.interactive-graph-detail button.link-quiet {
+.interactive-graph-detail button.quiet-link {
   display: block;
   text-align: left;
 }

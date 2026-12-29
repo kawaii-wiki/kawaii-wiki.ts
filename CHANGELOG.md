@@ -3,6 +3,43 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [1.1.0] - 2026-12-30
+
+### Added
+
+- An MCP server at `/api/mcp`: assistants and scripts can search, read, and
+  change the wiki, each within the rights of the person whose key they use.
+  `docs/MCP.md` lists the tools and shows how to connect.
+- Personal API keys on the profile page, with chosen scopes, an expiry date,
+  and a secret that can be replaced. Administrators see and revoke them under
+  Security.
+- Search finds the text of PDF and DOCX attachments that the reader may
+  download. It shows where the words are, and filters by pages, attachments,
+  and file type. The text is read in the background, in a process with limited
+  time and memory; `KAWAII_WIKI_ATTACHMENT_TEXT=false` turns this off. See
+  `docs/CONFIGURATION.md` for the limits.
+- Admin → Attachment text shows which files could not be read and why, and
+  reads them again.
+
+### Changed
+
+- `GET /api/search` also returns attachments, as hits of the kind `asset`.
+  `type=page` leaves them out.
+- Unknown addresses below `/.well-known/` answer 404 instead of the web app.
+
+### Fixed
+
+- Pages that a reader may not see no longer change the number of search
+  results, and no longer push readable ones out of the list.
+- Page rules for writing comments are applied.
+- Short searches in titles no longer match the text of pages on SQLite.
+- A file that is restored from the trash is back on the pages that use it.
+- Titles and names that look like a date appear as they were written.
+- Links in notices, the history, and the sign-in page have the accent colour
+  again.
+- On narrow screens with large text, all buttons of the header stay within the
+  screen, and its link to the start page has a name for screen readers.
+
 ## [1.0.39] - 2026-12-29
 
 ### Changed

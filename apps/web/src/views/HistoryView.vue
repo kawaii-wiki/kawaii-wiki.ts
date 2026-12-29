@@ -105,7 +105,7 @@ watch(path, load, { immediate: true })
   <div class="space-y-5">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <RouterLink :to="'/' + path" class="link-quiet text-sm">{{ t('backToPage') }}</RouterLink>
+        <RouterLink :to="'/' + path" class="quiet-link text-sm">{{ t('backToPage') }}</RouterLink>
         <h1 class="page-title mt-2">{{ t('history') }}</h1>
         <p class="mt-1 font-mono text-sm text-[var(--c-text-muted)]">/{{ path }}</p>
       </div>
