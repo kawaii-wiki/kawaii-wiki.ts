@@ -7,6 +7,16 @@
  */
 import { forbidden, type AppError } from './errors.ts'
 import { err, ok, type Result } from './result.ts'
+import {
+  UNCONFIGURED_SPACE,
+  UNKNOWN_PERSONAL_SPACE,
+  highestSpaceRole,
+  isPersonalSpaceKey,
+  spaceKeyOf,
+  type SpaceMember,
+  type SpaceRole,
+  type SpaceRules,
+} from './spaces.ts'
 
 export type Role = 'admin' | 'editor' | 'viewer'
 
@@ -24,6 +34,7 @@ export type Action =
   | 'comment:read'
   | 'comment:write'
   | 'search:read'
+  | 'space:manage'
   | 'git:sync'
   | 'automation:manage'
   | 'admin:access'
@@ -51,10 +62,17 @@ export interface PageRule {
 export interface PermissionPolicy {
   readonly grants?: readonly PermissionGrant[]
   readonly pageRules?: readonly PageRule[]
+  /** The configured spaces by key. */
+  readonly spaces?: ReadonlyMap<string, SpaceRules>
 }
 
 export interface PermissionResource {
   readonly path?: string
+  /**
+   * Decide as if the space were not archived. An archived space keeps its
+   * drafts and its trash, and those who could work on them still see them.
+   */
+  readonly asActive?: boolean
 }
 
 /** `null` principal = anonymous/unauthenticated request. */
@@ -98,10 +116,23 @@ const MATRIX: Record<Role, ReadonlySet<Action>> = {
     'comment:read',
     'comment:write',
     'search:read',
+    'space:manage',
     'git:sync',
     'automation:manage',
     'admin:access',
   ]),
+}
+
+const SPACE_MATRIX: Record<SpaceRole, ReadonlySet<Action>> = {
+  viewer: MATRIX.viewer,
+  editor: MATRIX.editor,
+  full: new Set<Action>([...MATRIX.editor, 'space:manage']),
+}
+
+/** What remains possible in a space that is not active, whatever the role. */
+const STATE_MATRIX: Record<Exclude<SpaceRules['state'], 'active'>, ReadonlySet<Action>> = {
+  archived: new Set<Action>(['page:read', 'asset:read', 'comment:read', 'search:read', 'space:manage']),
+  deleted: new Set<Action>(['space:manage']),
 }
 
 const equivalentActions = (action: Action): readonly Action[] =>
@@ -188,32 +219,126 @@ const pageRuleDecision = (
   return effect
 }
 
+const includesAction = (actions: ReadonlySet<Action>, action: Action): boolean =>
+  equivalentActions(action).some((candidate) => actions.has(candidate))
+
 const roleAllows = (principal: Principal | null, action: Action): boolean => {
   if (principal === null) return action === 'page:read' || action === 'asset:read' || action === 'search:read'
-  return equivalentActions(action).some((candidate) => MATRIX[principal.role].has(candidate))
+  return includesAction(MATRIX[principal.role], action)
 }
 
 const withinLimit = (principal: Principal | null, action: Action): boolean =>
   !principal?.limitedTo || equivalentActions(action).some((candidate) => principal.limitedTo!.includes(candidate))
 
-/** Anonymous users may read; authenticated users also receive optional policy grants/rules. */
+const isSiteAdmin = (principal: Principal | null, policy: PermissionPolicy | undefined): boolean =>
+  principal !== null && (grantDecision(principal, 'admin:access', policy) ?? (principal.role === 'admin' ? 'allow' : 'deny')) === 'allow'
+
+const isMember = (principal: Principal, { subjectType, subjectId }: SpaceMember): boolean =>
+  subjectType === 'everyone' || subjectMatches(principal, subjectType, subjectId)
+
+const spaceRulesAt = (path: string, policy: PermissionPolicy | undefined): SpaceRules => {
+  const key = spaceKeyOf(path)
+  const rules = policy?.spaces?.get(key)
+  if (!isPersonalSpaceKey(key)) return rules ?? UNCONFIGURED_SPACE
+  return rules?.type === 'personal' ? rules : UNKNOWN_PERSONAL_SPACE
+}
+
+/**
+ * The role that somebody holds in a space itself: the highest one of all the
+ * ways to be a member. A personal space has only its owner, and administrators
+ * of the site have full access to all others.
+ */
+const heldSpaceRole = (
+  principal: Principal | null,
+  space: SpaceRules,
+  policy: PermissionPolicy | undefined,
+): SpaceRole | null => {
+  if (principal === null) return null
+  if (space.type === 'personal') return space.ownerId === principal.id ? 'full' : null
+  if (isSiteAdmin(principal, policy)) return 'full'
+  return highestSpaceRole(space.members.filter((member) => isMember(principal, member)).map(({ role }) => role))
+}
+
+const holdsActionSomewhere = (
+  principal: Principal | null,
+  action: Action,
+  policy: PermissionPolicy | undefined,
+): boolean =>
+  [...policy?.spaces?.values() ?? []].some((space) => {
+    if (space.state !== 'active') return false
+    const role = heldSpaceRole(principal, space, policy)
+    return role !== null && includesAction(SPACE_MATRIX[role], action)
+  })
+
+/**
+ * The one decision about access. In this order:
+ *
+ * 1. a limited key does nothing beyond its scopes
+ * 2. an archived space can only be read, a deleted one not even that
+ * 3. a page rule or grant that denies always wins
+ * 4. the role held in the space allows what `SPACE_MATRIX` says
+ * 5. in a space for members only, and in a personal space, that is all. A page
+ *    rule can add something only for those who are in it.
+ * 6. elsewhere page rules, grants and the site role decide
+ *
+ * Without a path the question is whether it is possible anywhere.
+ */
 export const can = (
   principal: Principal | null,
   action: Action,
-  resource: PermissionResource = {},
+  { path, asActive = false }: PermissionResource = {},
   policy: PermissionPolicy | undefined = principal?.policy,
 ): boolean => {
   if (!withinLimit(principal, action)) return false
 
-  const rule = pageRuleDecision(principal, action, resource.path, policy)
-  if (rule === 'deny') return false
-  if (rule === 'allow') return true
+  const space = path ? spaceRulesAt(path, policy) : null
+  const state = asActive && space?.state === 'archived' ? 'active' : space?.state ?? 'active'
+  if (state !== 'active' && !STATE_MATRIX[state].has(action)) return false
 
-  const grant = grantDecision(principal, action, policy)
-  if (grant === 'deny') return false
-  if (grant === 'allow') return true
+  const rule = pageRuleDecision(principal, action, path, policy)
+  const decision = rule ?? grantDecision(principal, action, policy)
+  if (decision === 'deny') return false
+  const siteAllows = decision === 'allow' || roleAllows(principal, action)
+  if (!space) return siteAllows || holdsActionSomewhere(principal, action, policy)
 
-  return roleAllows(principal, action)
+  const role = heldSpaceRole(principal, space, policy)
+  if (role && includesAction(SPACE_MATRIX[role], action)) return true
+  if (space.access === 'members' || space.type === 'personal') return role !== null && rule === 'allow'
+  return siteAllows
+}
+
+/** Whether somebody may do this on the site as a whole. A role in a single space is not enough. */
+export const canOnSite = (principal: Principal | null, action: Action): boolean =>
+  can(principal, action, {}, { ...principal?.policy, spaces: undefined })
+
+/**
+ * Whether a path lies in a space that this person must not learn about: one they
+ * are not in, or a deleted one. Whatever is asked about it then answers as it
+ * does for a path where nothing exists.
+ */
+export const isHiddenBySpace = (
+  principal: Principal | null,
+  path: string,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => {
+  const space = spaceRulesAt(path, policy)
+  if (space.state === 'deleted') return true
+  return (space.access === 'members' || space.type === 'personal') && heldSpaceRole(principal, space, policy) === null
+}
+
+/** Whether nobody can change anything at this path now, because its space is archived or deleted. */
+export const isReadOnlySpace = (path: string, policy: PermissionPolicy | undefined): boolean =>
+  spaceRulesAt(path, policy).state !== 'active'
+
+/** The role somebody has in a space in effect, from membership or the site. Null without access. */
+export const spaceRoleAt = (
+  principal: Principal | null,
+  key: string,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): SpaceRole | null => {
+  if (can(principal, 'space:manage', { path: key }, policy)) return 'full'
+  if (can(principal, 'page:create', { path: key }, policy)) return 'editor'
+  return can(principal, 'page:read', { path: key }, policy) ? 'viewer' : null
 }
 
 export const requirePermission = (

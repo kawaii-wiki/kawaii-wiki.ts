@@ -1,6 +1,6 @@
 /** Wiki-link parsing plus internal-link extraction and move rewriting. */
 import type { MarkdownIt } from 'markdown-it'
-import { slugifyHeading } from './slug.ts'
+import { normalizeLinkPath } from './slug.ts'
 
 export interface PageLink {
   readonly path: string
@@ -8,14 +8,6 @@ export interface PageLink {
   readonly kind: 'wikilink' | 'markdown'
 }
 const WIKI_LINK = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g
-
-const wikiLinkPath = (rawPath: string): string =>
-  rawPath
-    .trim()
-    .split('/')
-    .map((segment) => slugifyHeading(segment))
-    .filter(Boolean)
-    .join('/')
 
 export const installWikiLinkRule = (renderer: MarkdownIt): void => {
   renderer.inline.ruler.before('emphasis', 'wikilink', (state, silent) => {
@@ -26,7 +18,7 @@ export const installWikiLinkRule = (renderer: MarkdownIt): void => {
     if (end === -1) return false
     const raw = state.src.slice(state.pos + 2, end)
     const [rawPath = '', rawLabel = ''] = raw.split('|')
-    const path = wikiLinkPath(rawPath)
+    const path = normalizeLinkPath(rawPath)
     if (!path) return false
 
     if (!silent) {
@@ -62,13 +54,6 @@ const hrefToPagePath = (href: string): string | null => {
   return path
 }
 
-const normalizeMarkdownLinkPath = (path: string): string =>
-  path
-    .split('/')
-    .map((segment) => slugifyHeading(segment))
-    .filter(Boolean)
-    .join('/')
-
 const addUniqueLink = (links: PageLink[], seen: Set<string>, link: PageLink): void => {
   if (!link.path || seen.has(`${link.kind}:${link.path}`)) return
   seen.add(`${link.kind}:${link.path}`)
@@ -82,7 +67,7 @@ export const extractPageLinksWith = (renderer: MarkdownIt, content: string): Pag
   for (const match of (content ?? '').matchAll(WIKI_LINK)) {
     const rawPath = match[1]?.trim() ?? ''
     const label = (match[2]?.trim() || rawPath).trim()
-    const path = wikiLinkPath(rawPath)
+    const path = normalizeLinkPath(rawPath)
     addUniqueLink(links, seen, { path, label, kind: 'wikilink' })
   }
 
@@ -94,7 +79,7 @@ export const extractPageLinksWith = (renderer: MarkdownIt, content: string): Pag
         const href = token.attrGet('href')
         const path = href ? hrefToPagePath(href) : null
         if (path) {
-          const normalized = normalizeMarkdownLinkPath(path)
+          const normalized = normalizeLinkPath(path)
           addUniqueLink(links, seen, { path: normalized, label: path, kind: 'markdown' })
         }
       }
@@ -117,14 +102,14 @@ const splitHrefSuffix = (href: string): { base: string; suffix: string } => {
     : { base: href.slice(0, suffixIndex), suffix: href.slice(suffixIndex) }
 }
 
-/** Rewrite internal page links after a page move, preserving link labels and anchors. */
-export const rewritePageLinks = (content: string, fromPath: string, toPath: string): string => {
-  const from = wikiLinkPath(fromPath)
-  const to = wikiLinkPath(toPath)
-  if (!from || !to || from === to) return content
-
+/**
+ * Point links at other pages, preserving their labels and anchors. `newPathOf`
+ * gives the new path for a page, or undefined for a link that stays as it is.
+ */
+export const redirectPageLinks = (content: string, newPathOf: (path: string) => string | undefined): string => {
   const withWikiLinks = (content ?? '').replace(WIKI_LINK, (match, rawPath: string, rawLabel?: string) => {
-    if (wikiLinkPath(rawPath) !== from) return match
+    const to = newPathOf(normalizeLinkPath(rawPath))
+    if (!to) return match
     const label = rawLabel === undefined ? '' : `|${rawLabel}`
     return `[[${to}${label}]]`
   })
@@ -132,9 +117,18 @@ export const rewritePageLinks = (content: string, fromPath: string, toPath: stri
   return withWikiLinks.replace(MARKDOWN_LINK, (match, bang: string, label: string, href: string) => {
     if (bang) return match
     const pagePath = hrefToPagePath(href)
-    if (!pagePath || normalizeMarkdownLinkPath(pagePath) !== from) return match
+    const to = pagePath ? newPathOf(normalizeLinkPath(pagePath)) : undefined
+    if (!to) return match
     const { base, suffix } = splitHrefSuffix(href)
     const prefix = base.startsWith('/') ? '/' : ''
     return `[${label}](${prefix}${to}${suffix})`
   })
+}
+
+/** Rewrite internal page links after a page move, preserving link labels and anchors. */
+export const rewritePageLinks = (content: string, fromPath: string, toPath: string): string => {
+  const from = normalizeLinkPath(fromPath)
+  const to = normalizeLinkPath(toPath)
+  if (!from || !to || from === to) return content
+  return redirectPageLinks(content, (path) => path === from ? to : undefined)
 }

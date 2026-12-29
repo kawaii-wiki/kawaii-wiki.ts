@@ -6,6 +6,7 @@
  */
 export * from './result.ts'
 export * from './errors.ts'
+export * from './spaces.ts'
 export * from './slug.ts'
 export * from './permissions.ts'
 export * from './api-key-scopes.ts'
