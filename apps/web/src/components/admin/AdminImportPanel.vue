@@ -132,7 +132,7 @@ async function installOfficialDocs(): Promise<void> {
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('backupAndImport') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <p v-else-if="resultMessage" class="mb-3 text-sm text-emerald-700 dark:text-emerald-300">{{ resultMessage }}</p>
     <div class="admin-import-grid">
       <section class="admin-full-row card p-4">

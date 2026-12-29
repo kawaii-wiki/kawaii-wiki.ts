@@ -72,7 +72,7 @@ async function move(): Promise<void> {
       </label>
       <p class="break-all text-sm text-[var(--c-text-muted)]">{{ t('newPathPreview', { path: destination }) }}</p>
       <p v-if="inboundLinks" class="text-sm text-[var(--c-text-muted)]">{{ t('inboundLinksNotice', { count: inboundLinks, path }) }}</p>
-      <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <div class="flex justify-end gap-2">
         <button class="btn-ghost" type="button" :disabled="moving" @click="close">{{ t('cancel') }}</button>
         <button class="btn-primary" type="submit" :disabled="moving || destination === path">

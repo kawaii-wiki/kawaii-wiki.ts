@@ -102,7 +102,7 @@ const coverPreviewStyle = computed(() => coverUrl.value
         <button
           v-for="option in iconOptions"
           :key="option"
-          class="h-8 w-8 rounded-md border border-[var(--c-border)] bg-[var(--c-bg)] text-base hover:border-[var(--c-accent)]"
+          class="h-8 w-8 rounded-md border border-[var(--c-border)] bg-[var(--c-bg)] text-base hover:border-[var(--c-accent-text)]"
           type="button"
           :aria-label="t('useIcon', { icon: option })"
           @click="icon = option"

@@ -20,12 +20,12 @@ const crumbs = computed(() => {
 
 <template>
   <nav class="flex items-center gap-1.5 text-sm text-[var(--c-text-muted)] min-w-0" :aria-label="t('breadcrumb')">
-    <RouterLink :to="'/' + (props.homePath || 'home')" class="hover:text-gray-900 dark:hover:text-gray-100 shrink-0">{{ t('home') }}</RouterLink>
+    <RouterLink :to="'/' + (props.homePath || 'home')" class="hover:text-[var(--c-text)] shrink-0">{{ t('home') }}</RouterLink>
     <template v-for="crumb in crumbs" :key="crumb.path">
-      <span class="text-gray-300 dark:text-gray-700" aria-hidden="true">/</span>
+      <span class="text-[var(--c-text)]" aria-hidden="true">/</span>
       <RouterLink
         :to="'/' + crumb.path"
-        class="inline-flex min-w-0 items-center gap-1 truncate hover:text-gray-900 dark:hover:text-gray-100"
+        class="inline-flex min-w-0 items-center gap-1 truncate hover:text-[var(--c-text)]"
       >
         <span v-if="props.currentIcon && crumb.path === props.path" class="shrink-0" aria-hidden="true">{{ props.currentIcon }}</span>
         {{ crumb.label }}

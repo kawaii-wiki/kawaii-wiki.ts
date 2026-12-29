@@ -24,7 +24,7 @@ const sizeRem = (count: number): string => (0.85 + (count / maxCount()) * 0.55).
       <button class="btn-ghost" type="button" :disabled="loading" @click="load">{{ t('refresh') }}</button>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingTags')" :lines="3" />
 
     <div v-if="labels.length" class="flex flex-wrap items-center gap-x-3 gap-y-2">

@@ -317,6 +317,27 @@ describe('PageEdit', () => {
     expect(mounted.wrapper.find('input[aria-label="Page title"]').exists()).toBe(false)
   })
 
+  test('opens a page with the text first, and moves the focus along with the view', async () => {
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    document.body.append(mounted.wrapper.element)
+    const button = (name: string) => mounted.wrapper.findAll('button').find((item) => item.text() === name)!
+
+    const editor = mounted.wrapper.find('textarea[aria-label="Editor content"]').element
+    const attachments = mounted.wrapper.findAll('h2').find((item) => item.text() === 'Attachments')!.element
+    expect(editor.compareDocumentPosition(attachments) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await button('Page settings').trigger('click')
+    await settle()
+    expect(mounted.router.currentRoute.value.query.view).toBe('settings')
+    expect(document.activeElement?.textContent).toBe('Page settings')
+
+    await button('Back to editor').trigger('click')
+    await settle()
+    expect(mounted.router.currentRoute.value.query.view).toBeUndefined()
+    expect(document.activeElement?.tagName).toBe('H1')
+  })
+
   test('shows one rendered preview for the selected built-in or custom template', async () => {
     const customTemplate: PageTemplate = {
       id: 'custom-1',

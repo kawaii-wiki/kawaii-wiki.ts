@@ -201,10 +201,10 @@ onBeforeUnmount(revokeSourceUrl)
     :open="open"
     :title="t('prepareImageUpload')"
     container-class="items-center justify-center p-4"
-    panel-class="w-full max-w-5xl max-h-[90vh] overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl dark:border-gray-800 dark:bg-gray-950"
+    panel-class="w-full max-w-5xl max-h-[90vh] overflow-hidden rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] shadow-xl"
     @close="cancel"
   >
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] px-4 py-3">
       <div class="min-w-0">
         <h2 class="font-semibold">{{ t('prepareImageUpload') }}</h2>
         <div v-if="currentFile" class="truncate text-xs text-[var(--c-text-muted)]">
@@ -215,7 +215,7 @@ onBeforeUnmount(revokeSourceUrl)
     </div>
 
     <div class="grid max-h-[calc(90vh-8.5rem)] grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <div class="min-h-72 overflow-hidden rounded-md border border-gray-200 bg-gray-100 dark:border-gray-800 dark:bg-gray-900">
+      <div class="min-h-72 overflow-hidden rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)]">
         <div class="flex h-full min-h-72 items-center justify-center p-3">
           <div v-if="sourceUrl" class="relative max-h-[62vh] max-w-full overflow-hidden">
             <img :src="sourceUrl" :alt="currentFile?.name || t('imagePreview')" class="block max-h-[62vh] max-w-full object-contain" />
@@ -230,7 +230,7 @@ onBeforeUnmount(revokeSourceUrl)
       </div>
 
       <div class="space-y-4">
-        <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
         <p v-else-if="loading" class="text-sm text-[var(--c-text-muted)]">{{ t('loadingImage') }}</p>
 
         <fieldset class="space-y-3" :disabled="!naturalWidth || !naturalHeight || processing">
@@ -275,14 +275,14 @@ onBeforeUnmount(revokeSourceUrl)
               <input class="input mt-1 h-9 text-sm" inputmode="numeric" :placeholder="t('originalSize')" :value="maxHeightInput" @input="setResizeInput('height', ($event.target as HTMLInputElement).value)" />
             </label>
           </div>
-          <div class="rounded-md bg-gray-100 px-3 py-2 text-sm text-[var(--c-text-muted)] dark:bg-gray-900 dark:text-gray-300">
+          <div class="rounded-md bg-[var(--c-surface-muted)] px-3 py-2 text-sm text-[var(--c-text-muted)]">
             {{ t('outputSize', { width: outputSize.width, height: outputSize.height }) }}
           </div>
         </fieldset>
       </div>
     </div>
 
-    <div class="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-4 py-3 dark:border-gray-800">
+    <div class="flex flex-wrap justify-end gap-2 border-t border-[var(--c-border)] px-4 py-3">
       <button class="btn-ghost" type="button" :disabled="processing" @click="cancel">{{ t('cancel') }}</button>
       <button class="btn-ghost" type="button" :disabled="processing || !currentFile" @click="uploadOriginal">{{ t('uploadOriginal') }}</button>
       <button class="btn-primary" type="button" :disabled="!canApply" @click="applyChanges">

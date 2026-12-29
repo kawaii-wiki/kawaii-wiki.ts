@@ -30,6 +30,7 @@
     "graphify:update": "sh scripts/graphify.sh update"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
     "oxlint": "1.100.0",
     "typescript": "^6.0.3"

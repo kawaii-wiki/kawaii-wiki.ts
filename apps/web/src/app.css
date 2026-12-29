@@ -10,10 +10,25 @@
   --c-code-bg: #f6f8fa;
   --c-code-text: #24292f;
   --c-shadow: rgb(0 0 0 / 0.04);
+  /* The accent and its readable shades. applyBranding() sets them for the site's own accent. */
   --accent: #c2185b;
+  --accent-on-light: #ab1550;
+  --accent-on-dark: #e290b0;
+  --accent-hover: #9f144b;
+  /* Fills only. Text, icons and outlines in the accent colour take --c-accent-text. */
   --c-accent: var(--accent);
-  --c-accent-text: var(--c-accent);
-  --accent-hover: color-mix(in srgb, var(--accent) 82%, #000);
+  --c-accent-text: var(--accent-on-light);
+  --c-on-accent: #ffffff;
+  /* Code */
+  --hl-keyword: #b31d28;
+  --hl-title: #6f42c1;
+  --hl-value: #005cc5;
+  --hl-string: #032f62;
+  --hl-built-in: #a04100;
+  --hl-comment: #57606a;
+  --hl-name: #116329;
+  --hl-addition-bg: #e6ffec;
+  --hl-deletion-bg: #ffebe9;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
   --radius: 0.5rem;
@@ -86,7 +101,16 @@
   --c-code-bg: #0d1117;
   --c-code-text: #e6edf3;
   --c-shadow: rgb(0 0 0 / 0.28);
-  --c-accent-text: color-mix(in srgb, var(--c-accent) 68%, #ffffff);
+  --c-accent-text: var(--accent-on-dark);
+  --hl-keyword: #ff7b72;
+  --hl-title: #d2a8ff;
+  --hl-value: #79c0ff;
+  --hl-string: #a5d6ff;
+  --hl-built-in: #ffa657;
+  --hl-comment: #9198a1;
+  --hl-name: #7ee787;
+  --hl-addition-bg: #12361f;
+  --hl-deletion-bg: #4b1113;
 }
 
 html[data-font-family='rounded'] {
@@ -174,7 +198,8 @@ html.dark[data-theme-preset='minimal'] {
   --c-code-text: #f3f4f6;
 }
 
-html[data-theme-preset='gamer'] {
+/* A dark look in both modes: useTheme() keeps `.dark` on, and the light mode is a shade brighter. */
+html.dark[data-theme-preset='gamer'] {
   --c-bg: #07120f;
   --c-surface: #0d1f1a;
   --c-surface-muted: #112d26;
@@ -186,7 +211,7 @@ html[data-theme-preset='gamer'] {
   --c-shadow: rgb(20 184 166 / 0.16);
 }
 
-html.dark[data-theme-preset='gamer'] {
+html.dark[data-theme-preset='gamer'][data-theme-mode='dark'] {
   --c-bg: #030a08;
   --c-surface: #081612;
   --c-surface-muted: #0d241e;
@@ -215,7 +240,7 @@ body {
   place-items: center;
   border-radius: var(--radius);
   background: var(--c-accent);
-  color: #ffffff;
+  color: var(--c-on-accent);
 }
 
 .accent-text {
@@ -540,7 +565,7 @@ button:focus-visible,
 a:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--c-accent);
+  outline: 2px solid var(--c-accent-text);
   outline-offset: 2px;
 }
 
@@ -740,57 +765,64 @@ main:focus {
   padding: 0;
 }
 
-/* The highlight stylesheet is loaded lazily after the application CSS. Keep
-   plain-text code readable even when that stylesheet's default palette wins
-   the cascade. Token-specific colours remain available in highlighted code. */
-.prose pre code.hljs:not(:has(span)) {
-  color: var(--c-code-text);
+/* highlight.js. The colours are tokens, so that every preset keeps its code readable. */
+.hljs-doctag,
+.hljs-keyword,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type {
+  color: var(--hl-keyword);
 }
-
-.dark .hljs {
-  color: #c9d1d9;
-  background: #0d1117;
+.hljs-title {
+  color: var(--hl-title);
 }
-.dark .hljs-doctag,
-.dark .hljs-keyword,
-.dark .hljs-meta .hljs-keyword,
-.dark .hljs-template-tag,
-.dark .hljs-template-variable,
-.dark .hljs-type,
-.dark .hljs-variable.language_ {
-  color: #ff7b72;
+.hljs-attr,
+.hljs-attribute,
+.hljs-literal,
+.hljs-meta,
+.hljs-number,
+.hljs-operator,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-variable,
+.hljs-section {
+  color: var(--hl-value);
 }
-.dark .hljs-title,
-.dark .hljs-title.class_,
-.dark .hljs-title.class_.inherited__,
-.dark .hljs-title.function_ {
-  color: #d2a8ff;
+.hljs-regexp,
+.hljs-string {
+  color: var(--hl-string);
 }
-.dark .hljs-attr,
-.dark .hljs-attribute,
-.dark .hljs-literal,
-.dark .hljs-meta,
-.dark .hljs-number,
-.dark .hljs-operator,
-.dark .hljs-selector-attr,
-.dark .hljs-selector-class,
-.dark .hljs-selector-id,
-.dark .hljs-variable {
-  color: #79c0ff;
+.hljs-built_in,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--hl-built-in);
 }
-.dark .hljs-regexp,
-.dark .hljs-string,
-.dark .hljs-meta .hljs-string {
-  color: #a5d6ff;
+.hljs-comment,
+.hljs-code,
+.hljs-formula {
+  color: var(--hl-comment);
 }
-.dark .hljs-built_in,
-.dark .hljs-symbol {
-  color: #ffa657;
+.hljs-name,
+.hljs-quote,
+.hljs-selector-tag,
+.hljs-selector-pseudo {
+  color: var(--hl-name);
 }
-.dark .hljs-comment,
-.dark .hljs-code,
-.dark .hljs-formula {
-  color: #8b949e;
+.hljs-addition {
+  color: var(--hl-name);
+  background: var(--hl-addition-bg);
+}
+.hljs-deletion {
+  color: var(--hl-keyword);
+  background: var(--hl-deletion-bg);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong,
+.hljs-section {
+  font-weight: var(--fw-bold);
 }
 .prose :not(pre) > code {
   background: rgba(125, 125, 125, 0.16);
@@ -877,7 +909,7 @@ main:focus {
   font-weight: var(--fw-bold);
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 .wiki-event-card h3 {
@@ -938,7 +970,7 @@ main:focus {
 
 .wiki-event-actions a:hover {
   background: color-mix(in srgb, var(--c-accent) 14%, var(--c-surface));
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 .wiki-event-platform {
@@ -948,7 +980,7 @@ main:focus {
   padding: var(--space-3xs) var(--space-sm);
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--c-accent) 12%, var(--c-surface-muted));
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   font-size: var(--fs-sm);
   font-weight: var(--fw-bold);
 }
@@ -1050,7 +1082,7 @@ main:focus {
 .wiki-media-actions button:hover,
 .wiki-media-actions a:hover {
   background: color-mix(in srgb, var(--c-accent) 14%, var(--c-surface));
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 .wiki-youtube-latest {
@@ -1085,7 +1117,7 @@ main:focus {
 }
 
 .wiki-youtube-latest-card:hover .wiki-youtube-latest-title {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 .wiki-youtube-latest-thumb {
@@ -1518,7 +1550,7 @@ main:focus {
 
 .wiki-links-item:hover {
   border-color: var(--c-accent);
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 /* Branded variants: solid brand colour, white text, subtle darken on hover. */
@@ -1664,7 +1696,7 @@ main:focus {
 }
 
 .wiki-embed-title {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   font-weight: var(--fw-bold);
 }
 
@@ -1728,12 +1760,12 @@ main:focus {
 
 .wiki-tab[aria-selected='true'] {
   background: var(--c-surface);
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   box-shadow: inset 0 0 0 1px var(--c-border);
 }
 
 .wiki-tab:focus-visible {
-  outline: 2px solid var(--c-accent);
+  outline: 2px solid var(--c-accent-text);
   outline-offset: 2px;
 }
 
@@ -1770,9 +1802,9 @@ main:focus {
 
 html.dark {
   .wiki-event-card {
-    border-color: rgb(31 41 55);
+    border-color: var(--c-border);
     border-left-color: var(--c-accent);
-    background: rgb(17 24 39);
+    background: var(--c-surface);
   }
 
   .wiki-event-kicker {
@@ -1782,12 +1814,12 @@ html.dark {
   .wiki-event-time,
   .wiki-event-description,
   .wiki-event-details span {
-    color: rgb(156 163 175);
+    color: var(--c-text-muted);
   }
 
   .wiki-event-actions a {
-    background: rgb(31 41 55);
-    color: rgb(229 231 235);
+    background: var(--c-surface-muted);
+    color: var(--c-text);
   }
 
   .wiki-event-actions a:hover {
@@ -1801,15 +1833,15 @@ html.dark {
   }
 
   .wiki-media-card {
-    border-color: rgb(31 41 55);
-    background: rgb(17 24 39);
+    border-color: var(--c-border);
+    background: var(--c-surface);
   }
 
   .wiki-media-actions button,
   .wiki-media-actions a {
-    border-color: rgb(55 65 81);
-    background: rgb(31 41 55);
-    color: rgb(229 231 235);
+    border-color: var(--c-border);
+    background: var(--c-surface-muted);
+    color: var(--c-text);
   }
 
   .wiki-media-actions button:hover,
@@ -1819,44 +1851,44 @@ html.dark {
   }
 
   .wiki-callout {
-    border-color: rgb(31 41 55);
-    background: rgb(17 24 39);
+    border-color: var(--c-border);
+    background: var(--c-surface);
   }
 
   .wiki-callout-title {
-    color: rgb(243 244 246);
+    color: var(--c-text);
   }
 
   .wiki-infobox {
-    border-color: rgb(31 41 55);
-    background: rgb(17 24 39);
+    border-color: var(--c-border);
+    background: var(--c-surface);
     box-shadow: none;
   }
 
   .wiki-infobox-title {
-    color: rgb(243 244 246);
+    color: var(--c-text);
   }
 
   .wiki-infobox-caption {
-    color: rgb(156 163 175);
+    color: var(--c-text-muted);
   }
 
   .wiki-infobox-row {
-    border-top-color: rgb(31 41 55);
+    border-top-color: var(--c-border);
   }
 
   .wiki-infobox-row dt {
-    color: rgb(156 163 175);
+    color: var(--c-text-muted);
   }
 
   .wiki-infobox-body {
-    color: rgb(209 213 219);
+    color: var(--c-text-muted);
   }
 
   .wiki-links-item {
-    border-color: rgb(31 41 55);
-    background: rgb(17 24 39);
-    color: rgb(229 231 235);
+    border-color: var(--c-border);
+    background: var(--c-surface);
+    color: var(--c-text);
   }
 
   .wiki-links-item:hover {
@@ -1864,8 +1896,8 @@ html.dark {
   }
 
   .wiki-embed {
-    border-color: rgb(31 41 55);
-    background: rgb(17 24 39);
+    border-color: var(--c-border);
+    background: var(--c-surface);
   }
 
   .wiki-embed-title {
@@ -1874,17 +1906,17 @@ html.dark {
 
   .wiki-embed-description,
   .wiki-embed-url {
-    color: rgb(156 163 175);
+    color: var(--c-text-muted);
   }
 
   .wiki-diagram {
-    border-color: rgb(31 41 55);
+    border-color: var(--c-border);
   }
 
   .visual-editor-raw {
-    border-color: rgb(75 85 99);
-    background: rgb(17 24 39);
-    color: rgb(209 213 219);
+    border-color: var(--c-border);
+    background: var(--c-surface);
+    color: var(--c-text-muted);
   }
 }
 
@@ -1920,7 +1952,7 @@ html.dark {
   border: 4px solid var(--c-bg);
   border-radius: var(--radius-full);
   background: var(--c-accent);
-  color: white;
+  color: var(--c-on-accent);
   font-size: var(--fs-5xl);
   font-weight: var(--fw-extrabold);
 }
@@ -2120,19 +2152,19 @@ html.dark {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  color: rgb(107 114 128);
+  color: var(--c-text-muted);
   font-size: var(--fs-xs);
   line-height: var(--lh-none);
 }
 
 .page-tree-icon:hover {
-  background: rgb(243 244 246);
-  color: rgb(17 24 39);
+  background: var(--c-surface-muted);
+  color: var(--c-text);
 }
 
 
 .page-tree-row {
-  color: rgb(75 85 99);
+  color: var(--c-text-muted);
 }
 
 .page-tree-row:hover,
@@ -2147,7 +2179,7 @@ html.dark {
 }
 
 .page-tree-row-active svg {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 @media (min-width: 64rem) {
@@ -2216,17 +2248,17 @@ html.dark {
 }
 
 .history-same {
-  color: rgb(75 85 99);
+  color: var(--c-text-muted);
 }
 
 html.dark {
   /* Diagrams are drawn with dark lines and labels, so they keep a light sheet. */
   .wiki-mermaid-rendered {
-    background: rgb(249 250 251);
+    background: var(--c-surface-muted);
   }
 
   .page-tree-row {
-    color: rgb(209 213 219);
+    color: var(--c-text-muted);
   }
 
   .page-tree-row:hover,
@@ -2237,12 +2269,12 @@ html.dark {
 
 
   .page-tree-icon {
-    color: rgb(156 163 175);
+    color: var(--c-text-muted);
   }
 
   .page-tree-icon:hover {
-    background: rgb(31 41 55);
-    color: rgb(249 250 251);
+    background: var(--c-surface-muted);
+    color: var(--c-text);
   }
 
   .history-added {
@@ -2256,7 +2288,7 @@ html.dark {
   }
 
   .history-same {
-    color: rgb(209 213 219);
+    color: var(--c-text-muted);
   }
 }
 
@@ -2264,7 +2296,7 @@ html.dark {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid rgb(229 231 235);
+  border: 1px solid var(--c-border);
   border-radius: var(--radius);
   background: rgb(255 255 255);
   overflow: hidden;
@@ -2291,7 +2323,7 @@ html.dark {
 .interactive-graph-head p {
   margin-top: 0.125rem;
   font-size: var(--fs-xs);
-  color: rgb(107 114 128);
+  color: var(--c-text-muted);
 }
 
 .interactive-graph-actions {
@@ -2311,7 +2343,7 @@ html.dark {
   gap: var(--space-md) var(--space-2xl);
   padding: 0 var(--space-xl) var(--space-lg);
   font-size: var(--fs-sm);
-  color: rgb(75 85 99);
+  color: var(--c-text-muted);
 }
 
 .interactive-graph-controls label {
@@ -2343,7 +2375,7 @@ html.dark {
 }
 
 .interactive-graph-edge {
-  stroke: rgb(209 213 219);
+  stroke: var(--c-border);
   stroke-width: 1.2;
 }
 
@@ -2369,7 +2401,7 @@ html.dark {
 }
 
 .interactive-graph-node text {
-  fill: rgb(55 65 81);
+  fill: var(--c-surface-muted);
   font-size: 12px;
   paint-order: stroke;
   stroke: rgb(250 250 250);
@@ -2389,8 +2421,8 @@ html.dark {
 }
 
 .interactive-graph-node-missing circle {
-  fill: rgb(229 231 235);
-  stroke: rgb(156 163 175);
+  fill: var(--c-surface-muted);
+  stroke: var(--c-border);
   stroke-dasharray: 3 3;
 }
 
@@ -2398,7 +2430,7 @@ html.dark {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2xl);
-  border-top: 1px solid rgb(229 231 235);
+  border-top: 1px solid var(--c-border);
   padding: var(--space-xl);
   font-size: var(--fs-md);
 }
@@ -2413,7 +2445,7 @@ html.dark {
 }
 
 .interactive-graph-detail p {
-  color: rgb(107 114 128);
+  color: var(--c-text-muted);
 }
 
 .interactive-graph-detail button.link-quiet {
@@ -2430,14 +2462,14 @@ html.dark {
 
 html.dark {
   .interactive-graph {
-    border-color: rgb(31 41 55);
+    border-color: var(--c-border);
     background: rgb(3 7 18);
   }
 
   .interactive-graph-head p,
   .interactive-graph-controls,
   .interactive-graph-detail p {
-    color: rgb(156 163 175);
+    color: var(--c-text-muted);
   }
 
   .interactive-graph-bg {
@@ -2445,7 +2477,7 @@ html.dark {
   }
 
   .interactive-graph-edge {
-    stroke: rgb(55 65 81);
+    stroke: var(--c-border);
   }
 
   .interactive-graph-edge-active {
@@ -2458,7 +2490,7 @@ html.dark {
   }
 
   .interactive-graph-node text {
-    fill: rgb(229 231 235);
+    fill: var(--c-surface-muted);
     stroke: rgb(3 7 18);
   }
 
@@ -2471,11 +2503,11 @@ html.dark {
   }
 
   .interactive-graph-node-missing circle {
-    fill: rgb(55 65 81);
-    stroke: rgb(107 114 128);
+    fill: var(--c-surface-muted);
+    stroke: var(--c-border);
   }
 
   .interactive-graph-detail {
-    border-top-color: rgb(31 41 55);
+    border-top-color: var(--c-border);
   }
 }

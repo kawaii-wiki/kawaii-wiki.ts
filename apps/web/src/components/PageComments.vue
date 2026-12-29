@@ -83,20 +83,20 @@ watch(() => props.path, load, { immediate: true })
 </script>
 
 <template>
-  <section v-if="policy.visible" id="comments" class="mt-10 border-t border-gray-200 pt-5 dark:border-gray-800">
+  <section v-if="policy.visible" id="comments" class="mt-10 border-t border-[var(--c-border)] pt-5">
     <div class="flex items-center justify-between gap-3">
       <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('comments') }}</h2>
       <span v-if="comments.length" class="text-xs text-[var(--c-text-muted)]">{{ comments.length }}</span>
     </div>
 
-    <p v-if="error" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mt-3 text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" class="mt-3" :label="t('loadingComments')" :lines="2" />
 
     <div v-else class="mt-3 space-y-3">
       <article
         v-for="comment in comments"
         :key="comment.id"
-        class="rounded-md border border-gray-200 p-3 dark:border-gray-800"
+        class="rounded-md border border-[var(--c-border)] p-3"
         :class="comment.resolvedAt ? 'opacity-65' : ''"
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -107,7 +107,7 @@ watch(() => props.path, load, { immediate: true })
               v-html="renderBody(comment.body)"
             ></div>
             <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--c-text-muted)]">
-              <span class="font-medium text-gray-700 dark:text-gray-300">{{ comment.authorName || t('anonymous') }}</span>
+              <span class="font-medium text-[var(--c-text)]">{{ comment.authorName || t('anonymous') }}</span>
               <span>{{ formatDateTime(comment.createdAt) }}</span>
               <span v-if="comment.mentions.length">
                 {{ t('mentions', { names: comment.mentions.map((m) => '@' + m).join(', ') }) }}

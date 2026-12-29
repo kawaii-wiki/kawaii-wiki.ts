@@ -1,9 +1,10 @@
-import { expect, test } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
 
 // This flow owns a fresh database and cannot be replayed against the same
 // server after setup has completed. The structural assertions below remain
 // deterministic; visual pixels allow only minor host font/glow differences.
-test.describe.configure({ retries: 0 })
+test.describe.configure({ mode: 'serial', retries: 0 })
 
 test('owner setup, page creation, and search work through the production app', async ({ page }) => {
   await page.goto('/setup')
@@ -190,4 +191,89 @@ test('owner setup, page creation, and search work through the production app', a
   const printable = await popup
   await expect(printable.getByText('下書きの本文')).toBeVisible()
   await expect(printable.locator('html')).toHaveAttribute('lang', 'ja')
+})
+
+const japanesePage = `# 攻略チャートの読み方と、はじめて遊ぶ人が最初の一週間でやっておきたいことのまとめ
+
+序盤は無理に先へ進まず、町の依頼を片付けて装備を整えます。[料理の一覧](/home)と \`fishing.toml\` も参考にしてください。
+
+## おすすめの順番
+
+1. 港町で釣り竿を受け取る
+2. 市場で素材を売り、かばんを広げる
+
+> [!NOTE]
+> 雨の日だけ現れる魚がいます。
+
+| 場所 | 出現する時間 | 備考 |
+| --- | --- | --- |
+| 灯台の下 | 夜 | 満月の日は二倍 |
+
+\`\`\`ts
+// 天気ごとの出現率
+export const rate = (weather: 'rain' | 'sun'): number => (weather === 'rain' ? 0.4 : 0.1)
+\`\`\`
+
+## とても長い見出しでも途中で切れずに折り返して最後まで読めることを確かめるための見出し
+
+本文が続きます。
+`
+
+const violations = async (page: Page, tags: string[]): Promise<string[]> => {
+  const { violations: found } = await new AxeBuilder({ page }).withTags(tags).analyze()
+  return found.flatMap((rule) => rule.nodes.map((node) => `${rule.id} ${node.target.join(' ')}: ${node.any[0]?.message ?? rule.help}`))
+}
+
+test('every theme is readable, and the default one looks as it did', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.goto('/_login')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+
+  const send = (method: string, url: string, body: unknown): Promise<boolean> => page.evaluate(async ([method, url, body]) => {
+    const headers = { authorization: `Bearer ${localStorage.getItem('token')}`, 'content-type': 'application/json' }
+    return (await fetch(url!, { method, headers, body })).ok
+  }, [method, url, JSON.stringify(body)] as const)
+  const show = async (preset: string, mode: 'light' | 'dark', path: string): Promise<void> => {
+    expect(await send('PUT', '/api/admin/settings', { themePreset: preset })).toBe(true)
+    await page.evaluate((mode) => localStorage.setItem('kawaii-wiki.ts:theme', mode), mode)
+    await page.goto(path)
+    await expect.poll(() => page.locator('html').getAttribute('data-theme-preset')).toBe(preset)
+    await page.evaluate(() => document.fonts.ready)
+  }
+  expect(await send('POST', '/api/pages', { path: 'guide/chart', title: '攻略チャートの読み方', content: japanesePage, locale: 'ja' })).toBe(true)
+
+  const problems: string[] = []
+  const check = async (where: string, tags: string[]): Promise<void> => {
+    problems.push(...(await violations(page, tags)).map((problem) => `${where}: ${problem}`))
+  }
+  const heading = page.getByRole('heading', { name: 'おすすめの順番' })
+
+  for (const mode of ['light', 'dark'] as const) {
+    for (const [device, viewport] of [['desktop', { width: 1440, height: 900 }], ['mobile', { width: 390, height: 844 }]] as const) {
+      await page.setViewportSize(viewport)
+      await show('classic', mode, '/guide/chart')
+      await expect(heading).toBeVisible()
+      await expect.soft(page).toHaveScreenshot(`classic-${mode}-${device}.png`, {
+        animations: 'disabled',
+        maxDiffPixelRatio: 0.02,
+        // The day the test runs, and how often the page was read.
+        mask: [page.locator('time'), page.locator('[data-volatile]')],
+      })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    for (const path of ['/guide/chart', '/_search?q=E2E', '/_edit/guide/chart', '/_edit/guide/chart?view=settings', '/_new', '/_changes', '/_history/guide/chart', '/_admin']) {
+      await show('classic', mode, path)
+      await expect(page.locator('main h1, main h2, main form').first()).toBeVisible({ timeout: 15_000 })
+      await check(`${path} ${mode}`, ['wcag2a', 'wcag2aa', 'wcag21aa'])
+    }
+    for (const preset of ['kawaii', 'pop', 'minimal', 'gamer']) {
+      await show(preset, mode, '/guide/chart')
+      await expect(heading).toBeVisible()
+      await check(`${preset} ${mode}`, ['wcag2aa'])
+    }
+  }
+  expect([...new Set(problems)]).toEqual([])
 })

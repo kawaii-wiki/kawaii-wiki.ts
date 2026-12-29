@@ -45,6 +45,32 @@ The default remains `classic`; kawaii/pop/game looks are presets, not mandatory.
 Font family settings should map to intent rather than raw CSS names: system,
 rounded, maru, Japanese sans, and serif.
 
+## Colour Tokens And Where They Apply
+
+`apps/web/src/app.css` declares the tokens, and each preset only changes their
+values. Components take tokens, never a grey or an accent value of their own.
+
+| Token | Applies to |
+| --- | --- |
+| `--c-bg` | The page behind everything |
+| `--c-surface` | Header, cards, menus, dialogs, inputs, the editor |
+| `--c-surface-muted` | Hovered rows, table heads, quiet badges |
+| `--c-text`, `--c-text-muted` | Body text; labels, dates, and secondary text |
+| `--c-border` | Outlines and dividers |
+| `--c-accent`, `--c-on-accent` | The fill of the logo mark, primary buttons, and pressed segments, and the text on it |
+| `--c-accent-text` | Links, icons, focus rings, and outlines of selected items |
+| `--c-code-bg`, `--c-code-text`, `--hl-*` | Code blocks and their syntax colours |
+
+An administrator may choose any accent. `apps/web/src/lib/contrast.ts` derives
+the shades that stay readable from it: `--accent-on-light`, `--accent-on-dark`,
+`--c-on-accent`, and `--accent-hover`. The accent marks what can be operated or
+is selected, and is not used as decoration.
+
+Text keeps a contrast of at least 4.5:1. `contrast.test.ts` checks the tokens of
+every preset in light and dark mode with several accents, and the browser test
+checks the rendered pages. `gamer` has a dark background in light mode too, so it
+always uses the dark colours.
+
 ## Component Direction
 
 - Page header: icon + cover support, compact metadata, export/share/history/edit
