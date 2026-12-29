@@ -145,7 +145,9 @@ describe.skipIf(!testElasticsearchUrl)('elasticsearch ACL-safe search indexer', 
     expect((await indexer.search('public', { ...request, filters: { pathPrefix: 'docs/' } }, access)).hits.map((hit) => hit.path)).toEqual(['docs/alpha'])
     expect((await indexer.search('public', { ...request, filters: { label: 'news' } }, access)).hits.map((hit) => hit.path)).toEqual(['blog/beta'])
     expect((await indexer.search('public', { ...request, filters: { status: 'draft', spaceKey: 'blog', locale: 'ja' } }, access)).hits.map((hit) => hit.path)).toEqual(['blog/beta'])
-    expect((await indexer.search('public', { ...request, filters: { author: 'alice@example' } }, access)).hits.map((hit) => hit.path)).toEqual(['docs/alpha'])
+    expect((await indexer.search('public', { ...request, filters: { author: 'Alice' } }, access)).hits.map((hit) => hit.path)).toEqual(['docs/alpha'])
+    // An address would tell, letter by letter, what another person's is.
+    expect((await indexer.search('public', { ...request, filters: { author: 'alice@example' } }, access)).total).toBe(0)
     expect((await indexer.search('public', { ...request, filters: { updatedAfter: 150 } }, access)).hits.map((hit) => hit.path)).toEqual(['secret/roadmap', 'blog/beta'])
 
     const recent = await indexer.search('public', { ...request, sort: 'recent' }, access)

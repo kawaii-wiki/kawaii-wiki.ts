@@ -39,6 +39,11 @@ const visiblePages = async (services: Services, principal: Principal | null) =>
  * Lists return whole pages, as they always did in 1.x. `fields=summary` leaves
  * out the text, which is most of the answer and seldom needed.
  */
+/** Someone who can no longer read a page does not change the comments on it, their own included. */
+const requireCommentPage = async (services: Services, principal: Principal | null, commentId: string): Promise<void> => {
+  unwrap(await services.pageAccess.readExact(principal, unwrap(await services.comments.pathOf(commentId))))
+}
+
 const fieldsQuery = { fields: t.Optional(t.Literal('summary')) }
 const listedPages = async (services: Services, principal: Principal | null, fields?: 'summary'): Promise<PageSummary[]> =>
   fields === 'summary'
@@ -346,6 +351,7 @@ export const createPageRoutes = ({
     .put(
       '/api/page/comments/:id',
       async ({ params, body, services, principal }) => {
+        await requireCommentPage(services, principal, params.id)
         const comment = unwrap(await services.comments.update(params.id, body.body, principal))
         emitPageChanged('updated', comment.path)
         audit(logger, 'comment.update', {
@@ -369,6 +375,7 @@ export const createPageRoutes = ({
     .post(
       '/api/page/comments/:id/resolve',
       async ({ params, services, principal }) => {
+        await requireCommentPage(services, principal, params.id)
         const comment = unwrap(await services.comments.resolve(params.id, principal))
         emitPageChanged('updated', comment.path)
         audit(logger, 'comment.resolve', {
@@ -388,6 +395,7 @@ export const createPageRoutes = ({
     .delete(
       '/api/page/comments/:id',
       async ({ params, services, principal }) => {
+        await requireCommentPage(services, principal, params.id)
         const result = unwrap(await services.comments.remove(params.id, principal))
         audit(logger, 'comment.delete', { userId: principal?.id ?? null, commentId: result.id })
         await publishAutomation({

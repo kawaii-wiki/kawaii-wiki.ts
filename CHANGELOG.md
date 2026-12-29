@@ -5,6 +5,19 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Security
+
+- Someone who can no longer read a page can no longer edit, resolve, or delete
+  the comments on it.
+- The `author` filter of the search matches names and ids, no longer e-mail
+  addresses, which it let others find out bit by bit.
+- The comments of pages that show none are no longer found by searching. Pages
+  that had their comments switched off before this version are covered after
+  their next change, or after the search index is rebuilt.
+- Creating or moving a page onto one that the person may not know of no longer
+  says that it is there.
+- Files in the trash are served only to administrators, who can restore them.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

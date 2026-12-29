@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import { t } from 'elysia'
 import {
   type Principal,
+  can,
   validationError,
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
@@ -324,6 +325,10 @@ export const createAssetRoutes = ({
         await requireAssetRead(principal)
         const storageName = safeAssetRequestPath(params['*'])
         if (!storageName) return new Response('Not found', { status: 404 })
+        // Those who can bring a file back can still look at it.
+        if (await services.assets.isTrashed(storageName) && !(principal && can(principal, 'admin:access'))) {
+          return new Response('Not found', { status: 404 })
+        }
         const accessPaths = await services.assets.accessPaths(storageName)
         const usedBy = (await Promise.all(accessPaths.map((path) => services.pages.findAny(path)))).flatMap((page) => page ?? [])
         if (usedBy.length > 0 && !(await services.pageAccess.visible(principal, usedBy)).length) {

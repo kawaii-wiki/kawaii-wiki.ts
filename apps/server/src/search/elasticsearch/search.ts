@@ -122,7 +122,6 @@ const textMatch = (query: string, fields: readonly string[], phrase: boolean): u
   },
 })
 
-const escapeWildcard = (value: string): string => value.replace(/[\\*?]/g, (character) => `\\${character}`)
 
 const filterClauses = (request: Required<SearchRequest>, access?: SearchAccess): unknown[] => {
   const filters: unknown[] = []
@@ -139,7 +138,6 @@ const filterClauses = (request: Required<SearchRequest>, access?: SearchAccess):
         should: [
           { term: { authorId: values.author } },
           { match_phrase: { authorName: values.author } },
-          { wildcard: { authorEmail: { value: `*${escapeWildcard(values.author.toLowerCase())}*`, case_insensitive: true } } },
         ],
         minimum_should_match: 1,
       },

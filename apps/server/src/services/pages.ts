@@ -13,6 +13,7 @@ import {
   type Result,
   ok,
   err,
+  forbidden,
   type AppError,
   type Principal,
   type PageInput,
@@ -331,6 +332,13 @@ export const createPageService = (
   const pathConflict = (page: PageRecord, path: string): AppError =>
     page.lifecycle === 'active' ? conflict(`A page already exists at "${normalizePath(path)}"`) : tombstoneConflict(path)
 
+  /** Someone who may not know of the page in the way learns only that they cannot write there. */
+  const takenPath = (principal: Principal | null, existing: PageRecord, path: string): AppError =>
+    requirePagePermission(principal, 'page:read', existing.path).ok
+      && (isPublished(existing) || requirePagePermission(principal, 'page:update', existing.path).ok)
+      ? pathConflict(existing, path)
+      : forbidden()
+
   const parseLabels = (value: string): string[] => normalizeLabels(parseJsonStringArray(value))
 
   const revisionFor = (
@@ -610,7 +618,7 @@ export const createPageService = (
       if (!allowed.ok) return allowed
 
       const existing = await findByPath(v.path)
-      if (existing) return err(pathConflict(existing, v.path))
+      if (existing) return err(takenPath(principal, existing, v.path))
 
       const { html, toc } = renderPageMarkdown(v.content)
       const now = Date.now()
@@ -898,7 +906,7 @@ export const createPageService = (
       const allowedThere = requirePagePermission(principal, 'page:move', v.path)
       if (!allowedThere.ok) return allowedThere
       const existing = await findByPath(v.path)
-      if (existing) return err(pathConflict(existing, v.path))
+      if (existing) return err(takenPath(principal, existing, v.path))
 
       const now = nextVersion(current)
       const rewrittenPages: RewrittenPageWrite[] = []
