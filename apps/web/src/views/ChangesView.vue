@@ -84,9 +84,9 @@ async function loadMore(): Promise<void> {
         <li v-for="change in items" :key="change.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
           <span class="w-16 shrink-0 text-xs text-[var(--c-text-muted)]">{{ formatTime(change.createdAt) }}</span>
           <span class="w-20 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold capitalize" :class="actionClass(change.action)">{{ revisionActionLabel(change.action) }}</span>
-          <RouterLink class="link-quiet min-w-0 truncate" :to="'/' + change.path">{{ change.title || change.path }}</RouterLink>
+          <RouterLink class="quiet-link min-w-0 truncate" :to="'/' + change.path">{{ change.title || change.path }}</RouterLink>
           <span v-if="change.authorName" class="text-xs text-[var(--c-text-muted)]">{{ t('byAuthor', { name: change.authorName }) }}</span>
-          <RouterLink class="ml-auto text-xs link-quiet" :to="'/_history/' + change.path">{{ t('history') }}</RouterLink>
+          <RouterLink class="ml-auto text-xs quiet-link" :to="'/_history/' + change.path">{{ t('history') }}</RouterLink>
         </li>
       </ul>
     </section>

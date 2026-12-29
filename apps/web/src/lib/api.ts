@@ -98,6 +98,8 @@ export const setToken = (token: string | null): void => {
 const client = () =>
   treaty<App>(API_BASE_URL, {
     headers: authToken ? { authorization: `Bearer ${authToken}` } : {},
+    // A title or a value that reads like a date stays the text it is.
+    parseDate: false,
   })
 
 export class ApiClientError extends Error {

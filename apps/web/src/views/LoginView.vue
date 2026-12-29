@@ -312,7 +312,7 @@ onMounted(async () => {
 
     <button
       v-if="mode === 'login' && mailConfigured"
-      class="text-sm link-quiet mt-4 block"
+      class="text-sm quiet-link mt-4 block"
       type="button"
       @click="switchMode('forgot')"
     >
@@ -321,7 +321,7 @@ onMounted(async () => {
 
     <button
       v-if="mode !== 'forgot' && mode !== 'reset' && mode !== 'mfa-setup' && (registration === 'open' || mode === 'register')"
-      class="text-sm link-quiet mt-4"
+      class="text-sm quiet-link mt-4"
       type="button"
       @click="switchMode(mode === 'login' ? 'register' : 'login')"
     >
@@ -330,7 +330,7 @@ onMounted(async () => {
 
     <button
       v-if="mode === 'forgot' || mode === 'reset'"
-      class="text-sm link-quiet mt-4"
+      class="text-sm quiet-link mt-4"
       type="button"
       @click="switchMode('login')"
     >

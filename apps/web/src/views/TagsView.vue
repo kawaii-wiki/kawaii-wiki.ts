@@ -31,7 +31,7 @@ const sizeRem = (count: number): string => (0.85 + (count / maxCount()) * 0.55).
       <RouterLink
         v-for="entry in labels"
         :key="entry.label"
-        class="link-quiet inline-flex items-center gap-1"
+        class="quiet-link inline-flex items-center gap-1"
         :style="{ fontSize: sizeRem(entry.count) }"
         :to="{ name: 'search', query: { label: entry.label } }"
       >

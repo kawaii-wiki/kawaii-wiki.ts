@@ -44,7 +44,7 @@ const byTarget = computed(() => {
         </div>
         <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
           <span class="text-xs uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('linkedFrom') }}</span>
-          <RouterLink v-for="source in sources" :key="source.path" class="link-quiet" :to="'/' + source.path">
+          <RouterLink v-for="source in sources" :key="source.path" class="quiet-link" :to="'/' + source.path">
             {{ source.title || source.path }}
           </RouterLink>
         </div>
