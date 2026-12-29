@@ -850,12 +850,12 @@ main:focus {
   border-radius: 0.3em;
   font-size: 0.9em;
 }
-.prose table {
+.prose table:not(:where(.not-prose *)) {
   width: 100%;
   border-collapse: collapse;
 }
-.prose th,
-.prose td {
+/* A Base in the text brings its own look. */
+.prose :is(th, td):not(:where(.not-prose *)) {
   border: 1px solid rgba(125, 125, 125, 0.3);
   padding: var(--space-xs) var(--space-lg);
 }
@@ -2546,3 +2546,126 @@ html.dark {
     border-top-color: var(--c-border);
   }
 }
+
+/* Bases: tables, boards and the options in their cells. */
+
+/* Text has a readable width. A table in it may use all the room beside it. */
+.page-text {
+  container-type: inline-size;
+}
+.page-text .wiki-base {
+  width: 100cqw;
+}
+.base-table {
+  min-width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--c-text);
+}
+:where(.base-table) :is(th, td) {
+  /* `hidden` would make each cell a scroll container of its own, and nothing in it could stay in sight. */
+  overflow: clip;
+  border: 0 solid var(--c-border);
+  border-width: 0 1px 1px 0;
+  padding: 0;
+  vertical-align: top;
+}
+:where(.base-table tr) > :last-child {
+  border-right-width: 0;
+}
+.base-table tfoot td {
+  border-bottom-width: 0;
+}
+/* The total is offered where the pointer or the keyboard is; an empty row of prompts would only be noise. */
+.base-table label:not(:hover, :focus-within) > .base-total-empty {
+  visibility: hidden;
+}
+@media (hover: none) {
+  .base-table label > .base-total-empty {
+    visibility: visible !important;
+  }
+}
+/* The title stays in sight while the other columns are scrolled. What spans the columns stays as well. */
+.base-table tr {
+  background: var(--c-bg);
+}
+.base-table tr[aria-selected='true'] {
+  background: var(--c-surface-muted);
+}
+.base-table .base-pinned {
+  position: sticky;
+  left: 0;
+}
+@media (min-width: 640px) {
+  .base-table [data-column='0'] {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: inherit;
+  }
+}
+.base-table .base-drop > * {
+  box-shadow: inset 0 -2px var(--c-accent-text);
+}
+.base-resizer {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 0.5rem;
+  cursor: col-resize;
+  touch-action: none;
+}
+.base-resizer:hover {
+  background: var(--c-border);
+}
+.base-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-sm) var(--space-md);
+  color: var(--c-text-muted);
+}
+.base-tab:hover {
+  color: var(--c-text);
+}
+.base-tab[aria-current] {
+  border-bottom-color: var(--c-accent-text);
+  color: var(--c-text);
+  font-weight: var(--fw-medium);
+}
+.base-tab:focus-visible {
+  outline: 2px solid var(--c-accent-text);
+  outline-offset: -2px;
+}
+.base-option {
+  --option-text: rgb(55 65 81);
+  --option-surface: rgb(229 231 235);
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--space-2xs);
+  background: var(--option-surface);
+  padding-inline: 0.4em;
+  color: var(--option-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.base-option[data-color='brown'] { --option-text: rgb(92 58 33); --option-surface: rgb(238 224 212); }
+.base-option[data-color='orange'] { --option-text: rgb(154 52 18); --option-surface: rgb(255 237 213); }
+.base-option[data-color='yellow'] { --option-text: rgb(133 77 14); --option-surface: rgb(254 249 195); }
+.base-option[data-color='green'] { --option-text: rgb(22 101 52); --option-surface: rgb(220 252 231); }
+.base-option[data-color='blue'] { --option-text: rgb(30 64 175); --option-surface: rgb(219 234 254); }
+.base-option[data-color='purple'] { --option-text: rgb(107 33 168); --option-surface: rgb(243 232 255); }
+.base-option[data-color='pink'] { --option-text: rgb(157 23 77); --option-surface: rgb(252 231 243); }
+.base-option[data-color='red'] { --option-text: rgb(153 27 27); --option-surface: rgb(254 226 226); }
+.dark .base-option { --option-text: rgb(229 231 235); --option-surface: rgb(55 65 81); }
+.dark .base-option[data-color='brown'] { --option-text: rgb(240 220 203); --option-surface: rgb(92 58 33); }
+.dark .base-option[data-color='orange'] { --option-text: rgb(254 215 170); --option-surface: rgb(124 45 18); }
+.dark .base-option[data-color='yellow'] { --option-text: rgb(254 240 138); --option-surface: rgb(113 63 18); }
+.dark .base-option[data-color='green'] { --option-text: rgb(187 247 208); --option-surface: rgb(20 83 45); }
+.dark .base-option[data-color='blue'] { --option-text: rgb(191 219 254); --option-surface: rgb(30 58 138); }
+.dark .base-option[data-color='purple'] { --option-text: rgb(233 213 255); --option-surface: rgb(88 28 135); }
+.dark .base-option[data-color='pink'] { --option-text: rgb(251 207 232); --option-surface: rgb(131 24 67); }
+.dark .base-option[data-color='red'] { --option-text: rgb(254 202 202); --option-surface: rgb(127 29 29); }

@@ -7,20 +7,19 @@ import {
   serializePageFile,
   type Principal,
 } from '@kawaii-wiki/core'
+import { contentDisposition } from '../content-disposition.ts'
 import { unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
 import type { BaseApp } from '../base.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
+import type { RestoredBase } from '../../services/base-backup.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
 
-const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
+const optionalNumber = t.Optional(t.Union([t.Number(), t.Null()]))
 
-/** HTTP headers are ASCII only, so other characters go in the encoded form that every browser prefers. */
-const contentDisposition = (type: 'inline' | 'attachment', filename: string): string => {
-  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
-  return `${type}; filename="${filename.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encoded}`
-}
+const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 export interface ExportImportRoutesContext {
   /** Names this wiki as the origin of its reviews in an export. */
@@ -91,26 +90,27 @@ export const createExportImportRoutes = ({
       const reviews = await services.reviews.exportFor(activePages, publicOrigin)
       const comments = await services.comments.exportAll()
       const exportedPages = activePages.map((page) => ({
-          path: page.path,
-          title: page.title,
-          description: page.description,
-          icon: page.icon,
-          coverUrl: page.coverUrl,
-          coverPosition: page.coverPosition,
-          content: page.content,
-          labels: page.labels,
-          status: page.status,
-          ownerId: page.ownerId,
-          reviewAt: page.reviewAt,
-          publishAt: page.publishAt,
-          navOrder: page.navOrder,
-          pinned: page.pinned,
-          spaceKey: page.spaceKey,
-          locale: page.locale,
-          createdAt: page.createdAt,
-          updatedAt: page.updatedAt,
-          reviews: reviews.get(page.id) ?? [],
-          comments: comments.get(page.id) ?? [],
+        id: page.id,
+        path: page.path,
+        title: page.title,
+        description: page.description,
+        icon: page.icon,
+        coverUrl: page.coverUrl,
+        coverPosition: page.coverPosition,
+        content: page.content,
+        labels: page.labels,
+        status: page.status,
+        ownerId: page.ownerId,
+        reviewAt: page.reviewAt,
+        publishAt: page.publishAt,
+        navOrder: page.navOrder,
+        pinned: page.pinned,
+        spaceKey: page.spaceKey,
+        locale: page.locale,
+        createdAt: page.createdAt,
+        updatedAt: page.updatedAt,
+        reviews: reviews.get(page.id) ?? [],
+        comments: comments.get(page.id) ?? [],
       }))
       const exportedAssets = unwrap(await services.assets.list(principal)).map((asset) => ({
         ...asset,
@@ -121,6 +121,7 @@ export const createExportImportRoutes = ({
         exportedAt,
         pages: exportedPages,
         assets: exportedAssets,
+        bases: await services.baseBackup.export(activePages),
       }
       if (query.format !== 'zip') return manifest
       const entries: Record<string, Uint8Array> = {
@@ -144,6 +145,7 @@ export const createExportImportRoutes = ({
     .post('/api/import/site', async ({ body, services, principal }) => {
       requireHttpPermission(principal, 'admin:access')
       const results: Array<{ path: string; ok: boolean; error?: string }> = []
+      const accounts = new Set(unwrap(await services.admin.listUsers(principal)).map(({ id }) => id))
       for (const source of body.pages) {
         try {
           const existing = await services.pages.getByPath(source.path)
@@ -159,6 +161,10 @@ export const createExportImportRoutes = ({
             coverPosition: source.coverPosition,
             labels: parseJsonStringArray(source.labels),
             status: source.status,
+            // An owner from another server is nobody here.
+            ownerId: source.ownerId && !accounts.has(source.ownerId) ? undefined : source.ownerId,
+            reviewAt: source.reviewAt,
+            publishAt: source.publishAt,
             locale: source.locale,
             navOrder: source.navOrder,
             pinned: source.pinned,
@@ -175,18 +181,36 @@ export const createExportImportRoutes = ({
           results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
         }
       }
-      return { results }
+      const paths = new Map(body.pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
+      const bases: Array<{ id: string; name: string; ok: boolean; error?: string } & Partial<RestoredBase>> = []
+      for (const { id, name, ...rest } of body.bases ?? []) {
+        if (body.conflictPolicy === 'skip' && await services.baseBackup.exists(id)) {
+          bases.push({ id, name, ok: true })
+          continue
+        }
+        const restored = await services.baseBackup.restore(principal, { id, name, ...rest }, (oldId) => paths.get(oldId))
+        bases.push({ id, name, ...(restored.ok ? { ok: true, ...restored.value } : { ok: false, error: restored.error.message }) })
+      }
+      return { results, bases }
     }, {
       body: t.Object({
         conflictPolicy: t.Optional(t.Union([t.Literal('upsert'), t.Literal('skip')])),
         pages: t.Array(t.Object({
-          path: t.String(), title: t.String(), description: t.Optional(t.String()), icon: t.Optional(t.String()),
+          id: t.Optional(t.String()), path: t.String(), title: t.String(), description: t.Optional(t.String()), icon: t.Optional(t.String()),
           coverUrl: t.Optional(t.String()), coverPosition: t.Optional(t.String()), content: t.String(), labels: t.String(),
           status: t.Optional(t.Union([t.Literal('draft'), t.Literal('in-review'), t.Literal('verified'), t.Literal('outdated')])),
           locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
+          ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
           reviews: t.Optional(t.Array(t.Unknown())),
           comments: t.Optional(t.Array(t.Unknown())),
         })),
+        bases: t.Optional(t.Array(t.Object({
+          id: t.String(), page: t.String(), name: t.String(), description: t.String(), createdAt: t.Number(),
+          kind: t.Union([t.Literal('page'), t.Literal('inline')]), lifecycle: t.Union([t.Literal('active'), t.Literal('archived')]),
+          properties: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown() })),
+          views: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown(), page: t.Union([t.String(), t.Null()]) })),
+          rows: t.Array(t.Object({ page: t.String(), values: t.Record(t.String(), t.Unknown()) })),
+        }))),
       }),
     })
     .post('/api/import/official-docs', async ({ services, principal }) => {

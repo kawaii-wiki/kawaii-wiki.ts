@@ -30,6 +30,10 @@ APIキーは`Authorization: Bearer <key>`を使用し、割り当てられたロ
 
 管理者は `GET /api/admin/attachment-texts`（`state`、`limit`、`offset`）で、ファイルごとの本文の状態を確認できます。`state` は `pending`、`done`、`no-text`、`encrypted`、`corrupt`、`too-large`、`failed` のいずれかで、補足があるときは `reason` に理由が入ります。`POST /api/admin/attachment-texts/retry` に `assetIds`（最大100件）または `states` を送ると、ファイルをもう一度読み取ります。
 
+## データベース
+
+データベース(Base)は、行がページになっている表です。経路、値とフィルターの形、問い合わせの上限は[BASES.ja.md](BASES.ja.md)にまとめています。上の安定性ポリシーに従います。`GET /api/pages`は行もほかのページと同じように返し、`rows=exclude`を付けると除きます。
+
 ## ページのレビュー
 
 ページの `status` は、これまでどおり編集者が設定します。レビューの状態はそれとは別に、`GET /api/page` の `review` に入ります。一度もレビューに出していないページでは `null` です。

@@ -1,5 +1,6 @@
 /** Who may read and write the comments of a page. Its editors decide with labels. */
 import { can, parseJsonStringArray, type Principal } from '@kawaii-wiki/core'
+import { COMMENTS_OFF_LABEL } from '../repositories/comments.ts'
 
 export type CommentAccessMode = 'off' | 'read-only' | 'authenticated' | 'group' | 'open'
 
@@ -16,7 +17,7 @@ const PREFIX = 'kawaii-wiki-comments-'
 const GROUP_PREFIX = `${PREFIX}group-`
 
 const modeOf = (labels: readonly string[], groupKey: string | null): CommentAccessMode => {
-  if (labels.includes(`${PREFIX}off`)) return 'off'
+  if (labels.includes(COMMENTS_OFF_LABEL)) return 'off'
   if (labels.includes(`${PREFIX}read-only`)) return 'read-only'
   if (labels.includes(`${PREFIX}open`)) return 'open'
   return groupKey ? 'group' : 'authenticated'

@@ -677,6 +677,65 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     );
     CREATE INDEX IF NOT EXISTS collab_changes_session_idx ON collab_changes(session_id, id);
 
+    CREATE TABLE IF NOT EXISTS bases (
+      id             TEXT PRIMARY KEY,
+      page_id        TEXT NOT NULL,
+      name           TEXT NOT NULL,
+      description    TEXT NOT NULL,
+      kind           TEXT NOT NULL,
+      lifecycle      TEXT NOT NULL,
+      schema_version INTEGER NOT NULL,
+      created_by     TEXT,
+      created_at     INTEGER NOT NULL,
+      updated_at     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS bases_page_idx ON bases(page_id);
+
+    CREATE TABLE IF NOT EXISTS base_properties (
+      id         TEXT PRIMARY KEY,
+      base_id    TEXT NOT NULL,
+      name       TEXT NOT NULL,
+      type       TEXT NOT NULL,
+      config     TEXT NOT NULL,
+      position   TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS base_properties_base_idx ON base_properties(base_id);
+
+    CREATE TABLE IF NOT EXISTS base_views (
+      id         TEXT PRIMARY KEY,
+      base_id    TEXT NOT NULL,
+      page_id    TEXT,
+      name       TEXT NOT NULL,
+      type       TEXT NOT NULL,
+      config     TEXT NOT NULL,
+      position   TEXT NOT NULL,
+      version    INTEGER NOT NULL,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS base_views_base_idx ON base_views(base_id);
+
+    CREATE TABLE IF NOT EXISTS base_rows (
+      page_id    TEXT PRIMARY KEY,
+      base_id    TEXT NOT NULL,
+      position   TEXT NOT NULL,
+      version    INTEGER NOT NULL,
+      updated_by TEXT,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS base_rows_order_idx ON base_rows(base_id, position, page_id);
+
+    CREATE TABLE IF NOT EXISTS base_cells (
+      row_id      TEXT NOT NULL,
+      property_id TEXT NOT NULL,
+      value       TEXT NOT NULL,
+      PRIMARY KEY (row_id, property_id)
+    );
+    CREATE INDEX IF NOT EXISTS base_cells_property_idx ON base_cells(property_id);
+
     CREATE TABLE IF NOT EXISTS search_outbox (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
       page_id         TEXT NOT NULL,

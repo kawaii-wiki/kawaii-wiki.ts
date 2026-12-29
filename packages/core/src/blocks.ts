@@ -15,6 +15,7 @@ const HERO_KEYS = new Set(['id', 'title', 'subtitle', 'eyebrow', 'image', 'align
 const PAGES_KEYS = new Set(['id', 'title', 'paths', 'limit'])
 const RECENT_KEYS = new Set(['id', 'title', 'limit'])
 const POPULAR_KEYS = new Set(['id', 'title', 'limit', 'days'])
+const BASE_KEYS = new Set(['id', 'view'])
 
 const KEYED_FENCES: Readonly<Record<string, ReadonlySet<string>>> = {
   callout: CALLOUT_KEYS,
@@ -26,6 +27,7 @@ const KEYED_FENCES: Readonly<Record<string, ReadonlySet<string>>> = {
   pages: PAGES_KEYS,
   recent: RECENT_KEYS,
   popular: POPULAR_KEYS,
+  base: BASE_KEYS,
 }
 /** They show an `id:` as one of their own fields. */
 const FENCES_WITH_FIELDS = new Set(['infobox', 'profile', 'event'])
@@ -562,6 +564,14 @@ const renderPopularWidgetBlock = (content: string): string | null => {
   </section>`
 }
 
+/** The view of a Base. The wiki puts the table there; everywhere else, a note tells what belongs there. */
+const renderBaseBlock = (content: string): string | null => {
+  const view = parseKeyedBlock(content, BASE_KEYS).fields.get('view') ?? ''
+  return /^[\w-]{1,64}$/.test(view)
+    ? `<div class="wiki-base" data-wiki-base="${escapeAttr(view)}"><p class="wiki-media-note">This table is shown in the wiki.</p></div>`
+    : null
+}
+
 export const renderBuiltInBlock = (info: string, content: string, renderer: MarkdownIt): string | null => {
   switch (info) {
     case 'callout': return renderCalloutBlock(content, renderer)
@@ -579,6 +589,7 @@ export const renderBuiltInBlock = (info: string, content: string, renderer: Mark
     case 'pages': return renderPagesWidgetBlock(content)
     case 'recent': return renderRecentWidgetBlock(content)
     case 'popular': return renderPopularWidgetBlock(content)
+    case 'base': return renderBaseBlock(content)
     default: return null
   }
 }

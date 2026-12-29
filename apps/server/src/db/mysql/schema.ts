@@ -42,6 +42,8 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  BASE_KINDS,
+  BASE_LIFECYCLES,
   REVIEW_STEPS,
   REVIEW_PERSON_ROLES,
   REVIEWER_TYPES,
@@ -222,7 +224,7 @@ export const idempotencyKeys = mysqlTable(
   {
     id: varchar('id', { length: 255 }).primaryKey(),
     requestHash: varchar('request_hash', { length: 255 }).notNull(),
-    result: text('result'),
+    result: longtext('result'),
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('idempotency_keys_created_idx').on(t.createdAt)],
@@ -285,9 +287,9 @@ export const pages = mysqlTable(
     icon: varchar('icon', { length: 512 }).notNull().default(''),
     coverUrl: varchar('cover_url', { length: 512 }).notNull().default(''),
     coverPosition: varchar('cover_position', { length: 512 }).notNull().default('center'),
-    content: text('content').notNull(),
-    renderedHtml: text('rendered_html').notNull(),
-    toc: text('toc').notNull(),
+    content: longtext('content').notNull(),
+    renderedHtml: longtext('rendered_html').notNull(),
+    toc: longtext('toc').notNull(),
     contentType: varchar('content_type', { length: 512 }).notNull().default('markdown'),
     lifecycle: varchar('lifecycle', { length: 32, enum: PAGE_LIFECYCLES })
       .notNull()
@@ -318,7 +320,7 @@ export const pageRevisions = mysqlTable(
     path: text('path').notNull(),
     title: text('title').notNull(),
     description: varchar('description', { length: 512 }).notNull().default(''),
-    content: text('content').notNull(),
+    content: longtext('content').notNull(),
     authorId: text('author_id'),
     action: varchar('action', { length: 32, enum: PAGE_REVISION_ACTIONS }).notNull(),
     createdAt: millis('created_at').notNull(),
@@ -431,7 +433,7 @@ export const pageExternalReviews = mysqlTable(
     pageId: varchar('page_id', { length: 255 }).notNull(),
     origin: text('origin').notNull(),
     textHash: text('text_hash').notNull(),
-    data: text('data').notNull(),
+    data: longtext('data').notNull(),
     importedBy: varchar('imported_by', { length: 255 }),
     importedAt: millis('imported_at').notNull(),
   },
@@ -563,7 +565,7 @@ export const pageTemplates = mysqlTable(
     name: varchar('name', { length: 255 }).notNull(),
     description: varchar('description', { length: 512 }).notNull().default(''),
     icon: varchar('icon', { length: 512 }).notNull().default(''),
-    content: text('content').notNull(),
+    content: longtext('content').notNull(),
     metadata: text('metadata').notNull(),
     createdBy: text('created_by'),
     createdAt: millis('created_at').notNull(),
@@ -693,6 +695,81 @@ export const collabChanges = mysqlTable(
   (t) => [index('collab_changes_session_idx').on(t.sessionId, t.id)],
 )
 
+// Bases: tables whose rows are pages. One record per cell, so that a column can
+// be read on its own and an edit does not rewrite the row.
+export const bases = mysqlTable(
+  'bases',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    kind: varchar('kind', { length: 32, enum: BASE_KINDS }).notNull(),
+    lifecycle: varchar('lifecycle', { length: 32, enum: BASE_LIFECYCLES }).notNull(),
+    schemaVersion: millis('schema_version').notNull(),
+    createdBy: varchar('created_by', { length: 255 }),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('bases_page_idx').on(t.pageId)],
+)
+
+export const baseProperties = mysqlTable(
+  'base_properties',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    type: varchar('type', { length: 255 }).notNull(),
+    config: longtext('config').notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_properties_base_idx').on(t.baseId)],
+)
+
+export const baseViews = mysqlTable(
+  'base_views',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    pageId: varchar('page_id', { length: 255 }),
+    name: text('name').notNull(),
+    type: varchar('type', { length: 255 }).notNull(),
+    config: longtext('config').notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    version: millis('version').notNull(),
+    createdBy: varchar('created_by', { length: 255 }),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_views_base_idx').on(t.baseId)],
+)
+
+export const baseRows = mysqlTable(
+  'base_rows',
+  {
+    pageId: varchar('page_id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    version: millis('version').notNull(),
+    updatedBy: varchar('updated_by', { length: 255 }),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_rows_order_idx').on(t.baseId, t.position, t.pageId)],
+)
+
+export const baseCells = mysqlTable(
+  'base_cells',
+  {
+    rowId: varchar('row_id', { length: 255 }).notNull(),
+    propertyId: varchar('property_id', { length: 255 }).notNull(),
+    value: longtext('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.rowId, t.propertyId] }), index('base_cells_property_idx').on(t.propertyId)],
+)
+
 export const searchOutbox = mysqlTable(
   'search_outbox',
   {
@@ -752,7 +829,7 @@ export const webhookDeliveries = mysqlTable(
     subscriptionId: varchar('subscription_id', { length: 255 }).notNull(),
     eventId: text('event_id').notNull(),
     eventType: text('event_type').notNull(),
-    payload: text('payload').notNull(),
+    payload: longtext('payload').notNull(),
     status: varchar('status', { length: 32, enum: WEBHOOK_DELIVERY_STATUSES }).notNull().default('pending'),
     attempts: millis('attempts').notNull().default(0),
     nextAttemptAt: millis('next_attempt_at'),
@@ -797,7 +874,7 @@ export const auditLog = mysqlTable(
     action: varchar('action', { length: 255 }).notNull(),
     userId: varchar('user_id', { length: 255 }),
     path: text('path'),
-    data: text('data').notNull(),
+    data: longtext('data').notNull(),
     createdAt: millis('created_at').notNull(),
   },
   (t) => [

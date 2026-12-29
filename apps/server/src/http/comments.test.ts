@@ -206,20 +206,29 @@ describe('without access to the page', () => {
     await wiki.must('PUT', `/api/page?path=${PATH}`, admin.token, { title: 'SECRET-TITLE', status: 'draft' })
     expect(await list()).toBeUndefined()
     expect(await notifications(reader)).toEqual([])
-    const refusals = await Promise.all([
+    const changes = () => [
       wiki.request('PUT', `/api/page/comments/${thread.id}`, reader.token, { body: 'x' }),
       wiki.request('POST', `/api/page/comments/${thread.id}/resolve`, reader.token),
       wiki.request('POST', `/api/page/comments/${thread.id}/reopen`, reader.token),
       wiki.request('PUT', `/api/page/comments/${thread.id}/anchor`, reader.token, { blockId: 'heading' }),
       wiki.request('DELETE', `/api/page/comments/${thread.id}`, reader.token),
-      wiki.request('POST', `/api/page/comments/unknown/resolve`, reader.token),
-    ])
+    ]
+    const refusals = await Promise.all([...changes(), wiki.request('POST', `/api/page/comments/unknown/resolve`, reader.token)])
     // The same answer as for a comment that never was.
     for (const { status, body } of refusals) expect({ status, body }).toEqual({ status: 404, body: refusals.at(-1)!.body })
     expect(JSON.stringify(wiki.events)).not.toContain('SECRET-BODY')
 
     // An editor still finds it, under its new title.
     expect((await notifications(writer))[0]).toMatchObject({ path: PATH, payload: { title: 'SECRET-TITLE' } })
+
+    // A rule for the path refuses as it does for the page.
+    await wiki.must('PUT', `/api/page?path=${PATH}`, admin.token, { status: 'verified' })
+    await wiki.must('POST', '/api/admin/page-rules', admin.token, { subjectType: 'user', subjectId: reader.id, action: 'page:read', effect: 'deny', matcher: 'prefix', pattern: PATH })
+    for (const { status, body } of await Promise.all(changes())) {
+      expect(status).toBe(403)
+      expect(JSON.stringify(body)).not.toMatch(/SECRET|ten minutes/)
+    }
+    expect(await notifications(reader)).toEqual([])
   })
 
   test('nobody is told, named or offered as a mention', async () => {

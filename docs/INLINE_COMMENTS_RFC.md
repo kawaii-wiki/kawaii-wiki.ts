@@ -119,6 +119,8 @@ version that keeps two edits at once from overwriting each other's result.
 - A comment without a place is listed under "Text no longer on the page", apart
   from comments on the page as a whole.
 - A selection over several blocks becomes a comment on its part in the first one.
+- A Base in the text is one block. A comment can be about the view as a whole, but
+  not about words in its rows, because not every reader may see the same rows.
 
 **Confluence.** `readInlineCommentMarkers` reads `ac:inline-comment-marker` from
 Confluence's storage format, and `confluenceCommentAnchors` finds the same places

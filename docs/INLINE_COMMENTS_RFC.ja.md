@@ -83,5 +83,6 @@ CREATE INDEX page_comment_anchors_anchor_idx ON page_comment_anchors(path, ancho
 - コールアウトなど、項目を持つフェンスの `id:` は設定として扱います。これまでコールアウトでは、本文として表示されていました。
 - 場所を失ったコメントは、ページ全体へのコメントとは分けて「いまのページにない文章」にまとめます。
 - 複数のブロックにまたがる選択は、最初のブロックに含まれる部分へのコメントになります。
+- 本文に置いたBaseは、全体で1つのブロックです。見える行は読む人によって違うため、行の中の語句にはコメントできません。
 
 **Confluence。** `readInlineCommentMarkers` がConfluenceのストレージ形式から `ac:inline-comment-marker` を読み取り、`confluenceCommentAnchors` が取り込んだページで同じ場所を探します。インポーター（#487）は、結果をそのまま保存できます。

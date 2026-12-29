@@ -14,6 +14,7 @@ import { can, parsePageFile, serializePageFile, type Principal } from '@kawaii-w
 import { createMysqlContractDb, testMysqlUrl, type MysqlContractDb } from './test-support.ts'
 import { createMysqlServices } from './services.ts'
 import type { Services } from '../../services/index.ts'
+import { checkBases } from '../base-service-contract.ts'
 
 describe.skipIf(!testMysqlUrl)('mysql composed services', () => {
   let harness: MysqlContractDb
@@ -74,6 +75,18 @@ describe.skipIf(!testMysqlUrl)('mysql composed services', () => {
     expect(history.ok).toBe(true)
     if (history.ok) expect(history.value.length).toBeGreaterThanOrEqual(2)
   })
+
+  test('a page longer than 64 KiB is saved and read back', async () => {
+    const content = `${'長い文章です。'.repeat(20_000)}\n\nzebrafish`
+    const created = await services.pages.create({ path: 'cross/mysql/long', title: 'Long', content }, admin)
+    if (!created.ok) throw new Error(created.error.message)
+    const read = await services.pages.getByPath('cross/mysql/long')
+    expect(read.ok && read.value.content).toBe(content)
+  })
+
+  test('a Base answers the same as on every other database', async () => {
+    await checkBases(services)
+  }, 30_000)
 
   test('auth: user persistence, duplicate rejection, and password change', async () => {
     const email = 'mysql-auth@example.com'

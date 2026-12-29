@@ -24,6 +24,8 @@ export const COLLAB_ROOM_GONE = 4409
 
 /** The event as this principal may see it, or null when it would reveal a hidden page. */
 const visibleEvent = async (services: Services, principal: Principal, event: WikiEvent): Promise<WikiEvent | null> => {
+  // An event about a hidden row would tell that the row exists.
+  if (event.type === 'base:changed') return await services.bases.canSee(principal, event.base, event.row) ? event : null
   const page = await services.pages.findAny(event.path)
   const known = page
     ? await services.pageAccess.canKnow(principal, page)

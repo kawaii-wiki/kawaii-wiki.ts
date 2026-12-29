@@ -50,8 +50,10 @@ const railClass = computed(() => {
   const always = counts.value.size > 0 || props.commenting || Boolean(props.attaching)
   return `${always ? 'pr-9' : 'sm:pr-9'} ${props.beside ? 'xl:pr-0' : ''}`
 })
+/** A Base in the text may use all the width, and the buttons stand beside it, not on it. */
+const hasBase = computed(() => props.html.includes('data-wiki-base'))
 const widthClass = computed(() => {
-  if (!props.narrow) return 'max-w-none'
+  if (!props.narrow || hasBase.value) return 'max-w-none'
   if (!hasRail.value) return 'max-w-[72ch]'
   return props.beside ? 'max-w-[calc(72ch+2.25rem)] xl:max-w-[72ch]' : 'max-w-[calc(72ch+2.25rem)]'
 })
@@ -163,7 +165,7 @@ const reveal = async (thread: Thread): Promise<boolean> => {
   composing.value = false
   return true
 }
-defineExpose({ reveal })
+defineExpose({ reveal, content })
 
 const newThreadButton = ref<HTMLButtonElement | null>(null)
 const endComposing = async (): Promise<void> => {
@@ -220,7 +222,15 @@ watch([content, () => props.html, byBlock, open], () => {
     class="relative"
     :class="[textClass, railClass, widthClass]"
   >
-    <div ref="content" v-markdown-enhance="features" class="prose dark:prose-invert max-w-none" :class="textClass" v-html="html"></div>
+    <div class="page-text">
+      <div
+        ref="content"
+        v-markdown-enhance="features"
+        class="prose dark:prose-invert"
+        :class="[textClass, narrow && hasBase ? 'max-w-[72ch]' : 'max-w-none']"
+        v-html="html"
+      ></div>
+    </div>
     <button
       v-if="selected"
       class="btn-primary absolute z-10"

@@ -13,6 +13,7 @@ import {
   type Result,
   ok,
   err,
+  forbidden,
   type AppError,
   type Principal,
   type PageInput,
@@ -46,6 +47,7 @@ import {
   type PageWriteRepository,
   type RewrittenPageWrite,
 } from '../repositories/pages.ts'
+import type { BaseRowWrite } from '../repositories/bases.ts'
 import { isPublished } from './page-access.ts'
 
 export interface PageSummary {
@@ -184,6 +186,8 @@ export interface UpsertPageFileOptions {
   readonly coverPosition?: string
   readonly labels?: readonly string[]
   readonly status?: PageStatus
+  readonly ownerId?: string | null
+  readonly reviewAt?: number | null
   readonly publishAt?: number | null
   readonly locale?: string | null
   readonly navOrder?: number | null
@@ -221,7 +225,8 @@ export interface PageService {
   /** The page at a path in any lifecycle state, including archived and deleted pages. */
   findAny(path: string): Promise<PageRecord | undefined>
   resolveByPath(path: string): Promise<Result<ResolvedPage, AppError>>
-  create(input: PageInput, principal: Principal | null): Promise<Result<PageRecord, AppError>>
+  /** `asRow` makes the page a row of a Base. The page and the row appear together or not at all. */
+  create(input: PageInput, principal: Principal | null, asRow?: (page: PageRecord) => BaseRowWrite): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
   update(path: string, patch: UpdatePagePatch, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   upsertFromFile(
@@ -329,6 +334,13 @@ export const createPageService = (
   const pathConflict = (page: PageRecord, path: string): AppError =>
     page.lifecycle === 'active' ? conflict(`A page already exists at "${normalizePath(path)}"`) : tombstoneConflict(path)
 
+  /** Someone who may not know of the page in the way learns only that they cannot write there. */
+  const takenPath = (principal: Principal | null, existing: PageRecord, path: string): AppError =>
+    requirePagePermission(principal, 'page:read', existing.path).ok
+      && (isPublished(existing) || requirePagePermission(principal, 'page:update', existing.path).ok)
+      ? pathConflict(existing, path)
+      : forbidden()
+
   const parseLabels = (value: string): string[] => normalizeLabels(parseJsonStringArray(value))
 
   const revisionFor = (
@@ -373,6 +385,7 @@ export const createPageService = (
 
     const page = await pageWrites.writeExisting({
       pageId: current.id,
+      editorId: principal?.id ?? null,
       ...(onlyIfUnchanged ? { expectedUpdatedAt: current.updatedAt } : {}),
       revision: revisionAction ? revisionFor(current, principal, revisionAction, now) : null,
       keepsText: next.title === current.title && next.description === current.description && next.content === current.content,
@@ -602,7 +615,7 @@ export const createPageService = (
       return await resolvePath(path)
     },
 
-    async create(input, principal) {
+    async create(input, principal, asRow) {
       const validated = validatePageInput({ ...input, locale: input.locale ?? defaultLocale() })
       if (!validated.ok) return validated
       const v = validated.value
@@ -610,7 +623,7 @@ export const createPageService = (
       if (!allowed.ok) return allowed
 
       const existing = await findByPath(v.path)
-      if (existing) return err(pathConflict(existing, v.path))
+      if (existing) return err(takenPath(principal, existing, v.path))
 
       const { html, toc } = renderPageMarkdown(v.content)
       const now = Date.now()
@@ -644,7 +657,7 @@ export const createPageService = (
       }
       let page: PageRecord | undefined
       try {
-        page = await pageWrites.create(candidate, revisionFor(candidate, principal, 'created', now))
+        page = await pageWrites.create(candidate, revisionFor(candidate, principal, 'created', now), asRow?.(candidate))
       } catch (error) {
         if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${v.path}"`))
         throw error
@@ -732,6 +745,8 @@ export const createPageService = (
           coverPosition: options.coverPosition ?? file.coverPosition,
           labels: options.labels,
           status: options.status ?? file.status,
+          ownerId: options.ownerId,
+          reviewAt: options.reviewAt,
           publishAt: options.publishAt === undefined ? file.publishAt : options.publishAt,
           locale: options.locale,
           navOrder: options.navOrder,
@@ -751,6 +766,8 @@ export const createPageService = (
         coverPosition: options.coverPosition ?? file.coverPosition,
         labels: options.labels,
         status: options.status ?? file.status,
+        ownerId: options.ownerId,
+        reviewAt: options.reviewAt,
         publishAt: options.publishAt === undefined ? file.publishAt : options.publishAt,
         locale: options.locale,
         navOrder: options.navOrder,
@@ -894,7 +911,7 @@ export const createPageService = (
       const allowedThere = requirePagePermission(principal, 'page:move', v.path)
       if (!allowedThere.ok) return allowedThere
       const existing = await findByPath(v.path)
-      if (existing) return err(pathConflict(existing, v.path))
+      if (existing) return err(takenPath(principal, existing, v.path))
 
       const now = nextVersion(current)
       const rewrittenPages: RewrittenPageWrite[] = []

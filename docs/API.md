@@ -64,6 +64,13 @@ Administrators read the state of each file's text with
 `POST /api/admin/attachment-texts/retry` reads files again: send `assetIds` (up
 to 100) or `states`.
 
+## Bases
+
+Bases are tables whose rows are pages. Their routes, the form of values and
+filters, and the limits of queries are described in [BASES.md](BASES.md). They
+follow the stability policy above. `GET /api/pages` lists rows like other pages;
+`rows=exclude` leaves them out.
+
 ## Page reviews
 
 `status` of a page is set by its editors and works as before. The state of a

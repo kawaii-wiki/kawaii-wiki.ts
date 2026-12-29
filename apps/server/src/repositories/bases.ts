@@ -1,0 +1,194 @@
+/**
+ * Persistence of Bases, tables whose rows are pages. Values are stored one per cell, as JSON text;
+ * what they mean, and how they are filtered and sorted, is decided in `@kawaii-wiki/core`.
+ */
+import type { PageLifecycle, PageStatus } from './pages.ts'
+
+export type BaseKind = 'page' | 'inline'
+export type BaseLifecycle = 'active' | 'archived'
+
+export interface BaseRecord {
+  readonly id: string
+  /** The page the Base belongs to. Whoever may read or edit that page may read or edit the Base. */
+  readonly pageId: string
+  readonly name: string
+  readonly description: string
+  /** `page`: the Base is what the page is about. `inline`: it is a part of its text. */
+  readonly kind: BaseKind
+  readonly lifecycle: BaseLifecycle
+  /** Counts the changes to the properties, so that two people cannot overwrite each other's. */
+  readonly schemaVersion: number
+  readonly createdBy: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface BasePropertyRecord {
+  readonly id: string
+  readonly baseId: string
+  readonly name: string
+  readonly type: string
+  /** JSON, see `PropertyConfig`. */
+  readonly config: string
+  readonly position: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface BaseViewRecord {
+  readonly id: string
+  readonly baseId: string
+  /** The page whose text shows this view. `null`: the view is one of the Base's own, shared ones. */
+  readonly pageId: string | null
+  readonly name: string
+  readonly type: string
+  readonly config: string
+  readonly position: string
+  readonly version: number
+  readonly createdBy: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+/** Makes a page a row of a Base. */
+export interface BaseRowRecord {
+  readonly pageId: string
+  readonly baseId: string
+  readonly position: string
+  readonly version: number
+  readonly updatedBy: string | null
+  /** When a cell last changed. The page has its own time for its text. */
+  readonly updatedAt: number
+}
+
+export interface BaseCell {
+  readonly rowId: string
+  readonly propertyId: string
+  /** JSON. A cell without a value has no record. */
+  readonly value: string
+}
+
+/** A row together with what the list needs to know about its page. */
+export interface BaseRowEntry {
+  readonly id: string
+  readonly baseId: string
+  readonly position: string
+  readonly version: number
+  readonly updatedBy: string | null
+  readonly updatedAt: number
+  readonly path: string
+  readonly title: string
+  readonly icon: string
+  readonly status: PageStatus
+  readonly publishAt: number | null
+  readonly lifecycle: PageLifecycle
+  readonly authorId: string | null
+  readonly pageCreatedAt: number
+  readonly pageUpdatedAt: number
+}
+
+/** What is needed to show a link to a page, and to decide who may see it. */
+export interface LinkedPage {
+  readonly id: string
+  readonly path: string
+  readonly title: string
+  readonly icon: string
+  readonly status: PageStatus
+  readonly publishAt: number | null
+  readonly lifecycle: PageLifecycle
+}
+
+export interface RowPlace {
+  readonly position: string
+  readonly id: string
+}
+
+export interface BaseRowWrite {
+  readonly row: BaseRowRecord
+  readonly cells: readonly BaseCell[]
+  /** The version of the properties that the cells were checked against. */
+  readonly schemaVersion: number
+}
+
+/** The properties changed, or the Base went, after the cells of a new row were checked. Nothing was written. */
+export class BaseChangedError extends Error {
+  constructor() {
+    super('The Base changed while a row was being written')
+  }
+}
+
+export interface BaseSchemaWrite {
+  readonly baseId: string
+  readonly expectedVersion: number
+  readonly now: number
+  readonly put?: readonly BasePropertyRecord[]
+  /** Properties to remove, with their cells. */
+  readonly remove?: readonly string[]
+  /** Replaces all cells of a property, when its type changes. `from` are the cells that `cells` were made of. */
+  readonly refill?: { readonly propertyId: string; readonly from: readonly BaseCell[]; readonly cells: readonly BaseCell[] }
+}
+
+export interface BaseRowChange {
+  readonly rowId: string
+  /** Write only while the properties of the Base are still the ones the values were checked against. */
+  readonly base: { readonly id: string; readonly schemaVersion: number }
+  /** Write only while the row still has this version. */
+  readonly expectedVersion?: number
+  readonly now: number
+  readonly updatedBy: string | null
+  readonly position?: string
+  /** `null` clears the cell. */
+  readonly cells?: readonly { readonly propertyId: string; readonly value: string | null }[]
+}
+
+export interface BaseRepository {
+  list(): Promise<BaseRecord[]>
+  find(id: string): Promise<BaseRecord | undefined>
+  create(base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[]): Promise<void>
+  update(id: string, changes: Partial<Pick<BaseRecord, 'name' | 'description' | 'kind' | 'lifecycle' | 'pageId' | 'updatedAt'>>): Promise<void>
+  /** Removes the Base, its properties, views and cells. The pages of its rows stay as ordinary pages. */
+  remove(id: string): Promise<void>
+
+  listProperties(baseId: string): Promise<BasePropertyRecord[]>
+  /**
+   * Puts a Base in the place of the one with its id, if there is one. All in one transaction: when it
+   * cannot be written, what was there stays.
+   */
+  replace(base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[], rows: readonly BaseRowWrite[]): Promise<void>
+  /**
+   * All in one transaction. Returns false, and writes nothing, when the version is not the expected
+   * one, or the cells to refill are no longer the ones given.
+   */
+  changeSchema(write: BaseSchemaWrite): Promise<boolean>
+
+  listViews(baseId: string): Promise<BaseViewRecord[]>
+  findView(id: string): Promise<BaseViewRecord | undefined>
+  createView(view: BaseViewRecord): Promise<void>
+  /** Returns false when the view is gone or has another version. */
+  updateView(id: string, expectedVersion: number, changes: Partial<Pick<BaseViewRecord, 'name' | 'type' | 'config' | 'position' | 'updatedAt'>>): Promise<boolean>
+  /** Returns false, and removes nothing, when it is the last of the Base's own views. */
+  removeView(id: string): Promise<boolean>
+
+  /** Rows in their own order, starting after a place. */
+  listRows(baseId: string, after: RowPlace | null, limit: number): Promise<BaseRowEntry[]>
+  findRows(ids: readonly string[]): Promise<BaseRowEntry[]>
+  lastPosition(baseId: string): Promise<string | null>
+  /** The cells of some rows. */
+  cellsOfRows(rowIds: readonly string[]): Promise<BaseCell[]>
+  /** Some columns of all rows. */
+  cellsOfProperties(propertyIds: readonly string[]): Promise<BaseCell[]>
+  /** The row just in front of a place, not counting the row named. */
+  previousRow(baseId: string, place: RowPlace, skip: string): Promise<RowPlace | null>
+  /** The paths of the pages that are rows of these Bases. */
+  listRowPaths(baseIds: readonly string[]): Promise<string[]>
+  /** Turns existing pages into rows. Returns false, and writes nothing, when the Base of one has changed. */
+  addRows(writes: readonly BaseRowWrite[]): Promise<boolean>
+  /** Returns the new version, or null when the row is gone, has another version, or the properties changed. */
+  changeRow(change: BaseRowChange): Promise<number | null>
+  /** Spreads the rows out again when there is no room left between two of them. */
+  setPositions(places: readonly RowPlace[]): Promise<void>
+  /** Titles for the pages that cells refer to, whether they are rows or not. */
+  findPages(ids: readonly string[]): Promise<LinkedPage[]>
+  /** The page stays, but is no longer a row. */
+  removeRow(pageId: string): Promise<void>
+}

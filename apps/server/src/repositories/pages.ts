@@ -1,3 +1,4 @@
+import type { BaseRowWrite } from './bases.ts'
 import type { PAGE_REVISION_ACTIONS } from '../db/schema-enums.ts'
 
 export type PageLifecycle = 'active' | 'archived' | 'deleted'
@@ -103,6 +104,8 @@ export interface ExistingPageWrite {
   readonly revision: PageRevisionRecord | null
   /** Write only while the stored page still has this version; otherwise throw StalePageWriteError. */
   readonly expectedUpdatedAt?: number
+  /** Who edits the page. When the page is a row of a Base, the row counts as edited by them. */
+  readonly editorId?: string | null
   /** The save changed other things than title, description and content. */
   readonly keepsText?: boolean
   /** People who changed the text, for a write without a revision that names them. */
@@ -149,7 +152,8 @@ export interface PageWriteRepository {
   findRevision(id: string): Promise<PageRevisionRecord | undefined>
   findRedirect(path: string): Promise<string | null>
   writeExisting(input: ExistingPageWrite): Promise<PageRecord | undefined>
-  create(page: PageRecord, revision: PageRevisionRecord): Promise<PageRecord | undefined>
+  /** `asRow` makes the new page a row of a Base, in the same transaction. */
+  create(page: PageRecord, revision: PageRevisionRecord, asRow?: BaseRowWrite): Promise<PageRecord | undefined>
   createRedirect(record: PageRedirectRecord): Promise<void>
   deleteRedirect(fromPath: string): Promise<void>
   setLifecycle(input: PageLifecycleWrite): Promise<PageRecord | undefined>

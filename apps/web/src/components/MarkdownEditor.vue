@@ -11,7 +11,7 @@ import { clipboardHttpUrl } from '@/lib/linkPreview'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
-import { blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { baseActions, blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
 import { usePreviewComments } from '@/composables/usePreviewComments'
 import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { commentMarks, placeAtCursor, scrollToMark, showMarks } from '@/lib/sourceComments'
@@ -63,6 +63,7 @@ const icsEvents = computed(() => parseIcsEvents(icsText.value))
 const editorActions: readonly EditorAction[] = [
   ...markdownTextActions({ insertSnippet, surround, insertLinePrefix }),
   ...blockActions(insertSnippet),
+  ...baseActions(insertSnippet),
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
   {
     id: 'ics',

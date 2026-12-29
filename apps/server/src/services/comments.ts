@@ -133,12 +133,14 @@ export const createCommentService = ({ comments, pages, access, mentions, search
     return page?.lifecycle === 'active' ? ok(page) : err(notFound(`No page at "${path}"`))
   }
 
-  /** The comment with its page, or "not found" for somebody who may not read the page. */
+  /** The comment with its page. A refusal does not name the page. */
   const openComment = async (id: string, principal: Principal | null): Promise<Result<{ comment: CommentRecord; page: PageRecord }, AppError>> => {
     const comment = await comments.findById(id)
-    const page = comment && await pages.findAny(comment.path)
-    if (!comment || page?.id !== comment.pageId || page.lifecycle !== 'active') return commentGone()
-    return await access.canSee(principal, page) ? ok({ comment, page }) : commentGone()
+    if (!comment) return commentGone()
+    const page = await access.readExact(principal, comment.path)
+    if (!page.ok) return page.error.kind === 'not_found' ? commentGone() : page
+    const isShown = page.value.id === comment.pageId && page.value.lifecycle === 'active'
+    return isShown ? ok({ comment, page: page.value }) : commentGone()
   }
 
   /** The first comment of the thread that `id` is in, for people who may change its state. */

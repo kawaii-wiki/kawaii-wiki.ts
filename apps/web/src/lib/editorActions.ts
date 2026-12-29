@@ -1,3 +1,4 @@
+import { inject, type InjectionKey } from 'vue'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import { userMention } from '@kawaii-wiki/core'
 import { mentionOptions } from '@/composables/useMentionSuggestions'
@@ -39,6 +40,14 @@ export const blockActions = (insert: (markdown: string) => void): EditorAction[]
   { id: 'embed', group: 'insert', label: 'toolbarEmbed', icon: '<>', detail: 'toolbarEmbedDetail', keywords: ['embed', 'bookmark', 'card', '埋め込み'], run: () => insert(embedSnippet()) },
   { id: 'links', group: 'insert', label: 'toolbarLinks', icon: '@', detail: 'toolbarLinksDetail', keywords: ['links', 'social', 'sns', 'リンク集'], run: () => insert(linksSnippet()) },
 ]
+
+/** Asks which Base to show, and hands its Markdown to `insert`. The page around the editor provides it, because a Base belongs to a page. */
+export const baseInsertionKey: InjectionKey<(insert: (markdown: string) => void) => void> = Symbol('base insertion')
+
+export const baseActions = (insert: (markdown: string) => void): EditorAction[] => {
+  const choose = inject(baseInsertionKey, null)
+  return choose ? [{ id: 'base', group: 'insert', label: 'baseName', icon: 'DB', detail: 'baseInsertDetail', keywords: ['base', 'database', 'board', 'データベース', '表', 'ボード'], run: () => choose(insert) }] : []
+}
 
 export const mediaActions = (open: { image: () => void; assets: () => void }): EditorAction[] => [
   { id: 'image', group: 'media', label: 'toolbarImage', icon: 'Img', detail: 'toolbarImageDetail', keywords: ['image', 'upload', '画像'], run: open.image },

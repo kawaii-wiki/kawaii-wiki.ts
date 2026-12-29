@@ -3,6 +3,52 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [Unreleased]
+
+## [1.2.1] - 2026-12-30
+
+### Security
+
+- Someone who can no longer read a page can no longer edit, resolve, or delete
+  the comments on it.
+- The `author` filter of the search matches names and ids, no longer e-mail
+  addresses, which it let others find out bit by bit.
+- The comments of pages that show none are no longer found by searching. Pages
+  that had their comments switched off before this version are covered after
+  their next change, or after the search index is rebuilt.
+- Creating or moving a page onto one that the person may not know of no longer
+  says that it is there.
+- Files in the trash are served only to administrators, who can restore them.
+
+### Fixed
+
+- On MySQL, pages longer than 64 KiB (about 20,000 Japanese characters) can be
+  saved. Existing databases are widened when the server starts.
+- A file with a name in Japanese, or in another script, is downloaded under that
+  name.
+
+## [1.2.0] - 2026-12-30
+
+### Added
+
+- Bases: tables whose rows are pages, with typed properties, table and board
+  views, filters, sort orders, groups and totals, and a block that shows a view
+  in the text of any page. `docs/BASES.md` describes them.
+- The rows of a view can be saved as CSV, and a CSV file can be imported after
+  its columns are matched and checked.
+- Webhooks are told of changes to a Base (`base.*`), and automation rules can
+  start on `base.row.create` and `base.row.update`.
+
+### Changed
+
+- `GET /api/pages` still lists the pages that are rows; the web app leaves them
+  out of its navigation with `rows=exclude`.
+
+### Fixed
+
+- A request that is cut off while the page loads, or while the server restarts,
+  no longer signs the reader out. Only a refusal by the server does.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

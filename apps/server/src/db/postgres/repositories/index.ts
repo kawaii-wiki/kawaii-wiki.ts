@@ -25,6 +25,7 @@ import { createPostgresAssetTextRepository } from './asset-texts.ts'
 import { createPostgresAttachmentSearchRepository } from './attachment-search.ts'
 import { createPostgresSettingsRepository } from './settings.ts'
 import { createPostgresPageTemplateRepository } from './page-templates.ts'
+import { createPostgresBaseRepository } from './bases.ts'
 import { createPostgresPageReadRepository } from './pages.ts'
 import { createPostgresReviewRepository } from './reviews.ts'
 
@@ -56,5 +57,6 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   attachmentSearch: createPostgresAttachmentSearchRepository(db),
   settings: createPostgresSettingsRepository(db),
   pageReads: createPostgresPageReadRepository(db),
+  bases: createPostgresBaseRepository(db),
   reviews: createPostgresReviewRepository(db),
 })

@@ -65,6 +65,15 @@ describe('blocks on the screen', () => {
     expect(place).toMatchObject({ blockId: blocksOf(PAGE)[0]!.id, exact: 'ten minutes & more.' })
   })
 
+  test('take no words from the rows of a Base, which are not the same for each reader', () => {
+    root.innerHTML = annotateBlocks(sourceRenderer.renderMarkdown('```base\nview: v1\n```\n').html).html
+    const [base] = blockElements(root)
+    base!.innerHTML = '<table><tr><td>A hidden plan</td></tr></table>'
+    expect(readBlockText(base!).text).toBe('')
+    const cell = textNode('A hidden plan')
+    expect(selectedPlace(root, select([cell, 0], [cell, 8]))).toBeNull()
+  })
+
   test('see nothing in an empty selection or one outside the text', () => {
     const outside = document.body.appendChild(document.createElement('p'))
     outside.textContent = 'elsewhere'

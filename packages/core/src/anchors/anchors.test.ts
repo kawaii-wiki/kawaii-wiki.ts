@@ -51,6 +51,13 @@ describe('block ids', () => {
     expect(new Set(ids('```pages\ndocs/a\n```\n\n```pages\ndocs/b\n```')).size).toBe(2)
   })
 
+  test('tell the views of Bases apart, whose rows are no text of the page', () => {
+    const [first, second, chosen] = blocksOf('```base\nview: v1\n```\n\n```base\nview: v2\n```\n\n```base\nid: plans\nview: v1\n```')
+    expect([first, second, chosen]).toMatchObject([{ kind: 'embed', text: '' }, { kind: 'embed', text: '' }, { id: 'plans', kind: 'embed' }])
+    expect(first!.id).toMatch(/^base-/)
+    expect(second!.id).not.toBe(first!.id)
+  })
+
   test('of headings win over ids that somebody chose, because links use them', () => {
     expect(ids('```callout\nid: setup\n\nHint\n```\n\n## Setup')).toEqual(['setup-2', 'setup'])
   })
