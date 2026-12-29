@@ -210,6 +210,8 @@ export interface AssetService {
   findVisible(ids: readonly string[], principal: Principal | null): Promise<AssetView[]>
   findDeletedById(id: string, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
   accessPaths(storageName: string): Promise<string[]>
+  /** The name a stored file was uploaded with, and whether it is in the trash. */
+  stored(storageName: string): Promise<{ filename: string; trashed: boolean } | null>
   update(id: string, input: UpdateAssetInput, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
   rename(id: string, filename: string, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
   remove(id: string, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
@@ -387,6 +389,10 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       if (!allowed.ok) return allowed
       const asset = await findDeleted(id)
       return ok(asset ? toView(asset, urlForStorageName) : null)
+    },
+    async stored(storageName) {
+      const asset = await repository.findByStorageName(storageName)
+      return asset ? { filename: asset.filename, trashed: asset.deletedAt !== null } : null
     },
     async accessPaths(storageName) {
       return await repository.listAccessPaths(storageName)

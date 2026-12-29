@@ -48,7 +48,7 @@ const matchesFilters = (use: AttachmentUse, filters: SearchFilters): boolean => 
     && is(filters.spaceKey, use.spaceKey)
     && is(filters.locale, use.locale)
     && (!author || use.authorId === filters.author?.trim()
-      || [use.authorName, use.authorEmail].some((value) => value?.toLowerCase().includes(author)))
+      || Boolean(use.authorName?.toLowerCase().includes(author)))
     && use.updatedAt >= (filters.updatedAfter ?? -Infinity)
     && use.updatedAt <= (filters.updatedBefore ?? Infinity)
 }

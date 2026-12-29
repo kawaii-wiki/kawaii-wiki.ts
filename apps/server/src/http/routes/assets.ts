@@ -1,6 +1,7 @@
 import { t } from 'elysia'
 import {
   type Principal,
+  can,
   validationError,
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
@@ -15,6 +16,7 @@ import type { AutomationEvent } from '../../services/webhooks.ts'
 import { MIGRATION_OBJECT_PREFIX } from '../../migration/files.ts'
 import { generateImageThumbnail } from '../../storage/thumbnails.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
+import { contentDisposition } from '../content-disposition.ts'
 import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
@@ -29,7 +31,7 @@ const ASSET_RESPONSE_HEADER_ALLOWLIST = [
   'last-modified',
 ] as const
 
-const assetResponse = (asset: AssetObject): Response => {
+const assetResponse = (asset: AssetObject, filename?: string): Response => {
   const headers = new Headers()
   for (const header of ASSET_RESPONSE_HEADER_ALLOWLIST) {
     const value = asset.headers.get(header)
@@ -37,7 +39,9 @@ const assetResponse = (asset: AssetObject): Response => {
   }
   headers.set('x-content-type-options', 'nosniff')
   const contentType = headers.get('content-type') ?? ''
-  headers.set('content-disposition', contentType.startsWith('image/') ? 'inline' : 'attachment')
+  // The address holds an ASCII form of the name; the header gives the one it was uploaded with.
+  const disposition = contentType.startsWith('image/') ? 'inline' : 'attachment'
+  headers.set('content-disposition', filename ? contentDisposition(disposition, filename) : disposition)
   return new Response(asset.body, { headers })
 }
 
@@ -310,6 +314,11 @@ export const createAssetRoutes = ({
         const storageName = safeAssetRequestPath(params['*'])
         // The bucket also holds what migration jobs have read but not yet published.
         if (!storageName || storageName.startsWith(MIGRATION_OBJECT_PREFIX)) return new Response('Not found', { status: 404 })
+        const stored = await services.assets.stored(storageName)
+        // Those who can bring a file back can still look at it.
+        if (stored?.trashed && !(principal && can(principal, 'admin:access'))) {
+          return new Response('Not found', { status: 404 })
+        }
         const accessPaths = await services.assets.accessPaths(storageName)
         const usedBy = (await Promise.all(accessPaths.map((path) => services.pages.findAny(path)))).flatMap((page) => page ?? [])
         if (usedBy.length > 0 && !(await services.pageAccess.visible(principal, usedBy)).length) {
@@ -319,6 +328,6 @@ export const createAssetRoutes = ({
           ? await assetStorage.get(thumbnailStorageName(storageName))
           : null
         const asset = thumbnail ?? await assetStorage.get(storageName)
-        return asset ? assetResponse(asset) : new Response('Not found', { status: 404 })
+        return asset ? assetResponse(asset, stored?.filename) : new Response('Not found', { status: 404 })
       }, { query: t.Object({ size: t.Optional(t.String()) }) })
 }

@@ -1,3 +1,7 @@
+/** A page with this label shows no comments, so none of their text may be found either. */
+export const COMMENTS_OFF_LABEL = 'kawaii-wiki-comments-off'
+export const COMMENTS_OFF_PATTERN = `%${JSON.stringify(COMMENTS_OFF_LABEL)}%`
+
 export interface CommentRecord {
   readonly id: string
   readonly pageId: string

@@ -76,6 +76,14 @@ describe.skipIf(!testMysqlUrl)('mysql composed services', () => {
     if (history.ok) expect(history.value.length).toBeGreaterThanOrEqual(2)
   })
 
+  test('a page longer than 64 KiB is saved and read back', async () => {
+    const content = `${'長い文章です。'.repeat(20_000)}\n\nzebrafish`
+    const created = await services.pages.create({ path: 'cross/mysql/long', title: 'Long', content }, admin)
+    if (!created.ok) throw new Error(created.error.message)
+    const read = await services.pages.getByPath('cross/mysql/long')
+    expect(read.ok && read.value.content).toBe(content)
+  })
+
   test('a Base answers the same as on every other database', async () => {
     await checkBases(services)
   }, 30_000)
