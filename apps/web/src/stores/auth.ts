@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { Api, getToken, setToken, type PublicUser } from '@/lib/api'
+import { Api, ApiClientError, forgetToken, getToken, setToken, type PublicUser } from '@/lib/api'
+
+const FIRST_RETRY_MS = 1_000
+const LAST_RETRY_MS = 60_000
 
 export const useAuth = defineStore('auth', () => {
   const user = ref<PublicUser | null>(null)
@@ -10,19 +13,36 @@ export const useAuth = defineStore('auth', () => {
   const canEdit = computed(() => user.value?.role === 'admin' || user.value?.role === 'editor')
   const isAdmin = computed(() => user.value?.role === 'admin')
 
-  async function fetchMe(): Promise<void> {
-    if (!getToken()) {
-      ready.value = true
-      return
-    }
+  let asking: Promise<void> | null = null
+  let retryIn = FIRST_RETRY_MS
+
+  /**
+   * Only the server's refusal ends a session. A request that was cut off, by leaving the page or
+   * while the server restarts, says nothing about it, so the question is asked again later.
+   */
+  const ask = async (): Promise<void> => {
+    const token = getToken()
+    if (!token) return
     try {
-      user.value = await Api.me()
-    } catch {
-      setToken(null)
-      user.value = null
-    } finally {
-      ready.value = true
+      const found = await Api.me()
+      retryIn = FIRST_RETRY_MS
+      if (getToken() === token) user.value = found
+    } catch (cause) {
+      if (getToken() !== token) return
+      if (cause instanceof ApiClientError && cause.status === 401) {
+        forgetToken(token)
+        user.value = null
+        return
+      }
+      setTimeout(() => void fetchMe(), retryIn)
+      retryIn = Math.min(retryIn * 2, LAST_RETRY_MS)
     }
+  }
+
+  async function fetchMe(): Promise<void> {
+    asking ??= ask().finally(() => { asking = null })
+    await asking
+    ready.value = true
   }
 
   async function login(

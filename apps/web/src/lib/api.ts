@@ -103,6 +103,11 @@ export const setToken = (token: string | null): void => {
   if (token) tokenStorage.setItem('token', token)
   else tokenStorage.removeItem('token')
 }
+/** Forgets a token that the server refused. One that another tab has stored since then stays. */
+export const forgetToken = (refused: string): void => {
+  if (authToken === refused) authToken = null
+  if (tokenStorage.getItem('token') === refused) tokenStorage.removeItem('token')
+}
 
 /** A fresh treaty instance per call so the current token is always attached. */
 const client = () =>

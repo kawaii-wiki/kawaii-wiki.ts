@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { PageSummary, PublicUser } from '@/lib/api'
-import { getToken, setToken } from '@/lib/api'
+import { ApiClientError, getToken, setToken } from '@/lib/api'
 import { useAuth } from './auth'
 import { usePages } from './pages'
 
@@ -101,7 +101,7 @@ describe('stores', () => {
 
   test('fetchMe clears invalid tokens and logout clears local auth state', async () => {
     setToken('expired-token')
-    api.me.mockRejectedValue(new Error('expired'))
+    api.me.mockRejectedValue(new ApiClientError('Sign in again', 'unauthorized', 401))
     const auth = useAuth()
 
     await auth.fetchMe()
@@ -116,6 +116,34 @@ describe('stores', () => {
     auth.logout()
     expect(auth.user).toBeNull()
     expect(getToken()).toBeNull()
+  })
+
+  test('a request that was cut off does not end the session', async () => {
+    vi.useFakeTimers()
+    setToken('jwt-3')
+    api.me.mockRejectedValueOnce(new ApiClientError('Failed to fetch', undefined, 503)).mockResolvedValueOnce(user('editor'))
+    const auth = useAuth()
+
+    await Promise.all([auth.fetchMe(), auth.fetchMe()])
+    expect(api.me).toHaveBeenCalledOnce()
+    expect(auth.ready).toBe(true)
+    expect(auth.user).toBeNull()
+    expect(getToken()).toBe('jwt-3')
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(auth.canEdit).toBe(true)
+    vi.useRealTimers()
+  })
+
+  test('a refused token does not take the one of another tab with it', async () => {
+    setToken('old')
+    api.me.mockImplementation(async () => {
+      localStorage.setItem('token', 'from-another-tab')
+      throw new ApiClientError('Sign in again', 'unauthorized', 401)
+    })
+    await useAuth().fetchMe()
+    expect(getToken()).toBeNull()
+    expect(localStorage.getItem('token')).toBe('from-another-tab')
   })
 
   test('pages refresh stores page lists and clears stale data on failure', async () => {

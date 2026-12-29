@@ -3,6 +3,13 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [Unreleased]
+
+### Fixed
+
+- A request that is cut off while the page loads, or while the server restarts,
+  no longer signs the reader out. Only a refusal by the server does.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
