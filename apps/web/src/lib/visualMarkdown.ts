@@ -1,5 +1,7 @@
 /** Pure Markdown ⇄ editable-DOM conversion used by the visual editor. */
 interface CalloutBlock {
+  /** Comments find the callout by it. */
+  id: string
   type: string
   title: string
   body: string
@@ -43,7 +45,7 @@ const parseCallout = (content: string): CalloutBlock => {
 
   for (const line of content.split('\n')) {
     const match = !inBody ? line.match(/^([A-Za-z][A-Za-z_-]*):\s*(.*)$/) : null
-    if (match && ['type', 'title'].includes(match[1]!.toLowerCase())) {
+    if (match && ['id', 'type', 'title'].includes(match[1]!.toLowerCase())) {
       fields.set(match[1]!.toLowerCase(), match[2]!.trim())
       continue
     }
@@ -53,6 +55,7 @@ const parseCallout = (content: string): CalloutBlock => {
 
   const type = fields.get('type') || 'info'
   return {
+    id: fields.get('id') ?? '',
     type: ['info', 'success', 'warning', 'danger'].includes(type) ? type : 'info',
     title: fields.get('title') || type,
     body: body.join('\n').trim(),
@@ -119,7 +122,7 @@ const rawBlockHtml = (markdown: string): string =>
 
 const calloutHtml = (content: string): string => {
   const callout = parseCallout(content)
-  return `<aside class="visual-editor-callout wiki-callout wiki-callout-${escapeAttr(callout.type)}" data-md-block="callout" data-callout-type="${escapeAttr(callout.type)}">
+  return `<aside class="visual-editor-callout wiki-callout wiki-callout-${escapeAttr(callout.type)}" data-md-block="callout" data-callout-type="${escapeAttr(callout.type)}"${callout.id ? ` data-callout-id="${escapeAttr(callout.id)}"` : ''}>
     <div class="wiki-callout-title" data-callout-title="true">${inlineToHtml(callout.title)}</div>
     <div class="wiki-callout-body" data-callout-body="true">${markdownToEditableHtml(callout.body)}</div>
   </aside>`
@@ -295,7 +298,8 @@ const blockMarkdown = (node: Element): string => {
     const title = markdownText(node.querySelector('[data-callout-title="true"]') ?? node)
     const body = node.querySelector('[data-callout-body="true"]')
     const bodyMarkdown = body ? childrenMarkdown(body).trim() : ''
-    return ['```callout', `type: ${type}`, `title: ${title}`, '', bodyMarkdown, '```'].join('\n')
+    const id = node.dataset.calloutId
+    return ['```callout', ...(id ? [`id: ${id}`] : []), `type: ${type}`, `title: ${title}`, '', bodyMarkdown, '```'].join('\n')
   }
 
   if (/^h[1-6]$/.test(tag)) return `${'#'.repeat(Number(tag[1]))} ${inlineMarkdown(node.childNodes).trim()}`

@@ -61,8 +61,10 @@ export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSett
   return pendingSettings
 }
 
-export const rendererForMarkdownFeatures = (settings: MarkdownFeatureSettings): MarkdownRenderer => {
+/** With `sourceLines`, the blocks say on which line of the Markdown they begin. */
+export const rendererForMarkdownFeatures = (settings: MarkdownFeatureSettings, sourceLines = false): MarkdownRenderer => {
   const key = [
+    sourceLines ? 'lines' : 'no-lines',
     settings.enableMath ? 'math' : 'no-math',
     settings.enableEmoji ? 'emoji' : 'no-emoji',
     settings.defaultLocale,
@@ -72,6 +74,7 @@ export const rendererForMarkdownFeatures = (settings: MarkdownFeatureSettings): 
   const cached = rendererCache.get(key)
   if (cached) return cached
   const renderer = createRenderer({
+    sourceLines,
     features: {
       math: settings.enableMath,
       emoji: settings.enableEmoji,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, watch, computed } from 'vue'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
@@ -11,7 +11,9 @@ import { clipboardHttpUrl } from '@/lib/linkPreview'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
-import { blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
+import { commentMarks, placeAtCursor, scrollToMark, showMarks } from '@/lib/sourceComments'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
@@ -19,8 +21,8 @@ import ModalDialog from '@/components/ModalDialog.vue'
 import { useImageUpload } from '@/composables/useImageUpload'
 import { markdownEditorExtensions, useCodeMirrorCommands } from '@/composables/useCodeMirrorEditor'
 
-const props = defineProps<{ modelValue: string; assetFolder?: string }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string]; openThread: [threadId: string] }>()
 
 const host = ref<HTMLElement | null>(null)
 const uploadInput = ref<HTMLInputElement | null>(null)
@@ -97,13 +99,23 @@ function insertAsset(markdown: string): void {
   showAssets.value = false
 }
 
+const markedText = (): EditorCommentMarks => props.comments ?? NO_MARKS
+watch(() => props.comments, () => showMarks(view, markedText()))
+defineExpose<CommentableEditor>({
+  currentPlace: () => (view ? placeAtCursor(view.state, markedText()) : null),
+  showMark: (mark) => {
+    mode.value = 'write'
+    void nextTick(() => scrollToMark(view, mark, markedText()))
+  },
+})
+
 onMounted(() => {
   view = new EditorView({
     parent: host.value!,
     state: EditorState.create({
       doc: props.modelValue,
       extensions: markdownEditorExtensions({
-        completion: slashCompletions,
+        completions: [slashCompletions, mentionCompletionSource(() => props.mentionPath ?? '')],
         drop: handleImageDrop,
         paste(event) {
             if (handleImagePaste(event)) return true
@@ -113,12 +125,13 @@ onMounted(() => {
             insertPendingLinkPreview(url)
             return true
         },
-        extra: [EditorView.updateListener.of((update) => {
+        extra: [commentMarks((threadId) => emit('openThread', threadId)), EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString())
         })],
       }),
     }),
   })
+  showMarks(view, markedText())
 })
 
 // Keep the editor in sync if the value is replaced from the outside.

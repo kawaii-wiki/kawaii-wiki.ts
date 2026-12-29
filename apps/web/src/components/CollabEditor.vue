@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { yCollab } from 'y-codemirror.next'
@@ -12,14 +12,16 @@ import { useAuth } from '@/stores/auth'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
-import { blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
+import { commentMarks, placeAtCursor, scrollToMark, showMarks } from '@/lib/sourceComments'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
 import { useImageUpload } from '@/composables/useImageUpload'
 import { markdownEditorExtensions, useCodeMirrorCommands } from '@/composables/useCodeMirrorEditor'
 
-const props = defineProps<{ room: string; modelValue: string; assetFolder?: string }>()
+const props = defineProps<{ room: string; modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
   /** The page version that contains everything shared so far. */
@@ -28,6 +30,7 @@ const emit = defineEmits<{
   session: [id: string | null]
   /** Shared editing is over for this session; the text so far stays with the parent. */
   detached: []
+  openThread: [threadId: string]
 }>()
 
 /** How long to wait for the shared text before editing alone. */
@@ -120,6 +123,16 @@ function insertAsset(markdown: string): void {
   showAssets.value = false
 }
 
+const markedText = (): EditorCommentMarks => props.comments ?? NO_MARKS
+watch(() => props.comments, () => showMarks(view, markedText()))
+defineExpose<CommentableEditor>({
+  currentPlace: () => (view ? placeAtCursor(view.state, markedText()) : null),
+  showMark: (mark) => {
+    mode.value = 'write'
+    void nextTick(() => scrollToMark(view, mark, markedText()))
+  },
+})
+
 onMounted(async () => {
   disposed = false
   ydoc = new Y.Doc()
@@ -183,7 +196,7 @@ onMounted(async () => {
     state: EditorState.create({
       doc: ytext.toString(),
       extensions: markdownEditorExtensions({
-        completion: slashCompletions,
+        completions: [slashCompletions, mentionCompletionSource(() => props.mentionPath ?? '')],
         drop: handleImageDrop,
         paste(event) {
             if (handleImagePaste(event)) return true
@@ -193,10 +206,11 @@ onMounted(async () => {
             insertPendingLinkPreview(url)
             return true
         },
-        extra: [yCollab(ytext, provider.awareness)],
+        extra: [yCollab(ytext, provider.awareness), commentMarks((threadId) => emit('openThread', threadId))],
       }),
     }),
   })
+  showMarks(view, markedText())
 })
 
 onBeforeUnmount(() => {

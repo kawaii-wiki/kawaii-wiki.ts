@@ -10,8 +10,15 @@ import { blockActions, matchesEditorAction, mediaActions, type EditorAction } fr
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import { editableDomToMarkdown, escapeAttr, escapeHtml, markdownToEditableHtml } from '@/lib/visualMarkdown'
 import { useImageUpload } from '@/composables/useImageUpload'
+import MentionList from '@/components/MentionList.vue'
+import { useMentionSuggestions, type MentionOption } from '@/composables/useMentionSuggestions'
+import { useQuoteHighlight } from '@/composables/useQuoteHighlight'
+import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
+import { mentionQueryAt } from '@/lib/mentionDraft'
+import { markRange, placeInEditor } from '@/lib/visualComments'
+import { userMention } from '@kawaii-wiki/core'
 
-const props = defineProps<{ modelValue: string; assetFolder?: string }>()
+const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const editor = ref<HTMLElement | null>(null)
@@ -264,8 +271,91 @@ function runSlashAction(action: EditorAction): void {
 
 function onEditorInput(): void {
   syncFromDom()
-  updateSlashMenu()
+  updateMenus()
 }
+
+// ----- mentions -----
+
+const mentionList = `mentions-${Math.random().toString(36).slice(2)}`
+const { options: mentions, active: activeMention, look: lookForMention, close: closeMentions, step: stepMention } =
+  useMentionSuggestions(() => props.mentionPath ?? '', 'page')
+const mentionPlace = ref({ top: '0px', left: '0px' })
+
+/** The `@` and what follows it up to the cursor. */
+function typedMention(): { range: Range; query: string } | null {
+  const selection = window.getSelection()
+  const node = selection?.anchorNode
+  if (!editor.value?.contains(node ?? null) || !(node instanceof Text) || !selection?.isCollapsed) return null
+  const typed = mentionQueryAt(node.data, selection.anchorOffset)
+  if (!typed) return null
+  const range = document.createRange()
+  range.setStart(node, typed.start)
+  range.setEnd(node, selection.anchorOffset)
+  return { range, query: typed.query }
+}
+
+function updateMentions(): void {
+  const typed = typedMention()
+  if (!typed) {
+    closeMentions()
+    return
+  }
+  const box = typed.range.getBoundingClientRect()
+  const frame = editor.value!.parentElement!.getBoundingClientRect()
+  mentionPlace.value = {
+    top: `${box.bottom - frame.top + 4}px`,
+    left: `${Math.max(0, Math.min(box.left - frame.left, frame.width - 288))}px`,
+  }
+  lookForMention(typed.query)
+}
+
+function chooseMention(option: MentionOption): void {
+  const typed = typedMention()
+  closeMentions()
+  if (!typed) return
+  typed.range.deleteContents()
+  insertHtml(`${markdownToEditableHtml(option.kind === 'user' ? userMention(option.user) : option.insert).replace(/^<p>|<\/p>$/g, '')} `)
+}
+
+function onMentionKey(event: KeyboardEvent): void {
+  if (!mentions.value.length || event.isComposing) return
+  if (event.key === 'ArrowDown') stepMention(1)
+  else if (event.key === 'ArrowUp') stepMention(-1)
+  else if (event.key === 'Enter' || event.key === 'Tab') chooseMention(mentions.value[activeMention.value]!)
+  else if (event.key === 'Escape') closeMentions()
+  else return
+  event.preventDefault()
+}
+
+function updateMenus(): void {
+  updateSlashMenu()
+  updateMentions()
+}
+/** Keys that move the cursor. Letters come with an `input` event, and the list has its own keys. */
+function onKeyup(event: KeyboardEvent): void {
+  if (/^(?:Arrow(?:Left|Right)|Home|End|Backspace|Delete)$/.test(event.key)) updateMenus()
+  else updateSlashMenu()
+}
+
+// ----- comments -----
+
+const paintQuotes = useQuoteHighlight('comment-quote')
+const paintComments = (): void => {
+  const root = editor.value
+  if (root) paintQuotes((props.comments ?? NO_MARKS).marks.flatMap((mark) => markRange(root, mark) ?? []))
+}
+watch(() => props.comments, () => void nextTick(paintComments), { flush: 'post' })
+defineExpose<CommentableEditor>({
+  currentPlace: () => (editor.value ? placeInEditor(editor.value, props.comments ?? NO_MARKS) : null),
+  showMark: (mark) => {
+    const range = editor.value && markRange(editor.value, mark)
+    if (!range || !editor.value) return
+    range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
+    editor.value.focus({ preventScroll: true })
+    range.collapse(true)
+    restoreSelectionRange(range)
+  },
+})
 
 function saveImageInsertRange(): void {
   const root = editor.value
@@ -309,6 +399,7 @@ function insertAsset(markdown: string): void {
 
 onMounted(() => {
   renderFromMarkdown(props.modelValue)
+  paintComments()
 })
 
 watch(
@@ -317,6 +408,7 @@ watch(
     if (value === lastEmitted || value === currentMarkdown()) return
     await nextTick()
     renderFromMarkdown(value)
+    paintComments()
   },
 )
 </script>
@@ -348,6 +440,7 @@ watch(
         <span class="text-xs text-[var(--c-text-muted)]">{{ t(action.detail) }}</span>
       </button>
     </div>
+    <div class="relative">
     <div
       ref="editor"
       class="visual-editor prose dark:prose-invert max-w-none min-h-[60vh] rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 outline-none"
@@ -356,11 +449,25 @@ watch(
       :aria-label="t('contentEditor')"
       contenteditable="true"
       spellcheck="true"
+      :aria-controls="mentions.length ? mentionList : undefined"
+      :aria-activedescendant="mentions.length ? `${mentionList}-${activeMention}` : undefined"
       @input="onEditorInput"
-      @keyup="updateSlashMenu"
+      @keydown="onMentionKey"
+      @keyup="onKeyup"
+      @blur="closeMentions"
       @paste="onPaste"
       @drop="onDrop"
     ></div>
+    <MentionList
+      v-if="mentions.length"
+      :id="mentionList"
+      class="absolute z-20 w-72 shadow-lg"
+      :style="mentionPlace"
+      :options="mentions"
+      :active="activeMention"
+      @choose="chooseMention"
+    />
+    </div>
     <AssetPicker :open="showAssets" :folder="props.assetFolder" @close="showAssets = false" @insert="insertAsset" />
     <ImageUploadDialog
       :open="pendingImageFiles.length > 0"

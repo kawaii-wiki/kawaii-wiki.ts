@@ -10,7 +10,7 @@ interface TextPiece {
   readonly start: number
 }
 
-interface BlockText {
+export interface BlockText {
   /** Written like the text of the same block on the server. */
   readonly text: string
   readonly origins: readonly number[]
@@ -79,23 +79,26 @@ const selectedText = ({ origins, pieces }: BlockText, selected: Range): TextRang
   return start >= 0 && end > start ? { start, end } : null
 }
 
+/** The selected words of a block with what stands around them, or null when none are selected. */
+export const selectedWords = (block: BlockText, selected: Range): Required<Omit<CommentPlace, 'blockId'>> | null => {
+  const range = selectedText(block, selected)
+  const exact = range ? block.text.slice(range.start, range.end).trim() : ''
+  if (!range || !exact) return null
+  const start = block.text.indexOf(exact, range.start)
+  const end = start + exact.length
+  return {
+    exact,
+    prefix: block.text.slice(Math.max(0, start - CONTEXT_LENGTH), start),
+    suffix: block.text.slice(end, end + CONTEXT_LENGTH),
+  }
+}
+
 /** A comment is about words in one block. Of a longer selection, that is the first one. */
 export const selectedPlace = (root: HTMLElement, selected: Range): CommentPlace | null => {
   if (selected.collapsed || !root.contains(selected.commonAncestorContainer)) return null
   for (const element of blockElements(root)) {
-    if (!selected.intersectsNode(element)) continue
-    const block = readBlockText(element)
-    const range = selectedText(block, selected)
-    const exact = range ? block.text.slice(range.start, range.end).trim() : ''
-    if (!range || !exact) continue
-    const start = block.text.indexOf(exact, range.start)
-    const end = start + exact.length
-    return {
-      blockId: blockIdOf(element),
-      exact,
-      prefix: block.text.slice(Math.max(0, start - CONTEXT_LENGTH), start),
-      suffix: block.text.slice(end, end + CONTEXT_LENGTH),
-    }
+    const words = selected.intersectsNode(element) ? selectedWords(readBlockText(element), selected) : null
+    if (words) return { blockId: blockIdOf(element), ...words }
   }
   return null
 }

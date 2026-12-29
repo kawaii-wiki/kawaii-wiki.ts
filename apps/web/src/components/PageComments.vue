@@ -2,12 +2,12 @@
 /** All threads of a page, below its text. */
 import { computed, nextTick, ref } from 'vue'
 import CommentComposer from '@/components/CommentComposer.vue'
-import CommentThread from '@/components/CommentThread.vue'
+import CommentGroups from '@/components/CommentGroups.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import type { PageComments } from '@/composables/usePageComments'
-import { groupThreads, threadWith, type Thread } from '@/lib/commentThreads'
-import { useI18n, type MessageKey } from '@/lib/i18n'
+import { threadWith, type Thread } from '@/lib/commentThreads'
+import { useI18n } from '@/lib/i18n'
 import { useAuth } from '@/stores/auth'
 
 const props = defineProps<{ path: string; comments: PageComments }>()
@@ -25,15 +25,7 @@ const states = computed(() => [
   { value: 'resolved', label: t('resolvedThreads', { count: withState('resolved').length }) },
 ])
 
-const GROUPS = [
-  { key: 'placed', title: 'commentsOnText' },
-  { key: 'detached', title: 'commentsDetached' },
-  { key: 'page', title: 'commentsOnPage' },
-] as const satisfies ReadonlyArray<{ key: string; title: MessageKey }>
-const groups = computed(() => {
-  const byPlace = groupThreads(withState(shown.value))
-  return GROUPS.map(({ key, title }) => ({ key, title, threads: byPlace[key] })).filter((group) => group.threads.length > 0)
-})
+const listed = computed(() => withState(shown.value))
 /** With nothing but comments on the whole page, headings would only repeat that. */
 const hasPlaces = computed(() => threads.value.some(({ root }) => root.anchor))
 
@@ -67,21 +59,15 @@ defineExpose({ reveal })
     <Skeleton v-if="loading" class="mt-3" :label="t('loadingComments')" :lines="2" />
 
     <template v-else>
-      <div v-for="group in groups" :key="group.key" class="mt-4">
-        <h3 v-if="hasPlaces" class="text-sm font-semibold">{{ t(group.title) }}</h3>
-        <ul class="divide-y divide-[var(--c-border)]">
-          <li v-for="thread in group.threads" :id="`comment-${thread.root.id}`" :key="thread.root.id" class="py-4" tabindex="-1">
-            <CommentThread
-              :thread="thread"
-              :comments="comments"
-              :path="path"
-              @show="emit('show', $event)"
-              @attach="emit('attach', $event)"
-            />
-          </li>
-        </ul>
-      </div>
-      <p v-if="!groups.length" class="mt-3 text-sm text-[var(--c-text-muted)]">{{ threads.length ? t('noThreadsInState') : t('noCommentsYet') }}</p>
+      <CommentGroups
+        :threads="listed"
+        :comments="comments"
+        :path="path"
+        :titles="hasPlaces"
+        @show="emit('show', $event)"
+        @attach="emit('attach', $event)"
+      />
+      <p v-if="!listed.length" class="mt-3 text-sm text-[var(--c-text-muted)]">{{ threads.length ? t('noThreadsInState') : t('noCommentsYet') }}</p>
     </template>
 
     <CommentComposer
