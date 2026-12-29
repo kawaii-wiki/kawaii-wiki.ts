@@ -6,16 +6,16 @@ const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const escapeAttr = (value: string): string => escapeHtml(value).replace(/'/g, '&#39;')
 
-const CALLOUT_KEYS = new Set(['id', 'type', 'title'])
-const EMBED_KEYS = new Set(['id', 'url', 'title', 'description', 'image', 'site', 'author', 'provider'])
+const CALLOUT_KEYS = new Set(['type', 'title'])
+const EMBED_KEYS = new Set(['url', 'title', 'description', 'image', 'site', 'author', 'provider'])
 const YOUTUBE_KEYS = new Set(['url', 'id', 'title'])
-const TWITCH_KEYS = new Set(['id', 'url', 'channel', 'video', 'clip', 'title'])
-const YOUTUBE_LATEST_KEYS = new Set(['id', 'channel', 'channelid', 'limit', 'title'])
-const HERO_KEYS = new Set(['id', 'title', 'subtitle', 'eyebrow', 'image', 'align'])
-const PAGES_KEYS = new Set(['id', 'title', 'paths', 'limit'])
-const RECENT_KEYS = new Set(['id', 'title', 'limit'])
-const POPULAR_KEYS = new Set(['id', 'title', 'limit', 'days'])
-const BASE_KEYS = new Set(['id', 'view'])
+const TWITCH_KEYS = new Set(['url', 'channel', 'video', 'clip', 'title'])
+const YOUTUBE_LATEST_KEYS = new Set(['channel', 'channelid', 'limit', 'title'])
+const HERO_KEYS = new Set(['title', 'subtitle', 'eyebrow', 'image', 'align'])
+const PAGES_KEYS = new Set(['title', 'paths', 'limit'])
+const RECENT_KEYS = new Set(['title', 'limit'])
+const POPULAR_KEYS = new Set(['title', 'limit', 'days'])
+const BASE_KEYS = new Set(['view'])
 
 const KEYED_FENCES: Readonly<Record<string, ReadonlySet<string>>> = {
   callout: CALLOUT_KEYS,
@@ -32,6 +32,10 @@ const KEYED_FENCES: Readonly<Record<string, ReadonlySet<string>>> = {
 /** They show an `id:` as one of their own fields. */
 const FENCES_WITH_FIELDS = new Set(['infobox', 'profile', 'event'])
 
+/** The id of a block is one word, as in `release-note`. A sentence that begins with `id:` is text. */
+export const isBlockIdValue = (value: string): boolean => /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(value)
+
+/** Reads the settings at the beginning. Every block can also have an `id`. */
 const parseKeyedBlock = (
   content: string,
   keys: ReadonlySet<string>,
@@ -43,8 +47,9 @@ const parseKeyedBlock = (
   for (const line of content.split(/\r?\n/)) {
     const match = !inBody ? line.match(/^([A-Za-z][A-Za-z_-]*):\s*(.*)$/) : null
     const key = match?.[1]?.toLowerCase().replace(/-/g, '')
-    if (match && key && keys.has(key)) {
-      fields.set(key, match[2]!.trim())
+    const value = match?.[2]?.trim() ?? ''
+    if (key && (keys.has(key) || (key === 'id' && isBlockIdValue(value)))) {
+      fields.set(key, value)
       continue
     }
     inBody = true
@@ -57,8 +62,10 @@ const parseKeyedBlock = (
 /** The `id:` that an author gave to a typed fence, or ''. Comments find the block by it. */
 export const explicitFenceId = (info: string, content: string): string => {
   const keys = KEYED_FENCES[info]
-  if (keys) return parseKeyedBlock(content, keys).fields.get('id') ?? ''
-  return FENCES_WITH_FIELDS.has(info) ? content.match(/^id:[ \t]*(\S.*)$/im)?.[1] ?? '' : ''
+  const id = keys
+    ? parseKeyedBlock(content, keys).fields.get('id')
+    : FENCES_WITH_FIELDS.has(info) ? content.match(/^id:[ \t]*(\S.*)$/im)?.[1]?.trim() : undefined
+  return id && isBlockIdValue(id) ? id : ''
 }
 
 /** Slugify a callout type to a safe CSS-class suffix (`info`, `note`, `my-tip`). */

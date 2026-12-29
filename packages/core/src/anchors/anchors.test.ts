@@ -42,13 +42,22 @@ describe('block ids', () => {
   })
 
   test('take the `id:` of a fence, and otherwise its type and content', () => {
-    expect(ids('```callout\nid: Rate limit\ntype: warning\n\nNot too often\n```')).toEqual(['rate-limit'])
+    expect(ids('```callout\nid: Rate_limit\ntype: warning\n\nNot too often\n```')).toEqual(['rate-limit'])
     expect(renderMarkdown('```callout\nid: rate-limit\n\nNot too often\n```').html).not.toContain('id: rate-limit')
     const [callout, other, same] = ids('```callout\nOne\n```\n\n```callout\nTwo\n```\n\n```callout\nOne\n```')
     expect(callout).toMatch(/^callout-[\da-f]{6}$/)
     expect(other).not.toBe(callout)
     expect(same).toBe(`${callout}-2`)
     expect(new Set(ids('```pages\ndocs/a\n```\n\n```pages\ndocs/b\n```')).size).toBe(2)
+  })
+
+  test('take only one word from `id:`, so that a sentence stays in the text', () => {
+    const sentence = 'id: the employee number is required'
+    const { html } = renderMarkdown(`\`\`\`callout\ntype: warning\n${sentence}\nBring a badge.\n\`\`\``)
+    expect(html).toContain(sentence)
+    expect(html).toContain('wiki-callout-warning')
+    expect(html).not.toContain('data-block-id')
+    expect(ids(`\`\`\`infobox\ntitle: Pass\n${sentence}\n\`\`\``)[0]).toMatch(/^infobox-[\da-f]{6}$/)
   })
 
   test('tell the views of Bases apart, whose rows are no text of the page', () => {
