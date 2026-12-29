@@ -1,20 +1,18 @@
 /** Places comments on a page, and moves them along when the page is edited. */
 import {
   anchorAt,
-  anchorStateAt,
   type AnchorState,
   type AppError,
   type CommentAnchor,
   conflict,
   type ContentBlock,
   err,
-  findAnchor,
   findWords,
   findWordsIn,
   followAnchors,
   listBlocks,
+  locateAnchor,
   MAX_ANCHOR_TEXT,
-  moveAnchorTo,
   ok,
   plainTextOf,
   type Result,
@@ -40,9 +38,8 @@ const toAnchor = ({ commentId: _comment, pageId: _page, version: _version, creat
   anchor
 
 export const anchorView = (record: CommentAnchorRecord, blocks: readonly ContentBlock[]): CommentAnchorView => {
-  const anchor = toAnchor(record)
-  const place = findAnchor(anchor, blocks)
-  return { ...(place ? moveAnchorTo(anchor, place) : anchor), state: anchorStateAt(anchor, place) }
+  const { anchor, state } = locateAnchor(toAnchor(record), blocks)
+  return { ...anchor, state }
 }
 
 export const placeComment = (renderedHtml: string, input: CommentPlaceInput): Result<CommentAnchor, AppError> => {

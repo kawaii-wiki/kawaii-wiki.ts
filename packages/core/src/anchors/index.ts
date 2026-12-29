@@ -13,14 +13,15 @@ export { isInterfaceText, plainTextOf, separatesWords, type PlainText } from './
 export {
   ANCHOR_STATES,
   anchorAt,
-  anchorStateAt,
   findAnchor,
   findWords,
   findWordsIn,
+  locateAnchor,
   MAX_ANCHOR_TEXT,
   moveAnchorTo,
   type AnchorPlace,
   type AnchorState,
   type CommentAnchor,
+  type LocatedAnchor,
   type TextRange,
 } from './resolve.ts'

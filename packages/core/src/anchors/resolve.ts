@@ -221,3 +221,15 @@ export const anchorStateAt = (anchor: CommentAnchor, place: AnchorPlace | null):
   if (anchor.exact && !place.range) return 'changed'
   return folded(textAt(place)).text === folded(anchor.quote).text ? 'attached' : 'changed'
 }
+
+export interface LocatedAnchor {
+  readonly place: AnchorPlace | null
+  /** Names the place as it is now, or as it was last while it is not there. */
+  readonly anchor: CommentAnchor
+  readonly state: AnchorState
+}
+
+export const locateAnchor = (anchor: CommentAnchor, blocks: readonly ContentBlock[]): LocatedAnchor => {
+  const place = findAnchor(anchor, blocks)
+  return { place, anchor: place ? moveAnchorTo(anchor, place) : anchor, state: anchorStateAt(anchor, place) }
+}
