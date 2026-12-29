@@ -13,6 +13,7 @@ import {
   type Principal,
   type PropertyConfig,
   type Result,
+  type ValueFinder,
   type ValueNames,
   type ViewConfig,
   VALUE_LIMITS,
@@ -27,6 +28,7 @@ import {
   isViewType,
   notFound,
   ok,
+  optionsOf,
   parseAggregates,
   parseConfig,
   parseFilter,
@@ -40,6 +42,7 @@ import {
   readViewConfig,
   slugifySegment,
   validationError,
+  valueText,
 } from '@kawaii-wiki/core'
 import type {
   BaseKind,
@@ -51,6 +54,7 @@ import type {
   BaseViewRecord,
   LinkedPage,
 } from '../repositories/bases.ts'
+import { BaseChangedError } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { AssetService } from './assets.ts'
 import {
@@ -230,6 +234,8 @@ export interface BaseChange {
 export interface BaseService {
   list(principal: Principal | null): Promise<Result<BaseSummary[], AppError>>
   get(principal: Principal | null, id: string): Promise<Result<BaseDetail, AppError>>
+  /** The paths of the pages that are a row of a Base the reader can see. */
+  rowPages(principal: Principal | null): Promise<ReadonlySet<string>>
   /** Whether someone may know of the Base, and of the row if one is given. */
   canSee(principal: Principal | null, id: string, rowId?: string): Promise<boolean>
   /** What a page has to do with Bases: those that belong to it, and the one it is a row of. */
@@ -270,11 +276,11 @@ export interface BaseServiceOptions {
   readonly repository: BaseRepository
   readonly pages: Pick<PageService, 'create' | 'findAny' | 'list'>
   readonly access: Pick<PageAccessService, 'canSee' | 'visible' | 'requireRead' | 'readExact'>
-  readonly assets: Pick<AssetService, 'findById'>
+  readonly assets: Pick<AssetService, 'findVisible'>
   readonly users: () => Promise<readonly { readonly id: string; readonly name: string; readonly disabledAt: number | null }[]>
   readonly timeZone: () => string
   readonly onChange?: (change: BaseChange) => void
-  readonly queryLimits?: typeof BASE_QUERY_LIMITS
+  readonly queryLimits?: Partial<Record<keyof typeof BASE_QUERY_LIMITS, number>>
 }
 
 /** Leaves a method early. `attempt` turns it into the `Result` that callers get. */
@@ -294,7 +300,10 @@ const attempt = async <T>(run: () => Promise<T>): Promise<Result<T, AppError>> =
   }
 }
 
-const same = (one: Json | undefined, other: Json | undefined): boolean => JSON.stringify(one ?? null) === JSON.stringify(other ?? null)
+/** The same value, whatever order the keys of a date were written in. */
+const canonical = (value: Json | undefined): string => JSON.stringify(value ?? null, (_key, item: unknown) =>
+  item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item)
+const same = (one: Json | undefined, other: Json | undefined): boolean => canonical(one) === canonical(other)
 
 const cleanName = (input: unknown, field: string, limit: number = BASE_LIMITS.name): string => {
   const name = typeof input === 'string' ? input.trim() : ''
@@ -338,7 +347,7 @@ interface OpenBase {
 }
 
 export const createBaseService = ({
-  repository, pages, access, assets, users, timeZone, onChange = () => undefined, queryLimits = BASE_QUERY_LIMITS,
+  repository, pages, access, assets, users, timeZone, onChange = () => undefined, queryLimits = {},
 }: BaseServiceOptions): BaseService => {
   const engine = createBaseQueryEngine(repository, access, queryLimits)
   const newId = (): string => crypto.randomUUID()
@@ -362,7 +371,7 @@ export const createBaseService = ({
   const openForEditing = async (principal: Principal | null, id: string): Promise<OpenBase> => {
     const opened = await open(principal, id)
     if (opened.canEdit) return opened
-    return refuse(opened.base.lifecycle === 'active' ? forbidden() : conflict('This Base is archived; restore it before you change it'))
+    return refuse(opened.base.lifecycle === 'active' ? forbidden() : archived)
   }
 
   const summaryOf = (principal: Principal | null, base: BaseRecord, home: LinkedPage): BaseSummary => ({
@@ -413,8 +422,7 @@ export const createBaseService = ({
   const linkedPages = async (principal: Principal | null, ids: readonly string[]): Promise<LinkedPage[]> =>
     await access.visible(principal, (await repository.findPages(ids)).filter(({ lifecycle }) => lifecycle === 'active'))
 
-  const filesOf = async (principal: Principal | null, ids: readonly string[]) =>
-    (await Promise.all(ids.map((id) => assets.findById(id, principal)))).flatMap((file) => file.ok && file.value ? [file.value] : [])
+  const filesOf = async (principal: Principal | null, ids: readonly string[]) => await assets.findVisible(ids, principal)
 
   const referencesOf = async (principal: Principal | null, rows: readonly BaseRowView[], properties: readonly BaseProperty[]): Promise<BaseReferences> => {
     const people = new Set([...idsIn(rows, properties, 'person'), ...rows.flatMap(({ createdBy, updatedBy }) => [createdBy, updatedBy])])
@@ -449,6 +457,8 @@ export const createBaseService = ({
   const rowChanged = conflict('Someone changed this row in the meantime; look at the latest version and try again')
   const viewChanged = conflict('Someone changed this view in the meantime; look at the latest version and try again')
   const propertiesChanged = conflict('Someone changed the properties in the meantime; look at the latest version and try again')
+  const archived = conflict('This Base is archived; restore it before you change it')
+  const hiddenRowsAffected = conflict('Rows that you cannot see would be changed too; ask someone who can see every row to change this property')
 
   /** Checks values from outside. References must lead to something that exists and that the editor may see. */
   const parseValues = async (
@@ -478,7 +488,7 @@ export const createBaseService = ({
 
   const openRowForEditing = async (principal: Principal | null, opened: OpenBase, rowId: string): Promise<BaseRowEntry> => {
     const entry = await openRow(principal, opened, rowId)
-    if (opened.base.lifecycle !== 'active') refuse(conflict('This Base is archived; restore it before you change it'))
+    if (opened.base.lifecycle !== 'active') refuse(archived)
     if (!can(principal, 'page:update', { path: entry.path })) refuse(forbidden())
     return entry
   }
@@ -488,6 +498,29 @@ export const createBaseService = ({
     if (!found) return refuse(notFound('Row not found'))
     const row = rowView(principal, base, found)
     return { row, references: await referencesOf(principal, [row], properties) }
+  }
+
+  /** Gives all rows new, short positions, in the order they are in. */
+  const spread = async (baseId: string): Promise<void> => {
+    const places: string[] = []
+    for (let last: BaseRowEntry | null = null; ;) {
+      const batch: BaseRowEntry[] = await repository.listRows(baseId, last, 5_000)
+      places.push(...batch.map(({ id }) => id))
+      if (batch.length < 5_000) break
+      last = batch.at(-1)!
+    }
+    const positions = positionsAfter(null, places.length)
+    await repository.setPositions(places.map((id, index) => ({ id, position: positions[index]! })))
+  }
+
+  /** The place behind all rows. */
+  const endPosition = async (baseId: string): Promise<string> => {
+    let last = await repository.lastPosition(baseId)
+    if (last !== null && last.length > 100) {
+      await spread(baseId)
+      last = await repository.lastPosition(baseId)
+    }
+    return positionBetween(last, null)
   }
 
   /** The place behind a row. When there is no room left, all rows are spread out again first. */
@@ -505,15 +538,7 @@ export const createBaseService = ({
     }
     const position = await find()
     if (position.length <= 100) return position
-    const places: string[] = []
-    for (let last: BaseRowEntry | null = null; ;) {
-      const batch: BaseRowEntry[] = await repository.listRows(opened.base.id, last, 5_000)
-      places.push(...batch.map(({ id }) => id))
-      if (batch.length < 5_000) break
-      last = batch.at(-1)!
-    }
-    const spread = positionsAfter(null, places.length)
-    await repository.setPositions(places.map((id, index) => ({ id, position: spread[index]! })))
+    await spread(opened.base.id)
     return await find()
   }
 
@@ -533,6 +558,56 @@ export const createBaseService = ({
     return name
   }
 
+  /**
+   * What becomes of the values of a property. New options and the list of lost cells come from the
+   * rows the editor can see, so that neither shows what another row says. The other rows are only
+   * converted when nothing of them is lost and they need no option of their own.
+   */
+  const convertCells = async (
+    principal: Principal | null, from: BaseProperty, to: { readonly type: string; readonly config?: unknown }, stored: readonly { readonly rowId: string; readonly value: string }[],
+  ) => {
+    const cells = stored.map(({ rowId, value }) => ({ rowId, value: JSON.parse(value) as Json }))
+    const rows = new Map((await access.visible(principal, await repository.findRows(cells.map(({ rowId }) => rowId)))).map((row) => [row.id, row]))
+    const names = await namesFor(principal, [from])
+    const find = await finderFor(principal, from, to.type, cells.map(({ value }) => value))
+    const plan = need(planConversion(from, to, cells.filter(({ rowId }) => rows.has(rowId)), newId, names, find))
+    const others = cells.filter(({ rowId }) => !rows.has(rowId))
+    const rest = others.length ? need(planConversion(from, { type: to.type, config: plan.config }, others, newId, names, find)) : null
+    if (rest && (rest.failures.length || optionsOf(rest).length !== optionsOf(plan).length)) refuse(hiddenRowsAffected)
+    return {
+      config: plan.config,
+      values: [...plan.values, ...rest?.values ?? []],
+      failures: plan.failures.map(({ rowId, text }) => {
+        const row = rows.get(rowId)!
+        return { rowId, path: row.path, title: row.title, text }
+      }),
+    }
+  }
+
+  /** The people and pages that the texts of cells name, for turning a text property into a reference. */
+  const finderFor = async (principal: Principal | null, from: BaseProperty, type: string, values: readonly Json[]): Promise<ValueFinder> => {
+    if ((type !== 'person' && type !== 'page') || from.type === type) return {}
+    const names = [...new Set(values.flatMap((value) => valueText(from, value).split(',')).map((name) => name.trim()).filter(Boolean))]
+    const lookup = await importLookup(principal, new Set([type]))
+    const found = new Map<string, string>()
+    for (const name of names) {
+      const matches = type === 'person' ? lookup.people(name) : lookup.pages(name)
+      if (matches.length !== 1) continue
+      const [id] = await lookup.settle({ id: from.id, name: from.name, type, config: {} }, matches) as string[]
+      if (id) found.set(name, id)
+    }
+    return { [type]: (name: string) => found.get(name) }
+  }
+
+  const editsARow = async (principal: Principal | null, baseId: string): Promise<boolean> => {
+    for (let last: BaseRowEntry | null = null; ;) {
+      const batch: BaseRowEntry[] = await repository.listRows(baseId, last, 500)
+      if ((await engine.visibleRows(principal, batch)).some(({ path }) => can(principal, 'page:update', { path }))) return true
+      if (batch.length < 500) return false
+      last = batch.at(-1)!
+    }
+  }
+
   const openView = async (principal: Principal | null, viewId: string): Promise<{ opened: OpenBase; view: BaseViewRecord }> => {
     const view = await repository.findView(viewId) ?? refuse(notFound('View not found'))
     const result = await attempt(() => open(principal, view.baseId))
@@ -545,6 +620,7 @@ export const createBaseService = ({
     if (found.view.pageId === null) return { ...found, opened: await openForEditing(principal, found.view.baseId) }
     const [page] = await repository.findPages([found.view.pageId])
     if (!page || !can(principal, 'page:update', { path: page.path })) refuse(forbidden())
+    if (found.opened.base.lifecycle !== 'active') refuse(archived)
     return found
   }
 
@@ -564,11 +640,12 @@ export const createBaseService = ({
     if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) refuse(validationError('The time zone is not known', 'timeZone'))
     if (input.cursor && groupBy.length && !input.group) refuse(validationError('A cursor continues within one group', 'cursor'))
     const zone = input.timeZone ?? timeZone()
+    const sorts = need(parseSorts(input.sorts === undefined ? start.sorts : input.sorts, properties))
     return await engine.run(principal, {
       baseId: base.id,
       properties,
       filter: filter && search ? { and: [filter, search] } : filter ?? search,
-      sorts: need(parseSorts(input.sorts === undefined ? start.sorts : input.sorts, properties)),
+      sorts,
       groupBy,
       aggregates: need(parseAggregates(input.aggregates === undefined ? start.aggregates : input.aggregates, properties)),
       group: input.group ?? null,
@@ -577,34 +654,56 @@ export const createBaseService = ({
       count: input.count ?? false,
       context: { now: Date.now(), timeZone: isTimeZone(zone) ? zone : 'UTC', userId: principal?.id ?? null },
     }, async () => {
-      const names = await namesFor(principal, properties)
+      // Names are only needed to order by them; looking all of them up for every query would be slow.
+      const ordered = new Set([...sorts.map(({ property }) => property), ...groupBy])
+      const names = await namesFor(principal, properties.filter(({ id }) => ordered.has(id)))
       return (type, nameId) => (type === 'page' ? names.page : type === 'file' ? names.file : names.person)?.(nameId) ?? nameId
     })
+  }
+
+  /** The default values that still lead somewhere: a page or person that is gone must not stop new rows. */
+  const defaultsOf = async (principal: Principal | null, properties: readonly BaseProperty[], given: Readonly<Record<string, unknown>>) => {
+    const parsed = await Promise.all(properties
+      .filter(({ id, config }) => config.default !== undefined && !(id in given))
+      .map(async ({ id, config }) => await attempt(() => parseValues(principal, properties, { [id]: config.default }, {}))))
+    return parsed.flatMap((result) => result.ok ? result.value : [])
   }
 
   /** `origin` says in the audit log where the row came from. */
   const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin: Readonly<Record<string, unknown>> = {}) => {
     const { base, home, properties } = opened
-    const defaults = Object.fromEntries(properties.flatMap(({ id: propertyId, config }) => config.default === undefined ? [] : [[propertyId, config.default]]))
-    const cells = (await parseValues(principal, properties, { ...defaults, ...input.values }, {})).filter(({ value }) => value !== null)
-    const last = input.after === undefined ? await repository.lastPosition(base.id) : null
-    const position = input.after === undefined && (last === null || last.length <= 100)
-      ? positionBetween(last, null)
-      : await rowPosition(principal, opened, input.after ?? null)
+    const given = input.values ?? {}
+    const cells = [...await defaultsOf(principal, properties, given), ...await parseValues(principal, properties, given, {})]
+      .filter(({ value }) => value !== null)
+    const position = input.after === undefined ? await endPosition(base.id) : await rowPosition(principal, opened, input.after)
     const pathAt = await slugFor(home, input.title)
-    const page = (path: string): PageInput => ({ path, title: input.title, content: input.content ?? '', status: home.status })
+    // A row of a page that is not published yet waits for the same moment.
+    const page = (path: string): PageInput => ({ path, title: input.title, content: input.content ?? '', status: home.status, publishAt: home.publishAt })
     for (let number = 1; ; number += 1) {
       const path = pathAt(number)
       if (number <= 20 && await pages.findAny(path)) continue
       const created = await pages.create(page(path), principal, ({ id: rowId, createdAt }) => ({
         row: { pageId: rowId, baseId: base.id, position, version: 1, updatedBy: principal?.id ?? null, updatedAt: createdAt },
         cells: cells.map(({ property, value }) => ({ rowId, propertyId: property.id, value: JSON.stringify(value) })),
+        schemaVersion: base.schemaVersion,
       }))
       // Someone else took the path in the meantime.
       if (!created.ok && created.error.kind === 'conflict' && number < 25) continue
       const row = need(created)
       report(principal, opened, 'base.row.create', { ...origin, values: Object.fromEntries(cells.map(({ property, value }) => [property.name, brief(value)])) }, row)
       return { page: row, ...await showRow(principal, opened, row.id) }
+    }
+  }
+
+  /** Creates a row, and checks its values again if the properties change while it is being written. */
+  const addRowTo = async (principal: Principal | null, id: string, input: RowInput) => {
+    for (let round = 0; ; round += 1) {
+      try {
+        return await createRow(principal, await openForEditing(principal, id), input)
+      } catch (error) {
+        if (!(error instanceof BaseChangedError)) throw error
+        if (round >= 5) refuse(propertiesChanged)
+      }
     }
   }
 
@@ -647,6 +746,12 @@ export const createBaseService = ({
     }),
 
     get: (principal, id) => attempt(() => detail(principal, id)),
+
+    async rowPages(principal) {
+      const all = await repository.list()
+      const homes = new Set((await linkedPages(principal, [...new Set(all.map(({ pageId }) => pageId))])).map(({ id }) => id))
+      return new Set(await repository.listRowPaths(all.filter(({ pageId }) => homes.has(pageId)).map(({ id }) => id)))
+    },
 
     async canSee(principal, id, rowId) {
       const base = await repository.find(id)
@@ -727,43 +832,43 @@ export const createBaseService = ({
     }),
 
     updateProperty: (principal, id, propertyId, patch) => attempt(async () => {
-      const opened = await openForEditing(principal, id)
-      const record = opened.records.find((candidate) => candidate.id === propertyId) ?? refuse(notFound('Property not found'))
-      if (opened.base.schemaVersion !== patch.expectedVersion) refuse(propertiesChanged)
-      const before = toProperty(record)
-      const type = patch.type ?? before.type
-      const refits = type !== before.type || (patch.config !== undefined && isEditableType(type))
-      const cells = refits && isEditableType(before.type)
-        ? (await repository.cellsOfProperties([propertyId])).map(({ rowId, value }) => ({ rowId, value: JSON.parse(value) as Json }))
-        : []
-      const plan = refits
-        ? need(planConversion(before, { type, ...(patch.config === undefined ? {} : { config: patch.config }) }, cells, newId, await namesFor(principal, [before])))
-        : null
-      const property: BaseProperty = {
-        id: propertyId, type, config: plan?.config ?? before.config,
-        name: patch.name === undefined ? before.name : uniqueName(patch.name, opened.properties, propertyId),
+      // A cell that is edited while the values are converted would be lost: then all is read once more.
+      for (let round = 0; ; round += 1) {
+        const opened = await openForEditing(principal, id)
+        const record = opened.records.find((candidate) => candidate.id === propertyId) ?? refuse(notFound('Property not found'))
+        if (opened.base.schemaVersion !== patch.expectedVersion) refuse(propertiesChanged)
+        const before = toProperty(record)
+        const type = patch.type ?? before.type
+        const refits = type !== before.type || (patch.config !== undefined && isEditableType(type))
+        const stored = refits && isEditableType(before.type) ? await repository.cellsOfProperties([propertyId]) : []
+        const conversion = refits
+          ? await convertCells(principal, before, { type, ...(patch.config === undefined ? {} : { config: patch.config }) }, stored)
+          : null
+        const property: BaseProperty = {
+          id: propertyId, type, config: conversion?.config ?? before.config,
+          name: patch.name === undefined ? before.name : uniqueName(patch.name, opened.properties, propertyId),
+        }
+        const lost = conversion?.failures.length ?? 0
+        const failures = (conversion?.failures ?? []).slice(0, BASE_LIMITS.failures)
+        if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost, failures }
+        if (lost && !patch.acceptLoss) refuse(conflict(`${lost} cells would lose their value; look at the preview and accept the loss, or keep the property as it is`))
+        const position = patch.after === undefined ? record.position : placeBehind(opened.records, patch.after, propertyId)
+        const now = Date.now()
+        const written = await repository.changeSchema({
+          baseId: id, expectedVersion: patch.expectedVersion, now, put: [recordOf(id, property, position, now, record.createdAt)],
+          ...(conversion ? { refill: { propertyId, from: stored, cells: conversion.values.map(({ rowId, value }) => ({ rowId, propertyId, value: JSON.stringify(value) })) } } : {}),
+        })
+        if (!written) {
+          if (round < 5 && (await repository.find(id))?.schemaVersion === patch.expectedVersion) continue
+          refuse(propertiesChanged)
+        }
+        report(principal, opened, 'base.property.update', {
+          propertyId, lost,
+          before: { name: before.name, type: before.type, config: before.config as Json },
+          after: { name: property.name, type: property.type, config: property.config as Json },
+        })
+        return { base: await detail(principal, id), property, lost, failures }
       }
-      const lost = plan?.failures.length ?? 0
-      const seen = new Map((await engine.visibleRows(principal, await repository.findRows(plan?.failures.map(({ rowId }) => rowId) ?? []))).map((row) => [row.id, row]))
-      const failures = (plan?.failures ?? []).flatMap(({ rowId, text }) => {
-        const row = seen.get(rowId)
-        return row ? [{ rowId, path: row.path, title: row.title, text }] : []
-      }).slice(0, BASE_LIMITS.failures)
-      if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost, failures }
-      if (lost && !patch.acceptLoss) refuse(conflict(`${lost} cells would lose their value; look at the preview and accept the loss, or keep the property as it is`))
-      const position = patch.after === undefined ? record.position : placeBehind(opened.records, patch.after, propertyId)
-      const now = Date.now()
-      const written = await repository.changeSchema({
-        baseId: id, expectedVersion: patch.expectedVersion, now, put: [recordOf(id, property, position, now, record.createdAt)],
-        ...(plan ? { refill: { propertyId, cells: plan.values.map(({ rowId, value }) => ({ rowId, propertyId, value: JSON.stringify(value) })) } } : {}),
-      })
-      if (!written) refuse(propertiesChanged)
-      report(principal, opened, 'base.property.update', {
-        propertyId, lost,
-        before: { name: before.name, type: before.type, config: before.config as Json },
-        after: { name: property.name, type: property.type, config: property.config as Json },
-      })
-      return { base: await detail(principal, id), property, lost, failures }
     }),
 
     removeProperty: (principal, id, propertyId, expectedVersion) => attempt(async () => {
@@ -783,6 +888,7 @@ export const createBaseService = ({
       const page = input.page === undefined ? null : need(await access.readExact(principal, input.page))
       if (page && !can(principal, 'page:update', { path: page.path })) refuse(forbidden())
       const opened = page ? await open(principal, id) : await openForEditing(principal, id)
+      if (opened.base.lifecycle !== 'active') refuse(archived)
       const views = await repository.listViews(id)
       const siblings = views.filter(({ pageId }) => pageId === (page?.id ?? null))
       if (siblings.length >= BASE_LIMITS.views) refuse(validationError(`There are at most ${BASE_LIMITS.views} views`, 'views'))
@@ -820,9 +926,7 @@ export const createBaseService = ({
 
     removeView: (principal, viewId) => attempt(async () => {
       const { opened, view } = await openViewForEditing(principal, viewId)
-      const own = (await repository.listViews(view.baseId)).filter(({ pageId }) => pageId === null)
-      if (view.pageId === null && own.length === 1) refuse(conflict('A Base keeps at least one view'))
-      await repository.removeView(viewId)
+      if (!await repository.removeView(viewId)) refuse(conflict('A Base keeps at least one view'))
       report(principal, opened, 'base.view.delete', { viewId, name: view.name })
       return { id: viewId }
     }),
@@ -830,7 +934,7 @@ export const createBaseService = ({
     query: (principal, id, input) => attempt(async () => {
       const opened = await open(principal, id)
       const { base, properties } = opened
-      const outcome = need(await runQuery(principal, opened, input, Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), queryLimits.page)))
+      const outcome = need(await runQuery(principal, opened, input, Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), queryLimits.page ?? BASE_QUERY_LIMITS.page)))
       const shown: BaseRowView[] = []
       const show = (rows: readonly QueriedRow[]): BaseRowView[] => {
         const views = rows.map((row) => rowView(principal, base, row))
@@ -849,7 +953,7 @@ export const createBaseService = ({
       return await showRow(principal, opened, (await openRow(principal, opened, rowId)).id)
     }),
 
-    addRow: (principal, id, input) => attempt(async () => await createRow(principal, await openForEditing(principal, id), input)),
+    addRow: (principal, id, input) => attempt(async () => await addRowTo(principal, id, input)),
 
     adoptPage: (principal, id, path) => attempt(async () => {
       const opened = await openForEditing(principal, id)
@@ -858,10 +962,12 @@ export const createBaseService = ({
       if (!can(principal, 'page:update', { path: page.path })) refuse(forbidden())
       if (page.id === opened.base.pageId) refuse(validationError('The page of a Base cannot be one of its rows', 'path'))
       if ((await repository.findRows([page.id])).length) refuse(conflict('This page is a row of a Base already'))
-      await repository.addRows([{
-        row: { pageId: page.id, baseId: id, position: positionBetween(await repository.lastPosition(id), null), version: 1, updatedBy: principal?.id ?? null, updatedAt: Date.now() },
+      const added = await repository.addRows([{
+        row: { pageId: page.id, baseId: id, position: await endPosition(id), version: 1, updatedBy: principal?.id ?? null, updatedAt: Date.now() },
         cells: [],
+        schemaVersion: opened.base.schemaVersion,
       }])
+      if (!added) refuse(propertiesChanged)
       report(principal, opened, 'base.row.adopt', {}, page)
       return await showRow(principal, opened, page.id)
     }),
@@ -879,7 +985,7 @@ export const createBaseService = ({
         const position = patch.after === undefined ? undefined : await rowPosition(principal, opened, patch.after, rowId)
         if (!changed.length && position === undefined) return await showRow(principal, opened, rowId)
         const version = await repository.changeRow({
-          rowId, expectedVersion: entry.version, now: Date.now(), updatedBy: principal?.id ?? null,
+          rowId, base: { id, schemaVersion: opened.base.schemaVersion }, expectedVersion: entry.version, now: Date.now(), updatedBy: principal?.id ?? null,
           ...(position === undefined ? {} : { position }),
           cells: changed.map(({ property, value }) => ({ propertyId: property.id, value: value === null ? null : JSON.stringify(value) })),
         })
@@ -911,8 +1017,9 @@ export const createBaseService = ({
     exportCsv: (principal, id, { columns, ...input }) => attempt(async () => {
       const opened = await open(principal, id)
       const { base, properties } = opened
-      const found = need(await runQuery(principal, opened, { ...input, groupBy: [], aggregates: [], count: false, cursor: null }, queryLimits.rows))
-      if (found.cursor !== null) refuse(validationError(`A CSV file has at most ${queryLimits.rows} rows; narrow the filter`, 'filter'))
+      const most = queryLimits.rows ?? BASE_QUERY_LIMITS.rows
+      const found = need(await runQuery(principal, opened, { ...input, groupBy: [], aggregates: [], count: false, cursor: null }, most))
+      if (found.cursor !== null) refuse(validationError(`A CSV file has at most ${most} rows; narrow the filter`, 'filter'))
       const ids = (type: string): string[] => idsIn(found.rows.map(({ row }) => row), properties, type)
       const [known, linked, files] = await Promise.all([users(), linkedPages(principal, ids('page')), filesOf(principal, ids('file'))])
       const people = new Map(known.map((user) => [user.id, user.name]))
@@ -936,7 +1043,12 @@ export const createBaseService = ({
           // Much can happen while many rows are created.
           const now = await openForEditing(principal, id)
           if (now.base.schemaVersion !== opened.base.schemaVersion) refuse(propertiesChanged)
-          return (await createRow(principal, now, row, origin)).page
+          try {
+            return (await createRow(principal, now, row, origin)).page
+          } catch (error) {
+            if (error instanceof BaseChangedError) refuse(propertiesChanged)
+            throw error
+          }
         }),
       ))
       if (!input.dryRun) report(principal, opened, 'base.import', { ...origin, firstRow: input.firstRow ?? 1, created: result.created, skipped: result.skipped, problems: result.problemCount })
@@ -944,7 +1056,9 @@ export const createBaseService = ({
     }),
 
     people: (principal, id, search) => attempt(async () => {
-      await openForEditing(principal, id)
+      // Whoever may change the Base, or one of its rows, fills in its cells.
+      const opened = await open(principal, id)
+      if (!opened.canEdit && !(opened.base.lifecycle === 'active' && await editsARow(principal, id))) refuse(forbidden())
       const wanted = search.trim().normalize('NFKC').toLowerCase()
       return (await users())
         .filter(({ name, disabledAt }) => disabledAt === null && name.normalize('NFKC').toLowerCase().includes(wanted))

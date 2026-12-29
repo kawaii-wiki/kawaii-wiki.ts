@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { baseCells, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
-import type { BaseCell, BaseRepository, BaseRowWrite } from '../../repositories/bases.ts'
+import { type BaseCell, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../../repositories/bases.ts'
 
 type SqliteTx = Parameters<Parameters<DB['transaction']>[0]>[0]
 
@@ -17,8 +17,17 @@ const insertCells = (tx: SqliteTx, cells: readonly BaseCell[]): void => {
   for (const chunk of chunksOf(cells)) tx.insert(baseCells).values(chunk).run()
 }
 
+const sameCells = (one: readonly BaseCell[], other: readonly BaseCell[]): boolean => {
+  const values = new Map(one.map(({ rowId, value }) => [rowId, value]))
+  return one.length === other.length && other.every(({ rowId, value }) => values.get(rowId) === value)
+}
+
+const hasSchema = (tx: SqliteTx, baseId: string, version: number): boolean =>
+  tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).get()?.version === version
+
 /** Part of creating a page that is a row. */
-export const insertBaseRow = (tx: SqliteTx, { row, cells }: BaseRowWrite): void => {
+export const insertBaseRow = (tx: SqliteTx, { row, cells, schemaVersion }: BaseRowWrite): void => {
+  if (!hasSchema(tx, row.baseId, schemaVersion)) throw new BaseChangedError()
   tx.insert(baseRows).values(row).run()
   insertCells(tx, cells)
 }
@@ -34,6 +43,17 @@ const removeBase = (tx: SqliteTx, baseId: string): void => {
   tx.delete(baseViews).where(eq(baseViews.baseId, baseId)).run()
   tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId)).run()
   tx.delete(bases).where(eq(bases.id, baseId)).run()
+}
+
+const insertBase = (tx: SqliteTx, base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[]): void => {
+  tx.insert(bases).values(base).run()
+  for (const chunk of chunksOf(properties)) tx.insert(baseProperties).values(chunk).run()
+  for (const chunk of chunksOf(views)) tx.insert(baseViews).values(chunk).run()
+}
+
+const insertRows = (tx: SqliteTx, writes: readonly BaseRowWrite[]): void => {
+  for (const chunk of chunksOf(writes.map(({ row }) => row))) tx.insert(baseRows).values(chunk).run()
+  insertCells(tx, writes.flatMap(({ cells }) => cells))
 }
 
 /** Part of deleting a page for good: it is no longer a row, and the Bases that belong to it go. */
@@ -81,11 +101,15 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     return base
   },
   async create(base, properties, views) {
+    db.transaction((tx) => insertBase(tx, base, properties, views))
+    await db.$syncAfterWrite?.()
+  },
+  async replace(base, properties, views, rows) {
     db.transaction((tx) => {
-      tx.insert(bases).values(base).run()
-      if (properties.length) tx.insert(baseProperties).values([...properties]).run()
-      if (views.length) tx.insert(baseViews).values([...views]).run()
-    })
+      removeBase(tx, base.id)
+      insertBase(tx, base, properties, views)
+      insertRows(tx, rows)
+    }, IMMEDIATE)
     await db.$syncAfterWrite?.()
   },
   async update(id, changes) {
@@ -104,6 +128,8 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     const written = db.transaction((tx) => {
       const base = tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).get()
       if (base?.version !== expectedVersion) return false
+      // A cell that was edited since it was read would be overwritten with what it said before.
+      if (refill && !sameCells(refill.from, tx.select().from(baseCells).where(eq(baseCells.propertyId, refill.propertyId)).all())) return false
       tx.update(bases).set({ schemaVersion: expectedVersion + 1, updatedAt: now }).where(eq(bases.id, baseId)).run()
       const replaced = [...remove, ...put.map(({ id }) => id)]
       if (replaced.length) tx.delete(baseProperties).where(and(eq(baseProperties.baseId, baseId), inArray(baseProperties.id, replaced))).run()
@@ -139,8 +165,15 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     return written
   },
   async removeView(id) {
-    db.delete(baseViews).where(eq(baseViews.id, id)).run()
+    const removed = db.transaction((tx) => {
+      const view = tx.select({ baseId: baseViews.baseId, pageId: baseViews.pageId }).from(baseViews).where(eq(baseViews.id, id)).get()
+      if (view && view.pageId === null
+        && tx.select({ id: baseViews.id }).from(baseViews).where(and(eq(baseViews.baseId, view.baseId), isNull(baseViews.pageId))).all().length < 2) return false
+      tx.delete(baseViews).where(eq(baseViews.id, id)).run()
+      return true
+    }, IMMEDIATE)
     await db.$syncAfterWrite?.()
+    return removed
   },
 
   async listRows(baseId, after, limit) {
@@ -170,15 +203,23 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     if (!propertyIds.length) return []
     return db.select().from(baseCells).where(inArray(baseCells.propertyId, [...propertyIds])).all()
   },
-  async addRows(writes) {
-    db.transaction((tx) => {
-      for (const chunk of chunksOf(writes.map(({ row }) => row))) tx.insert(baseRows).values(chunk).run()
-      insertCells(tx, writes.flatMap(({ cells }) => cells))
-    })
-    await db.$syncAfterWrite?.()
+  async listRowPaths(baseIds) {
+    return chunksOf(baseIds).flatMap((chunk) =>
+      db.select({ path: pages.path }).from(baseRows).innerJoin(pages, eq(pages.id, baseRows.pageId))
+        .where(inArray(baseRows.baseId, chunk)).all().map(({ path }) => path))
   },
-  async changeRow({ rowId, expectedVersion, now, updatedBy, position, cells = [] }) {
+  async addRows(writes) {
     const written = db.transaction((tx) => {
+      if (!writes.every(({ row, schemaVersion }) => hasSchema(tx, row.baseId, schemaVersion))) return false
+      insertRows(tx, writes)
+      return true
+    }, IMMEDIATE)
+    await db.$syncAfterWrite?.()
+    return written
+  },
+  async changeRow({ rowId, base, expectedVersion, now, updatedBy, position, cells = [] }) {
+    const written = db.transaction((tx) => {
+      if (!hasSchema(tx, base.id, base.schemaVersion)) return null
       const row = tx.select({ version: baseRows.version }).from(baseRows).where(eq(baseRows.pageId, rowId)).get()
       if (!row || (expectedVersion !== undefined && row.version !== expectedVersion)) return null
       const version = row.version + 1

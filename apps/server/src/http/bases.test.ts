@@ -180,7 +180,7 @@ test('a backup brings a Base back, also on another server', async () => {
   const elsewhere = await start()
   const restored = await elsewhere.must(elsewhere.admin.send('POST', '/api/import/site', { pages: backup.pages, bases: backup.bases }))
   expect(restored.results.every(({ ok }: { ok: boolean }) => ok)).toBe(true)
-  expect(restored.bases).toEqual([{ id: base.id, name: 'Books', ok: true, rows: 3, skippedRows: 0, skippedValues: 0 }])
+  expect(restored.bases).toEqual([{ id: base.id, name: 'Books', ok: true, rows: 3, skippedRows: 0, skippedValues: 0, keptRows: 0 }])
   const after = await all(elsewhere.admin.send)
   const cells = ({ rows }: typeof before) => rows.map(({ path, title, values }: any) => [path, title, values[pages]])
   expect(cells(after)).toEqual(cells(before))

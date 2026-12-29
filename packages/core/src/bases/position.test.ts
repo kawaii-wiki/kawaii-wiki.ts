@@ -27,6 +27,21 @@ describe('positions', () => {
     expect(first.length).toBeLessThan(40)
   })
 
+  test('a list that only grows at its end stays in order and short', () => {
+    const list = [positionBetween(null, null)]
+    for (let count = 0; count < 60_000; count += 1) list.push(positionBetween(list.at(-1)!, null))
+    expect(list.every((position, index) => isPosition(position) && (index === 0 || position > list[index - 1]!))).toBe(true)
+    expect(Math.max(...list.map((position) => position.length))).toBeLessThan(10)
+  })
+
+  test('adding behind any position gives a later one', () => {
+    for (const before of ['1', 'y', 'yz', 'z', 'z01', 'z0z', 'zyz', 'zz', 'zz001', 'a0001', 'zzzz5']) {
+      const next = positionBetween(before, null)
+      expect(isPosition(next)).toBe(true)
+      expect(next > before).toBe(true)
+    }
+  })
+
   test('many entries at once are in order and leave room', () => {
     const before = positionBetween(null, null)
     const list = [before, ...positionsAfter(before, 1_300)]

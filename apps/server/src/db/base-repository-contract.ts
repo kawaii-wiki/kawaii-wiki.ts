@@ -1,6 +1,6 @@
 /** What every driver must do for Bases. Called from each driver's own test file. */
 import { expect } from 'bun:test'
-import type { BaseCell, BasePropertyRecord, BaseRecord, BaseRepository, BaseRowWrite, BaseViewRecord } from '../repositories/bases.ts'
+import { type BaseCell, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../repositories/bases.ts'
 import type { PageRecord, PageRevisionRecord, PageWriteRepository } from '../repositories/pages.ts'
 
 const pageOf = (id: string, path: string): PageRecord => ({
@@ -25,7 +25,8 @@ const view: BaseViewRecord = {
 }
 const cell = (rowId: string, propertyId: string, value: string): BaseCell => ({ rowId, propertyId, value })
 const rowWrite = (pageId: string, position: string, cells: readonly BaseCell[] = []): BaseRowWrite =>
-  ({ row: { pageId, baseId: 'base', position, version: 1, updatedBy: 'ana', updatedAt: 1 }, cells })
+  ({ row: { pageId, baseId: 'base', position, version: 1, updatedBy: 'ana', updatedAt: 1 }, cells, schemaVersion: 1 })
+const current = { id: 'base', schemaVersion: 1 }
 const sorted = (cells: readonly BaseCell[]): string[] => cells.map(({ rowId, propertyId, value }) => `${rowId} ${propertyId} ${value}`).sort()
 
 export const checkBaseRepository = async (bases: BaseRepository, pages: PageWriteRepository): Promise<void> => {
@@ -64,13 +65,13 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
 
   // Of two people who change the same version of a row, one is told to look again.
   const change = (expectedVersion: number | undefined, value: string | null) =>
-    bases.changeRow({ rowId: 'eel', expectedVersion, now: 5, updatedBy: 'ben', cells: [{ propertyId: 'size', value }] })
+    bases.changeRow({ rowId: 'eel', base: current, expectedVersion, now: 5, updatedBy: 'ben', cells: [{ propertyId: 'size', value }] })
   expect((await Promise.all([change(1, '71'), change(1, '72')])).sort()).toEqual([2, null])
   expect(await change(1, '73')).toBeNull()
   expect(await change(undefined, null)).toBe(3)
   expect(await bases.cellsOfRows(['eel'])).toEqual([])
-  expect(await bases.changeRow({ rowId: 'eel', now: 6, updatedBy: 'ben', position: 'x' })).toBe(4)
-  expect(await bases.changeRow({ rowId: 'gone', now: 6, updatedBy: 'ben' })).toBeNull()
+  expect(await bases.changeRow({ rowId: 'eel', base: current, now: 6, updatedBy: 'ben', position: 'x' })).toBe(4)
+  expect(await bases.changeRow({ rowId: 'gone', base: current, now: 6, updatedBy: 'ben' })).toBeNull()
   expect((await bases.listRows('base', null, 9)).map(({ id }) => id)).toEqual(['carp', 'koi', 'eel'])
   await bases.setPositions([{ id: 'eel', position: 'a' }])
   expect((await bases.findRows(['eel']))[0]).toMatchObject({ position: 'a', version: 4, updatedBy: 'ben', updatedAt: 6 })
@@ -81,9 +82,15 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
 
   // The properties change as a whole, and only for whoever saw the current ones.
   const converted = { ...property('size', 'a', { type: 'text', name: 'Length' }), updatedAt: 7 }
+  // Cells that changed since they were read are not overwritten with what they said before.
+  expect(await bases.changeSchema({
+    baseId: 'base', expectedVersion: 1, now: 7, put: [converted], refill: { propertyId: 'size', from: [cell('carp', 'size', '39')], cells: [] },
+  })).toBe(false)
+  expect(await bases.find('base')).toMatchObject({ schemaVersion: 1 })
+  const from = await bases.cellsOfProperties(['size'])
   const schema = await Promise.all([1, 1].map((expectedVersion) => bases.changeSchema({
     baseId: 'base', expectedVersion, now: 7, put: [converted, property('note', 'c')], remove: ['water'],
-    refill: { propertyId: 'size', cells: [cell('carp', 'size', '"40"')] },
+    refill: { propertyId: 'size', from, cells: [cell('carp', 'size', '"40"')] },
   })))
   expect(schema.sort()).toEqual([false, true])
   expect(await bases.listProperties('base')).toEqual([converted, property('note', 'c')])
@@ -98,10 +105,20 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect(await bases.findView('view')).toEqual({ ...view, name: 'Every fish', config: '{"a":1}', version: 2, updatedAt: 8 })
   await bases.createView({ ...view, id: 'embedded', pageId: 'koi' })
   await bases.createView({ ...view, id: 'spare' })
-  await bases.removeView('spare')
+  expect(await bases.removeView('spare')).toBe(true)
+  // The last of the Base's own views stays; the one in a text does not count.
+  expect(await bases.removeView('view')).toBe(false)
+  // What was checked against earlier properties is not written.
+  expect(await bases.changeRow({ rowId: 'koi', base: current, now: 9, updatedBy: null })).toBeNull()
+  await addPage('late')
+  expect(await bases.addRows([rowWrite('late', 'k')])).toBe(false)
+  const lateRow = pageOf('later', 'fish/later')
+  expect(pages.create(lateRow, revisionOf(lateRow), rowWrite('later', 'k'))).rejects.toBeInstanceOf(BaseChangedError)
+  expect(await pages.findById('later')).toBeUndefined()
+  expect((await bases.listRowPaths(['base'])).sort()).toEqual(['fish/carp', 'fish/eel', 'fish/koi'])
 
   // Deleting a page for good takes its row and the views in its text along. A page in the trash keeps them.
-  await bases.changeRow({ rowId: 'koi', now: 9, updatedBy: null, cells: [{ propertyId: 'note', value: '"calm"' }] })
+  await bases.changeRow({ rowId: 'koi', base: { id: 'base', schemaVersion: 2 }, now: 9, updatedBy: null, cells: [{ propertyId: 'note', value: '"calm"' }] })
   await pages.purge('koi', 'fish/koi')
   expect(await bases.findRows(['koi'])).toEqual([])
   expect(await bases.cellsOfRows(['koi'])).toEqual([])

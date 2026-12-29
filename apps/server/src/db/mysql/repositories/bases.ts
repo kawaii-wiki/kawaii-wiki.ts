@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gt, inArray, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import { baseCells, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
-import type { BaseCell, BaseRepository, BaseRowWrite } from '../../../repositories/bases.ts'
+import { type BaseCell, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../../../repositories/bases.ts'
 
 type MysqlTx = Parameters<Parameters<MysqlDb['transaction']>[0]>[0]
 
@@ -14,8 +14,23 @@ const insertCells = async (tx: MysqlTx, cells: readonly BaseCell[]): Promise<voi
   for (const chunk of chunksOf(cells)) await tx.insert(baseCells).values(chunk)
 }
 
+const sameCells = (one: readonly BaseCell[], other: readonly BaseCell[]): boolean => {
+  const values = new Map(one.map(({ rowId, value }) => [rowId, value]))
+  return one.length === other.length && other.every(({ rowId, value }) => values.get(rowId) === value)
+}
+
+/**
+ * Whether the properties are still the given ones. The lock is shared, so rows can be written side by
+ * side, but not while the properties change or the Base is deleted.
+ */
+const hasSchema = async (tx: MysqlTx, baseId: string, version: number): Promise<boolean> => {
+  const [base] = await tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).limit(1).for('share')
+  return base?.version === version
+}
+
 /** Part of creating a page that is a row. */
-export const insertBaseRow = async (tx: MysqlTx, { row, cells }: BaseRowWrite): Promise<void> => {
+export const insertBaseRow = async (tx: MysqlTx, { row, cells, schemaVersion }: BaseRowWrite): Promise<void> => {
+  if (!await hasSchema(tx, row.baseId, schemaVersion)) throw new BaseChangedError()
   await tx.insert(baseRows).values(row)
   await insertCells(tx, cells)
 }
@@ -26,11 +41,24 @@ export const touchBaseRow = async (tx: MysqlTx, pageId: string, updatedBy: strin
 }
 
 const removeBase = async (tx: MysqlTx, baseId: string): Promise<void> => {
+  // Waits for rows that are being written, so that neither waits for the other's locks.
+  await tx.select({ id: bases.id }).from(bases).where(eq(bases.id, baseId)).for('update')
   await tx.delete(baseCells).where(inArray(baseCells.propertyId, tx.select({ id: baseProperties.id }).from(baseProperties).where(eq(baseProperties.baseId, baseId))))
   await tx.delete(baseRows).where(eq(baseRows.baseId, baseId))
   await tx.delete(baseViews).where(eq(baseViews.baseId, baseId))
   await tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId))
   await tx.delete(bases).where(eq(bases.id, baseId))
+}
+
+const insertBase = async (tx: MysqlTx, base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[]): Promise<void> => {
+  await tx.insert(bases).values(base)
+  for (const chunk of chunksOf(properties)) await tx.insert(baseProperties).values(chunk)
+  for (const chunk of chunksOf(views)) await tx.insert(baseViews).values(chunk)
+}
+
+const insertRows = async (tx: MysqlTx, writes: readonly BaseRowWrite[]): Promise<void> => {
+  for (const chunk of chunksOf(writes.map(({ row }) => row))) await tx.insert(baseRows).values(chunk)
+  await insertCells(tx, writes.flatMap(({ cells }) => cells))
 }
 
 /** Part of deleting a page for good: it is no longer a row, and the Bases that belong to it go. */
@@ -78,10 +106,13 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     return base
   },
   async create(base, properties, views) {
+    await db.transaction((tx) => insertBase(tx, base, properties, views))
+  },
+  async replace(base, properties, views, rows) {
     await db.transaction(async (tx) => {
-      await tx.insert(bases).values(base)
-      if (properties.length) await tx.insert(baseProperties).values([...properties])
-      if (views.length) await tx.insert(baseViews).values([...views])
+      await removeBase(tx, base.id)
+      await insertBase(tx, base, properties, views)
+      await insertRows(tx, rows)
     })
   },
   async update(id, changes) {
@@ -99,6 +130,8 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
       // The lock makes a second editor wait, and then see that the version has moved on.
       const [base] = await tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).limit(1).for('update')
       if (base?.version !== expectedVersion) return false
+      // A cell that was edited since it was read would be overwritten with what it said before.
+      if (refill && !sameCells(refill.from, await tx.select().from(baseCells).where(eq(baseCells.propertyId, refill.propertyId)))) return false
       await tx.update(bases).set({ schemaVersion: expectedVersion + 1, updatedAt: now }).where(eq(bases.id, baseId))
       const replaced = [...remove, ...put.map(({ id }) => id)]
       if (replaced.length) await tx.delete(baseProperties).where(and(eq(baseProperties.baseId, baseId), inArray(baseProperties.id, replaced)))
@@ -129,7 +162,17 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     })
   },
   async removeView(id) {
-    await db.delete(baseViews).where(eq(baseViews.id, id))
+    return db.transaction(async (tx) => {
+      const [view] = await tx.select({ baseId: baseViews.baseId, pageId: baseViews.pageId }).from(baseViews).where(eq(baseViews.id, id)).limit(1)
+      if (view && view.pageId === null) {
+        // Two people who delete the last two views at once go one after the other.
+        await tx.select({ id: bases.id }).from(bases).where(eq(bases.id, view.baseId)).for('update')
+        const own = await tx.select({ id: baseViews.id }).from(baseViews).where(and(eq(baseViews.baseId, view.baseId), isNull(baseViews.pageId))).for('update')
+        if (own.length < 2) return false
+      }
+      await tx.delete(baseViews).where(eq(baseViews.id, id))
+      return true
+    })
   },
 
   async listRows(baseId, after, limit) {
@@ -159,14 +202,21 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     if (!propertyIds.length) return []
     return db.select().from(baseCells).where(inArray(baseCells.propertyId, [...propertyIds]))
   },
+  async listRowPaths(baseIds) {
+    const found = await Promise.all(chunksOf(baseIds).map((chunk) =>
+      db.select({ path: pages.path }).from(baseRows).innerJoin(pages, eq(pages.id, baseRows.pageId)).where(inArray(baseRows.baseId, chunk))))
+    return found.flat().map(({ path }) => path)
+  },
   async addRows(writes) {
-    await db.transaction(async (tx) => {
-      for (const chunk of chunksOf(writes.map(({ row }) => row))) await tx.insert(baseRows).values(chunk)
-      await insertCells(tx, writes.flatMap(({ cells }) => cells))
+    return db.transaction(async (tx) => {
+      for (const { row, schemaVersion } of writes) if (!await hasSchema(tx, row.baseId, schemaVersion)) return false
+      await insertRows(tx, writes)
+      return true
     })
   },
-  async changeRow({ rowId, expectedVersion, now, updatedBy, position, cells = [] }) {
+  async changeRow({ rowId, base, expectedVersion, now, updatedBy, position, cells = [] }) {
     return db.transaction(async (tx) => {
+      if (!await hasSchema(tx, base.id, base.schemaVersion)) return null
       const [row] = await tx.select({ version: baseRows.version }).from(baseRows).where(eq(baseRows.pageId, rowId)).limit(1).for('update')
       if (!row || (expectedVersion !== undefined && row.version !== expectedVersion)) return null
       const version = row.version + 1

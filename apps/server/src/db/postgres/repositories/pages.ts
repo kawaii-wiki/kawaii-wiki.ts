@@ -1,9 +1,8 @@
-import { and, asc, desc, eq, getTableColumns, lt, ne, notExists, sql } from 'drizzle-orm'
+import { asc, desc, eq, getTableColumns, lt, ne, sql } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { SearchIndexer } from '../../../services/search.ts'
 import type { PostgresDb } from '../client.ts'
 import {
-  baseRows,
   pageAnalytics,
   pageAssetRefs,
   pageComments,
@@ -54,12 +53,9 @@ export const createPostgresPageReadRepository = (db: PostgresDb): PageReadReposi
     return db.select().from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path))
   },
 
-  async listActiveSummaries({ withoutBaseRows = false } = {}) {
+  async listActiveSummaries() {
     const { content: _content, renderedHtml: _renderedHtml, toc: _toc, ...summary } = getTableColumns(pages)
-    return db.select(summary).from(pages).where(and(
-      eq(pages.lifecycle, 'active'),
-      withoutBaseRows ? notExists(db.select({ one: sql`1` }).from(baseRows).where(eq(baseRows.pageId, pages.id))) : undefined,
-    )).orderBy(asc(pages.path))
+    return db.select(summary).from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path))
   },
 
   async listInactive() {

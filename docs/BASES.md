@@ -23,24 +23,32 @@ and in the text of other pages.
 - **A view of a Base that exists already**: the dialog in the editor offers it.
   Such a view has a filter and an order of its own. The rows are the same.
 
-New rows become pages below the page of the Base, with its status. A page that
-exists can be made a row through the API.
+New rows become pages below the page of the Base, with its status; when that
+page is planned for later, they wait for the same moment. A default value that
+leads to a page or person who is gone is left out. A page that exists can be made
+a row through the API. The navigation leaves out the rows of the Bases that the
+reader can see.
 
 ## Who may see and change it
 
 | What | Who |
 | --- | --- |
 | The Base, its properties and views | Whoever may read the page it belongs to |
-| Changes to these | Whoever may edit that page |
+| Changes to these, adding and copying views | Whoever may edit that page |
+| A view in the text of another page | Whoever may edit that page |
+| Deleting the Base | Whoever may delete its page |
 | A row and its values | Whoever may read the page of the Base **and** the page of the row |
-| New rows | Whoever may edit the page of the Base |
+| New rows | Whoever may edit the page of the Base and create pages below it |
 | Taking a row out | Whoever may edit both pages |
 | Changes to the values of a row | Whoever may see the Base and edit the page of the row |
 
-There are no other permissions. Rows that a reader may not see are left out
+There are no other permissions. Whoever may edit the Base or one of its rows can
+look for people to put into cells. Rows that a reader may not see are left out
 before anything is filtered, counted, grouped or added up, so that no number,
 no group and no event tells that they exist. A value that refers to a page, a
-person or a file the reader may not see remains as an id without a name.
+person or a file the reader may not see remains as an id without a name. A file
+in a cell counts as used by the page of the row, so it is not offered for
+clean-up, and it is only listed for people who may see such a page.
 
 Trying out a filter, an order or a group changes nothing for others until an
 editor saves the view. A link to a view carries settings that are not saved.
@@ -64,7 +72,12 @@ editor saves the view. A link to a view carries settings that are not saved.
 - A day is the same day for everyone. A time is stored with its time zone and
   shown on the reader's clock.
 - Changing the type of a property shows first which cells cannot be converted,
-  and what they say. Nothing is changed before that is accepted.
+  and what they say. Nothing is changed before that is accepted. A cell is listed
+  whenever the new type cannot hold all of it: a text is only a yes or no, a
+  number, a date, a person or a page when the whole of it says so.
+- Options and the list of lost cells come from the rows that the editor can see.
+  If a row they cannot see would lose its value or need a new option, the change
+  is refused, and someone who sees every row has to make it.
 - A type that this version does not know is kept with its values. It is shown
   as it is and cannot be edited.
 
@@ -82,7 +95,8 @@ editor saves the view. A link to a view carries settings that are not saved.
 | The page of the Base is purged | The same as deleting the Base |
 | A person, page or file that a value refers to | The value keeps the id and is shown as unknown. If the page comes back, so does its name |
 
-An archived Base can be read, but not changed, until it is restored.
+An archived Base can be read, but not changed, until it is restored. That
+includes the views of it in the texts of pages.
 
 ## Filters, orders, groups and totals
 
@@ -140,8 +154,10 @@ one query bounded instead.
 | Rows that a query with an order, a group or a total may look at | 50,000 |
 | Time of one query | 5 seconds |
 | Conditions of a filter, and depth of its groups | 50, and 4 |
+| Conditions and groups of a filter together | 100 |
 | Properties to sort by, and levels of groups | 10, and 2 |
-| Groups in one answer | 200 |
+| Groups in one answer, those within others included | 200 |
+| Rows of all groups of one answer together | 1,000 |
 | Properties and views of a Base | 200, and 100 |
 
 A query beyond a limit is refused with a message that names it. It is never cut
@@ -222,4 +238,5 @@ properties, views, rows and values. The site import takes the JSON file; from a
 ZIP export, take `manifest.json`. Ids stay the same, so views in texts keep
 working. References to pages follow the pages to another server; people and files
 are kept if they exist there, and the result of the import counts what was left
-out.
+out. A Base that is there already is replaced as a whole or not at all. Rows
+that were added to it after the backup was made stay rows.

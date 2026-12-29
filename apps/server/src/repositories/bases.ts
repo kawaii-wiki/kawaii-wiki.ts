@@ -106,6 +106,15 @@ export interface RowPlace {
 export interface BaseRowWrite {
   readonly row: BaseRowRecord
   readonly cells: readonly BaseCell[]
+  /** The version of the properties that the cells were checked against. */
+  readonly schemaVersion: number
+}
+
+/** The properties changed, or the Base went, after the cells of a new row were checked. Nothing was written. */
+export class BaseChangedError extends Error {
+  constructor() {
+    super('The Base changed while a row was being written')
+  }
 }
 
 export interface BaseSchemaWrite {
@@ -115,12 +124,14 @@ export interface BaseSchemaWrite {
   readonly put?: readonly BasePropertyRecord[]
   /** Properties to remove, with their cells. */
   readonly remove?: readonly string[]
-  /** Replaces all cells of a property, when its type changes. */
-  readonly refill?: { readonly propertyId: string; readonly cells: readonly BaseCell[] }
+  /** Replaces all cells of a property, when its type changes. `from` are the cells that `cells` were made of. */
+  readonly refill?: { readonly propertyId: string; readonly from: readonly BaseCell[]; readonly cells: readonly BaseCell[] }
 }
 
 export interface BaseRowChange {
   readonly rowId: string
+  /** Write only while the properties of the Base are still the ones the values were checked against. */
+  readonly base: { readonly id: string; readonly schemaVersion: number }
   /** Write only while the row still has this version. */
   readonly expectedVersion?: number
   readonly now: number
@@ -139,7 +150,15 @@ export interface BaseRepository {
   remove(id: string): Promise<void>
 
   listProperties(baseId: string): Promise<BasePropertyRecord[]>
-  /** All in one transaction. Returns false, and writes nothing, when the version is not the expected one. */
+  /**
+   * Puts a Base in the place of the one with its id, if there is one. All in one transaction: when it
+   * cannot be written, what was there stays.
+   */
+  replace(base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[], rows: readonly BaseRowWrite[]): Promise<void>
+  /**
+   * All in one transaction. Returns false, and writes nothing, when the version is not the expected
+   * one, or the cells to refill are no longer the ones given.
+   */
   changeSchema(write: BaseSchemaWrite): Promise<boolean>
 
   listViews(baseId: string): Promise<BaseViewRecord[]>
@@ -147,7 +166,8 @@ export interface BaseRepository {
   createView(view: BaseViewRecord): Promise<void>
   /** Returns false when the view is gone or has another version. */
   updateView(id: string, expectedVersion: number, changes: Partial<Pick<BaseViewRecord, 'name' | 'type' | 'config' | 'position' | 'updatedAt'>>): Promise<boolean>
-  removeView(id: string): Promise<void>
+  /** Returns false, and removes nothing, when it is the last of the Base's own views. */
+  removeView(id: string): Promise<boolean>
 
   /** Rows in their own order, starting after a place. */
   listRows(baseId: string, after: RowPlace | null, limit: number): Promise<BaseRowEntry[]>
@@ -157,9 +177,11 @@ export interface BaseRepository {
   cellsOfRows(rowIds: readonly string[]): Promise<BaseCell[]>
   /** Some columns of all rows. */
   cellsOfProperties(propertyIds: readonly string[]): Promise<BaseCell[]>
-  /** Turns existing pages into rows. */
-  addRows(writes: readonly BaseRowWrite[]): Promise<void>
-  /** Returns the new version, or null when the row is gone or has another version. */
+  /** The paths of the pages that are rows of these Bases. */
+  listRowPaths(baseIds: readonly string[]): Promise<string[]>
+  /** Turns existing pages into rows. Returns false, and writes nothing, when the Base of one has changed. */
+  addRows(writes: readonly BaseRowWrite[]): Promise<boolean>
+  /** Returns the new version, or null when the row is gone, has another version, or the properties changed. */
   changeRow(change: BaseRowChange): Promise<number | null>
   /** Spreads the rows out again when there is no room left between two of them. */
   setPositions(places: readonly RowPlace[]): Promise<void>

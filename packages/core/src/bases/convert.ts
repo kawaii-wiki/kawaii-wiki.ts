@@ -22,24 +22,57 @@ export interface Conversion {
 }
 
 const TRUE_WORDS = new Set(['true', 'yes', '1', 'x', '✓', 'はい', '済'])
+const FALSE_WORDS = new Set(['', 'false', 'no', '0', 'いいえ', '未'])
+/** A number as people write it, with a currency or percent sign and commas between thousands. */
+const NUMBER = /^[+-]?[¥$€£]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:e[+-]?\d+)?[%円]?$/i
+/** A day alone, or a date as `dateText` writes it: a start, perhaps `/end`, perhaps a time zone. */
+const DAY = /^(\d{4})(?:-|\/|\.|年)(\d{1,2})(?:-|\/|\.|月)(\d{1,2})日?$/
+const WRITTEN_DATE = /^(\d{4}-\d{2}-\d{2}(?:T[^\s/]+)?)(?:\/(\d{4}-\d{2}-\d{2}(?:T[^\s/]+)?))?(?: (\S+))?$/
 const isOptionType = (type: string): boolean => type === 'select' || type === 'status' || type === 'multi_select'
+const isReferenceType = (type: string): boolean => type === 'person' || type === 'file' || type === 'page'
 
-const toInput = (from: BaseProperty, to: BaseProperty, value: Json, names: ValueNames): unknown => {
+/** What a name in a text stands for, for a type that refers to something. */
+export interface ValueFinder {
+  readonly person?: (name: string) => string | undefined
+  readonly page?: (name: string) => string | undefined
+}
+
+/** The value for the new type, or `undefined` when the new type cannot hold all that the cell says. */
+const toInput = (from: BaseProperty, to: BaseProperty, value: Json, names: ValueNames, find: ValueFinder): unknown => {
   const text = valueText(from, value, names)
-  const sameItems = ['person', 'file', 'page'].includes(to.type) && from.type === to.type
-  if (sameItems || (from.type === 'date' && to.type === 'date')) return value
+  if (from.type === to.type && (isReferenceType(to.type) || to.type === 'date')) return value
   switch (to.type) {
     case 'number': {
       if (typeof value === 'boolean') return 1
-      const digits = text.normalize('NFKC').replace(/[\s,¥$€£%]/g, '')
-      return digits !== '' && Number.isFinite(Number(digits)) ? Number(digits) : undefined
+      const written = text.normalize('NFKC').trim()
+      const digits = written.replace(/[,¥$€£%円]/g, '')
+      return NUMBER.test(written) && /\d/.test(digits) && Number.isFinite(Number(digits)) ? Number(digits) : undefined
     }
-    case 'checkbox': return typeof value === 'number' ? value !== 0 : typeof value === 'boolean' ? value : TRUE_WORDS.has(text.trim().toLowerCase())
+    case 'checkbox': {
+      if (typeof value === 'boolean') return value
+      const word = text.normalize('NFKC').trim().toLowerCase()
+      return TRUE_WORDS.has(word) ? true : FALSE_WORDS.has(word) ? false : undefined
+    }
     case 'date': {
-      const [, year, month, day] = /^\s*(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/.exec(text) ?? []
-      return year ? `${year}-${month!.padStart(2, '0')}-${day!.padStart(2, '0')}` : undefined
+      const written = text.normalize('NFKC').trim()
+      const [, year, month, day] = DAY.exec(written) ?? []
+      if (year) return `${year}-${month!.padStart(2, '0')}-${day!.padStart(2, '0')}`
+      const [, start, end, timeZone] = WRITTEN_DATE.exec(written) ?? []
+      return start ? { start, ...(end ? { end } : {}), ...(timeZone ? { timeZone } : {}) } : undefined
     }
-    default: return text
+    case 'person':
+    case 'page':
+    case 'file': {
+      // A text is not an id: each name has to lead to one person or page. Files are chosen in the wiki.
+      const found = text.split(',').map((name) => name.trim()).filter(Boolean)
+        .map((name) => to.type === 'file' ? undefined : find[to.type as 'person' | 'page']?.(name))
+      return found.every((id) => id !== undefined) ? found : undefined
+    }
+    default: {
+      // An id without a name must not take the name's place.
+      const nameOf = isReferenceType(from.type) ? names[from.type as 'person' | 'file' | 'page'] : undefined
+      return nameOf && (value as string[]).some((id) => nameOf(id) === undefined) ? undefined : text
+    }
   }
 }
 
@@ -71,6 +104,7 @@ export const planConversion = (
   cells: readonly CellValue[],
   newId: () => string,
   names: ValueNames = {},
+  find: ValueFinder = {},
 ): Result<Conversion, AppError> => {
   if (!isEditableType(to.type) || !isEditableType(from.type)) return err(validationError(`"${from.name}" cannot be changed to this type`, 'type'))
   const inherited = isOptionType(to.type) && isOptionType(from.type)
@@ -100,7 +134,7 @@ export const planConversion = (
       const ids = texts.map((text) => text.trim()).filter(Boolean).map(optionFor)
       input = ids.includes(null) || (to.type !== 'multi_select' && ids.length > 1) ? undefined : to.type === 'multi_select' ? ids : ids[0] ?? null
     } else {
-      input = toInput(from, { ...from, type: to.type, config: parsed.value }, value, names)
+      input = toInput(from, { ...from, type: to.type, config: parsed.value }, value, names, find)
     }
     const target: BaseProperty = { ...from, type: to.type, config: { ...parsed.value, ...(isOptionType(to.type) ? { options } : {}) } }
     const converted = input === undefined ? null : parseValue(target, input)

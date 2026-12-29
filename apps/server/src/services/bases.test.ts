@@ -144,13 +144,140 @@ test('options are told apart by id: a new name keeps the cells, a removed option
   expect(value(await bases.query(viewer, base.id, { filter: { property, operator: 'empty' } })).rows.map(({ title }) => title)).toEqual(['Two'])
 })
 
-test('a preview counts the cells of hidden rows without telling whose they are', async () => {
+test('a preview shows nothing of hidden rows, and a change that would lose or show their values is refused', async () => {
+  const { bases, base, id, add } = await withBase(['text', 'number'])
+  await add('One', { [id('text')]: 'abc', [id('number')]: 1 })
+  await add('Hidden', { [id('text')]: 'secret text', [id('number')]: 2 })
+  const someone = restricted('page:read', 'tasks/hidden')
+  const change = (property: string, type: string, dryRun: boolean) =>
+    bases.updateProperty(someone, base.id, id(property), { type, expectedVersion: 1, dryRun, acceptLoss: true })
+  // To a number, "secret text" would be lost; to options, it would become the name of one.
+  for (const type of ['number', 'select']) {
+    expect(await kindOf(change('text', type, true))).toBe('conflict')
+    expect(await kindOf(change('text', type, false))).toBe('conflict')
+  }
+  // What keeps every value of the hidden row is converted with the rest.
+  expect(value(await change('number', 'text', true))).toMatchObject({ lost: 0, failures: [] })
+  value(await change('number', 'text', false))
+  expect(value(await bases.query(admin, base.id, {})).rows.map(({ values }) => values[id('number')])).toEqual(['1', '2'])
+  // Someone who sees every row is shown what would be lost.
+  const preview = value(await bases.updateProperty(admin, base.id, id('text'), { type: 'number', expectedVersion: 2, dryRun: true }))
+  expect(preview.failures.map(({ title }) => title)).toEqual(['One', 'Hidden'])
+})
+
+test('text becomes people and pages by their names, and what names nothing is listed', async () => {
+  const { bases, pages, base, id, add } = await withBase(['text'])
+  value(await pages.create({ path: 'guide', title: 'The guide', content: '', status: 'verified' }, editor))
+  await add('One', { [id('text')]: 'The guide' })
+  await add('Two', { [id('text')]: 'guide, nothing' })
+  const change = value(await bases.updateProperty(editor, base.id, id('text'), { type: 'page', expectedVersion: 1, acceptLoss: true }))
+  expect(change.lost).toBe(1)
+  expect(value(await bases.query(editor, base.id, {})).rows.map(({ values }) => values[id('text')]))
+    .toEqual([[value(await pages.getByPath('guide')).id], undefined])
+})
+
+test('a cell edited while its property is converted is converted as it says then', async () => {
   const { bases, base, id, add } = await withBase(['text'])
-  await add('One', { [id('text')]: 'abc' })
-  await add('Hidden', { [id('text')]: 'secret text' })
-  const preview = value(await bases.updateProperty(restricted('page:read', 'tasks/hidden'), base.id, id('text'), { type: 'number', expectedVersion: 1, dryRun: true }))
-  expect(preview.lost).toBe(2)
-  expect(preview.failures.map(({ title }) => title)).toEqual(['One'])
+  const row = await add('One', { [id('text')]: '1' })
+  const [changed, edited] = await Promise.all([
+    bases.updateProperty(editor, base.id, id('text'), { type: 'number', expectedVersion: 1, acceptLoss: true }),
+    bases.updateRow(editor, base.id, row.id, { values: { [id('text')]: '2' } }),
+  ])
+  value(changed)
+  // The edit is there, as a number, or it was refused; it is not silently gone.
+  const now = value(await bases.row(editor, base.id, row.id)).row.values[id('text')]
+  expect(now).toBe(edited.ok ? 2 : 1)
+})
+
+test('new rows go behind all rows, also when positions have grown long', async () => {
+  const { db, bases, pages, base, add } = await withBase()
+  const rows = [await add('A'), await add('B')]
+  const long = `z${'0'.repeat(110)}`
+  rows.forEach((row, index) => db.$client.prepare('UPDATE base_rows SET position = ? WHERE page_id = ?').run(`${long}${index + 1}`, row.id))
+  await add('C')
+  value(await pages.create({ path: 'd', title: 'D', content: '', status: 'verified' }, editor))
+  value(await bases.adoptPage(editor, base.id, 'd'))
+  const after = value(await bases.query(viewer, base.id, {})).rows
+  expect(after.map(({ title }) => title)).toEqual(['A', 'B', 'C', 'D'])
+  expect(after.every(({ position }) => position.length < 10)).toBe(true)
+})
+
+test('a default that leads nowhere is left out, and rows of a planned page are planned with it', async () => {
+  const { bases, pages, base } = await withBase(['text'])
+  value(await pages.create({ path: 'target', title: 'Target', content: '', status: 'verified' }, editor))
+  const target = value(await pages.getByPath('target')).id
+  const changed = value(await bases.addProperty(editor, base.id, { name: 'about', type: 'page', config: { default: [target] }, expectedVersion: 1 }))
+  value(await pages.remove('target', admin))
+  const row = value(await bases.addRow(editor, base.id, { title: 'One' })).row
+  expect(row.values[changed.property.id]).toBeUndefined()
+
+  const publishAt = Date.now() + 86_400_000
+  value(await pages.create({ path: 'soon', title: 'Soon', content: '', status: 'verified', publishAt }, editor))
+  const planned = value(await bases.create(editor, { page: 'soon' }))
+  value(await bases.addRow(editor, planned.id, { title: 'Early' }))
+  expect(value(await pages.getByPath('soon/early')).publishAt).toBe(publishAt)
+  expect(await kindOf(bases.query(null, planned.id, {}))).toBe('not_found')
+})
+
+test('a file in a cell is in use, and is named only to those who see a row with it', async () => {
+  const { services, bases, base, id, add } = await withBase(['file'])
+  const map = value(await services.assets.record({ filename: 'map.png', storageName: 'map.png', mime: 'image/png', size: 1, authorId: editor.id }, editor))
+  await add('Hidden', { [id('file')]: [map.id] })
+  expect(value(await services.assets.orphans(admin))).toEqual([])
+  expect(await services.assets.accessPaths('map.png')).toEqual(['tasks/hidden'])
+  const someone = restricted('page:read', 'tasks/hidden')
+  expect(await services.assets.findVisible([map.id], someone)).toEqual([])
+  expect(value(await services.assets.list(someone))).toEqual([])
+  expect((await services.assets.findVisible([map.id], viewer)).map(({ filename }) => filename)).toEqual(['map.png'])
+  expect(value(await bases.query(viewer, base.id, {})).references.files[map.id]).toMatchObject({ name: 'map.png' })
+})
+
+test('navigation leaves out only the rows of Bases that the reader can see', async () => {
+  const { services, bases, pages, base, add } = await withBase()
+  await add('One')
+  value(await pages.create({ path: 'kept', title: 'Kept', content: '', status: 'verified' }, editor))
+  value(await bases.adoptPage(editor, base.id, 'kept'))
+  expect([...await services.bases.rowPages(viewer)].sort()).toEqual(['kept', 'tasks/one'])
+  expect([...await services.bases.rowPages(restricted('page:read', 'tasks'))]).toEqual([])
+  value(await pages.remove('tasks', admin))
+  expect([...await services.bases.rowPages(viewer)]).toEqual([])
+})
+
+test('someone who edits only rows can choose people, and an archived Base keeps the views in texts as they are', async () => {
+  const { bases, pages, base, add } = await withBase()
+  await add('One')
+  const rowEditor: Principal = { id: 'someone', role: 'editor', policy: { pageRules: [{ subjectType: 'user', subjectId: 'someone', action: 'page:update', effect: 'deny', matcher: 'exact', pattern: 'tasks' }] } }
+  expect(await kindOf(bases.people(rowEditor, base.id, ''))).toBe('ok')
+  expect(await kindOf(bases.people(viewer, base.id, ''))).toBe('forbidden')
+  value(await pages.create({ path: 'notes', title: 'Notes', content: '', status: 'verified' }, editor))
+  const embedded = value(await bases.addView(editor, base.id, { name: 'Here', page: 'notes' }))
+  value(await bases.update(editor, base.id, { lifecycle: 'archived' }))
+  expect(await kindOf(bases.updateView(editor, embedded.id, { name: 'x', expectedVersion: 1 }))).toBe('conflict')
+  expect(await kindOf(bases.removeView(editor, embedded.id))).toBe('conflict')
+  expect(await kindOf(bases.addView(editor, base.id, { name: 'x', page: 'notes' }))).toBe('conflict')
+})
+
+test('a grouped answer holds a bounded number of rows, and each group continues from what it shows', async () => {
+  const { db, services, base, id, add } = await withBase(['checkbox'])
+  for (let index = 0; index < 6; index += 1) await add(`Row ${index}`, { [id('checkbox')]: index < 3 })
+  const small = createBaseService({
+    repository: createDatabaseRepositories(db).bases, pages: services.pages, access: services.pageAccess, assets: services.assets,
+    users: async () => [], timeZone: () => 'UTC', queryLimits: { groupedRows: 4 },
+  })
+  const groupBy = [id('checkbox')]
+  const { groups } = value(await small.query(viewer, base.id, { groupBy }))
+  expect(groups!.map(({ total, rows }) => [total, rows.length])).toEqual([[3, 2], [3, 2]])
+  const rest = value(await small.query(viewer, base.id, { groupBy, group: [groups![0]!.key], cursor: groups![0]!.cursor }))
+  expect(rest.rows).toHaveLength(1)
+  // A cursor belongs to the filter it was made with.
+  expect(await kindOf(small.query(viewer, base.id, { groupBy, group: [groups![0]!.key], cursor: groups![0]!.cursor, search: 'Row' }))).toBe('validation')
+})
+
+test('a date is the same value however its keys are ordered', async () => {
+  const { bases, base, id, add } = await withBase(['date'])
+  const row = await add('One', { [id('date')]: { start: '2026-03-01', end: '2026-03-02' } })
+  const patch = bases.updateRow(editor, base.id, row.id, { values: { [id('date')]: '2026-04-01' }, expected: { [id('date')]: { end: '2026-03-02', start: '2026-03-01' } } })
+  expect(await kindOf(patch)).toBe('ok')
 })
 
 test('views have settings of their own, also those in the text of another page', async () => {

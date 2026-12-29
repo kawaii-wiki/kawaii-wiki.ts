@@ -8,7 +8,8 @@ import { addDays, addMonths, dayOf, daysOf, isDay, startOf, weekdayOf } from './
 import { type BaseProperty, type BaseRow, type DateValue, type Json, TITLE_PROPERTY } from './model.ts'
 import { optionsOf } from './values.ts'
 
-export const QUERY_LIMITS = { depth: 4, conditions: 50, sorts: 10, valueLength: 2_000, values: 100 } as const
+/** `nodes` counts conditions and the groups around them: an empty group costs time for every row too. */
+export const QUERY_LIMITS = { depth: 4, conditions: 50, nodes: 100, sorts: 10, valueLength: 2_000, values: 100 } as const
 
 export type Condition = { readonly property: string; readonly operator: string; readonly value?: Json }
 export type Filter = Condition | { readonly and: readonly Filter[] } | { readonly or: readonly Filter[] }
@@ -129,8 +130,11 @@ export const parseFilter = (input: unknown, properties: readonly BaseProperty[])
   if (input === null || input === undefined) return ok(null)
   const find = propertyFinder(properties)
   let conditions = 0
+  let nodes = 0
   const parse = (node: unknown, depth: number): Result<Filter, AppError> => {
     if (depth > QUERY_LIMITS.depth) return refuse(validationError('The filter is nested too deeply'))
+    nodes += 1
+    if (nodes > QUERY_LIMITS.nodes) return refuse(validationError('The filter has too many conditions'))
     if (!isObject(node)) return refuse(validationError('The filter is malformed'))
     const joiner = Array.isArray(node.and) ? 'and' : Array.isArray(node.or) ? 'or' : null
     if (joiner) {

@@ -200,8 +200,7 @@ export interface UpsertPageFileResult {
 }
 
 export interface PageService {
-  /** `withoutBaseRows` leaves out the pages that are a row of a Base. */
-  list(options?: { readonly withoutBaseRows?: boolean }): Promise<PageSummary[]>
+  list(): Promise<PageSummary[]>
   allActive(): Promise<PageRecord[]>
   trash(): Promise<PageSummary[]>
   spaces(): Promise<PageSpace[]>
@@ -410,8 +409,8 @@ export const createPageService = (
       return await pageReads.listActive()
     },
 
-    async list(options) {
-      return await pageReads.listActiveSummaries(options)
+    async list() {
+      return await pageReads.listActiveSummaries()
     },
 
     async trash() {

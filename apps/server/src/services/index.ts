@@ -225,7 +225,13 @@ export const createServiceLayer = (
       timeZone: () => settings.public().timezone,
       onChange: options.onBaseChange,
     }),
-    baseBackup: createBaseBackupService({ repository: repositories.bases, pages: pageService, onChange: options.onBaseChange }),
+    baseBackup: createBaseBackupService({
+      repository: repositories.bases,
+      pages: pageService,
+      assets,
+      users: () => repositories.admin.listUsers(),
+      onChange: options.onBaseChange,
+    }),
     search: createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
       urlForStorageName: options.assetUrl ?? defaultAssetUrl,
       searchText: readsAttachments,

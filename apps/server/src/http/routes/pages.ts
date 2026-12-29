@@ -71,16 +71,20 @@ export const createPageRoutes = ({
   app
     .get('/api/pages', async ({ query, services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
-      const listed = query.rows === 'exclude'
-        ? await services.pageAccess.visible(principal, await services.pages.list({ withoutBaseRows: true }))
-        : await listedPages(services, principal, query.fields)
+      let listed
+      if (query.rows === 'exclude') {
+        const rows = await services.bases.rowPages(principal)
+        listed = (await services.pageAccess.visible(principal, await services.pages.list())).filter(({ path }) => !rows.has(path))
+      } else {
+        listed = await listedPages(services, principal, query.fields)
+      }
       const result = pageOf(listed, query.limit, query.offset)
       return { pages: result.items, total: result.total, limit: result.limit, offset: result.offset }
     }, {
       query: t.Object({
         limit: t.Optional(t.Numeric()),
         offset: t.Optional(t.Numeric()),
-        /** `exclude`: without the pages that are rows of a Base, and always as summaries. */
+        /** `exclude`: without the pages that are rows of a Base the reader can see, and always as summaries. */
         rows: t.Optional(t.Literal('exclude')),
         ...fieldsQuery,
       }),

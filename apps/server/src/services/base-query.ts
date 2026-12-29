@@ -41,7 +41,10 @@ export const BASE_QUERY_LIMITS = {
   page: 200,
   /** Rows that a query with an order, groups or totals may look at. */
   rows: 50_000,
+  /** Groups of one answer, those within others included. */
   groups: 200,
+  /** Rows of all the groups of one answer together: each shows its first ones, and continues from there. */
+  groupedRows: 1_000,
   milliseconds: 5_000,
 } as const
 
@@ -118,7 +121,7 @@ export const valuesByRow = (cells: readonly BaseCell[]): Map<string, Record<stri
 class QueryBudgetError extends Error {}
 
 const tooMuch = (): AppError =>
-  validationError('This Base is too large for this query. Remove the sort order, groups, or totals, or split the Base.', 'query')
+  validationError('This Base is too large for this query. A query reads at most 50,000 rows and runs for at most 5 seconds: remove the sort order, groups, or totals, or split the Base.', 'query')
 
 const encodeCursor = (definition: string, { key, position, id }: SortedPlace): string =>
   Buffer.from(JSON.stringify([definition, key, position, id])).toString('base64url')
@@ -149,8 +152,9 @@ const orderGroups = (keys: readonly (string | null)[], property: BaseProperty, n
 export const createBaseQueryEngine = (
   repository: BaseRepository,
   access: Pick<PageAccessService, 'visible'>,
-  limits: { readonly [Key in keyof typeof BASE_QUERY_LIMITS]: number } = BASE_QUERY_LIMITS,
+  given: Partial<Record<keyof typeof BASE_QUERY_LIMITS, number>> = {},
 ) => {
+  const limits = { ...BASE_QUERY_LIMITS, ...given }
   const visibleRows = async (principal: Principal | null, entries: readonly BaseRowEntry[]): Promise<BaseRowEntry[]> =>
     await access.visible(principal, entries.filter(({ lifecycle }) => lifecycle === 'active'))
 
@@ -196,10 +200,10 @@ export const createBaseQueryEngine = (
     for (let after: BaseRowEntry | null = null; ;) {
       const batch: BaseRowEntry[] = await repository.listRows(query.baseId, after, 5_000)
       entries.push(...await visibleRows(principal, batch))
-      if (batch.length < 5_000) break
-      after = batch.at(-1)!
       if (entries.length > limits.rows) throw new QueryBudgetError()
       checkTime()
+      if (batch.length < 5_000) break
+      after = batch.at(-1)!
     }
     const values = valuesByRow(await repository.cellsOfProperties([...needed].filter((id) => isEditableType(byId.get(id)?.type ?? ''))))
     checkTime()
@@ -209,7 +213,8 @@ export const createBaseQueryEngine = (
     const compare = comparePlaces(sorts)
     interface Candidate extends SortedPlace { readonly entry: BaseRowEntry; readonly row: BaseRow }
     const all: Candidate[] = []
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
+      if (index % 500 === 0) checkTime()
       const row = toBaseRow(entry, values.get(entry.id) ?? {})
       if (matches(row)) all.push({ entry, row, key: keyOf(row), position: row.position, id: row.id })
     }
@@ -219,12 +224,15 @@ export const createBaseQueryEngine = (
 
     const totalsOf = (rows: readonly Candidate[]): AggregateResult[] => {
       const plain = rows.map(({ row }) => row)
-      return query.aggregates.map((item) => ({ ...item, value: aggregate(item, plain, properties, context) }))
+      return query.aggregates.map((item) => {
+        checkTime()
+        return { ...item, value: aggregate(item, plain, properties, context) }
+      })
     }
     const chosen: Candidate[] = []
-    const pageOf = (rows: readonly Candidate[], from: SortedPlace | null): { rows: Candidate[]; cursor: string | null } => {
+    const pageOf = (rows: readonly Candidate[], from: SortedPlace | null, size = query.limit): { rows: Candidate[]; cursor: string | null } => {
       const rest = from ? rows.filter((row) => compare(row, from) > 0) : rows
-      const page = rest.slice(0, query.limit)
+      const page = rest.slice(0, size)
       chosen.push(...page)
       return { rows: page, cursor: rest.length > page.length && page.length ? encodeCursor(definition, page.at(-1)!) : null }
     }
@@ -234,8 +242,11 @@ export const createBaseQueryEngine = (
     }
 
     type Draft = Omit<RowGroup, 'rows' | 'groups'> & { readonly rows: readonly Candidate[]; readonly groups?: readonly Draft[] }
+    interface Branch { readonly key: string | null; readonly members: readonly Candidate[]; groups?: Branch[] }
+    let room = limits.groups
     let moreGroups = 0
-    const groupsOf = (rows: readonly Candidate[], level: number): Draft[] => {
+    const branchesOf = (rows: readonly Candidate[], level: number): Branch[] => {
+      checkTime()
       const property = byId.get(query.groupBy[level]!)!
       const members = new Map<string | null, Candidate[]>()
       for (const candidate of rows) {
@@ -246,19 +257,29 @@ export const createBaseQueryEngine = (
         }
       }
       const keys = orderGroups([...members.keys()], property, names)
-      moreGroups += Math.max(0, keys.length - limits.groups)
-      return keys.slice(0, limits.groups).map((key) => {
-        const group = members.get(key) ?? []
-        const totals = { key, total: group.length, aggregates: totalsOf(group) }
-        return level + 1 < query.groupBy.length
-          ? { ...totals, rows: [], cursor: null, groups: groupsOf(group, level + 1) }
-          : { ...totals, ...pageOf(group, null) }
-      })
+      const taken = keys.slice(0, room)
+      room -= taken.length
+      moreGroups += keys.length - taken.length
+      return taken.map((key) => ({ key, members: members.get(key) ?? [] }))
+    }
+    /** All groups of one level are made before any of the next, so that none is left out for the sake of its neighbour's. */
+    const groupsOf = (rows: readonly Candidate[]): Draft[] => {
+      const top = branchesOf(rows, 0)
+      let lowest = top
+      for (let level = 1; level < query.groupBy.length; level += 1) {
+        lowest = lowest.flatMap((branch) => branch.groups = branchesOf(branch.members, level))
+      }
+      const size = Math.max(1, Math.min(query.limit, Math.floor(limits.groupedRows / Math.max(1, lowest.length))))
+      const draft = ({ key, members, groups }: Branch): Draft => {
+        const totals = { key, total: members.length, aggregates: totalsOf(members) }
+        return groups ? { ...totals, rows: [], cursor: null, groups: groups.map(draft) } : { ...totals, ...pageOf(members, null, size) }
+      }
+      return top.map(draft)
     }
 
     const grouped = query.groupBy.length > 0 && !query.group
     const selected = query.group ? query.group.reduce<readonly Candidate[]>((rows, key, level) => inGroup(rows, level, key), all) : all
-    const groups = grouped ? groupsOf(all, 0) : undefined
+    const groups = grouped ? groupsOf(all) : undefined
     const page = grouped ? { rows: [], cursor: null } : pageOf(selected, start)
 
     // Only now are all the values of the chosen rows read.
@@ -282,7 +303,7 @@ export const createBaseQueryEngine = (
       query: PreparedQuery,
       names: () => Promise<(type: string, id: string) => string>,
     ): Promise<Result<QueryOutcome, AppError>> {
-      const definition = createHash('sha256').update(JSON.stringify([query.baseId, query.sorts, query.context.timeZone])).digest('base64url').slice(0, 12)
+      const definition = createHash('sha256').update(JSON.stringify([query.baseId, query.filter, query.sorts, query.context.timeZone])).digest('base64url').slice(0, 12)
       const start = query.cursor === null ? null : decodeCursor(definition, query.cursor)
       if (query.cursor !== null && !start) return err(validationError('The cursor belongs to another query; start from the first page', 'cursor'))
       const deadline = Date.now() + limits.milliseconds

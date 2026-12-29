@@ -366,6 +366,22 @@ describe('changing a type', () => {
     expect(convert(property('text'), 'url', 'https://example.com', 'example')).toMatchObject({ values: ['https://example.com'], failures: [{ text: 'example' }] })
   })
 
+  test('a cell that the new type cannot hold in full is listed, not cut down', () => {
+    expect(convert(property('text'), 'checkbox', 'yes', 'no', 'maybe')).toMatchObject({ values: [true], failures: [{ rowId: 'r2', text: 'maybe' }] })
+    expect(convert(property('number'), 'checkbox', 1, 0, 5)).toMatchObject({ values: [true], failures: [{ rowId: 'r2', text: '5' }] })
+    expect(convert(property('text'), 'date', '2026-03-01 and later', '2026-03-01/2026-03-04')).toMatchObject({
+      values: [{ start: '2026-03-01', end: '2026-03-04' }], failures: [{ rowId: 'r0' }],
+    })
+    expect(convert(property('text'), 'number', '1 2', '3,5', '¥1,200', '50%')).toMatchObject({ values: [1200, 50], failures: [{ text: '1 2' }, { text: '3,5' }] })
+    for (const type of ['person', 'page', 'file']) expect(convert(property('text'), type, 'tanaka')).toMatchObject({ values: [], failures: [{ text: 'tanaka' }] })
+    const found = planConversion(property('text'), { type: 'person' }, [{ rowId: 'a', value: 'Ana, Ben' }, { rowId: 'b', value: 'Ana, Nobody' }], () => 'x', {}, {
+      person: (name) => ({ Ana: 'u1', Ben: 'u2' } as Record<string, string>)[name],
+    })
+    expect(found).toMatchObject({ ok: true, value: { values: [{ rowId: 'a', value: ['u1', 'u2'] }], failures: [{ rowId: 'b' }] } })
+    const unnamed = planConversion(property('person'), { type: 'text' }, [{ rowId: 'a', value: ['gone'] }], () => 'x', { person: () => undefined })
+    expect(unnamed).toMatchObject({ ok: true, value: { values: [], failures: [{ rowId: 'a' }] } })
+  })
+
   test('texts become options, and options keep their identity', () => {
     const toSelect = convert(property('text'), 'select', 'Red', 'Blue', 'Red')
     expect(toSelect.values[0]).toBe(toSelect.values[2]!)
