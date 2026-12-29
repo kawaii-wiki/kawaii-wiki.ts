@@ -25,7 +25,7 @@ docker run -d --name kawaii-wiki --restart unless-stopped \
   -p 4000:4000 \
   -v kawaii-wiki-data:/data \
   -e KAWAII_WIKI_FTS_TOKENIZER=trigram \
-  ghcr.io/hjosugi/kawaii-wiki.ts:1
+  ghcr.io/kawaii-wiki/kawaii-wiki.ts:1
 ```
 
 Open <http://localhost:4000/setup>. The container creates a secure JWT secret

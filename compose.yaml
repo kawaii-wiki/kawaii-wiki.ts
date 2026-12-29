@@ -1,6 +1,6 @@
 services:
   wiki:
-    image: ghcr.io/hjosugi/kawaii-wiki.ts:${KAWAII_WIKI_VERSION:-1}
+    image: ghcr.io/kawaii-wiki/kawaii-wiki.ts:${KAWAII_WIKI_VERSION:-1}
     pull_policy: always
     restart: unless-stopped
     ports:

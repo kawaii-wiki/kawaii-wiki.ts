@@ -3,6 +3,13 @@
 
 # Upgrading and rollback
 
+## Image name since 1.0.35
+
+Images are published as `ghcr.io/kawaii-wiki/kawaii-wiki.ts`. The former name,
+`ghcr.io/hjosugi/kawaii-wiki.ts`, stops at 1.0.34, so its `:1` and `:latest` tags
+no longer receive updates. Change the image name in your Compose file or
+`docker run` command. The `/data` volume stays the same.
+
 ## Before upgrading
 
 1. Read `CHANGELOG.md` and verify the target image tag.
