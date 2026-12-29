@@ -16,6 +16,7 @@ const actions: Partial<Record<PageRuleView['action'], MessageKey>> = {
   'page:update': 'permissionUpdate',
   'page:delete': 'permissionDelete',
   'page:move': 'permissionMove',
+  'page:review': 'permissionReview',
 }
 const effects = { allow: 'effectAllow', deny: 'effectDeny' } as const satisfies Record<PageRuleView['effect'], MessageKey>
 const matchers = { prefix: 'matcherPrefix', exact: 'matcherExact', suffix: 'matcherSuffix', regex: 'matcherRegex' } as const satisfies Record<PageRuleView['matcher'], MessageKey>

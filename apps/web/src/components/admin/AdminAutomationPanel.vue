@@ -17,6 +17,14 @@ const triggers = [
   { value: 'page.deleted', label: 'triggerPageDeleted' },
   { value: 'page.moved', label: 'triggerPageMoved' },
   { value: 'comment.created', label: 'triggerCommentCreated' },
+  { value: 'page.review_submitted', label: 'triggerReviewSubmitted' },
+  { value: 'page.review_approved', label: 'triggerReviewApproved' },
+  { value: 'page.review_changes_requested', label: 'triggerReviewChangesRequested' },
+  { value: 'page.review_withdrawn', label: 'triggerReviewWithdrawn' },
+  { value: 'page.review_revoked', label: 'triggerReviewRevoked' },
+  { value: 'page.review_expiring', label: 'triggerReviewExpiring' },
+  { value: 'page.review_expired', label: 'triggerReviewExpired' },
+  { value: 'page.review_outdated', label: 'triggerReviewOutdated' },
 ] as const satisfies ReadonlyArray<{ value: AutomationRuleView['config']['trigger']; label: MessageKey }>
 const triggerLabel = (value: string): string => {
   const known = triggers.find((option) => option.value === value)

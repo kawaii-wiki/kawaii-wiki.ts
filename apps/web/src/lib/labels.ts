@@ -1,4 +1,4 @@
-import type { PageStatus } from '@kawaii-wiki/core'
+import type { PageStatus, ReviewState } from '@kawaii-wiki/core'
 import { t, type MessageKey } from '@/lib/i18n'
 
 /**
@@ -33,7 +33,21 @@ export const revisionActionLabel = labeller({
   archived: 'revisionArchived',
   restored: 'revisionRestored',
   purged: 'revisionPurged',
+  submitted: 'revisionSubmitted',
 })
+
+const reviewLabel = labeller<ReviewState>({
+  draft: 'reviewStateDraft',
+  'in-review': 'inReview',
+  approved: 'reviewStateApproved',
+  verified: 'verified',
+  'changes-requested': 'reviewStateChangesRequested',
+  expired: 'reviewStateExpired',
+})
+
+/** A page that was changed after its review says so, because that is what someone has to act on. */
+export const reviewStateLabel = ({ state, outdated }: { readonly state: ReviewState; readonly outdated: boolean }): string =>
+  state === 'draft' && outdated ? t('reviewStateChanged') : reviewLabel(state)
 
 export const roleLabel = labeller({
   admin: 'roleAdmin',

@@ -94,6 +94,8 @@ export interface ReviewDetails {
 }
 
 export interface PageReviewView {
+  /** `updatedAt` of the page that this is about. */
+  readonly pageUpdatedAt: number
   readonly review: ReviewSummary | null
   readonly details: ReviewDetails | null
   /** The newest approval that was not revoked, for a page that is on its way to the next one. */
@@ -216,6 +218,7 @@ export interface ReviewServiceOptions {
 const ATTEMPTS = 5
 const MAX_TEXT = 2_000
 const MAX_REVIEWERS = 50
+const MAX_PATH = 255
 const MAX_APPROVALS = 20
 const MAX_VALID_DAYS = 3_650
 const MAX_REMIND_DAYS = 365
@@ -569,7 +572,7 @@ export const createReviewService = ({ repository, pageReads, people, access, now
         repository.current(page.id), repository.listPolicies(), repository.listExternal(page.id),
       ])
       const review = current ? summarizeReview(current, policies, clock()) : null
-      const reader = { review, details: null, lastApproval: null, actions: [], blocked: null, rules: null, external: externalReviewViews(external, page) }
+      const reader = { pageUpdatedAt: page.updatedAt, review, details: null, lastApproval: null, actions: [], blocked: null, rules: null, external: externalReviewViews(external, page) }
       const canSubmit = can(principal, 'page:update', { path: page.path })
       if (!principal || page.lifecycle !== 'active' || !(canSubmit || can(principal, 'page:review', { path: page.path }))) return ok(reader)
 
@@ -735,7 +738,7 @@ const isWhole = (value: number, min: number, max: number): boolean => Number.isI
 const cleanPolicy = (input: ReviewPolicyInput): Result<Omit<ReviewPolicy, 'id' | 'reviewers'>, AppError> => {
   const { requiredApprovals, separateDuties, validDays, remindDays } = input
   const pathPrefix = normalizePath(input.pathPrefix)
-  if (pathPrefix.length > 255) return err(validationError('Path must be ≤ 255 characters', 'pathPrefix'))
+  if (pathPrefix.length > MAX_PATH) return err(validationError(`Path must be ≤ ${MAX_PATH} characters`, 'pathPrefix'))
   if (!isWhole(requiredApprovals, 1, MAX_APPROVALS)) {
     return err(validationError('Required approvals must be a whole number from 1 to 20', 'requiredApprovals'))
   }

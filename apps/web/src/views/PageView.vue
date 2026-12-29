@@ -2,7 +2,7 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { ref, watch, computed, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Api, ApiClientError, type AssetView, type Page, type PageBacklink } from '@/lib/api'
+import { Api, ApiClientError, type AssetView, type Page, type PageBacklink, type PageLookup, type PageReviewView, type ReviewSummary } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { onWikiEvent } from '@/lib/realtime'
@@ -17,6 +17,8 @@ import EmptyState from '@/components/EmptyState.vue'
 import InteractiveGraph from '@/components/InteractiveGraph.vue'
 import PageComments from '@/components/PageComments.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import PageReviewPanel from '@/components/PageReviewPanel.vue'
+import SubmitReviewDialog from '@/components/SubmitReviewDialog.vue'
 import PageAttachments from '@/components/PageAttachments.vue'
 import PageToc from '@/components/PageToc.vue'
 import Skeleton from '@/components/Skeleton.vue'
@@ -47,6 +49,9 @@ const page = ref<Page | null>(null)
 const graph = ref<PageGraph>({ nodes: [], edges: [] })
 const backlinks = ref<PageBacklink[]>([])
 const attachments = ref<AssetView[]>([])
+const review = ref<PageReviewView | null>(null)
+const reviewSummary = ref<ReviewSummary | null>(null)
+const submittingReview = ref(false)
 const error = ref<string | null>(null)
 const missing = ref(false)
 const loading = ref(false)
@@ -99,6 +104,18 @@ async function setGraphVisible(next: boolean): Promise<void> {
   }
 }
 
+/**
+ * The page may change between the two answers. Then it is read again, so the
+ * text on the screen is never older than the review that people decide on.
+ */
+async function loadPageAndReview(): Promise<{ result: PageLookup; view: PageReviewView | null }> {
+  const result = await Api.getPageResult(path.value)
+  const view = await Api.pageReview(result.page.path).catch(() => null)
+  return view && view.pageUpdatedAt !== result.page.updatedAt
+    ? { result: await Api.getPageResult(path.value), view }
+    : { result, view }
+}
+
 async function refreshPage(options: { showLoading: boolean; clearBefore?: boolean }): Promise<void> {
   if (options.showLoading) loading.value = true
   if (options.clearBefore) {
@@ -108,10 +125,13 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
     graph.value = { nodes: [], edges: [] }
     backlinks.value = []
     attachments.value = []
+    review.value = null
+    reviewSummary.value = null
+    submittingReview.value = false
     redirectedFrom.value = routeRedirectedFrom.value ? [routeRedirectedFrom.value] : []
   }
   try {
-    const result = await Api.getPageResult(path.value)
+    const { result, view } = await loadPageAndReview()
     const loadGraph = options.showLoading && graphVisible.value
     const [nextGraph, nextBacklinks, nextUsage] = options.showLoading
       ? await Promise.all([
@@ -120,6 +140,8 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
           Api.assetUsage(result.page.path).catch(() => []),
         ])
       : [graph.value, backlinks.value, []]
+    review.value = view
+    reviewSummary.value = view?.review ?? result.review ?? null
     page.value = result.page
     missing.value = false
     graph.value = nextGraph
@@ -162,7 +184,28 @@ onUnmounted(stopRealtime)
 
   <div v-else-if="page" class="flex min-w-0 max-w-full gap-4 xl:gap-8">
     <article class="w-full min-w-0 flex-1">
-      <PageHeader :page="page" :can-edit="auth.canEdit" :home-path="homePath" />
+      <PageHeader
+        :page="page"
+        :can-edit="auth.canEdit"
+        :home-path="homePath"
+        :review="reviewSummary"
+        :can-submit-review="Boolean(review && !review.review && review.actions.includes('submit'))"
+        @submit-review="submittingReview = true"
+      />
+      <PageReviewPanel
+        v-if="review"
+        :path="page.path"
+        :view="review"
+        @submit="submittingReview = true"
+        @changed="refreshPage({ showLoading: false })"
+      />
+      <SubmitReviewDialog
+        :open="submittingReview"
+        :page="page"
+        :rules="review?.rules ?? null"
+        @close="submittingReview = false"
+        @submitted="refreshPage({ showLoading: false })"
+      />
       <p v-if="publicationNotice" class="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
         {{ publicationNotice }}
       </p>

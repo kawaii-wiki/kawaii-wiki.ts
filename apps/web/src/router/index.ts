@@ -15,6 +15,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/_tags', name: 'tags', component: () => import('@/views/TagsView.vue') },
   { path: '/_links', name: 'links', component: () => import('@/views/LinksView.vue') },
   { path: '/_changes', name: 'changes', component: () => import('@/views/ChangesView.vue') },
+  { path: '/_reviews', name: 'reviews', component: () => import('@/views/ReviewsView.vue') },
   { path: '/_share/:token', name: 'shared', component: () => import('@/views/SharedPageView.vue') },
   { path: '/_u/:id', name: 'user-profile', component: () => import('@/views/UserProfileView.vue') },
   { path: '/_redirects', name: 'redirects', component: () => import('@/components/admin/AdminRedirectsPanel.vue'), meta: { requiresEdit: true } },

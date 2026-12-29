@@ -85,7 +85,7 @@ export const checkReviewRepository = async ({ reviews, pages, admin, notificatio
   expect(await reviews.listDecisions([first.id])).toHaveLength(1)
   const { review: once } = (await reviews.current('a'))!
   expect(once.version).toBe(2)
-  const [{ userId: approver }] = await reviews.listDecisions([first.id]) as [{ userId: string }]
+  const approver = (await reviews.listDecisions([first.id]))[0]!.userId
   expect(await decide(page, once, approver)).toBe(false) // nobody counts twice
   expect(await decide({ ...page, updatedAt: 99 }, once, 'three')).toBe(false)
   expect((await reviews.current('a'))!.review.version).toBe(2)
