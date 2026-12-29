@@ -319,6 +319,7 @@ function chooseMention(option: MentionOption): void {
   const { endContainer, endOffset } = typed.range
   const spaced = /^\s/.test(endContainer.textContent?.slice(endOffset) ?? '')
   typed.range.deleteContents()
+  typed.range.collapse(true)
   restoreSelectionRange(typed.range)
   const link = markdownToEditableHtml(option.kind === 'user' ? userMention(option.user) : option.insert).replace(/^<p>|<\/p>$/g, '')
   insertHtml(spaced ? link : `${link} `)
