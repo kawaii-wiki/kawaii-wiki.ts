@@ -430,3 +430,114 @@ test('a page is submitted, approved by someone else, and no longer verified afte
   expect(await fitsTheScreen()).toBe(true)
   expect(await barriers()).toEqual([])
 })
+
+test('comments stay with their text, are answered on a phone, and are attached again by keyboard', async ({ page, request }) => {
+  test.setTimeout(90_000)
+  const send = async (method: string, path: string, token: string | null, data?: unknown) => {
+    const response = await request.fetch(path, { method, data, headers: token ? { authorization: `Bearer ${token}` } : {} })
+    expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true)
+    return await response.json()
+  }
+  const signIn = async (token: string): Promise<void> => {
+    await page.goto('/_login')
+    await page.evaluate((value) => localStorage.setItem('token', value), token)
+  }
+  const barriers = async (): Promise<string[]> => {
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    return await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main, [role="dialog"]')
+  }
+  const rollback = 'The rollback takes about ten minutes on a quiet day.'
+  const content = `Every release is built twice.\n\n## Rollback\n\n${rollback}\n\n- Ask the operator\n- Tell the support team\n`
+
+  const owner = await send('POST', '/api/auth/login', null, { email: 'owner@example.com', password: 'correct horse battery staple' })
+  const reader = await send('POST', '/api/auth/register', null, { email: 'commenter@example.com', name: 'Rita Reader', password: 'correct horse battery staple' })
+  await send('POST', '/api/pages', owner.token, { path: 'commented', title: 'Commented Page', content, status: 'verified' })
+  const rail = page.getByRole('toolbar', { name: 'Comments beside the text' })
+  const beside = page.getByRole('dialog', { name: 'Comments on this passage' })
+  const list = page.locator('#comments')
+
+  // Select words, and name somebody who may read the page.
+  await signIn(owner.token)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/commented')
+  await expect(rail).toBeVisible()
+  await page.getByText(rollback).evaluate((element) => {
+    const text = element.firstChild as Text
+    const range = document.createRange()
+    range.setStart(text, text.data.indexOf('about ten minutes'))
+    range.setEnd(text, text.data.indexOf('about ten minutes') + 'about ten minutes'.length)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+  })
+  await page.getByRole('button', { name: 'Comment', exact: true }).click()
+  const field = beside.getByRole('textbox', { name: 'Comment body' })
+  await expect(field).toBeFocused()
+  await expect(beside.getByText('about ten minutes')).toBeVisible()
+  await page.keyboard.type('Is it still ten, @Rit')
+  await expect(beside.getByRole('option', { name: '@Rita Reader' })).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(field).toHaveValue('Is it still ten, @Rita Reader ')
+  expect(await barriers()).toEqual([])
+  await page.keyboard.press('Control+Enter')
+  await expect(beside.getByRole('link', { name: '@Rita Reader' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(beside).toHaveCount(0)
+  await expect(rail.getByRole('button', { name: `1 comment on: ${rollback}` })).toBeFocused()
+
+  // The arrow keys go from block to block.
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(field).toBeFocused()
+  await page.keyboard.type('Who is that at night?')
+  await page.keyboard.press('Control+Enter')
+  await expect(rail.getByRole('button', { name: '1 comment on: Ask the operator' })).toBeVisible()
+
+  // The person who was named comes from the notification, on a phone.
+  await signIn(reader.token)
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/home')
+  const { notifications } = await send('GET', '/api/notifications', reader.token)
+  expect(notifications).toHaveLength(1)
+  await page.goto(`/commented#comment-${notifications[0].payload.commentId}`)
+  await expect(beside.getByText('Is it still ten,')).toBeVisible()
+  await beside.getByRole('button', { name: 'Reply' }).click()
+  await beside.getByRole('textbox', { name: 'Reply' }).fill('Measured last week: yes.')
+  await beside.getByRole('button', { name: 'Reply' }).click()
+  await expect(beside.getByText('Measured last week: yes.')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  expect(await barriers()).toEqual([])
+
+  // The text goes. The thread stays with its quote, until somebody chooses a new place.
+  await send('PUT', '/api/page?path=commented', owner.token, { content: content.replace(rollback, 'See the handbook.').replace('Ask the', 'First, ask the') })
+  await signIn(owner.token)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/commented')
+  await expect(rail.getByRole('button', { name: '1 comment on: First, ask the operator' })).toBeVisible()
+  await expect(list.getByRole('heading', { name: 'Text no longer on the page' })).toBeVisible()
+  await expect(list.getByRole('blockquote').filter({ hasText: 'about ten minutes' })).toBeVisible()
+  await list.getByRole('button', { name: 'Attach again' }).press('Enter')
+  const places = page.getByRole('toolbar', { name: 'Blocks to attach the comment to' })
+  await expect(places.locator('button:focus')).toHaveCount(1)
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await expect(places.getByRole('button', { name: 'Attach here: See the handbook.' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(list.getByRole('heading', { name: 'Text no longer on the page' })).toHaveCount(0)
+  await expect(list.getByText('Measured last week: yes.')).toBeVisible()
+
+  // The editor shows the same threads at the same text, also while the text is changed.
+  await page.goto('/_edit/commented')
+  await page.getByRole('button', { name: 'Comments (2)' }).click()
+  const editorList = page.getByRole('region', { name: 'Comments' })
+  await expect(editorList.getByRole('button', { name: 'Show in the text' })).toHaveCount(2)
+  await page.getByRole('textbox', { name: 'Content editor' }).getByText('See the handbook.').click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.press('Delete')
+  await expect(editorList.getByRole('heading', { name: 'Text no longer on the page' })).toBeVisible()
+
+  await page.goto('/commented')
+  await list.getByRole('button', { name: 'Resolve' }).first().click()
+  await expect(list.getByRole('button', { name: 'Resolved (1)' })).toBeVisible()
+})
