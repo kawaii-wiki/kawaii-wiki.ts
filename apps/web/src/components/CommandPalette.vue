@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
     <input
       ref="input"
       v-model="search.q.value"
-      class="w-full border-0 border-b border-gray-200 dark:border-gray-800 bg-transparent px-4 py-3 text-lg outline-none"
+      class="w-full border-0 border-b border-[var(--c-border)] bg-transparent px-4 py-3 text-lg outline-none"
       :placeholder="t('searchOrJump')"
       :aria-label="t('searchOrJump')"
       role="combobox"
@@ -261,13 +261,13 @@ onBeforeUnmount(() => {
       :aria-expanded="Boolean(items.length)"
       :aria-activedescendant="navigation.activeId('command-palette-item')"
     />
-    <div v-if="!search.q.value.trim() && search.recentSearches.value.length" class="border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+    <div v-if="!search.q.value.trim() && search.recentSearches.value.length" class="border-b border-[var(--c-border)] px-4 py-3">
       <div class="mb-2 text-xs font-medium uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('recent') }}</div>
       <div class="flex flex-wrap gap-2">
         <button
           v-for="recent in search.recentSearches.value"
           :key="recent"
-          class="accent-border-hover rounded-full border border-gray-200 px-3 py-1 text-sm dark:border-gray-800"
+          class="accent-border-hover rounded-full border border-[var(--c-border)] px-3 py-1 text-sm"
           type="button"
           @click="chooseRecent(recent)"
         >
@@ -281,7 +281,7 @@ onBeforeUnmount(() => {
         :id="`command-palette-item-${index}`"
         :key="item.key"
         class="w-full rounded-md px-3 py-2 text-left flex items-center justify-between gap-4"
-        :class="index === navigation.selected.value ? 'bg-gray-100 dark:bg-gray-800' : 'hover:bg-gray-100 dark:hover:bg-gray-800'"
+        :class="index === navigation.selected.value ? 'bg-[var(--c-surface-muted)]' : 'hover:bg-[var(--c-surface-muted)]'"
         type="button"
         role="option"
         :aria-selected="index === navigation.selected.value"

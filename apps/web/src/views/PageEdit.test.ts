@@ -202,7 +202,7 @@ describe('PageEdit', () => {
     api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
     const mounted = await mountEdit()
     wrappers.push(mounted.wrapper)
-    const shared = mounted.wrapper.findAllComponents({ name: 'EditorStub' }).at(-1)!
+    const shared = mounted.wrapper.findComponent({ name: 'EditorStub' })
     shared.vm.$emit('session', 'session-1')
     shared.vm.$emit('update:modelValue', '# Shared text')
     await settle()
@@ -218,15 +218,15 @@ describe('PageEdit', () => {
     const mounted = await mountEdit()
     wrappers.push(mounted.wrapper)
 
-    const shared = mounted.wrapper.findAllComponents({ name: 'EditorStub' }).at(-1)!
+    const shared = mounted.wrapper.findComponent({ name: 'EditorStub' })
     shared.vm.$emit('update:modelValue', '# Shared text')
     shared.vm.$emit('version', 25)
     shared.vm.$emit('detached')
     await settle()
 
     expect(mounted.wrapper.text()).toContain('Shared editing ended')
-    // The last stub is the editor; the attachment list is one too.
-    expect((mounted.wrapper.findAll('textarea[aria-label="Editor content"]').at(-1)!.element as HTMLTextAreaElement).value).toBe('# Shared text')
+    // The first stub is the editor; the attachment list is one too.
+    expect((mounted.wrapper.find('textarea[aria-label="Editor content"]').element as HTMLTextAreaElement).value).toBe('# Shared text')
     await saveButton(mounted.wrapper).trigger('click')
     await settle()
     expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: '# Shared text', expectedUpdatedAt: 25 })
@@ -315,6 +315,27 @@ describe('PageEdit', () => {
     expect(mounted.wrapper.find('h1').text()).toBe('Focused page')
     expect(mounted.wrapper.find('textarea[aria-label="Editor content"]').exists()).toBe(true)
     expect(mounted.wrapper.find('input[aria-label="Page title"]').exists()).toBe(false)
+  })
+
+  test('opens a page with the text first, and moves the focus along with the view', async () => {
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    document.body.append(mounted.wrapper.element)
+    const button = (name: string) => mounted.wrapper.findAll('button').find((item) => item.text() === name)!
+
+    const editor = mounted.wrapper.find('textarea[aria-label="Editor content"]').element
+    const attachments = mounted.wrapper.findAll('h2').find((item) => item.text() === 'Attachments')!.element
+    expect(editor.compareDocumentPosition(attachments) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await button('Page settings').trigger('click')
+    await settle()
+    expect(mounted.router.currentRoute.value.query.view).toBe('settings')
+    expect(document.activeElement?.textContent).toBe('Page settings')
+
+    await button('Back to editor').trigger('click')
+    await settle()
+    expect(mounted.router.currentRoute.value.query.view).toBeUndefined()
+    expect(document.activeElement?.tagName).toBe('H1')
   })
 
   test('shows one rendered preview for the selected built-in or custom template', async () => {

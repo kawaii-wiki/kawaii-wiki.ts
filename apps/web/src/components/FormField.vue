@@ -12,7 +12,7 @@ defineProps<{
     <label v-if="forId" class="text-sm font-medium" :for="forId">{{ label }}</label>
     <span v-else class="text-sm font-medium">{{ label }}</span>
     <slot />
-    <p v-if="error" class="text-xs text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-xs text-red-700 dark:text-red-400">{{ error }}</p>
     <p v-else-if="hint" class="text-xs text-[var(--c-text-muted)]">{{ hint }}</p>
   </div>
 </template>

@@ -107,7 +107,7 @@ function nextPage(): void {
     <AdminAsyncState :error="error" :loading="loading" @retry="load()" />
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
-        <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
+        <thead class="text-left text-[var(--c-text-muted)] border-b border-[var(--c-border)]">
           <tr>
             <th class="p-3 font-medium">{{ t('page') }}</th>
             <th class="p-3 font-medium">{{ t('status') }}</th>
@@ -124,7 +124,7 @@ function nextPage(): void {
           <tr v-else-if="!pages.length">
             <td class="p-3 text-[var(--c-text-muted)]" colspan="6">{{ t('noPagesMatchFilters') }}</td>
           </tr>
-          <tr v-for="page in pages" :key="page.path" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
+          <tr v-for="page in pages" :key="page.path" class="border-b border-[var(--c-border)] last:border-0">
             <td class="p-3">
               <div class="font-medium">{{ page.title }}</div>
               <div class="text-xs font-mono text-[var(--c-text-muted)]">/{{ page.path }}</div>

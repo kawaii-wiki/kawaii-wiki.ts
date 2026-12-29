@@ -141,11 +141,11 @@ onBeforeUnmount(() => view?.destroy())
       <input ref="icsInput" class="hidden" type="file" accept=".ics,text/calendar" :aria-label="t('importIcs')" @change="onIcsInput" />
     </EditorToolbar>
     <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }}</p>
-    <p v-if="uploadError" class="text-sm text-red-600 dark:text-red-400">{{ uploadError }}</p>
+    <p v-if="uploadError" class="text-sm text-red-700 dark:text-red-400">{{ uploadError }}</p>
     <div class="inline-flex rounded-[var(--radius)] border border-[var(--c-border)] bg-[var(--c-surface)] p-1 text-sm lg:hidden">
       <button
         class="rounded px-3 py-1.5"
-        :class="mode === 'write' ? 'bg-[var(--c-accent)] text-white' : 'text-[var(--c-text-muted)]'"
+        :class="mode === 'write' ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : 'text-[var(--c-text-muted)]'"
         type="button"
         :aria-pressed="mode === 'write'"
         @click="mode = 'write'"
@@ -154,7 +154,7 @@ onBeforeUnmount(() => view?.destroy())
       </button>
       <button
         class="rounded px-3 py-1.5"
-        :class="mode === 'preview' ? 'bg-[var(--c-accent)] text-white' : 'text-[var(--c-text-muted)]'"
+        :class="mode === 'preview' ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : 'text-[var(--c-text-muted)]'"
         type="button"
         :aria-pressed="mode === 'preview'"
         @click="mode = 'preview'"
@@ -165,11 +165,11 @@ onBeforeUnmount(() => view?.destroy())
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:h-[65vh]">
       <div
         ref="host"
-        class="h-[calc(100dvh-18rem)] min-h-[24rem] overflow-hidden rounded-lg border border-gray-200 dark:border-gray-800 lg:block lg:h-auto"
+        class="h-[calc(100dvh-18rem)] min-h-[24rem] overflow-hidden rounded-lg border border-[var(--c-border)] lg:block lg:h-auto"
         :class="mode === 'write' ? 'block' : 'hidden'"
       ></div>
       <div
-        class="prose dark:prose-invert h-[calc(100dvh-18rem)] min-h-[24rem] max-w-none overflow-auto rounded-lg border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900 lg:block lg:h-auto"
+        class="prose dark:prose-invert h-[calc(100dvh-18rem)] min-h-[24rem] max-w-none overflow-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 lg:block lg:h-auto"
         :class="mode === 'preview' ? 'block' : 'hidden'"
         v-markdown-enhance="markdownFeatures"
         v-html="preview"
@@ -191,7 +191,7 @@ onBeforeUnmount(() => view?.destroy())
           <div
             v-for="(event, index) in icsEvents"
             :key="index"
-            class="rounded-md border border-gray-200 dark:border-gray-800 p-3 flex items-start justify-between gap-3"
+            class="rounded-md border border-[var(--c-border)] p-3 flex items-start justify-between gap-3"
           >
             <div class="min-w-0">
               <div class="font-semibold truncate">{{ event.title }}</div>

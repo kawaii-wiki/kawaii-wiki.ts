@@ -244,7 +244,7 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
 </script>
 
 <template>
-  <header class="mb-5 min-w-0 border-b border-gray-200 pb-5 dark:border-gray-800">
+  <header class="mb-5 min-w-0 border-b border-[var(--c-border)] pb-5">
     <div
       v-if="page.coverUrl"
       class="mb-5 h-48 overflow-hidden rounded-md bg-[var(--c-surface-muted)] bg-cover sm:h-64"
@@ -253,15 +253,16 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
     ></div>
     <WikiBreadcrumbs :path="page.path" :home-path="homePath" :current-icon="page.icon" />
 
-    <div class="mt-3 flex min-w-0 flex-wrap items-start justify-between gap-4">
-      <div class="min-w-0 flex-1">
-        <h1 class="page-title flex min-w-0 items-center gap-3">
-          <span v-if="page.icon" class="shrink-0 text-4xl leading-none" aria-hidden="true">{{ page.icon }}</span>
-          <span class="min-w-0 break-words">{{ page.title }}</span>
-        </h1>
-        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
+    <h1 class="page-title mt-3 flex min-w-0 items-center gap-3">
+      <span v-if="page.icon" class="shrink-0 text-4xl leading-none" aria-hidden="true">{{ page.icon }}</span>
+      <span class="min-w-0 break-words">{{ page.title }}</span>
+    </h1>
+    <!-- Below the title, so that a long title has the whole width. -->
+    <div class="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
+      <div class="min-w-0">
+        <div class="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
           <StatusBadge :status="page.status" />
-          <span>{{ t('updated', { date: updated }) }}</span>
+          <time :datetime="new Date(page.updatedAt).toISOString()">{{ t('updated', { date: updated }) }}</time>
           <span v-if="reviewDate">{{ t('review', { date: reviewDate }) }}</span>
         </div>
         <div v-if="labels.length" class="mt-3 flex flex-wrap gap-1.5">
@@ -311,7 +312,7 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
               <template v-if="canEdit">
                 <hr class="my-1 border-[var(--c-border)]" />
                 <button class="menu-item" type="button" @click="archivePage">{{ t('archive') }}</button>
-                <button class="menu-item text-red-600 dark:text-red-400" type="button" @click="trashPage">{{ t('moveToTrash') }}</button>
+                <button class="menu-item text-red-700 dark:text-red-400" type="button" @click="trashPage">{{ t('moveToTrash') }}</button>
               </template>
             </div>
           </details>
@@ -322,7 +323,7 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
           id="page-insights"
           class="ml-auto w-full max-w-md rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-3 text-sm shadow-sm"
         >
-          <p v-if="insightsError" class="text-red-600 dark:text-red-400">{{ insightsError }}</p>
+          <p v-if="insightsError" class="text-red-700 dark:text-red-400">{{ insightsError }}</p>
           <p v-else-if="insightsLoading" class="text-[var(--c-text-muted)]">{{ t('loadingInsights') }}</p>
           <div v-else class="grid gap-3">
             <div class="grid grid-cols-3 gap-2 text-center">

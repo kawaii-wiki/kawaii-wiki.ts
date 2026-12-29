@@ -75,12 +75,12 @@ async function loadMore(): Promise<void> {
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingChanges')" :lines="5" />
 
     <section v-for="[day, items] in grouped" :key="day" class="space-y-2">
       <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ day }}</h2>
-      <ul class="card divide-y divide-gray-100 dark:divide-gray-800">
+      <ul class="card divide-y divide-[var(--c-border)]">
         <li v-for="change in items" :key="change.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
           <span class="w-16 shrink-0 text-xs text-[var(--c-text-muted)]">{{ formatTime(change.createdAt) }}</span>
           <span class="w-20 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold capitalize" :class="actionClass(change.action)">{{ revisionActionLabel(change.action) }}</span>

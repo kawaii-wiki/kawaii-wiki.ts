@@ -95,10 +95,10 @@ watch(() => props.folder, (folder) => {
     :open="open"
     :title="t('assets')"
     container-class="items-center justify-center p-4"
-    panel-class="w-full max-w-4xl max-h-[84vh] overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl dark:border-gray-800 dark:bg-gray-950"
+    panel-class="w-full max-w-4xl max-h-[84vh] overflow-hidden rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] shadow-xl"
     @close="emit('close')"
   >
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] px-4 py-3">
         <div class="min-w-0">
           <h2 class="font-semibold">{{ t('assets') }}</h2>
           <div class="text-xs text-[var(--c-text-muted)]">{{ displayAssetFolder(folderFilter) }}</div>
@@ -140,20 +140,20 @@ watch(() => props.folder, (folder) => {
       </div>
 
       <div class="max-h-[calc(84vh-4.5rem)] overflow-auto p-4">
-        <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
         <Skeleton v-else-if="loading" :label="t('loadingAssets')" :lines="4" />
         <p v-else-if="!assets.length" class="text-[var(--c-text-muted)]">{{ t('noAssetsInFolder') }}</p>
         <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div
             v-for="asset in assets"
             :key="asset.id"
-            class="rounded-md border border-gray-200 p-3 dark:border-gray-800"
+            class="rounded-md border border-[var(--c-border)] p-3"
           >
             <img
               v-if="asset.mime.startsWith('image/')"
               :src="asset.thumbUrl || asset.url"
               :alt="asset.filename"
-              class="mb-2 h-28 w-full rounded object-contain bg-gray-100 dark:bg-gray-900"
+              class="mb-2 h-28 w-full rounded object-contain bg-[var(--c-surface-muted)]"
             />
             <input
               class="input w-full text-sm font-medium"

@@ -55,18 +55,15 @@ onBeforeUnmount(() => observer?.disconnect())
 <template>
   <nav class="text-sm" :class="sticky ? 'sticky top-20 self-start' : ''">
     <div v-if="showTitle" class="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('onThisPage') }}</div>
-    <ul class="border-l border-gray-200 dark:border-gray-800">
-      <li
-        v-for="e in entries"
-        :key="e.id"
-        :style="{ paddingLeft: (e.level - 1) * 0.75 + 0.75 + 'rem' }"
-      >
+    <ul class="border-l border-[var(--c-border)]">
+      <li v-for="e in entries" :key="e.id">
         <a
           :href="'#' + e.id"
+          :style="{ paddingLeft: (e.level - 1) * 0.75 + 0.75 + 'rem' }"
           class="block py-0.5 -ml-px border-l transition-colors"
           :class="activeId === e.id
-            ? 'border-[var(--c-accent)] font-medium text-[var(--c-accent)]'
-            : 'border-transparent text-[var(--c-text-muted)] hover:border-[var(--c-accent)] hover:text-[var(--c-accent)]'"
+            ? 'border-[var(--c-accent-text)] font-medium text-[var(--c-accent-text)]'
+            : 'border-transparent text-[var(--c-text-muted)] hover:border-[var(--c-accent-text)] hover:text-[var(--c-accent-text)]'"
           :aria-current="activeId === e.id ? 'location' : undefined"
           @click="goTo($event, e.id)"
         >
