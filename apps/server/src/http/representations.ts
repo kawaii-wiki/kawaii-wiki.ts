@@ -69,6 +69,7 @@ export const publicUserProfile = (
 export const commentSnapshot = (comment: CommentView) => ({
   id: comment.id,
   path: comment.path,
+  threadId: comment.threadId,
   authorId: comment.authorId,
   mentions: comment.mentions,
   resolvedAt: comment.resolvedAt,

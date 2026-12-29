@@ -86,3 +86,6 @@ export const ASSET_TEXT_REASONS = [
 
 /** spaces.type, spaces.access, spaces.state, space_members.subject_type, space_members.role */
 export { SPACE_ACCESS_MODES, SPACE_ROLES, SPACE_STATES, SPACE_SUBJECT_TYPES, SPACE_TYPES } from '@kawaii-wiki/core'
+
+/** page_comment_anchors.kind */
+export { BLOCK_KINDS } from '@kawaii-wiki/core'

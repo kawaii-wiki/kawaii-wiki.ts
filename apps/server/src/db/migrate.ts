@@ -490,6 +490,41 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS comments_page_idx ON page_comments(page_id);
     CREATE INDEX IF NOT EXISTS comments_path_idx ON page_comments(path);
 
+    CREATE TABLE IF NOT EXISTS page_comment_anchors (
+      comment_id TEXT PRIMARY KEY,
+      page_id    TEXT NOT NULL,
+      anchor_id  TEXT NOT NULL,
+      kind       TEXT NOT NULL,
+      quote      TEXT NOT NULL,
+      exact      TEXT NOT NULL,
+      prefix     TEXT NOT NULL,
+      suffix     TEXT NOT NULL,
+      block_text TEXT NOT NULL,
+      position   INTEGER NOT NULL,
+      lost       INTEGER NOT NULL,
+      version    INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_comment_anchors_page_idx ON page_comment_anchors(page_id);
+
+    CREATE TABLE IF NOT EXISTS page_comment_replies (
+      comment_id TEXT PRIMARY KEY,
+      thread_id  TEXT NOT NULL,
+      page_id    TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_comment_replies_thread_idx ON page_comment_replies(thread_id);
+    CREATE INDEX IF NOT EXISTS page_comment_replies_page_idx ON page_comment_replies(page_id);
+
+    CREATE TABLE IF NOT EXISTS page_comment_sources (
+      comment_id  TEXT PRIMARY KEY,
+      page_id     TEXT NOT NULL,
+      author_name TEXT,
+      imported_by TEXT,
+      imported_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_comment_sources_page_idx ON page_comment_sources(page_id);
+
     CREATE TABLE IF NOT EXISTS page_watchers (
       user_id   TEXT NOT NULL,
       path      TEXT NOT NULL,

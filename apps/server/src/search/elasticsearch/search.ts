@@ -41,6 +41,7 @@ import {
 const SEARCH_FIELDS = ['title^4', 'description^2', 'content', 'comments', 'assets', 'assets.filename'] as const
 const SCOPE_FIELDS: Record<SearchScope, readonly string[]> = {
   all: SEARCH_FIELDS,
+  uncommented: SEARCH_FIELDS.filter((field) => field !== 'comments'),
   title: ['title^4'],
   page: ['title^4', 'description^2', 'content'],
 }

@@ -114,7 +114,9 @@ const addHiddenPage = async (
   }, author.token)
   await send(app, 'POST', '/api/page/move', { oldPath, newPath: path }, author.token)
   await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, author.token)
-  await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, author.token)
+  await send(app, 'POST', '/api/page/comments', {
+    path, body: 'HIDDEN-BODY comment', anchor: { blockId: '', exact: 'HIDDEN-BODY' },
+  }, author.token)
   await send(app, 'POST', '/api/page/review/submit', { path, message: 'HIDDEN-BODY message' }, author.token)
   const { base } = await send(app, 'POST', '/api/bases', {
     page: path, name: 'HIDDEN-BASE', properties: [{ name: 'HIDDEN-BASE', type: 'text' }],
@@ -156,6 +158,7 @@ const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): 
       ]
     }),
     ...pagePaths.flatMap((path) => [`/${path}`, `/ui/${path}`].map((url) => ({ url, secrets: SECRETS }))),
+    ...['docs/open', ...pagePaths].map((path) => ({ url: `/api/mentions?path=${path}&q=HIDDEN`, secrets: SECRETS })),
   ]
   for (const { url, secrets } of targets) {
     const text = await (await request(app, 'GET', url, { token })).text()

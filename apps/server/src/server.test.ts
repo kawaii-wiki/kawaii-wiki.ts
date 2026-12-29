@@ -386,7 +386,7 @@ describe('page + search slice (in-memory db)', () => {
       content: 'See ![diagram](/assets/assets/a/diagram.png)',
     }, admin)
 
-    const comment = await comments.create('docs/context', 'The durable decisionterm lives in a comment.', admin)
+    const comment = await comments.create('docs/context', { body: 'The durable decisionterm lives in a comment.' }, admin)
     expect(comment.ok).toBe(true)
     const asset = await assets.record({
       id: 'asset-a',
@@ -583,7 +583,7 @@ describe('page + search slice (in-memory db)', () => {
     expect(history.ok).toBe(true)
     if (history.ok) expect(history.value[0]?.authorName).toBe('Alice')
 
-    const added = await comments.create('docs/a', 'first!', alice)
+    const added = await comments.create('docs/a', { body: 'first!' }, alice)
     expect(added.ok).toBe(true)
     if (added.ok) expect(added.value.authorName).toBe('Alice')
     const list = await comments.list('docs/a')
@@ -699,9 +699,9 @@ describe('page + search slice (in-memory db)', () => {
   test('comments attach to active pages and expose mentions', async () => {
     const db = createDb(':memory:')
     const { pages, comments } = createServices(db)
-    await pages.create({ path: 'docs/comments', title: 'Comments', content: 'hello' }, admin)
+    await pages.create({ path: 'docs/comments', title: 'Comments', content: 'hello', status: 'verified' }, admin)
 
-    const created = await comments.create('docs/comments', 'Please review @Ada and @ops-team', viewer)
+    const created = await comments.create('docs/comments', { body: 'Please review @Ada and @ops-team' }, viewer)
 
     expect(created.ok).toBe(true)
     if (created.ok) {
@@ -713,7 +713,7 @@ describe('page + search slice (in-memory db)', () => {
     const listed = await comments.list('docs/comments')
     expect(listed.ok).toBe(true)
     if (listed.ok) expect(listed.value.length).toBe(1)
-    expect((await comments.create('docs/comments', 'anonymous', anon)).ok).toBe(false)
+    expect((await comments.create('docs/comments', { body: 'anonymous' }, anon)).ok).toBe(false)
   })
 
   test('asset and analytics services enforce authorization directly', async () => {
@@ -773,7 +773,7 @@ describe('page + search slice (in-memory db)', () => {
     const db = createDb(':memory:')
     const { pages, search, comments, analytics } = createServices(db)
     await pages.create({ path: 'docs/archive-me', title: 'Archive me', content: 'durable kiwi' }, admin)
-    await comments.create('docs/archive-me', 'sensitive note', admin)
+    await comments.create('docs/archive-me', { body: 'sensitive note' }, admin)
     analytics.recordPageView('docs/archive-me', admin)
     await analytics.flush()
 

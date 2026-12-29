@@ -1,19 +1,47 @@
+/**
+ * Comments on pages, as threads about the page, one of its blocks, or a few words.
+ *
+ * A comment is found by its id, but whether somebody may touch or even know it is
+ * a question about its page. Losing access to a page, or to its comments, also ends
+ * access to one's own comments on it: they quote it.
+ */
 import {
+  can,
   type AppError,
-  type Principal,
-  type Result,
   err,
   forbidden,
   isReadOnlySpace,
+  listBlocks,
+  MAX_MENTIONED_USERS,
+  mentionedHandles,
+  mentionedUserIds,
   normalizePath,
   notFound,
   ok,
-  requirePermission,
+  type Principal,
+  type Result,
   validationError,
 } from '@kawaii-wiki/core'
-import { COMMENTS_OFF_LABEL, type CommentRecord, type CommentRepository } from '../repositories/comments.ts'
+import type { CommentDetails, CommentRecord, CommentRepository } from '../repositories/comments.ts'
+import type { PageRecord } from '../repositories/pages.ts'
 import type { AuthzService } from './authz.ts'
+import {
+  anchorView,
+  attachedAgain,
+  newAnchorRecord,
+  placeComment,
+  type CommentAnchorView,
+  type CommentPlaceInput,
+} from './comment-anchors.ts'
+import { canManageComments, commentPolicyFor, type CommentPolicyView } from './comment-policy.ts'
+import { exportComments, readTransferredComments, type TransferredComment } from './comment-transfer.ts'
+import { handleOf, type MentionedUserView, type MentionService } from './mentions.ts'
+import type { PageAccessService } from './page-access.ts'
+import type { PageService } from './pages.ts'
 import type { SearchIndexer } from './search.ts'
+
+export type { CommentAnchorView, CommentPlaceInput } from './comment-anchors.ts'
+export type { CommentAccessMode, CommentPolicyView } from './comment-policy.ts'
 
 export interface CommentView {
   readonly id: string
@@ -22,125 +50,200 @@ export interface CommentView {
   readonly authorId: string | null
   /** Display name of the author, or null if unknown/deleted. */
   readonly authorName: string | null
+  /** Names that were typed as `@name`, and in the same form those of the people who were chosen from the list. */
   readonly mentions: string[]
   readonly resolvedAt: number | null
   readonly createdAt: number
   readonly updatedAt: number
+  /** The comment that this one answers, or null for the first of a thread. */
+  readonly threadId: string | null
+  /** Null for a reply, and for a thread about the whole page. */
+  readonly anchor: CommentAnchorView | null
+  /** The accounts that the text means without doubt, and who may read the page. */
+  readonly mentionedUsers: MentionedUserView[]
+  /** The text was deleted, but the thread goes on. */
+  readonly deleted: boolean
+  /** When it came from another wiki, or from a backup. */
+  readonly importedAt: number | null
 }
 
-export type CommentAccessMode = 'off' | 'read-only' | 'authenticated' | 'group' | 'open'
+export interface NewCommentInput {
+  readonly body: string
+  /** Answer this thread. */
+  readonly threadId?: string | null
+  /** Begin a thread about this place. */
+  readonly anchor?: CommentPlaceInput | null
+}
 
-export interface CommentPolicyView {
-  readonly mode: CommentAccessMode
-  readonly visible: boolean
-  readonly writable: boolean
-  readonly groupKey: string | null
+export interface RemovedComment {
+  readonly id: string
+  readonly path: string
 }
 
 export interface CommentService {
   policy(path: string, principal: Principal | null): Promise<Result<CommentPolicyView, AppError>>
+  /** For callers that checked that the page may be read. */
   list(path: string): Promise<Result<CommentView[], AppError>>
-  create(path: string, body: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
-  /** The page a comment is on, so that a change can be checked against what its page allows. */
-  pathOf(id: string): Promise<Result<string, AppError>>
-  update(id: string, body: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
+  create(path: string, input: NewCommentInput, principal: Principal | null): Promise<Result<CommentView, AppError>>
+  update(id: string, body: string, principal: Principal | null): Promise<Result<CommentUpdate, AppError>>
   resolve(id: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
-  remove(id: string, principal: Principal | null): Promise<Result<{ id: string; path: string }, AppError>>
+  reopen(id: string, principal: Principal | null): Promise<Result<CommentView, AppError>>
+  /** Show where the comment belongs, above all when its place was lost. */
+  attach(id: string, place: CommentPlaceInput, principal: Principal | null): Promise<Result<CommentView, AppError>>
+  remove(id: string, principal: Principal | null): Promise<Result<RemovedComment, AppError>>
+  /** The accounts that wrote in a thread. */
+  participants(threadId: string): Promise<string[]>
+  /** The comments of all pages by page id. */
+  exportAll(): Promise<ReadonlyMap<string, readonly TransferredComment[]>>
+  /** Adds the comments that are not there yet. What is not a comment is left out. */
+  importInto(page: PageRecord, comments: readonly unknown[], importedBy: string | null): Promise<number>
 }
 
-const mentionsOf = (body: string): string[] => {
-  const seen = new Set<string>()
-  for (const match of body.matchAll(/@([A-Za-z0-9._-]{2,80})/g)) {
-    const mention = match[1]?.toLowerCase()
-    if (mention) seen.add(mention)
-  }
-  return [...seen]
+export interface CommentUpdate {
+  readonly comment: CommentView
+  readonly previousBody: string
 }
 
-const toView = (comment: CommentRecord, authorName: string | null): CommentView => ({
-  id: comment.id,
-  path: comment.path,
-  body: comment.body,
-  authorId: comment.authorId,
-  authorName,
-  mentions: mentionsOf(comment.body),
-  resolvedAt: comment.resolvedAt,
-  createdAt: comment.createdAt,
-  updatedAt: comment.updatedAt,
-})
+export interface CommentServiceOptions {
+  readonly comments: CommentRepository
+  readonly pages: Pick<PageService, 'findAny'>
+  readonly access: Pick<PageAccessService, 'readExact' | 'canReadComments'>
+  readonly authz: Pick<AuthzService, 'policy'>
+  readonly mentions: Pick<MentionService, 'directory'>
+  readonly searchIndexer?: SearchIndexer
+}
 
-export const createCommentService = (
-  repository: CommentRepository,
-  searchIndexer?: SearchIndexer,
-  authz?: Pick<AuthzService, 'hides' | 'policy'>,
-): CommentService => {
-  /** In an archived space the comments stay as they are. */
-  const isReadOnly = async (path: string): Promise<boolean> => Boolean(authz) && isReadOnlySpace(path, await authz?.policy())
+const MAX_BODY = 5000
 
-  /** A comment that this person may change. One in a space that they are not in does not exist for them. */
-  const findOwn = async (id: string, principal: Principal | null): Promise<Result<CommentRecord, AppError>> => {
-    const comment = await repository.findById(id)
-    if (!comment || await authz?.hides(principal, comment.path)) return err(notFound('Comment not found'))
-    return canMutate(principal, comment) && !await isReadOnly(comment.path) ? ok(comment) : err(forbidden())
+const cleanBody = (body: string): Result<string, AppError> => {
+  const clean = body.trim()
+  if (!clean) return err(validationError('Comment body is required', 'body'))
+  if (clean.length > MAX_BODY) return err(validationError('Comment body must be 5000 characters or fewer', 'body'))
+  if (mentionedUserIds(clean).length > MAX_MENTIONED_USERS) {
+    return err(validationError(`A comment can mention ${MAX_MENTIONED_USERS} people or fewer`, 'body'))
+  }
+  return ok(clean)
+}
+
+const commentGone = (): Result<never, AppError> => err(notFound('Comment not found'))
+
+const mentionsSomebody = ({ body }: CommentRecord): boolean =>
+  mentionedUserIds(body).length > 0 || mentionedHandles(body).length > 0
+
+/** People who may not read the page are not among `mentioned`, so they are not named here either. */
+const namesIn = (body: string, mentioned: readonly MentionedUserView[]): string[] => {
+  const chosen = new Set(mentionedUserIds(body))
+  return [...new Set([
+    ...mentionedHandles(body),
+    ...mentioned.flatMap(({ id, name }) => (chosen.has(id) ? handleOf(name) ?? [] : [])),
+  ])]
+}
+
+export const createCommentService = ({ comments, pages, access, authz, mentions, searchIndexer }: CommentServiceOptions): CommentService => {
+  const activePage = async (path: string): Promise<Result<PageRecord, AppError>> => {
+    const page = await pages.findAny(normalizePath(path))
+    return page?.lifecycle === 'active' ? ok(page) : err(notFound(`No page at "${path}"`))
   }
 
-  const nameOf = async (id: string | null): Promise<string | null> =>
-    id ? repository.findAuthorName(id) : null
+  /** In an archived space the comments stay as they are, whoever wrote them. */
+  const isArchived = async ({ path }: PageRecord): Promise<boolean> => isReadOnlySpace(path, await authz.policy())
 
-  const canMutate = (principal: Principal | null, comment: CommentRecord): boolean =>
-    Boolean(principal && (principal.id === comment.authorId || requirePermission(principal, 'admin:access').ok))
+  const policyOf = async (page: PageRecord, principal: Principal | null): Promise<CommentPolicyView> =>
+    commentPolicyFor(page, principal, {
+      readable: await access.canReadComments(principal, page.path),
+      archived: await isArchived(page),
+    })
 
-  const cleanBody = (body: string): Result<string, AppError> => {
-    const clean = body.trim()
-    if (!clean) return err(validationError('Comment body is required', 'body'))
-    if (clean.length > 5000) return err(validationError('Comment body must be 5000 characters or fewer', 'body'))
-    return ok(clean)
+  /** The comment with its page, to change it. A refusal does not name the page. */
+  const openComment = async (id: string, principal: Principal | null): Promise<Result<{ comment: CommentRecord; page: PageRecord }, AppError>> => {
+    const comment = await comments.findById(id)
+    if (!comment) return commentGone()
+    const page = await access.readExact(principal, comment.path)
+    if (!page.ok) return page.error.kind === 'not_found' ? commentGone() : page
+    if (page.value.id !== comment.pageId || page.value.lifecycle !== 'active') return commentGone()
+    if (!await access.canReadComments(principal, page.value.path) || await isArchived(page.value)) return err(forbidden())
+    return ok({ comment, page: page.value })
   }
 
-  const policyFor = async (page: { path: string; labels: string }, principal: Principal | null): Promise<CommentPolicyView> => {
-    const labels = new Set<string>()
-    try {
-      const parsed = JSON.parse(page.labels) as unknown
-      if (Array.isArray(parsed)) for (const label of parsed) if (typeof label === 'string') labels.add(label)
-    } catch {
-      // Invalid legacy labels fall back to the safe authenticated default.
-    }
-    const groupLabel = [...labels].find((label) => label.startsWith('kawaii-wiki-comments-group-'))
-    const groupKey = groupLabel?.slice('kawaii-wiki-comments-group-'.length).trim() || null
-    const mode: CommentAccessMode = labels.has(COMMENTS_OFF_LABEL)
-      ? 'off'
-      : labels.has('kawaii-wiki-comments-read-only')
-        ? 'read-only'
-        : labels.has('kawaii-wiki-comments-open')
-          ? 'open'
-          : groupKey
-            ? 'group'
-            : 'authenticated'
-    const writable = !await isReadOnly(page.path) && (mode === 'open'
-      || (mode === 'authenticated' && Boolean(principal && requirePermission(principal, 'comment:write', { path: page.path }).ok))
-      || (mode === 'group' && Boolean(principal?.groups?.includes(groupKey ?? ''))))
-    return { mode, visible: mode !== 'off', writable, groupKey }
+  /** The first comment of the thread that `id` is in, for people who may change its state. */
+  const openThread = async (id: string, principal: Principal | null): Promise<Result<{ comment: CommentRecord; page: PageRecord }, AppError>> => {
+    const opened = await openComment(await comments.findThreadId(id) ?? id, principal)
+    if (!opened.ok) return opened
+    const { comment, page } = opened.value
+    const isAuthor = Boolean(principal) && principal?.id === comment.authorId
+    return isAuthor || canManageComments(page.path, principal) ? opened : err(forbidden())
+  }
+
+  const canChange = (principal: Principal | null, comment: CommentRecord): boolean =>
+    Boolean(principal) && (principal?.id === comment.authorId || can(principal, 'admin:access'))
+
+  const views = async (
+    page: PageRecord,
+    rows: ReadonlyArray<{ readonly comment: CommentRecord; readonly authorName: string | null }>,
+    { anchors, replies, sources }: CommentDetails,
+  ): Promise<CommentView[]> => {
+    const directory = rows.some(({ comment }) => mentionsSomebody(comment)) ? await mentions.directory() : null
+    const blocks = anchors.length ? listBlocks(page.renderedHtml) : []
+    const anchorOf = new Map(anchors.map((anchor) => [anchor.commentId, anchor]))
+    const threadOf = new Map(replies.map(({ commentId, threadId }) => [commentId, threadId]))
+    const sourceOf = new Map(sources.map((source) => [source.commentId, source]))
+    return Promise.all(rows.map(async ({ comment, authorName }) => {
+      const mentionedUsers = directory && mentionsSomebody(comment) ? (await directory.peopleIn(comment.body, page)).named : []
+      const anchor = anchorOf.get(comment.id)
+      const source = sourceOf.get(comment.id)
+      return {
+        id: comment.id,
+        path: comment.path,
+        body: comment.body,
+        authorId: comment.authorId,
+        authorName: authorName ?? source?.authorName ?? null,
+        mentions: namesIn(comment.body, mentionedUsers),
+        resolvedAt: comment.resolvedAt,
+        createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt,
+        threadId: threadOf.get(comment.id) ?? null,
+        anchor: anchor ? anchorView(anchor, blocks) : null,
+        mentionedUsers,
+        deleted: comment.body === '',
+        importedAt: source?.importedAt ?? null,
+      }
+    }))
+  }
+
+  const view = async (page: PageRecord, comment: CommentRecord): Promise<CommentView> => {
+    const authorName = comment.authorId ? await comments.findAuthorName(comment.authorId) : null
+    const [only] = await views(page, [{ comment, authorName }], await comments.listDetails(page.id))
+    return only!
+  }
+
+  const setResolved = async (id: string, principal: Principal | null, resolved: boolean): Promise<Result<CommentView, AppError>> => {
+    const opened = await openThread(id, principal)
+    if (!opened.ok) return opened
+    const { comment, page } = opened.value
+    const now = Date.now()
+    const updated = { ...comment, resolvedAt: resolved ? now : null, updatedAt: now }
+    if (!await comments.resolve(comment.id, updated.resolvedAt, now)) return commentGone()
+    return ok(await view(page, updated))
   }
 
   return {
     async policy(path, principal) {
-      const page = await repository.findActivePage(normalizePath(path))
-      if (!page) return err(notFound(`No page at "${path}"`))
-      return ok(await policyFor(page, principal))
+      const page = await activePage(path)
+      return page.ok ? ok(await policyOf(page.value, principal)) : page
     },
 
     async list(path) {
-      const page = await repository.findActivePage(normalizePath(path))
-      if (!page) return err(notFound(`No page at "${path}"`))
-      const rows = await repository.listByPageId(page.id)
-      return ok(rows.map((row) => toView(row.comment, row.authorName ?? null)))
+      const page = await activePage(path)
+      if (!page.ok) return page
+      const { id } = page.value
+      return ok(await views(page.value, await comments.listByPageId(id), await comments.listDetails(id)))
     },
 
-    async create(path, body, principal) {
-      const page = await repository.findActivePage(normalizePath(path))
-      if (!page) return err(notFound(`No page at "${path}"`))
-      const commentPolicy = await policyFor(page, principal)
-      if (!commentPolicy.writable) return err(forbidden('Comments are not open to this account'))
+    async create(path, { body, threadId, anchor }, principal) {
+      const found = await activePage(path)
+      if (!found.ok) return found
+      const page = found.value
+      if (!(await policyOf(page, principal)).writable) return err(forbidden('Comments are not open to this account'))
       const clean = cleanBody(body)
       if (!clean.ok) return clean
       const now = Date.now()
@@ -154,45 +257,82 @@ export const createCommentService = (
         createdAt: now,
         updatedAt: now,
       }
-      await repository.insert(comment)
+      if (threadId) {
+        const thread = await comments.findById(threadId)
+        // Answers to a reply belong to its thread. A thread of another page is as good as none.
+        const root = await comments.findThreadId(threadId) ?? threadId
+        if (thread?.pageId !== page.id || !await comments.insertReply(comment, root)) return commentGone()
+      } else {
+        const place = anchor ? placeComment(page.renderedHtml, anchor) : null
+        if (place && !place.ok) return place
+        await comments.insert(comment, place && newAnchorRecord(place.value, comment.id, page.id, now))
+      }
       await searchIndexer?.indexPageById(page.id)
-      return ok(toView(comment, await nameOf(comment.authorId)))
-    },
-
-    async pathOf(id) {
-      const comment = await repository.findById(id)
-      return comment ? ok(comment.path) : err(notFound('Comment not found'))
+      return ok(await view(page, comment))
     },
 
     async update(id, body, principal) {
-      const found = await findOwn(id, principal)
-      if (!found.ok) return found
-      const comment = found.value
+      const opened = await openComment(id, principal)
+      if (!opened.ok) return opened
+      const { comment, page } = opened.value
+      if (!canChange(principal, comment) || !comment.body) return err(forbidden())
       const clean = cleanBody(body)
       if (!clean.ok) return clean
       const updated = { ...comment, body: clean.value, updatedAt: Date.now() }
-      if (!await repository.updateBody(id, updated.body, updated.updatedAt)) return err(notFound('Comment not found'))
+      if (!await comments.updateBody(id, updated.body, updated.updatedAt)) return commentGone()
       await searchIndexer?.indexPageById(comment.pageId)
-      return ok(toView(updated, await nameOf(updated.authorId)))
+      return ok({ comment: await view(page, updated), previousBody: comment.body })
     },
 
-    async resolve(id, principal) {
-      const found = await findOwn(id, principal)
-      if (!found.ok) return found
-      const comment = found.value
+    resolve: (id, principal) => setResolved(id, principal, true),
+
+    reopen: (id, principal) => setResolved(id, principal, false),
+
+    async attach(id, input, principal) {
+      const opened = await openThread(id, principal)
+      if (!opened.ok) return opened
+      const { comment, page } = opened.value
+      const place = placeComment(page.renderedHtml, input)
+      if (!place.ok) return place
       const now = Date.now()
-      const updated = { ...comment, resolvedAt: now, updatedAt: now }
-      if (!await repository.resolve(id, now, now)) return err(notFound('Comment not found'))
-      return ok(toView(updated, await nameOf(updated.authorId)))
+      const current = await comments.findAnchor(comment.id)
+      await comments.saveAnchor(current
+        ? attachedAgain(current, place.value, now)
+        : newAnchorRecord(place.value, comment.id, page.id, now))
+      return ok(await view(page, comment))
     },
 
     async remove(id, principal) {
-      const found = await findOwn(id, principal)
-      if (!found.ok) return found
-      const comment = found.value
-      if (!await repository.delete(id)) return err(notFound('Comment not found'))
+      const opened = await openComment(id, principal)
+      if (!opened.ok) return opened
+      const { comment } = opened.value
+      if (!canChange(principal, comment)) return err(forbidden())
+      if (!await comments.delete(id)) return commentGone()
       await searchIndexer?.indexPageById(comment.pageId)
       return ok({ id, path: comment.path })
+    },
+
+    async participants(threadId) {
+      const root = await comments.findById(threadId)
+      if (!root) return []
+      const { replies } = await comments.listDetails(root.pageId)
+      const inThread = new Set([threadId, ...replies.filter((reply) => reply.threadId === threadId).map(({ commentId }) => commentId)])
+      const rows = await comments.listByPageId(root.pageId)
+      return [...new Set(rows.flatMap(({ comment }) => (inThread.has(comment.id) && comment.authorId ? [comment.authorId] : [])))]
+    },
+
+    exportAll: () => exportComments(comments),
+
+    async importInto(page, transferred, importedBy) {
+      const imported = readTransferredComments(page, transferred, importedBy, Date.now())
+      // A thread that the wiki has on another page stays there, and gets no replies from here.
+      const elsewhere = new Set<string>()
+      for (const { comment, threadId } of imported) {
+        if (!threadId && ((await comments.findById(comment.id))?.pageId ?? page.id) !== page.id) elsewhere.add(comment.id)
+      }
+      const added = await comments.importMissing(imported.filter(({ threadId }) => !threadId || !elsewhere.has(threadId)))
+      if (added) await searchIndexer?.indexPageById(page.id)
+      return added
     },
   }
 }

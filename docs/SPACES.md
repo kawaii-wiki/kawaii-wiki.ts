@@ -101,6 +101,9 @@ What a role still allows when the space is not active:
 | Delete files (`asset:delete`) | no | no |
 | Manage the space (`space:manage`) | yes | yes |
 
+In an archived space comments stay as they are, also for administrators and for
+whoever wrote them.
+
 A deleted space disappears with its pages. People with full access find it under
 **Spaces** and can restore it. Administrators, and the owner of a personal space,
 can remove it for good together with its pages and their history. The space with
@@ -221,7 +224,9 @@ People with full access can export a space as JSON or ZIP, and import a JSON
 export into a space of theirs. Imported pages go into that space, whichever space
 they come from, and links between them follow. The Bases of the space go along. A
 Base that exists already on a page outside of the space is not replaced; the answer
-names it.
+names it. Comments go along too, except those that a rule hides from whoever
+exports. A thread that the wiki has on another page already stays there and is not
+added a second time.
 
 The site export holds the spaces with members and settings. A restore creates the
 spaces first, then the pages, then the Bases. Members whose account or group does not exist are

@@ -12,8 +12,10 @@ Versioning; API compatibility details are in `docs/API.md`.
   or for members only, its members can read, edit or manage it, and it can exist
   without pages. `docs/SPACES.md` has the table of what each role allows.
 - Spaces can be archived, deleted, restored, removed for good, put in order, and
-  exported and imported with their Bases. The last person who can manage a space
-  cannot be removed.
+  exported and imported with their comments and Bases. The last person who can
+  manage a space cannot be removed.
+- Closing a space to the site turns its public links off, unless whoever does it
+  keeps them on. Its files and the versions of its pages stay with it.
 - Personal spaces, which nobody but their owner can see, administrators included.
   They are off after an upgrade; administrators turn them on under Spaces.
 - Pages can be moved and copied together with the pages below them. A preview
@@ -32,6 +34,45 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - A page that was moved away, or that the reader may no longer see, does not stay
   on the screen.
+
+## [1.3.0] - 2026-12-30
+
+### Added
+
+- Comments on a part of a page: a heading, paragraph, list item, table, code
+  block, embed, or selected words. A thread stands beside its text, takes
+  replies, can be resolved and opened again, and has a link for each comment.
+- Comments follow their text through every change of the page, also in shared
+  editing. When the text is gone, the thread is listed with the words it was
+  about, and can be attached to another place.
+- `@` offers people and pages in comments and in all editors, and only those
+  that the writer may see. A chosen mention means exactly one of them.
+- Comments can be read, answered, and written beside the text in the editors.
+  An unsent comment is still there after the page is saved.
+- Site backups, and the MCP tools `list_comments` and `add_comment`, include
+  threads and quotes.
+
+### Changed
+
+- `id:` with a single word in a callout, or in another fence with fields, names
+  the block and is no longer shown as text.
+- Changing comments has a limit of 10 a minute, apart from the one for new
+  comments.
+- `@name` notifies somebody only when it means exactly one person who may read
+  the comments.
+
+### Security
+
+- A page rule or a grant that denies `comment:read` applies everywhere. Only the
+  MCP server looked at it, while the web app, the API, and the search still
+  showed the comments. Visitors see comments as before where no rule about them
+  says otherwise.
+
+### Fixed
+
+- `@name` before a full stop is recognised as a mention.
+- The visual editor no longer takes underscores inside words and addresses, as
+  in `max_retries`, for emphasis, which could break a link later in the line.
 
 ## [1.2.1] - 2026-12-30
 

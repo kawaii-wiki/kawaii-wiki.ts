@@ -1,6 +1,6 @@
 /** Spaces over HTTP: how they live, who gets in, and what moves, copies, exports and administrators do to them. */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { wikiEvents } from '../db/schema.ts'
+import { pageCommentReplies, pageComments, pageCommentSources, wikiEvents } from '../db/schema.ts'
 import { closeWikis, callTool, createWiki, type Account, type Json, type Wiki } from './mcp-test-support.ts'
 
 const TIMEOUT_MS = 30_000
@@ -546,6 +546,105 @@ describe('a space that is removed for good', () => {
   }, TIMEOUT_MS)
 })
 
+const commentOn = async (wiki: Wiki, { token }: Account, path: string, body: string, more: Json = {}): Promise<Json> =>
+  (await wiki.must('POST', '/api/page/comments', token, { path, body, ...more })).comment as Json
+const commentsOn = async (wiki: Wiki, path: string, token?: string): Promise<{ comments: Json[]; policy: Json }> =>
+  await wiki.must('GET', `/api/page/comments?path=${path}`, token) as { comments: Json[]; policy: Json }
+
+describe('comments in spaces', () => {
+  test('stay as they are while the space is archived, also for administrators and for who wrote them', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    await addSpace('team')
+    await addPage('team/a', { content: 'Some words' })
+    await addPage('team/open', { labels: ['kawaii-wiki-comments-open'] })
+    const { id } = await commentOn(wiki, editor, 'team/a', 'First')
+    const attempts = async (person: Account) => await Promise.all(([
+      ['PUT', `/${id}`, { body: 'Other' }],
+      ['POST', `/${id}/resolve`, undefined],
+      ['POST', `/${id}/reopen`, undefined],
+      ['PUT', `/${id}/anchor`, { blockId: '', exact: 'words' }],
+      ['POST', '', { path: 'team/a', body: 'Reply', threadId: id }],
+      ['DELETE', `/${id}`, undefined],
+    ] as const).map(async ([method, path, body]) => (await wiki.request(method, `/api/page/comments${path}`, person.token, body)).status))
+
+    await wiki.must('POST', '/api/spaces/team/archive', admin.token)
+    for (const person of [editor, admin]) {
+      expect(await attempts(person)).toEqual([403, 403, 403, 403, 403, 403])
+      const { comments, policy } = await commentsOn(wiki, 'team/a', person.token)
+      expect(comments).toEqual([expect.objectContaining({ id, body: 'First', resolvedAt: null, anchor: null })])
+      expect(policy).toMatchObject({ visible: true, writable: false, manageable: false, archived: true })
+    }
+    expect((await wiki.request('POST', '/api/page/comments', undefined, { path: 'team/open', body: 'x' })).status).toBe(403)
+
+    await wiki.must('POST', '/api/spaces/team/unarchive', admin.token)
+    expect((await commentsOn(wiki, 'team/a', editor.token)).policy).toMatchObject({ writable: true, manageable: true, archived: false })
+    expect((await wiki.request('PUT', `/api/page/comments/${id}`, editor.token, { body: 'Other' })).status).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('name, reach and belong to those who can open the space', async () => {
+    const { wiki, admin, editor, viewer, addPage, addSpace, setRole, removeMember } = await setUp()
+    await addSpace('team', { access: 'members' })
+    await setRole('team', editor, 'editor')
+    await addPage('team/a', { content: 'Some words' })
+    const told = async ({ token }: Account): Promise<unknown[]> =>
+      ((await wiki.must('GET', '/api/notifications', token)).notifications as Json[]).map(({ message }) => message)
+    const suggested = async (person: Account): Promise<unknown> =>
+      (await wiki.request('GET', '/api/mentions?path=team/a&q=viewer&in=comment', person.token)).body.users
+
+    expect((await commentOn(wiki, editor, 'team/a', 'For @viewer and @admin')).mentionedUsers).toEqual([{ id: admin.id, name: 'admin' }])
+    await wiki.must('PUT', '/api/page?path=team/a', editor.token, { content: `[@viewer](/_u/${viewer.id}) knows` })
+    expect(await told(viewer)).toEqual([])
+    expect([await suggested(editor), await suggested(viewer)]).toEqual([[], undefined])
+
+    await setRole('team', viewer, 'viewer')
+    expect(await suggested(editor)).toEqual([{ id: viewer.id, name: 'viewer' }])
+    const { id } = await commentOn(wiki, viewer, 'team/a', 'Mine')
+    await commentOn(wiki, editor, 'team/a', 'Again for @viewer')
+    expect((await told(viewer)).length).toBe(1)
+    await removeMember('team', viewer)
+    expect(await told(viewer)).toEqual([])
+    expect((await wiki.request('DELETE', `/api/page/comments/${id}`, viewer.token)).status).toBe(404)
+
+    // Out of the closed space the page can be read by more people, and tells those whom it mentions.
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'team/a', newPath: 'docs/a' })
+    expect(await told(viewer)).toContain('admin mentioned you on team/a')
+  }, TIMEOUT_MS)
+
+  test('go along with an export of the space, and disappear with it', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    await addSpace('team', { access: 'members' }, editor)
+    for (const path of ['team/a', 'team/quiet']) await addPage(path, { content: 'Some words' }, editor)
+    const first = await commentOn(wiki, editor, 'team/a', 'Which words?', { anchor: { blockId: '', exact: 'words' } })
+    const reply = await commentOn(wiki, editor, 'team/a', 'These', { threadId: first.id })
+    await commentOn(wiki, editor, 'team/quiet', 'QUIET')
+    await wiki.deny(admin, 'comment:read', 'team/quiet')
+    const { pages } = await wiki.must('GET', '/api/spaces/team/export', editor.token) as { pages: Json[] }
+    expect(Object.fromEntries(pages.map(({ path, comments }) => [path, (comments as Json[]).map(({ body, threadId }) => [body, threadId])])))
+      .toEqual({ 'team/a': [['Which words?', null], ['These', first.id]], 'team/quiet': [] })
+
+    const target = await setUp()
+    await target.addSpace('other', { access: 'members' }, target.editor)
+    await target.wiki.must('POST', '/api/spaces/other/import', target.editor.token, { pages })
+    const { comments } = await commentsOn(target.wiki, 'other/a', target.editor.token)
+    expect(comments).toEqual([
+      expect.objectContaining({ id: first.id, body: 'Which words?', authorName: 'editor', importedAt: expect.any(Number), anchor: expect.objectContaining({ state: 'attached', exact: 'words' }) }),
+      expect.objectContaining({ id: reply.id, body: 'These', threadId: first.id }),
+    ])
+    expect(await statusOf(target.wiki, '/api/page/comments?path=other/a', target.viewer.token)).toBe(404)
+
+    // The wiki it came from has the thread already, on a page that need not concern whoever imports.
+    await addSpace('mine', { access: 'members' }, editor)
+    const forged = pages.map((page) => ({ ...page, comments: (page.comments as Json[]).map((comment) => (comment.id === reply.id ? { ...comment, id: 'another' } : comment)) }))
+    await wiki.must('POST', '/api/spaces/mine/import', editor.token, { pages: forged })
+    expect((await commentsOn(wiki, 'mine/a', editor.token)).comments).toEqual([])
+    expect((await commentsOn(wiki, 'team/a', editor.token)).comments.map(({ id }) => id)).toEqual([first.id, reply.id])
+
+    await target.wiki.must('DELETE', '/api/spaces/other', target.admin.token)
+    await target.wiki.must('DELETE', '/api/spaces/other/purge', target.admin.token)
+    for (const table of [pageComments, pageCommentReplies, pageCommentSources]) expect(target.wiki.db.select().from(table).all()).toEqual([])
+  }, TIMEOUT_MS)
+})
+
 describe('personal spaces', () => {
   test('are off until an administrator allows them, and each person has one', async () => {
     const { wiki, editor, viewer, allowPersonal, openPersonal } = await setUp()
@@ -575,7 +674,8 @@ describe('personal spaces', () => {
     await addPage(`${key}/a`, { title: 'SECRET-TITLE', content: 'SECRET-BODY [[docs/a]]' }, editor)
     await wiki.must('PUT', `/api/page?path=${key}/a`, editor.token, { content: 'SECRET-BODY 2 [[docs/a]]' })
     await wiki.must('POST', '/api/page/move', editor.token, { oldPath: `${key}/a`, newPath: `${key}/b` })
-    await wiki.must('POST', '/api/page/comments', editor.token, { path: `${key}/b`, body: 'SECRET-COMMENT' })
+    const { comment } = await wiki.must('POST', '/api/page/comments', editor.token, { path: `${key}/b`, body: 'SECRET-COMMENT' }) as { comment: Json }
+    await wiki.must('DELETE', `/api/page/comments/${comment.id}`, editor.token)
     await wiki.must('PATCH', `/api/spaces/${key}`, editor.token, { name: 'SECRET-NAME 2' })
     await wiki.must('GET', `/api/page?path=${key}/b`, editor.token)
     await wiki.must('DELETE', `/api/page?path=${key}/b`, editor.token)

@@ -322,6 +322,8 @@ export interface PageServiceOptions {
   readonly policy?: () => Promise<PermissionPolicy>
   /** The rows that a move takes away from their Base, see `rowsPartedBy`. */
   readonly partedRows?: (moves: readonly PageMove[]) => Promise<readonly BaseRowEntry[]>
+  /** Told of every change of a page's text, whoever or whatever made it, before the change is returned. */
+  readonly onTextChange?: (edit: { readonly pageId: string; readonly before: string; readonly after: string }) => Promise<void>
 }
 
 const isInTree = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`)
@@ -498,7 +500,10 @@ export const createPageService = (
           updatedAt: now,
       },
     })
-    if (page) touchDerived()
+    if (page) {
+      touchDerived()
+      if (current.renderedHtml !== html) await options.onTextChange?.({ pageId: current.id, before: current.renderedHtml, after: html })
+    }
     return page
   }
 
@@ -679,6 +684,7 @@ export const createPageService = (
 
     const crossesSpaces = spaceKeyOf(from) !== spaceKeyOf(to)
     const now = Date.now()
+    const rewrites = relinked.map(({ page, content }) => ({ page, content, ...renderPageMarkdown(content) }))
     let moved: PageRecord[]
     try {
       moved = await pageWrites.move({
@@ -693,8 +699,7 @@ export const createPageService = (
             revision: revisionFor(page, principal, 'moved', updatedAt),
           }
         }),
-        rewrittenPages: relinked.map(({ page, content }) => {
-          const { html, toc } = renderPageMarkdown(content)
+        rewrittenPages: rewrites.map(({ page, content, html, toc }) => {
           const updatedAt = nextVersion(page)
           return {
             pageId: page.id,
@@ -714,6 +719,7 @@ export const createPageService = (
       throw error
     }
     touchDerived()
+    for (const { page, html } of rewrites) await options.onTextChange?.({ pageId: page.id, before: page.renderedHtml, after: html })
     const oldPaths = new Map(pages.map(({ page }) => [page.id, page.path]))
     return ok(moved.map((page) => ({ page, from: oldPaths.get(page.id) ?? from })))
   }

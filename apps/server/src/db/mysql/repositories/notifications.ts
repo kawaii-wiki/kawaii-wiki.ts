@@ -1,7 +1,15 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
-import { notifications, pages, pageWatchers, users } from '../schema.ts'
+import { notifications, pageComments, pages, pageWatchers, users } from '../schema.ts'
 import type { NotificationRepository } from '../../../repositories/notifications.ts'
+
+const target = {
+  path: pages.path,
+  title: pages.title,
+  status: pages.status,
+  publishAt: pages.publishAt,
+  lifecycle: pages.lifecycle,
+}
 
 /** MySQL implementation of the driver-neutral notification contract. */
 export const createMysqlNotificationRepository = (db: MysqlDb): NotificationRepository => ({
@@ -41,8 +49,24 @@ export const createMysqlNotificationRepository = (db: MysqlDb): NotificationRepo
     return db.select({ id: users.id, email: users.email, name: users.name }).from(users)
   },
 
+  async findCommentPages(commentIds) {
+    if (!commentIds.length) return []
+    return db.select({ commentId: pageComments.id, ...target }).from(pageComments)
+      .innerJoin(pages, eq(pages.id, pageComments.pageId))
+      .where(inArray(pageComments.id, [...commentIds]))
+  },
+
+  async findPagesById(pageIds) {
+    if (!pageIds.length) return []
+    return db.select({ pageId: pages.id, ...target }).from(pages).where(inArray(pages.id, [...pageIds]))
+  },
+
   async insert(notification) {
     await db.insert(notifications).values(notification)
+  },
+
+  async insertOnce(notification) {
+    await db.insert(notifications).ignore().values(notification)
   },
 
   async setWatching(userId, path, watching, createdAt) {

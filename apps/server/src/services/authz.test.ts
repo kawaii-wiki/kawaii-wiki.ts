@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { can, type Principal, type Role } from '@kawaii-wiki/core'
+import { can, denies, type Principal, type Role } from '@kawaii-wiki/core'
 import { createDb } from '../db/client.ts'
 import { createSqliteAuthzRepository } from '../db/repositories/authz.ts'
 import { createSqliteSpaceRepository } from '../db/repositories/spaces.ts'
@@ -32,6 +32,19 @@ describe('authz service', () => {
     expect(groups.value.map((group) => group.key)).toEqual(['admins', 'editors', 'guests', 'viewers'])
     expect(await authz.canAnonymous('page:read', 'docs/public')).toBe(true)
     expect(await authz.canAnonymous('page:create', 'docs/public')).toBe(false)
+  })
+
+  test('visitors are denied only what a rule about them takes away', async () => {
+    const { authz } = createServices(createDb(':memory:'))
+    const rule = { action: 'comment:read', effect: 'deny', matcher: 'prefix' } as const
+    await authz.createPageRule(admin, { ...rule, subjectType: 'anonymous', subjectId: null, pattern: 'docs' })
+    await authz.createPageRule(admin, { ...rule, subjectType: 'anonymous', subjectId: null, pattern: 'docs/open', effect: 'allow' })
+    await authz.createPageRule(admin, { ...rule, subjectType: 'group', subjectId: 'viewers', pattern: 'team' })
+    const denied = await Promise.all(['docs/a', 'docs/open/a', 'team/a', 'other'].map((path) => authz.deniesAnonymous('comment:read', path)))
+    expect(denied).toEqual([true, false, false, false])
+    // Visitors have no grant for it either way.
+    expect(await authz.canAnonymous('comment:read', 'other')).toBe(false)
+    expect(denies({ id: 'key', role: 'admin', limitedTo: ['page:read'] }, 'comment:read')).toBe(true)
   })
 
   test('syncRoleGroup keeps the default role group in sync', async () => {

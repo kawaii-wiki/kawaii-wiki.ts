@@ -6,7 +6,10 @@ import type { MysqlDb } from '../client.ts'
 import {
   pageAnalytics,
   pageAssetRefs,
+  pageCommentAnchors,
+  pageCommentReplies,
   pageComments,
+  pageCommentSources,
   pageExternalReviews,
   pageRedirects,
   pageReviews,
@@ -311,6 +314,9 @@ export const createMysqlPageWriteRepository = (
       await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
+      await tx.delete(pageCommentAnchors).where(eq(pageCommentAnchors.pageId, pageId))
+      await tx.delete(pageCommentReplies).where(eq(pageCommentReplies.pageId, pageId))
+      await tx.delete(pageCommentSources).where(eq(pageCommentSources.pageId, pageId))
       for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) await deleteReview(tx, id)
       await tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId))
       await tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId))

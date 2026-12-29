@@ -40,9 +40,16 @@ describe('comment service', () => {
     const page = await services.pages.create({ path: 'docs/comments', title: 'Comments', content: 'Body' }, admin)
     if (!page.ok) throw new Error('page seed failed')
     const indexed: string[] = []
-    const comments = createCommentService(createSqliteCommentRepository(db), fakeIndexer(indexed))
+    const comments = createCommentService({
+      comments: createSqliteCommentRepository(db),
+      pages: services.pages,
+      access: services.pageAccess,
+      authz: services.authz,
+      mentions: services.mentions,
+      searchIndexer: fakeIndexer(indexed),
+    })
 
-    const created = await comments.create('docs/comments', 'Hi @Alice, @alice, and @bob', principal)
+    const created = await comments.create('docs/comments', { body: 'Hi @Alice, @alice, and @bob' }, principal)
     expect(created.ok).toBe(true)
     if (!created.ok) throw new Error('comment create failed')
     expect(created.value.authorName).toBe('Commenter')
@@ -55,7 +62,7 @@ describe('comment service', () => {
 
     const updated = await comments.update(created.value.id, 'Updated @carol', principal)
     expect(updated.ok).toBe(true)
-    if (updated.ok) expect(updated.value.mentions).toEqual(['carol'])
+    if (updated.ok) expect(updated.value).toMatchObject({ comment: { mentions: ['carol'] }, previousBody: 'Hi @Alice, @alice, and @bob' })
 
     const removed = await comments.remove(created.value.id, principal)
     expect(removed.ok).toBe(true)
@@ -70,11 +77,11 @@ describe('comment service', () => {
     await services.pages.create({ path: 'team', title: 'Team', content: '', labels: ['kawaii-wiki-comments-group-reviewers'] }, admin)
 
     expect(await services.comments.policy('hidden', null)).toEqual(expect.objectContaining({ ok: true, value: expect.objectContaining({ visible: false, writable: false }) }))
-    const anonymous = await services.comments.create('open', 'Anonymous feedback', null)
+    const anonymous = await services.comments.create('open', { body: 'Anonymous feedback' }, null)
     expect(anonymous.ok).toBe(true)
     if (anonymous.ok) expect(anonymous.value.authorId).toBeNull()
-    expect((await services.comments.create('team', 'No membership', { id: 'u1', role: 'viewer', groups: ['viewers'] })).ok).toBe(false)
-    expect((await services.comments.create('team', 'Member feedback', { id: 'u2', role: 'viewer', groups: ['viewers', 'reviewers'] })).ok).toBe(true)
+    expect((await services.comments.create('team', { body: 'No membership' }, { id: 'u1', role: 'viewer', groups: ['viewers'] })).ok).toBe(false)
+    expect((await services.comments.create('team', { body: 'Member feedback' }, { id: 'u2', role: 'viewer', groups: ['viewers', 'reviewers'] })).ok).toBe(true)
     db.$client.close()
   })
 })

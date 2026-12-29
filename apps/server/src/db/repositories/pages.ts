@@ -4,7 +4,10 @@ import type { DB } from '../client.ts'
 import {
   pageAnalytics,
   pageAssetRefs,
+  pageCommentAnchors,
+  pageCommentReplies,
   pageComments,
+  pageCommentSources,
   pageExternalReviews,
   pageRedirects,
   pageReviews,
@@ -287,6 +290,9 @@ export const createSqlitePageWriteRepository = (
       forgetPageInBases(tx, pageId)
       tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId)).run()
       tx.delete(pageComments).where(eq(pageComments.pageId, pageId)).run()
+      tx.delete(pageCommentAnchors).where(eq(pageCommentAnchors.pageId, pageId)).run()
+      tx.delete(pageCommentReplies).where(eq(pageCommentReplies.pageId, pageId)).run()
+      tx.delete(pageCommentSources).where(eq(pageCommentSources.pageId, pageId)).run()
       for (const { id } of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).all()) deleteReview(tx, id)
       tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId)).run()
       tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId)).run()

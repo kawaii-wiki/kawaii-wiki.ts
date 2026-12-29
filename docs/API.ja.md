@@ -84,7 +84,7 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 | `GET`・`PUT`・`DELETE /api/spaces/{key}/members` | `subjectType`（`everyone`、`group`、`user`）、`subjectId`。`PUT` には `role`（`viewer`、`editor`、`full`）も指定 |
 | `GET /api/spaces/{key}/candidates` | メンバーに追加できる人とグループ |
 | `GET /api/spaces/{key}/export` | スペースとそのページ。`format=zip` なら、ファイルも含むアーカイブ |
-| `POST /api/spaces/{key}/import` | エクスポートの `pages` と `bases`。任意で `conflictPolicy`（`upsert`、`skip`） |
+| `POST /api/spaces/{key}/import` | エクスポートの `pages`（コメントの `comments` を含む）と `bases`。任意で `conflictPolicy`（`upsert`、`skip`） |
 | `GET /api/admin/personal-spaces` | 停止したアカウントの個人スペース |
 | `POST /api/admin/personal-spaces/{key}/hand-over`、`DELETE /api/admin/personal-spaces/{key}` | ページを `toPath` へ移すか、スペースを完全に削除 |
 
@@ -99,6 +99,38 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 だれが何を読めるか、編集できるかが変わると、イベントストリームに `{"type":"access:changed"}` が届きます。何が変わったかは含まれません。表示中の内容を読み込み直してください。
 
 Webhookと自動化ルールには、`space.created`、`space.updated`、`space.archived`、`space.unarchived`、`space.deleted`、`space.restored`、`space.purged` が届きます。個人スペースとそのページについては、何も届きません。
+
+## コメント
+
+コメントの対象は、ページ全体、1つのブロック（見出し、段落、リスト項目、表、コード、埋め込み）、ブロック内の語句のいずれかです。スレッドは、コメントとその返信をまとめたものです。返信への返信はありません。
+
+| ルート | 用途 |
+| --- | --- |
+| `GET /api/page/comments?path=` | 古い順のすべてのコメントと、呼び出した人ができること（`policy`）。[アーカイブしたスペース](SPACES.ja.md)のコメントは、だれも変更できない（`archived: true`） |
+| `POST /api/page/comments` | `path`、`body`。任意で、返信なら `threadId`、場所を指すなら `anchor` |
+| `PUT /api/page/comments/{id}` | `body` |
+| `POST /api/page/comments/{id}/resolve`、`/reopen` | スレッドを解決する、再開する |
+| `PUT /api/page/comments/{id}/anchor` | スレッドを別の場所に付け直す |
+| `DELETE /api/page/comments/{id}` | 削除。返信のある最初のコメントは、本文だけを消して残す（`deleted: true`） |
+| `GET /api/mentions?path=&q=&in=` | メンションできる人とページ。`in` は `page` か `comment` |
+
+場所は `blockId` で送り、語句を指すときは `exact` に語句、`prefix` と `suffix` に前後の文字を入れます。ブロックのIDは、見出しならそのID、ほかのブロックなら本文のハッシュです。`@kawaii-wiki/core` の `annotateBlocks` が、表示用のHTMLに付けます。知らない `blockId` の場合は、ページ全体から `exact` を探します。引用はサーバーがページから取り出します。保存済みのページに語句がなければ `409` を返します。
+
+応答の `anchor` は、ページ全体へのコメントなら `null` です。`state` の意味は次のとおりです。
+
+- `attached`：対象の文章が元のまま残っている
+- `changed`：残っているが、コメントを書いたときとは変わっている
+- `detached`：なくなった。コメントは残り、対象だった語句は `quote` で分かる
+
+場所は、共同編集や過去の版の復元も含めて、ページのすべての変更に追従します。場所を失ったスレッドも、同じ文章が戻れば元の場所に戻ります。
+
+コメントを読めるのは、**今**そのページを読める人だけです。ほかの人には、書いた本人にもコメントが存在しないものとして応答し、そのコメントの通知も一覧に出しません。ページのルールや権限の設定で `comment:read` を拒否すると、読めるページでもコメントだけを隠せます。一覧は `visible: false` と空の配列になり、検索にも出ず、コメントの変更には `403` を返します。コメントの投稿は `comment:write` だけで決まります。
+
+メンションは、アカウントかページを1つに特定するリンクとして保存します（`[@名前](/_u/{userId})`、`[題名](/path)`）。手で入力した `@名前` は、コメントを読める人のうち、ちょうど1人に当てはまるときだけ有効です。`mentionedUsers` は、コメントでメンションされた人の一覧です。`mentions` には、手で入力された名前と、一覧から選ばれた人の名前が同じ形（`ana.silva`）で入ります。メールアドレスになっている名前は含みません。通知は1つのコメントにつき1人1件で、編集したときは、新しくメンションされた人にだけ届きます。1つのコメントでメンションできるのは20人までです。
+
+1人が1つのアドレスから1分間にできるのは、コメントの投稿が10件、変更が10件までです。アカウントのない人は、同じアドレスの全員で合わせて数えます。Webhookには `comment.created`、`comment.updated`、`comment.resolved`、`comment.reopened`、`comment.deleted` が届きます。コメントの本文と引用は含みません。
+
+`GET /api/export/site` は、ページごとの `comments` に、スレッド、場所、解決の状態を含めます。`POST /api/import/site` はIDをそのまま使うため、同じバックアップをもう一度取り込んでも重複せず、だれにも通知しません。だれが書いたかをWikiが確かめられないため、取り込んだコメントには `importedAt` が付きます。
 
 ## 破壊的変更
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, watch, computed } from 'vue'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
@@ -11,7 +11,10 @@ import { clipboardHttpUrl } from '@/lib/linkPreview'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
-import { baseActions, blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { baseActions, blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { usePreviewComments } from '@/composables/usePreviewComments'
+import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
+import { commentMarks, placeAtCursor, scrollToMark, showMarks } from '@/lib/sourceComments'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
@@ -19,8 +22,8 @@ import ModalDialog from '@/components/ModalDialog.vue'
 import { useImageUpload } from '@/composables/useImageUpload'
 import { markdownEditorExtensions, useCodeMirrorCommands } from '@/composables/useCodeMirrorEditor'
 
-const props = defineProps<{ modelValue: string; assetFolder?: string }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string]; openThread: [threadId: string] }>()
 
 const host = ref<HTMLElement | null>(null)
 const uploadInput = ref<HTMLInputElement | null>(null)
@@ -49,7 +52,12 @@ const {
 })
 
 // Live preview shares the EXACT renderer the server uses on save.
-const preview = computed(() => markdownRenderer.value.renderMarkdown(props.modelValue).html)
+const previewElement = ref<HTMLElement | null>(null)
+const preview = usePreviewComments(
+  previewElement,
+  computed(() => markdownRenderer.value.renderMarkdown(props.modelValue).html),
+  () => props.comments,
+)
 const icsEvents = computed(() => parseIcsEvents(icsText.value))
 
 const editorActions: readonly EditorAction[] = [
@@ -98,13 +106,23 @@ function insertAsset(markdown: string): void {
   showAssets.value = false
 }
 
+const markedText = (): EditorCommentMarks => props.comments ?? NO_MARKS
+watch(() => props.comments, () => showMarks(view, markedText()))
+defineExpose<CommentableEditor>({
+  currentPlace: () => (view ? placeAtCursor(view.state, markedText()) : null),
+  showMark: (mark) => {
+    mode.value = 'write'
+    void nextTick(() => scrollToMark(view, mark, markedText()))
+  },
+})
+
 onMounted(() => {
   view = new EditorView({
     parent: host.value!,
     state: EditorState.create({
       doc: props.modelValue,
       extensions: markdownEditorExtensions({
-        completion: slashCompletions,
+        completions: [slashCompletions, mentionCompletionSource(() => props.mentionPath ?? '')],
         drop: handleImageDrop,
         paste(event) {
             if (handleImagePaste(event)) return true
@@ -114,12 +132,13 @@ onMounted(() => {
             insertPendingLinkPreview(url)
             return true
         },
-        extra: [EditorView.updateListener.of((update) => {
+        extra: [commentMarks((threadId) => emit('openThread', threadId)), EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString())
         })],
       }),
     }),
   })
+  showMarks(view, markedText())
 })
 
 // Keep the editor in sync if the value is replaced from the outside.
@@ -170,6 +189,7 @@ onBeforeUnmount(() => view?.destroy())
         :class="mode === 'write' ? 'block' : 'hidden'"
       ></div>
       <div
+        ref="previewElement"
         class="prose dark:prose-invert h-[calc(100dvh-18rem)] min-h-[24rem] max-w-none overflow-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 lg:block lg:h-auto"
         :class="mode === 'preview' ? 'block' : 'hidden'"
         v-markdown-enhance="markdownFeatures"

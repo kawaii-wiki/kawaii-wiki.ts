@@ -11,6 +11,7 @@ import {
   type Role,
   type SpaceRules,
   can,
+  denies,
   conflict,
   err,
   isHiddenBySpace,
@@ -79,6 +80,8 @@ export interface AuthzService {
   /** Told about every change that this process makes to somebody's access. */
   onAccessChange(listener: () => void): void
   /** Quiet, because most often the account is new. */
+  /** Whether a rule or grant for visitors takes this away, whatever visitors may do otherwise. */
+  deniesAnonymous(action: Action, path?: string): Promise<boolean>
   syncRoleGroup(userId: string, role: Role): Promise<void>
   listGroups(principal: Principal | null): Promise<Result<AuthzGroupView[], AppError>>
   createGroup(principal: Principal | null, input: CreateGroupInput): Promise<Result<AuthzGroupView, AppError>>
@@ -323,6 +326,11 @@ export const createAuthzService = (repository: AuthzRepository, spaces: AccessSp
     async canAnonymous(action, path) {
       await ensureDefaults()
       return can(null, action, { path }, await policy())
+    },
+
+    async deniesAnonymous(action, path) {
+      await ensureDefaults()
+      return denies(null, action, { path }, await policy())
     },
 
     async syncRoleGroup(userId, role) {

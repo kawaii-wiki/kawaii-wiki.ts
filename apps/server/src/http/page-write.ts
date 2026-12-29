@@ -17,6 +17,8 @@ export interface PageWriteEffectsInput {
   readonly mirror?: 'save' | 'delete' | 'move' | 'none'
   /** Nobody could see the page any more, so open pages are not told. */
   readonly unseen?: boolean
+  /** The page before, so that the people hear of it whom the text mentions now and did not before. Left out: nobody does. */
+  readonly mentionsSince?: Page | null
 }
 
 export type PageWriteEffects = (input: PageWriteEffectsInput) => Promise<void>
@@ -93,11 +95,14 @@ export const runPageWrite = async (
     readonly automationType: string
     readonly automationData?: Record<string, unknown>
     readonly previous?: Page | null
+    /** Text that nobody wrote just now, such as a backup or a page from the trash, mentions nobody anew. */
+    readonly imported?: boolean
   },
 ): Promise<{ page: Page }> => {
-  const { automationType, automationData = {}, previous, ...effect } = input
+  const { automationType, automationData = {}, previous, imported = false, ...effect } = input
   await pageWriteEffects({
     ...effect,
+    ...(imported ? {} : { mentionsSince: previous ?? null }),
     automation: pageAutomation(automationType, effect.principal, effect.page, automationData, previous),
   })
   return { page: effect.page }

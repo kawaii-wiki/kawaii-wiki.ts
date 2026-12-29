@@ -24,6 +24,14 @@ import PageMetaBar from '@/components/PageMetaBar.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import FileInput from '@/components/FileInput.vue'
 import { usePageEditor } from '@/composables/usePageEditor'
+import EditorComments from '@/components/EditorComments.vue'
+import { useDraftComments } from '@/composables/useDraftComments'
+import { usePageComments } from '@/composables/usePageComments'
+import type { CommentPlace } from '@/lib/api'
+import type { Thread } from '@/lib/commentThreads'
+import type { CommentableEditor } from '@/lib/editorComments'
+import { rendererForMarkdownFeatures } from '@/lib/markdownEnhance'
+import { onWikiEvent } from '@/lib/realtime'
 import {
   browserTimeZone,
   builtInPageTemplates,
@@ -46,7 +54,7 @@ const pagesStore = usePages()
 const { t, locale: interfaceLocale } = useI18n()
 const dialogs = useDialogs()
 const toast = useToast()
-const { markdownRenderer } = useMarkdownFeatures()
+const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
 
 const isEdit = computed(() => route.name === 'edit')
 const {
@@ -234,6 +242,45 @@ function onBaseChosen(markdown: string): void {
   insertBase.value?.(markdown)
   insertBase.value = null
 }
+const comments = usePageComments(originalPath)
+const {
+  threads: draftThreads,
+  marks: commentMarks,
+  markOf,
+} = useDraftComments(
+  computed(() => (initializing.value ? null : content.value)),
+  computed(() => rendererForMarkdownFeatures(markdownFeatures.value, true)),
+  comments,
+)
+const openThreadCount = computed(() => draftThreads.value.filter(({ root }) => !root.resolvedAt).length)
+const commentsShown = ref(false)
+const editorElement = ref<CommentableEditor | null>(null)
+const editorComments = ref<InstanceType<typeof EditorComments> | null>(null)
+// The comments go below the editor when the text would get too narrow, also because it is enlarged.
+// The source has its preview beside it, and needs more.
+const editorWidth = computed(() => (editorMode.value === 'visual' ? 'basis-[32rem]' : 'basis-[44rem]'))
+const mentionPath = computed(() => originalPath.value || createPathPreview.value)
+
+async function toggleComments(): Promise<void> {
+  commentsShown.value = !commentsShown.value
+  if (!commentsShown.value) return
+  await nextTick()
+  editorComments.value?.focus()
+}
+async function openThread(threadId: string): Promise<void> {
+  commentsShown.value = true
+  await nextTick()
+  await editorComments.value?.reveal(threadId)
+}
+const showThread = (thread: Thread): void => {
+  const mark = markOf(thread)
+  if (mark) editorElement.value?.showMark(mark)
+}
+const textOfPlace = (place: CommentPlace): string =>
+  place.exact || commentMarks.value.blocks.find(({ id }) => id === place.blockId)?.text || ''
+onBeforeUnmount(onWikiEvent((event) => {
+  if (event.path === originalPath.value) void comments.load()
+}))
 
 const saveStatus = computed(() => {
   if (saving.value) return t('saving')
@@ -581,6 +628,7 @@ async function save(): Promise<void> {
       if (path.value !== originalPath.value) {
         const moved = await Api.movePage(originalPath.value, path.value)
         path.value = moved.path
+        comments.moveDrafts(moved.path)
         originalPath.value = moved.path
         originalUpdatedAt.value = moved.updatedAt
       }
@@ -880,6 +928,9 @@ async function archive(): Promise<void> {
       </RouterLink>
       <Skeleton v-if="templatesLoading" class="w-40" :label="t('loadingTemplates')" :lines="1" />
       <SegmentedControl :model-value="editorMode" :options="editorModeOptions" :label="t('editorMode')" @update:model-value="onEditorModeInput" />
+      <button v-if="isEdit && comments.policy.value.visible" class="btn-ghost" type="button" :aria-expanded="commentsShown" @click="toggleComments">
+        <AppIcon name="comment" :size="16" />{{ t('editorComments', { count: openThreadCount }) }}
+      </button>
     </div>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <p v-if="collabLeft" role="status" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ t('collabLeft') }}</p>
@@ -898,21 +949,55 @@ async function archive(): Promise<void> {
         readonly
       ></textarea>
     </section>
-    <VisualEditor v-if="editorMode === 'visual'" v-model="content" :asset-folder="assetFolder" />
-    <template v-else-if="isEdit">
-      <CollabEditor
-        v-if="useCollaborativeMarkdown"
-        v-model="content"
-        :room="originalPath"
-        :asset-folder="assetFolder"
-        @version="originalUpdatedAt = $event"
-        @session="collabSession = $event"
-        @detached="leaveSharedEditing"
+    <div class="flex flex-wrap gap-6">
+      <div class="min-w-0 grow-999" :class="editorWidth">
+        <VisualEditor
+          v-if="editorMode === 'visual'"
+          ref="editorElement"
+          v-model="content"
+          :asset-folder="assetFolder"
+          :mention-path="mentionPath"
+          :comments="commentMarks"
+        />
+        <template v-else-if="isEdit">
+          <CollabEditor
+            v-if="useCollaborativeMarkdown"
+            ref="editorElement"
+            v-model="content"
+            :room="originalPath"
+            :asset-folder="assetFolder"
+            :mention-path="mentionPath"
+            :comments="commentMarks"
+            @version="originalUpdatedAt = $event"
+            @session="collabSession = $event"
+            @detached="leaveSharedEditing"
+            @open-thread="openThread"
+          />
+          <MarkdownEditor
+            v-else-if="originalPath"
+            ref="editorElement"
+            v-model="content"
+            :asset-folder="assetFolder"
+            :mention-path="mentionPath"
+            :comments="commentMarks"
+            @open-thread="openThread"
+          />
+          <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
+        </template>
+        <MarkdownEditor v-else v-model="content" :asset-folder="assetFolder" :mention-path="mentionPath" />
+      </div>
+      <EditorComments
+        v-if="commentsShown"
+        ref="editorComments"
+        class="grow basis-[20rem] xl:max-h-[75vh] xl:overflow-y-auto"
+        :path="originalPath"
+        :comments="comments"
+        :threads="draftThreads"
+        :current-place="() => editorElement?.currentPlace() ?? null"
+        :text-of="textOfPlace"
+        @show="showThread"
       />
-      <MarkdownEditor v-else-if="originalPath" v-model="content" :asset-folder="assetFolder" />
-      <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
-    </template>
-    <MarkdownEditor v-else v-model="content" :asset-folder="assetFolder" />
+    </div>
     <BaseInsertDialog v-if="originalPath" :open="Boolean(insertBase)" :page="originalPath" @close="insertBase = null" @insert="onBaseChosen" />
     <section class="mt-6 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-4">
       <h2 class="font-semibold">{{ t('attachments') }}</h2>

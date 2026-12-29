@@ -16,6 +16,7 @@ import { createAdminService, type AdminService } from './admin.ts'
 import { createBaseBackupService, type BaseBackupService } from './base-backup.ts'
 import { rowsPartedBy } from './base-rows.ts'
 import { createBaseService, type BaseChange, type BaseService } from './bases.ts'
+import { followEdit } from './comment-anchors.ts'
 import { createCommentService, type CommentService } from './comments.ts'
 import { createAnalyticsService, type AnalyticsService } from './analytics.ts'
 import { createSettingsService, type SettingsService } from './settings.ts'
@@ -33,6 +34,7 @@ import { createApiKeyService, type ApiKeyService } from './api-keys.ts'
 import { createPersonalApiKeyService, type PersonalApiKeyService } from './personal-api-keys.ts'
 import { createIdempotencyService, type IdempotencyService } from './idempotency.ts'
 import { createTotpService, type TotpService } from './totp.ts'
+import { createMentionService, type MentionService } from './mentions.ts'
 import { createNotificationService, type NotificationService } from './notifications.ts'
 import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
 import { createReviewService, type ReviewService } from './reviews.ts'
@@ -100,6 +102,7 @@ export interface Services {
   readonly reviewReminders: ReviewReminderService
   readonly spaces: SpaceService
   readonly pageMoves: PageMoveService
+  readonly mentions: MentionService
   /** Lightweight, schema-free database connectivity probe for health checks. */
   readonly ping: () => Promise<void>
 }
@@ -204,6 +207,10 @@ export const createServiceLayer = (
     hides: authz.hides,
     policy: authz.policy,
     partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
+    // The page is saved by now. An anchor that did not follow is still found by its words when it is read.
+    onTextChange: (edit) => followEdit(repositories.comments, edit).catch((error: unknown) => {
+      options.logger?.warn({ type: 'comments', action: 'follow_failed', pageId: edit.pageId, error: error instanceof Error ? error.message : String(error) })
+    }),
   })
   const pageAccess = createPageAccessService({
     authz,
@@ -220,6 +227,7 @@ export const createServiceLayer = (
     homePath: () => settings.public().homePath,
     personalSpaces: () => settings.public().personalSpaces,
   })
+  const mentions = createMentionService({ users: repositories.admin, authz, access: pageAccess, pages: repositories.pageReads })
   const reviewPeople = { users: repositories.admin, groups: repositories.authz, authz, access: pageAccess }
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
     registration: () => settings.public().registration,
@@ -259,7 +267,8 @@ export const createServiceLayer = (
     assets,
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),
     admin: createAdminService(repositories.admin, authz),
-    comments: createCommentService(repositories.comments, searchIndexer, authz),
+    comments: createCommentService({ comments: repositories.comments, pages: pageService, access: pageAccess, authz, mentions, searchIndexer }),
+    mentions,
     analytics: createAnalyticsService(repositories.analytics),
     settings,
     authz,
@@ -279,7 +288,7 @@ export const createServiceLayer = (
     personalApiKeys: createPersonalApiKeyService(repositories.personalApiKeys, users, authz),
     idempotency: createIdempotencyService(repositories.idempotencyKeys),
     totp: createTotpService(repositories.totp, auth.siteName),
-    notifications: createNotificationService(repositories.notifications),
+    notifications: createNotificationService(repositories.notifications, mentions),
     reviews: createReviewService({
       repository: repositories.reviews,
       pageReads: repositories.pageReads,
@@ -313,4 +322,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver, MentionService }

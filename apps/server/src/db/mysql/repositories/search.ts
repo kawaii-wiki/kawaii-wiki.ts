@@ -145,6 +145,7 @@ export const createMysqlSearchIndexer = (
        WHERE (MATCH(ps.searchable) AGAINST(? IN BOOLEAN MODE) OR ps.searchable LIKE ?)
          AND (? <> 'page'
               OR left(ps.searchable, char_length(ps.title) + char_length(ps.description) + char_length(ps.content) + 2) LIKE ?)
+         AND (? <> 'uncommented' OR lower(concat_ws(char(10), ps.title, ps.description, ps.content, ps.assets)) LIKE ?)
          AND (? OR p.path IN (?))
          AND p.lifecycle = 'active'
          AND (? IS NULL OR p.path LIKE ?)
@@ -159,6 +160,8 @@ export const createMysqlSearchIndexer = (
        LIMIT ${limit}`,
       [
         against,
+        like,
+        request.scope,
         like,
         request.scope,
         like,
@@ -190,7 +193,7 @@ export const createMysqlSearchIndexer = (
     const chosen = likeSnippet(
       { title: row.sTitle, description: row.sDescription, content: row.sContent },
       matchTerms,
-      scope === 'page' ? '' : row.sComments,
+      scope === 'all' ? row.sComments : '',
       scope === 'page' ? '' : row.sAssets,
     )
     return {
