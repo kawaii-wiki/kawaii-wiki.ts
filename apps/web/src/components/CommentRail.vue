@@ -126,7 +126,7 @@ defineExpose({ buttonOf, focusFirst: () => focusMarker(stop.value) })
 <template>
   <div
     ref="rail"
-    class="comment-rail absolute inset-y-0 right-0 w-8 print:hidden"
+    class="comment-rail absolute inset-y-0 w-8 print:hidden"
     role="toolbar"
     aria-orientation="vertical"
     :aria-label="purpose === 'attach' ? t('attachRail') : t('commentRail')"

@@ -103,6 +103,7 @@ const commentSection = ref<InstanceType<typeof PageComments> | null>(null)
 const commenting = ref(false)
 const attaching = ref<Thread | null>(null)
 
+const hasSideColumn = computed(() => graphVisible.value || contentToc.value.length > 0)
 /** Beside the text if it is about a place there, and in the list below otherwise. */
 async function showComment(id: string): Promise<boolean> {
   const thread = threadWith(comments.threads.value, id)
@@ -337,6 +338,7 @@ onUnmounted(stopRealtime)
         :text-class="reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base'"
         :attaching="attaching"
         :commenting="commenting"
+        :beside="hasSideColumn"
         @attached="attaching = null"
         @cancel-attach="attaching = null"
       />
@@ -364,7 +366,7 @@ onUnmounted(stopRealtime)
       />
     </article>
 
-    <aside v-if="graphVisible || contentToc.length" class="page-rail hidden w-64 max-w-full shrink-0 space-y-6 xl:block">
+    <aside v-if="hasSideColumn" class="page-rail hidden w-64 max-w-full shrink-0 space-y-6 xl:block">
       <InteractiveGraph v-if="graphVisible" :graph="graph" :focus-path="page.path" compact />
       <PageToc v-if="contentToc.length" :entries="contentToc" />
     </aside>

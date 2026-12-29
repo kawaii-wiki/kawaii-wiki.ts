@@ -30,6 +30,8 @@ const props = defineProps<{
   attaching: Thread | null
   /** Show a button beside every block. */
   commenting: boolean
+  /** On a wide screen, a side column leaves a gap where the buttons fit without taking room from the text. */
+  beside: boolean
 }>()
 const emit = defineEmits<{ attached: []; cancelAttach: [] }>()
 
@@ -45,7 +47,13 @@ const hasRail = computed(() => policy.value.visible && (writable.value || counts
 /** On a narrow screen the text needs the space, unless there is something to show. */
 const railClass = computed(() => {
   if (!hasRail.value) return ''
-  return counts.value.size || props.commenting || props.attaching ? 'pr-9' : 'comment-rail-optional sm:pr-9'
+  const always = counts.value.size > 0 || props.commenting || Boolean(props.attaching)
+  return `${always ? 'pr-9' : 'sm:pr-9'} ${props.beside ? 'xl:pr-0' : ''}`
+})
+const widthClass = computed(() => {
+  if (!props.narrow) return 'max-w-none'
+  if (!hasRail.value) return 'max-w-[72ch]'
+  return props.beside ? 'max-w-[calc(72ch+2.25rem)] xl:max-w-[72ch]' : 'max-w-[calc(72ch+2.25rem)]'
 })
 
 interface OpenPlace {
@@ -210,7 +218,7 @@ watch([content, () => props.html, byBlock, open], () => {
   <div
     ref="host"
     class="relative"
-    :class="[textClass, railClass, narrow ? (hasRail ? 'max-w-[calc(72ch+2.25rem)]' : 'max-w-[72ch]') : 'max-w-none']"
+    :class="[textClass, railClass, widthClass]"
   >
     <div ref="content" v-markdown-enhance="features" class="prose dark:prose-invert max-w-none" :class="textClass" v-html="html"></div>
     <button
@@ -226,7 +234,7 @@ watch([content, () => props.html, byBlock, open], () => {
     <CommentRail
       v-if="hasRail"
       ref="rail"
-      :class="counts.size || commenting || attaching ? '' : 'max-sm:invisible'"
+      :class="[counts.size || commenting || attaching ? '' : 'max-sm:invisible', beside ? 'right-0 xl:-right-7.5' : 'right-0']"
       :content="content"
       :revision="html"
       :counts="counts"
