@@ -20,6 +20,17 @@ Versioning; API compatibility details are in `docs/API.md`.
   `docs/CONFIGURATION.md` for the limits.
 - Admin → Attachment text shows which files could not be read and why, and
   reads them again.
+- Pages can be submitted for review, approved by other people, and shown as
+  verified. An approval names one revision and ends when the text changes.
+- Review policies by path set the reviewers, the number of approvals, whether
+  authors may approve their own changes, how long an approval lasts, and when
+  people are reminded.
+- "Waiting for my review" in the account menu, and an overview of stale and
+  unverified pages for administrators.
+- Webhook and automation events for reviews (`page.review_*`), and the
+  permission `page:review`, which editors and administrators have.
+- Site exports contain reviews. Imported ones are shown with their origin and
+  never verify a page.
 
 ### Changed
 
@@ -34,6 +45,7 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Page rules for writing comments are applied.
 - Short searches in titles no longer match the text of pages on SQLite.
 - A file that is restored from the trash is back on the pages that use it.
+- Archiving, moving, and deleting a page always give it a newer `updatedAt`.
 - Titles and names that look like a date appear as they were written.
 - Links in notices, the history, and the sign-in page have the accent colour
   again.
