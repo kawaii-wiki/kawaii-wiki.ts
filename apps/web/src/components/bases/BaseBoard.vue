@@ -29,20 +29,14 @@ const drop = async (to: string | null, before?: BaseRowView): Promise<void> => {
   dragged.value = null
   over.value = undefined
   if (!moved || !property.value || (moved.from === to && moved.row.id === before?.id)) return
-  // The place is taken from the column as it was when the card was dropped. On a person board the
-  // dragged card can be in this column already, so it does not count.
-  const column = groups.value.find(({ key }) => key === to)?.rows.filter(({ id }) => id !== moved.row.id) ?? []
-  const at = column.findIndex(({ id }) => id === before?.id)
   if (moved.from !== to) {
     const { id } = property.value
     const seen = moved.row.values[id] ?? null
     const value = valueAfterMove(property.value, seen, moved.from, to)
     if (value === undefined || !await props.state.setValues(moved.row.id, { [id]: value }, undefined, { expected: { [id]: seen } })) return
   }
-  if (at < 0 || props.state.config.value.sorts?.length) return
-  // The server puts the row behind the one named. Behind the card above is in front of the card it
-  // was dropped on; above the first card of a column, only the first place of all surely is.
-  await props.state.moveRow(moved.row.id, column[at - 1]?.id ?? null)
+  if (!before || before.id === moved.row.id || props.state.config.value.sorts?.length) return
+  await props.state.moveRow(moved.row.id, { before: before.id })
 }
 
 const newTitle = ref<Record<string, string>>({})

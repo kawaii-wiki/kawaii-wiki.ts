@@ -189,6 +189,25 @@ test('a cell edited while its property is converted is converted as it says then
   expect(now).toBe(edited.ok ? 2 : 1)
 })
 
+test('a row is put in front of another one', async () => {
+  const { db, bases, base, add } = await withBase()
+  const rows = [await add('A'), await add('B'), await add('C'), await add('D')]
+  const titles = async () => value(await bases.query(viewer, base.id, {})).rows.map(({ title }) => title)
+  const move = (row: number, before: number) => bases.updateRow(editor, base.id, rows[row]!.id, { before: rows[before]!.id })
+  value(await move(3, 1))
+  expect(await titles()).toEqual(['A', 'D', 'B', 'C'])
+  value(await move(2, 0))
+  expect(await titles()).toEqual(['C', 'A', 'D', 'B'])
+  value(await move(2, 2))
+  expect(await titles()).toEqual(['C', 'A', 'D', 'B'])
+  // Rows that share a position are spread out to make room between them.
+  db.$client.prepare('UPDATE base_rows SET position = ?').run('m')
+  const [first, second, third] = value(await bases.query(viewer, base.id, {})).rows
+  value(await bases.updateRow(editor, base.id, third!.id, { before: second!.id }))
+  expect(await titles()).toEqual([first!.title, third!.title, second!.title, expect.any(String)])
+  expect(await kindOf(bases.updateRow(editor, base.id, rows[0]!.id, { before: rows[1]!.id, after: null }))).toBe('validation')
+})
+
 test('new rows go behind all rows, also when positions have grown long', async () => {
   const { db, bases, pages, base, add } = await withBase()
   const rows = [await add('A'), await add('B')]

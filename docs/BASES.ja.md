@@ -140,7 +140,7 @@ SQLは行を取り出すだけです。一致の判定、並べ替え、集計�
 | `POST /api/bases/:id/query` | 行を読む: `{view?, filter?, sorts?, groupBy?, aggregates?, search?, cursor?, limit?, count?, timeZone?}` |
 | `POST /api/bases/:id/rows` | 行を追加する: `{title, values?, content?, after?}` |
 | `POST /api/bases/:id/rows/adopt` | 既存のページを行にする: `{path}` |
-| `GET`、`PATCH`、`DELETE /api/bases/:id/rows/:rowId` | 行を読む、値や位置を変える、データベースから外す |
+| `GET`、`PATCH`、`DELETE /api/bases/:id/rows/:rowId` | 行を読む、値や位置(別の行の`after`か`before`)を変える、データベースから外す |
 | `GET /api/pages?rows=exclude` | 行ではないページの一覧 |
 
 **同時に変更したとき**　プロパティとビューの変更には、もとにした版を`expectedVersion`で渡します。行の変更には、置き換える前の値を`expected`で渡せます。**その値**が途中で変わっていたときだけ409で断ります。同じ行の別々のセルを変更しても、互いに邪魔をしません。

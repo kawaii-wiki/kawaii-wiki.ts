@@ -162,7 +162,8 @@ const moveBy = async (row: BaseRowView, by: 1 | -1): Promise<void> => {
   const order = state.rows.value.map(({ id }) => id).filter((id) => id !== row.id)
   const index = placeOf(row) + by
   closeMenu()
-  await state.moveRow(row.id, index <= 0 ? null : order[index - 1]!)
+  // Up is in front of the row above, which need not be the first of all when a filter hides rows.
+  await state.moveRow(row.id, by < 0 ? { before: order[index]! } : order[index - 1]!)
 }
 const release = async (row: BaseRowView): Promise<void> => {
   closeMenu()

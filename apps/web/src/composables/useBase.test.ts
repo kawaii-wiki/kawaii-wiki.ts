@@ -9,7 +9,8 @@ const bases = vi.hoisted(() => ({
 }))
 const news = vi.hoisted(() => ({ base: null as ((event: object) => void) | null, page: null as ((event: object) => void) | null, stopped: 0 }))
 const toast = vi.hoisted(() => ({ error: vi.fn(), show: vi.fn() }))
-vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/lib/api')>(), Api: { bases, updatePage: vi.fn(), deletePage: vi.fn() } }))
+const pages = vi.hoisted(() => ({ getPage: vi.fn(), updatePage: vi.fn() }))
+vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/lib/api')>(), Api: { bases, getPage: pages.getPage, updatePage: pages.updatePage, deletePage: vi.fn() } }))
 vi.mock('@/lib/realtime', () => ({
   onBaseEvent: (listener: (event: object) => void) => { news.base = listener; return () => { news.stopped += 1 } },
   onWikiEvent: (listener: (event: object) => void) => { news.page = listener; return () => { news.stopped += 1 } },
@@ -199,6 +200,28 @@ describe('useBase', () => {
     expect(ids(state)).toEqual(['b', 'a'])
     expect(await moving).toBe(false)
     expect(ids(state)).toEqual(['a', 'b'])
+  })
+
+  test('a row moved in front of another shows there, and is sent like that', async () => {
+    const { state } = await open()
+    bases.updateRow.mockResolvedValue({ row: row('b'), references: none })
+    const moving = state.moveRow('b', { before: 'a' })
+    expect(ids(state)).toEqual(['b', 'a'])
+    expect(await moving).toBe(true)
+    expect(bases.updateRow).toHaveBeenCalledWith('b', 'b', { before: 'a' })
+  })
+
+  test('a title that someone else changed meanwhile is not written over', async () => {
+    const { state } = await open()
+    pages.getPage.mockResolvedValue({ title: 'Theirs', updatedAt: 7 })
+    expect(await state.setTitle('a', 'Mine', 'A')).toBe(false)
+    expect(pages.updatePage).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledOnce()
+
+    pages.getPage.mockResolvedValue({ title: 'A', updatedAt: 8 })
+    pages.updatePage.mockResolvedValue({ title: 'Mine' })
+    expect(await state.setTitle('a', 'Mine', 'A')).toBe(true)
+    expect(pages.updatePage).toHaveBeenCalledWith('plan/a', { title: 'Mine', expectedUpdatedAt: 8 })
   })
 
   test('more rows are added once, below the others', async () => {

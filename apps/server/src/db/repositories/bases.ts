@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { baseCells, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
 import { type BaseCell, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../../repositories/bases.ts'
@@ -202,6 +202,17 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
   async cellsOfProperties(propertyIds) {
     if (!propertyIds.length) return []
     return db.select().from(baseCells).where(inArray(baseCells.propertyId, [...propertyIds])).all()
+  },
+  async previousRow(baseId, place, skip) {
+    const row = db.select({ position: baseRows.position, id: baseRows.pageId }).from(baseRows)
+      .where(and(
+        eq(baseRows.baseId, baseId),
+        ne(baseRows.pageId, skip),
+        or(lt(baseRows.position, place.position), and(eq(baseRows.position, place.position), lt(baseRows.pageId, place.id))),
+      ))
+      .orderBy(desc(baseRows.position), desc(baseRows.pageId))
+      .get()
+    return row ?? null
   },
   async listRowPaths(baseIds) {
     return chunksOf(baseIds).flatMap((chunk) =>

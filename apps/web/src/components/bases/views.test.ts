@@ -80,9 +80,9 @@ describe('BaseTable', () => {
     await drag('one', 'two')
     expect(state.moveRow).toHaveBeenLastCalledWith('one', 'two')
     await drag('three', 'two')
-    expect(state.moveRow).toHaveBeenLastCalledWith('three', 'one')
+    expect(state.moveRow).toHaveBeenLastCalledWith('three', { before: 'two' })
     await drag('two', 'one')
-    expect(state.moveRow).toHaveBeenLastCalledWith('two', null)
+    expect(state.moveRow).toHaveBeenLastCalledWith('two', { before: 'one' })
   })
 
   test('rows cannot be moved by hand while something else orders them', () => {
@@ -127,7 +127,7 @@ describe('BaseBoard', () => {
     await open!.findAll('li')[0]!.trigger('drop')
     await flushPromises()
     expect(state.setValues).toHaveBeenCalledOnce()
-    expect(state.moveRow).toHaveBeenCalledWith('two', null)
+    expect(state.moveRow).toHaveBeenCalledWith('two', { before: 'one' })
   })
 
   const drag = async (wrapper: VueWrapper, [from, card]: [number, number], [to, target]: [number, number]): Promise<void> => {
@@ -146,9 +146,9 @@ describe('BaseBoard', () => {
     columnsOf(state, { open: [one!, two!], done: [three!, four!] })
     const wrapper = board(state)
     await drag(wrapper, [0, 0], [1, 0])
-    expect(state.moveRow).toHaveBeenLastCalledWith('one', null)
+    expect(state.moveRow).toHaveBeenLastCalledWith('one', { before: 'three' })
     await drag(wrapper, [0, 0], [1, 1])
-    expect(state.moveRow).toHaveBeenLastCalledWith('one', 'three')
+    expect(state.moveRow).toHaveBeenLastCalledWith('one', { before: 'four' })
   })
 
   test('on a person board, a row that is in several columns is placed by the column it is dropped in', async () => {
@@ -161,7 +161,7 @@ describe('BaseBoard', () => {
     // In front of the last card of the column that has the dragged card already.
     await drag(wrapper, [0, 0], [1, 2])
     expect(state.setValues).toHaveBeenLastCalledWith('both', { who: ['bob'] }, undefined, { expected: { who: ['ann', 'bob'] } })
-    expect(state.moveRow).toHaveBeenLastCalledWith('both', 'first')
+    expect(state.moveRow).toHaveBeenLastCalledWith('both', { before: 'last' })
 
     // Onto its own card: it leaves the column it came from, and keeps its place.
     state.setValues.mockClear()

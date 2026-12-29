@@ -181,7 +181,7 @@ views, options and rows never change; the id of a row is the id of its page.
 | `POST /api/bases/:id/query` | Read rows: `{view?, filter?, sorts?, groupBy?, aggregates?, search?, cursor?, limit?, count?, timeZone?}` |
 | `POST /api/bases/:id/rows` | Add a row: `{title, values?, content?, after?}` |
 | `POST /api/bases/:id/rows/adopt` | Make an existing page a row: `{path}` |
-| `GET`, `PATCH`, `DELETE /api/bases/:id/rows/:rowId` | Read a row, change its values or place, or take it out of the Base |
+| `GET`, `PATCH`, `DELETE /api/bases/:id/rows/:rowId` | Read a row, change its values or place (`after` or `before` another row), or take it out of the Base |
 | `GET /api/pages?rows=exclude` | The pages that are not rows |
 
 **Two people at once.** Changes to properties and views carry the

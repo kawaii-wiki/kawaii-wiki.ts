@@ -1275,7 +1275,7 @@ export const Api = {
     addRow: (id: string, body: { title: string; content?: string; values?: Record<string, Json>; after?: string | null }) =>
       call<BaseRowAnswer>(client().api.bases({ id }).rows.post(body)),
     adoptPage: (id: string, path: string) => call<BaseRowAnswer>(client().api.bases({ id }).rows.adopt.post({ path })),
-    updateRow: (id: string, rowId: string, body: { values?: Record<string, Json>; expected?: Record<string, Json>; after?: string | null }) =>
+    updateRow: (id: string, rowId: string, body: { values?: Record<string, Json>; expected?: Record<string, Json>; after?: string | null; before?: string }) =>
       call<BaseRowAnswer>(client().api.bases({ id }).rows({ rowId }).patch(body)),
     releaseRow: (id: string, rowId: string) => call<{ id: string; path: string }>(client().api.bases({ id }).rows({ rowId }).delete()),
 

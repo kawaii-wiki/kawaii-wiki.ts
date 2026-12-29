@@ -58,6 +58,10 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect((await bases.findRows(['koi', 'gone', 'eel'])).map(({ id }) => id).sort()).toEqual(['eel', 'koi'])
   expect(await bases.lastPosition('base')).toBe('i')
   expect(await bases.lastPosition('other')).toBeNull()
+  // The row in front of another, also where both have the same position.
+  expect(await bases.previousRow('base', { position: 'i', id: 'koi' }, 'none')).toEqual({ position: 'i', id: 'carp' })
+  expect(await bases.previousRow('base', { position: 'i', id: 'koi' }, 'carp')).toEqual({ position: 'c', id: 'eel' })
+  expect(await bases.previousRow('base', { position: 'c', id: 'eel' }, 'none')).toBeNull()
   expect(sorted(await bases.cellsOfRows(['carp', 'koi']))).toEqual(['carp size 40', `carp water ${large}`])
   expect(sorted(await bases.cellsOfProperties(['size']))).toEqual(['carp size 40', 'eel size 70'])
   expect(await bases.cellsOfProperties([])).toEqual([])

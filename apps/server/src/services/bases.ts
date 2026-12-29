@@ -197,6 +197,8 @@ export interface RowInput {
 export interface RowPatch {
   readonly values?: Readonly<Record<string, unknown>>
   readonly after?: string | null
+  /** Place it in front of this row. Instead of `after`. */
+  readonly before?: string
   /** The values the editor saw. Another edit of the same cells in the meantime is a conflict; one of other cells is not. */
   readonly expected?: Readonly<Record<string, Json>>
   readonly expectedVersion?: number
@@ -540,6 +542,20 @@ export const createBaseService = ({
     if (position.length <= 100) return position
     await spread(opened.base.id)
     return await find()
+  }
+
+  /** The place in front of a row. */
+  const positionBefore = async (principal: Principal | null, opened: OpenBase, before: string, self: string): Promise<string> => {
+    const find = async (): Promise<string | null> => {
+      const target = await openRow(principal, opened, before)
+      const previous = await repository.previousRow(opened.base.id, target, self)
+      // Rows that share a position have no room between them.
+      return previous?.position === target.position ? null : positionBetween(previous?.position ?? null, target.position)
+    }
+    const position = await find()
+    if (position !== null && position.length <= 100) return position
+    await spread(opened.base.id)
+    return (await find())!
   }
 
   const recordOf = (baseId: string, property: BaseProperty, position: string, now: number, createdAt = now): BasePropertyRecord => ({
@@ -982,7 +998,10 @@ export const createBaseService = ({
         if (conflicting) refuse(rowChanged)
         const changed = (await parseValues(principal, opened.properties, patch.values ?? {}, current))
           .filter(({ property, value }) => !same(current[property.id], value))
-        const position = patch.after === undefined ? undefined : await rowPosition(principal, opened, patch.after, rowId)
+        if (patch.before !== undefined && patch.after !== undefined) refuse(validationError('The place to move to does not exist', 'after'))
+        const position = patch.before !== undefined
+          ? patch.before === rowId ? undefined : await positionBefore(principal, opened, patch.before, rowId)
+          : patch.after === undefined ? undefined : await rowPosition(principal, opened, patch.after, rowId)
         if (!changed.length && position === undefined) return await showRow(principal, opened, rowId)
         const version = await repository.changeRow({
           rowId, base: { id, schemaVersion: opened.base.schemaVersion }, expectedVersion: entry.version, now: Date.now(), updatedBy: principal?.id ?? null,

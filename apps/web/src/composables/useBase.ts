@@ -264,12 +264,20 @@ export const useBase = (source: () => BaseSource) => {
     return reason
   }
 
-  const setTitle = async (rowId: string, title: string): Promise<boolean> => {
+  /** `seen` is the title the editor started from. A change by someone else since then is not written over. */
+  const setTitle = async (rowId: string, title: string, seen?: string): Promise<boolean> => {
     const row = findRow(rowId)
     const next = title.trim()
-    if (!row || !next || next === row.title) return true
+    if (!row || !next || next === (seen ?? row.title)) return true
     patchRow(rowId, { title: next })
-    const saved = await attempt(() => Api.updatePage(row.path, { title: next }), () => patchRow(rowId, { title: row.title }))
+    const saved = await attempt(async () => {
+      const page = await Api.getPage(row.path)
+      if (page.title !== (seen ?? row.title)) {
+        const changed = 'Someone changed this row in the meantime; look at the latest version and try again'
+        throw new ApiClientError(friendlyErrorMessage({ kind: 'conflict', message: changed }), 'conflict', 409, changed)
+      }
+      return await Api.updatePage(row.path, { title: next, expectedUpdatedAt: page.updatedAt })
+    }, () => patchRow(rowId, { title: row.title }))
     if (saved && (mattersForOrder(['title']))) scheduleReload(0)
     return saved !== null
   }
@@ -284,17 +292,21 @@ export const useBase = (source: () => BaseSource) => {
     return added.row
   }
 
-  const moveRow = async (rowId: string, after: string | null): Promise<boolean> => {
+  /** Puts a row behind the one named (`null`: first of all), or in front of one. */
+  const moveRow = async (rowId: string, to: string | null | { readonly before: string }): Promise<boolean> => {
+    const place = typeof to === 'object' && to !== null ? { before: to.before } : { after: to }
     const current = base.value
     if (!current) return false
     const shown = answer.value
     if (shown && !shown.groups) {
       const row = shown.rows.find(({ id }) => id === rowId)
       const others = shown.rows.filter(({ id }) => id !== rowId)
-      const index = after === null ? 0 : others.findIndex(({ id }) => id === after) + 1
+      const index = 'before' in place
+        ? others.findIndex(({ id }) => id === place.before)
+        : place.after === null ? 0 : others.findIndex(({ id }) => id === place.after) + 1
       if (row) answer.value = { ...shown, rows: [...others.slice(0, index), row, ...others.slice(index)] }
     }
-    const moved = await attempt(() => Api.bases.updateRow(current.id, rowId, { after }), () => { answer.value = shown })
+    const moved = await attempt(() => Api.bases.updateRow(current.id, rowId, place), () => { answer.value = shown })
     if (moved) accept(moved)
     if (moved && shown?.groups) await loadRows(rows.value.length)
     return moved !== null

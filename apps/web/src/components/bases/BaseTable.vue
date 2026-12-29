@@ -146,7 +146,7 @@ const drop = (target: string): void => {
   const order = props.state.rows.value.map(({ id }) => id)
   // Dropped on a row further down, it goes behind that row; on one further up, in front of it.
   const at = order.indexOf(target)
-  void props.state.moveRow(moved, order.indexOf(moved) < at ? target : order[at - 1] ?? null)
+  void props.state.moveRow(moved, order.indexOf(moved) < at ? target : { before: target })
 }
 
 const filtered = computed(() => Boolean(config.value.filter || props.state.search.value.trim()))

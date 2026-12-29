@@ -37,6 +37,9 @@ watch(() => row.value?.path, async (path) => {
     if (row.value?.path === path) error.value = friendlyError(cause)
   }
 }, { immediate: true })
+
+/** The title as it was when its field was entered. */
+const titleSeen = ref<string>()
 </script>
 
 <template>
@@ -52,7 +55,8 @@ watch(() => row.value?.path, async (path) => {
       </div>
       <input
         v-if="row.canEdit" class="input text-xl font-semibold" :value="row.title" :aria-label="t('baseTitle')" maxlength="200"
-        @change="state.setTitle(row.id, ($event.target as HTMLInputElement).value)" @keydown.enter="($event.target as HTMLInputElement).blur()"
+        @focus="titleSeen = row.title" @change="state.setTitle(row.id, ($event.target as HTMLInputElement).value, titleSeen)"
+        @keydown.enter="($event.target as HTMLInputElement).blur()"
       />
       <h2 v-else class="text-xl font-semibold">{{ row.title }}</h2>
       <BaseRowProperties

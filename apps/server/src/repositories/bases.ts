@@ -177,6 +177,8 @@ export interface BaseRepository {
   cellsOfRows(rowIds: readonly string[]): Promise<BaseCell[]>
   /** Some columns of all rows. */
   cellsOfProperties(propertyIds: readonly string[]): Promise<BaseCell[]>
+  /** The row just in front of a place, not counting the row named. */
+  previousRow(baseId: string, place: RowPlace, skip: string): Promise<RowPlace | null>
   /** The paths of the pages that are rows of these Bases. */
   listRowPaths(baseIds: readonly string[]): Promise<string[]>
   /** Turns existing pages into rows. Returns false, and writes nothing, when the Base of one has changed. */

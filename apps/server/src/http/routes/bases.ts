@@ -203,6 +203,7 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
       body: t.Object({
         values: t.Optional(t.Record(t.String(), t.Unknown())),
         after,
+        before: t.Optional(t.String()),
         expected: t.Optional(t.Record(t.String(), t.Unknown())),
         expectedVersion: t.Optional(t.Number()),
       }),
