@@ -79,6 +79,7 @@ export type {
 } from './services/bases.ts'
 export type {
   MigrationAdapterView,
+  MigrationImportedView,
   MigrationItemView,
   MigrationJobAction,
   MigrationJobDetails,
