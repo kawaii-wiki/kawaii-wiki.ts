@@ -26,6 +26,10 @@ APIキーは`Authorization: Bearer <key>`を使用し、割り当てられたロ
 
 ページの一覧（`GET /api/pages`、`/api/pages/popular`、`/api/users/{id}/profile`）は、ページ全体を返します。`fields=summary` を付けると `content`、`renderedHtml`、`toc` を省き、応答が大幅に小さくなります。一度に返すのは最大1,000件です。続きは `limit`、`offset` と、応答の `total` を使って読み込んでください。
 
+`GET /api/search` はページと添付ファイルを検索します。`type=page` または `type=attachment` でどちらかに、`fileType=pdf` または `fileType=docx` でファイル形式に絞り込めます。ファイル内で見つかった結果には `attachment`（`id`、`filename`、`mime`、`url`）が付き、ほかの項目はそのファイルを使っているページを表します。結果、抜粋、`total` の対象は、呼び出した人が読めるページで使われ、かつダウンロードできるファイルだけです。`pathPrefix`、`label`、`spaceKey` などの絞り込みは、そのページに適用されます。
+
+管理者は `GET /api/admin/attachment-texts`（`state`、`limit`、`offset`）で、ファイルごとの本文の状態を確認できます。`state` は `pending`、`done`、`no-text`、`encrypted`、`corrupt`、`too-large`、`failed` のいずれかで、補足があるときは `reason` に理由が入ります。`POST /api/admin/attachment-texts/retry` に `assetIds`（最大100件）または `states` を送ると、ファイルをもう一度読み取ります。
+
 ## ページのレビュー
 
 ページの `status` は、これまでどおり編集者が設定します。レビューの状態はそれとは別に、`GET /api/page` の `review` に入ります。一度もレビューに出していないページでは `null` です。

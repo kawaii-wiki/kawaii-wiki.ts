@@ -6,7 +6,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pdfFile } from '../attachments/test-support.ts'
+import { PDF_MIME } from '../attachments/types.ts'
+import { wordsOf } from '../attachments/words.ts'
 import { createDb, type DB } from '../db/client.ts'
+import { createSqliteAssetTextRepository } from '../db/repositories/asset-texts.ts'
 import { createSqliteDatabaseAdapter } from './database-adapter.ts'
 import { createApp, type App } from './app.ts'
 import { testEnv } from './test-support.ts'
@@ -60,9 +64,9 @@ const send = async (app: App, method: string, path: string, body: unknown, token
 const register = async (app: App, email: string): Promise<{ token: string; user: { id: string } }> =>
   await (await request(app, 'POST', '/api/auth/register', { body: { email, name: email, password: 'password' } })).json() as any
 
-const upload = async (app: App, token: string, filename: string, folder: string): Promise<{ id: string; url: string }> => {
+const upload = async (app: App, token: string, filename: string, folder: string, bytes = png, type = 'image/png'): Promise<{ id: string; url: string }> => {
   const form = new FormData()
-  form.set('file', new File([png], filename, { type: 'image/png' }))
+  form.set('file', new File([bytes], filename, { type }))
   form.set('folder', folder)
   const response = await app.handle(new Request('http://localhost/api/assets', {
     method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form,
@@ -71,23 +75,36 @@ const upload = async (app: App, token: string, filename: string, folder: string)
   return await response.json() as { id: string; url: string }
 }
 
-const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'hidden-file']
+/** Store the text of an attachment as the background worker does. */
+const readText = async (app: App, assetId: string, text: string): Promise<void> => {
+  const texts = createSqliteAssetTextRepository(open.find((fixture) => fixture.app === app)!.db)
+  await texts.enqueueMissing([PDF_MIME], 1, 0)
+  await texts.claim(assetId, 'claim', 0, 0)
+  await texts.finish(assetId, 'claim', {
+    state: 'done', reason: null, hash: null, extractor: 1, text, words: wordsOf(text), truncated: false, finishedAt: 0,
+  })
+}
+
+const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'HIDDEN-ATTACHMENT', 'hidden-file']
 const PATH_TOKEN = 'hidden-path'
 
-/** Everything a hidden page touches: body, label, comment, asset, link, revision, review and an old path. */
+/** Everything a hidden page touches: body, label, comment, asset, the text of an attachment, link, revision, review and an old path. */
 const addHiddenPage = async (app: App, admin: { token: string }, path: string, status: string): Promise<string[]> => {
   const asset = await upload(app, admin.token, 'hidden-file.png', 'hidden-file-folder')
+  const attachment = await upload(app, admin.token, 'hidden-file.pdf', 'hidden-file-folder', pdfFile({ pages: ['x'] }), PDF_MIME)
+  await readText(app, attachment.id, 'HIDDEN-ATTACHMENT text')
+  const files = `![x](${asset.url}) [y](${attachment.url})`
   await send(app, 'POST', '/api/pages', {
-    path: `old/${path}`, title: 'HIDDEN-TITLE', content: `HIDDEN-BODY ![x](${asset.url}) [[docs/open]]`, status,
+    path: `old/${path}`, title: 'HIDDEN-TITLE', content: `HIDDEN-BODY ${files} [[docs/open]]`, status,
   }, admin.token)
   await send(app, 'POST', '/api/page/move', { oldPath: `old/${path}`, newPath: path }, admin.token)
-  await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ![x](${asset.url}) [[docs/open]]` }, admin.token)
+  await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, admin.token)
   await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, admin.token)
   await send(app, 'POST', '/api/admin/review-policies', {
     pathPrefix: '', requiredApprovals: 1, separateDuties: false, reviewers: [], validDays: null, remindDays: 14,
   }, admin.token)
   await send(app, 'POST', '/api/page/review/submit', { path, message: 'HIDDEN-BODY message' }, admin.token)
-  return [`old/${path}`, path, asset.url]
+  return [`old/${path}`, path, asset.url, attachment.url]
 }
 
 /** Routes that wait for events or call other sites. */
@@ -104,6 +121,7 @@ const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): 
       const url = route.replace(/:\w+/g, 'unknown-value-0000').replace('*', 'unknown')
       return [
         { url: `${url}?q=HIDDEN`, secrets: [...SECRETS, PATH_TOKEN] },
+        { url: `${url}?q=HIDDEN&type=attachment`, secrets: [...SECRETS, PATH_TOKEN] },
         ...pagePaths.flatMap((path) => ['', '&format=html', '&format=print'].map((extra) => ({
           // An error may repeat the path that was asked for, so only the content counts here.
           url: `${url}?path=${path}${extra}`, secrets: SECRETS,

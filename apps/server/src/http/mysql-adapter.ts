@@ -9,6 +9,7 @@
 import type { MysqlClient } from '../db/mysql/client.ts'
 import { createMysqlServices } from '../db/mysql/services.ts'
 import { createMysqlDbEventBus } from '../db/mysql/event-bus.ts'
+import { createMysqlAssetTextRepository } from '../db/mysql/repositories/asset-texts.ts'
 import { createMysqlAuditLogRepository } from '../db/mysql/repositories/audit-log.ts'
 import { createMysqlCollabStore } from '../db/mysql/repositories/collab.ts'
 import { createMysqlRealtimeTicketRepository } from '../db/mysql/repositories/realtime-tickets.ts'
@@ -28,6 +29,7 @@ export const createMysqlDatabaseAdapter = (client: MysqlClient): DatabaseAdapter
         })
       : createEventBus(),
   createCollabStore: (realtime) => (realtime.eventBus === 'db' ? createMysqlCollabStore(client.db) : null),
+  assetTexts: createMysqlAssetTextRepository(client.db),
   auditLogRepo: createMysqlAuditLogRepository(client.db),
   realtimeTicketRepo: createMysqlRealtimeTicketRepository(client.db),
   elasticsearch: createMysqlElasticsearchDataSource(client.db),

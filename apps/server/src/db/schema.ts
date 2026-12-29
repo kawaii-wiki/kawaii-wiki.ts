@@ -29,6 +29,8 @@ import {
   REVIEWER_TYPES,
   REVIEW_DECISIONS,
   REVIEW_REMINDER_KINDS,
+  ASSET_TEXT_STATES,
+  ASSET_TEXT_REASONS,
 } from './schema-enums'
 
 export const schemaMigrations = sqliteTable('schema_migrations', {
@@ -562,6 +564,28 @@ export const pageAssetRefs = sqliteTable(
     primaryKey({ columns: [t.pageId, t.assetId] }),
     index('page_asset_refs_asset_idx').on(t.assetId),
   ],
+)
+
+// The text of PDF and DOCX attachments, and the queue of those still to be read.
+// One row per asset, for the version of the file with this hash. The words that
+// are searched are in asset_words, which is derived from it.
+export const assetTexts = sqliteTable(
+  'asset_texts',
+  {
+    assetId: text('asset_id').primaryKey(),
+    state: text('state', { enum: ASSET_TEXT_STATES }).notNull(),
+    reason: text('reason', { enum: ASSET_TEXT_REASONS }),
+    hash: text('hash'),
+    extractor: integer('extractor').notNull(),
+    text: text('text').notNull(),
+    characters: integer('characters').notNull(),
+    truncated: integer('truncated', { mode: 'boolean' }).notNull(),
+    attempts: integer('attempts').notNull(),
+    nextAttemptAt: integer('next_attempt_at').notNull(),
+    claimId: text('claim_id'),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('asset_texts_due_idx').on(t.state, t.nextAttemptAt)],
 )
 
 export const wikiEvents = sqliteTable(

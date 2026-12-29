@@ -51,6 +51,30 @@ be rebuilt from Admin after enabling it; page writes continue through the
 database-backed retry outbox while the cluster is unavailable. Search ACLs are
 applied inside Elasticsearch before totals, pagination, and highlighting.
 
+### Text of attachments
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `KAWAII_WIKI_ATTACHMENT_TEXT` | `true` | Read the text of PDF and DOCX files and search it; `false` leaves only file names searchable |
+| `KAWAII_WIKI_ATTACHMENT_TEXT_TIMEOUT_MS` | `30000` | The longest that reading one file may take |
+| `KAWAII_WIKI_ATTACHMENT_TEXT_MEMORY_MB` | `512` | The most memory that reading one file may use; enforced on Linux only |
+
+The server reads one file at a time in a separate process, in the background. After
+an upgrade it also reads the files that were uploaded before. A typical PDF needs
+about 250 MB while it is read, so leave that much memory free next to the server,
+or lower the limit: files that need more are then listed as over the limit.
+
+These limits are fixed: files up to 50 MiB, the first 500,000 characters of a
+file, and for DOCX 10,000 parts, 64 MiB unpacked, and an expansion of 250 times.
+Admin → Attachment text shows the state of every file and the reason when one
+could not be read, and can read files again.
+
+Text in images, such as scanned pages, is not recognized. OCR is not included; a
+scan is listed as "No text". To make it searchable, add a text layer with an OCR
+program and upload the result.
+
+The text is stored in the wiki's database, also with Elasticsearch.
+
 ## Authentication and policy
 
 | Variable | Default | Purpose |

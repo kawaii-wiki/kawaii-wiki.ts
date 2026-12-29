@@ -83,6 +83,16 @@ const legacyAutomationConfigSchema = t.Object({
 
 const automationConfigSchema = t.Union([eventAutomationConfigSchema, legacyAutomationConfigSchema])
 
+const attachmentTextStateSchema = t.Union([
+  t.Literal('pending'),
+  t.Literal('done'),
+  t.Literal('no-text'),
+  t.Literal('encrypted'),
+  t.Literal('corrupt'),
+  t.Literal('too-large'),
+  t.Literal('failed'),
+])
+
 export interface AdminRoutesContext {
   readonly logger: StructuredLogger
   readonly enforceCredentialLimit: (
@@ -135,6 +145,24 @@ export const createAdminRoutes = ({
         searchBackend,
         elasticsearchHealth: searchHealth,
       })
+    })
+    .get('/api/admin/attachment-texts', async ({ query, services, principal }) =>
+      unwrap(await services.attachmentTexts.list(principal, query)), {
+      query: t.Object({
+        state: t.Optional(attachmentTextStateSchema),
+        limit: t.Optional(t.Numeric()),
+        offset: t.Optional(t.Numeric()),
+      }),
+    })
+    .post('/api/admin/attachment-texts/retry', async ({ body, services, principal }) => {
+      const queued = unwrap(await services.attachmentTexts.retry(principal, body))
+      audit(logger, 'asset.text.retry', { userId: principal?.id ?? null, ...body, queued })
+      return { queued }
+    }, {
+      body: t.Union([
+        t.Object({ assetIds: t.Array(t.String(), { minItems: 1, maxItems: 100 }) }),
+        t.Object({ states: t.Array(attachmentTextStateSchema, { minItems: 1, maxItems: 7 }) }),
+      ]),
     })
     .get('/api/admin/history', async ({ services, principal }) => unwrap(await services.admin.historyStats(principal)))
     .post('/api/admin/history/purge', async ({ body, services, principal }) => {
