@@ -15,8 +15,9 @@ The first half of this document is for people who import. The second half, from
 | --- | --- |
 | Markdown files in a ZIP archive | A Markdown ZIP from this wiki, or a folder of notes from another tool |
 
-A Markdown ZIP does not contain Bases, comments, accounts or the history of
-pages. To move a whole wiki, restore a [backup](UPGRADING.md#backup-and-restore-matrix)
+This does not bring Bases, comments, accounts or the history of pages. The report
+names the Bases and the pages with comments that an archive from a wiki contains.
+To move a whole wiki, restore a [backup](UPGRADING.md#backup-and-restore-matrix)
 instead.
 
 ## Import
@@ -35,6 +36,7 @@ instead.
 4. **Import into the wiki.** You have to confirm that you have a backup. Pages
    are written the same way as by people, so links, search, webhooks, automation
    rules and the Git mirror work for them.
+   Nobody is notified because an imported text mentions them.
 5. **Read the report.** Download it as a web page, as CSV or as JSON.
 
 ### Pages that exist already

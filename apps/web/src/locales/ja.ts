@@ -1473,6 +1473,7 @@ export const ja = {
   migrationWhyDetailsMissing: 'ラベル、並び順、レビューがわかりません。',
   migrationWhyOwnerDropped: '所有者は別のWikiのアカウントのため、引き継ぎません。',
   migrationWhyOriginDropped: '以前のインポート元の記録は引き継ぎません。',
+  migrationWhyCommentsDropped: 'ページへのコメントは取り込みません。',
   migrationWhyNoPages: 'ZIPファイルにMarkdownファイルがありません。',
   migrationWhyFilesTooLarge: '大きすぎるファイルはインポートされません。',
   migrationWhyDuplicateFiles: '同じ名前のファイルが複数あります。最初のファイルだけを読み取ります。',

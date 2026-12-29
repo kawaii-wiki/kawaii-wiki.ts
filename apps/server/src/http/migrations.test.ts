@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { userMention } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../db/client.ts'
 import { PNG, zipOf } from '../migration/test-support.ts'
 import type { MigrationImportedView, MigrationItemView, MigrationJobDetails } from '../migration/views.ts'
@@ -183,6 +184,36 @@ describe('import jobs', () => {
     expect(await contentOf(fixture, 'readme')).toBe('Team A')
     const unknown = await request(fixture.app, 'POST', '/api/admin/migrations', fixture.admin, { adapter: 'markdown-zip', continues: 'unknown' })
     expect([unknown.status, await unknown.json()]).toMatchObject([422, { error: { field: 'continues' } }])
+  }, TIMEOUT_MS)
+
+  test('leave comments at their text, and tell nobody about the people that a text mentions', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const [rita, sam] = [await register(app, 'rita'), await register(app, 'sam')]
+    const mentionsOf = async (token: string): Promise<string[]> =>
+      (await send<{ notifications: Array<{ kind: string; path: string }> }>(app, 'GET', '/api/notifications', token)).notifications
+        .filter(({ kind }) => kind === 'mention').map(({ path }) => path)
+    const mention = async (token: string): Promise<string> => {
+      const { user } = await send<{ user: { id: string; name: string } }>(app, 'GET', '/api/auth/me', token)
+      return userMention(user)
+    }
+    const [toRita, toSam] = [await mention(rita), await mention(sam)]
+    const thread = async () =>
+      (await send<{ comments: Array<{ body: string; anchor: { exact: string; state: string } }> }>(app, 'GET', '/api/page/comments?path=plan', rita)).comments
+        .map(({ body, anchor }) => [body, anchor.exact, anchor.state])
+
+    await applyJob(fixture, zipOf({ 'plan.md': `Ask ${toRita} about the rollback.\n` }), { defaultStatus: 'verified' })
+    await send(app, 'POST', '/api/page/comments', rita, { path: 'plan', body: 'Which one?', anchor: { blockId: 'p-000000', exact: 'the rollback' } })
+    const newer = await applyJob(fixture, zipOf({ 'plan.md': `# Plan\n\nAsk ${toSam} first.\n\nAsk ${toRita} about the rollback.\n` }), {}, (await importedInto(fixture))[0]!.id)
+    expect(newer).toMatchObject({ outcome: 'complete', summary: { pages: { updated: 1 } } })
+    expect(await thread()).toEqual([['Which one?', 'the rollback', 'attached']])
+
+    expect(await act(fixture, newer.id, 'roll-back')).toMatchObject({ status: 'done', outcome: 'complete' })
+    expect(await contentOf(fixture, 'plan')).toBe(`Ask ${toRita} about the rollback.\n`)
+    expect(await thread()).toEqual([['Which one?', 'the rollback', 'attached']])
+
+    await send(app, 'POST', '/api/pages', admin, { path: 'written', title: 'Written', content: `Ask ${toRita} and ${toSam}.`, status: 'verified' })
+    expect([await mentionsOf(rita), await mentionsOf(sam)]).toEqual([['written'], ['written']])
   }, TIMEOUT_MS)
 
   test('need a confirmed backup, and steps in the right order', async () => {

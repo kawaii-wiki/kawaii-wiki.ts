@@ -55,6 +55,7 @@ describe('Markdown archives', () => {
     const page = {
       path: 'docs/a', title: 'A', labels: '["one","two"]', status: 'verified', navOrder: 3, pinned: true, locale: 'ja', reviewAt: 5, publishAt: null,
       createdAt: 1, updatedAt: 2, reviews: [{ state: 'approved' }], content: 'No line break', ownerId: 'someone', origins: [{ source: 'x' }],
+      comments: [{ id: 'c1', body: 'Really?' }, { id: 'c2', body: 'Yes', threadId: 'c1' }],
     }
     const { inventory, items } = await read({
       'manifest.json': manifestOf([page], [{ filename: 'Plan 1.png', folder: 'plans', mime: 'image/png', archivePath: 'assets/abc.png' }]),
@@ -66,7 +67,7 @@ describe('Markdown archives', () => {
       path: 'docs/a', content: 'No line break', labels: ['one', 'two'], status: 'verified', navOrder: 3, pinned: true, locale: 'ja', reviewAt: 5,
       reviews: [{ state: 'approved' }], metadata: { createdAt: 1, updatedAt: 2 },
     })
-    expect(read_.issues?.map(({ code }) => code)).toEqual(['owner-dropped', 'origin-dropped'])
+    expect(read_.issues?.map(({ code }) => code)).toEqual(['owner-dropped', 'origin-dropped', 'comments-dropped'])
     expect(replaceReferences(read_.coverUrl ?? '', ({ externalId }) => externalId)).toBe('file:assets/abc.png')
     expect(items.find(({ kind }) => kind === 'asset')).toMatchObject({ filename: 'Plan 1.png', folder: 'plans' })
   })

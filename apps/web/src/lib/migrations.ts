@@ -69,6 +69,7 @@ const remarks: Texts = {
   'details-missing': 'migrationWhyDetailsMissing',
   'owner-dropped': 'migrationWhyOwnerDropped',
   'origin-dropped': 'migrationWhyOriginDropped',
+  'comments-dropped': 'migrationWhyCommentsDropped',
   // Findings in a source
   'no-pages': 'migrationWhyNoPages',
   'files-too-large': 'migrationWhyFilesTooLarge',

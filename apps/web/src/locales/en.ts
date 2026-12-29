@@ -1474,6 +1474,7 @@ export const en = {
   migrationWhyDetailsMissing: 'Labels, order and reviews are not known.',
   migrationWhyOwnerDropped: 'The owner is an account of the other wiki.',
   migrationWhyOriginDropped: 'Where the page was imported from before is not kept.',
+  migrationWhyCommentsDropped: 'The comments on the page are not imported.',
   migrationWhyNoPages: 'The archive contains no Markdown files.',
   migrationWhyFilesTooLarge: 'Some files are too large and will not come.',
   migrationWhyDuplicateFiles: 'Several files have the same name. Only the first one is read.',

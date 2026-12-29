@@ -159,6 +159,10 @@ const issuesOf = (raw: string, fields: Fields | undefined, isIncomplete: boolean
   if (listOf(fields?.origins).length) {
     issues.push({ severity: 'lossy', code: 'origin-dropped', message: 'Where the page was imported from before is not kept.' })
   }
+  const comments = listOf(fields?.comments).length
+  if (comments) {
+    issues.push({ severity: 'lossy', code: 'comments-dropped', message: `Comments on the page are not imported: ${comments}` })
+  }
   return issues
 }
 
