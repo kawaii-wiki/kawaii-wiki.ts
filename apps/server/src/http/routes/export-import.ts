@@ -12,6 +12,8 @@ import { requireHttpPermission } from '../permissions.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
 import type { BaseApp } from '../base.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
+import { exportOrigins, importOrigins } from '../../migration/origin-transfer.ts'
+import type { ContentOriginRepository } from '../../repositories/migrations.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
 
 const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -28,6 +30,8 @@ export interface ExportImportRoutesContext {
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly assetStorage: AssetStorage
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
+  /** Where pages were imported from. */
+  readonly contentOrigins: ContentOriginRepository
 }
 
 export const createExportImportRoutes = ({
@@ -35,6 +39,7 @@ export const createExportImportRoutes = ({
   pageWriteEffects,
   assetStorage,
   consumeRealtimeTicket,
+  contentOrigins,
 }: ExportImportRoutesContext) => (app: BaseApp) =>
   app
     .get(
@@ -89,6 +94,7 @@ export const createExportImportRoutes = ({
       const exportedAt = new Date().toISOString()
       const activePages = await services.pages.allActive()
       const reviews = await services.reviews.exportFor(activePages, publicOrigin)
+      const origins = await exportOrigins(contentOrigins, activePages)
       const exportedPages = activePages.map((page) => ({
           path: page.path,
           title: page.title,
@@ -109,6 +115,7 @@ export const createExportImportRoutes = ({
           createdAt: page.createdAt,
           updatedAt: page.updatedAt,
           reviews: reviews.get(page.id) ?? [],
+          origins: origins.get(page.id) ?? [],
       }))
       const exportedAssets = unwrap(await services.assets.list(principal)).map((asset) => ({
         ...asset,
@@ -167,6 +174,10 @@ export const createExportImportRoutes = ({
             automationData: { source: 'site-import' }, previous: result.previous ?? null,
           })
           await services.reviews.addImported(result.page, source.reviews ?? [], principal?.id ?? null)
+          if (source.origins?.length) {
+            // An automation rule may have changed labels or the status by now.
+            await importOrigins(contentOrigins, await services.pages.findById(result.page.id) ?? result.page, source.origins)
+          }
           results.push({ path: result.page.path, ok: true })
         } catch (error) {
           results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -182,6 +193,7 @@ export const createExportImportRoutes = ({
           status: t.Optional(t.Union([t.Literal('draft'), t.Literal('in-review'), t.Literal('verified'), t.Literal('outdated')])),
           locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
           reviews: t.Optional(t.Array(t.Unknown())),
+          origins: t.Optional(t.Array(t.Unknown())),
         })),
       }),
     })

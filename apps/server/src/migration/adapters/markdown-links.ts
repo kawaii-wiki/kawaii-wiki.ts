@@ -4,12 +4,12 @@
 export type LinkResolver = (address: string, form: 'link' | 'wiki') => string | null
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
-/** One after the other: code, wiki link, the address of a link or an image, a reference definition, an HTML attribute. */
+/** Nothing in here looks further than the next bracket or quote, so that no text takes long. In this order: code, wiki link, the address of a link or an image, a reference definition, an HTML attribute. */
 const LINKS = new RegExp([
-  /(?<ticks>`+)(?!`)[\s\S]*?(?<!`)\k<ticks>(?!`)/,
-  /\[\[(?<wiki>[^\]|\n]+)(?:\|(?<label>[^\]\n]+))?\]\]/,
-  /\]\(\s*(?<inline><[^>\n]*>|(?:[^()\s<]|\([^()\s]*\))+)(?<title>(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?)\s*\)/,
-  /(?<=^ {0,3})\[(?<name>[^\]\n]+)\]:[ \t]*(?<definition><[^>\n]*>|\S+)/,
+  /(?<!`)(?<ticks>`+)(?!`)[\s\S]*?(?<!`)\k<ticks>(?!`)/,
+  /\[\[(?<wiki>[^[\]|\n]+)(?:\|(?<label>[^[\]\n]+))?\]\]/,
+  /\]\(\s*(?<inline><[^<>\n]*>|(?:[^()\s<]|\([^()\s]*\))+)(?<title>(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?)\s*\)/,
+  /(?<=^ {0,3})\[(?<name>[^\]\n]+)\]:[ \t]*(?<definition><[^<>\n]*>|\S+)/,
   /\b(?<attribute>src|href)=(?<quote>["'])(?<value>[^"'\n]*)\k<quote>/,
 ].map(({ source }) => source).join('|'), 'gm')
 

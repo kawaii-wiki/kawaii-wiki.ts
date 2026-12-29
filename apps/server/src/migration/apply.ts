@@ -82,10 +82,10 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     await findWrittenPage(target, item, await planner.contentOf(item))
 
   const writePage = async (
-    item: MigrationItemRecord, { input, existing }: NonNullable<PageDecision['write']>,
+    item: MigrationItemRecord, changes: MigrationItemChanges, { input, existing }: NonNullable<PageDecision['write']>,
   ): Promise<{ item: MigrationItemRecord; error: AppError | null }> => {
     const previous = existing && previousOf(existing, await work.originOf(item))
-    const writing = await work.change(item, { state: 'writing', previous: previous && JSON.stringify(previous) })
+    const writing = await work.change(item, { ...changes, state: 'writing', previous: previous && JSON.stringify(previous) })
     const { path: _path, ...patch } = input
     const page = existing
       ? await target.updatePage(existing, patch, principal)
@@ -99,7 +99,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     for (let plans = 1; ; plans += 1) {
       const { changes, write } = await planner.decidePage(item)
       if (!write) return await work.change(item, leaveOut(changes))
-      const result = await writePage({ ...item, ...changes }, write)
+      const result = await writePage(item, changes, write)
       if (!result.error) return result.item
       if (result.error.kind !== 'conflict' || plans === MAX_PLANS) return await work.change(result.item, failureOf(result.error))
       item = await findWritten(result.item) ? result.item : { ...result.item, state: 'staged' }

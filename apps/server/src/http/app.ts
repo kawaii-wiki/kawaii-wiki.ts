@@ -687,6 +687,7 @@ export const createApp = ({
       pageWriteEffects,
       assetStorage,
       consumeRealtimeTicket,
+      contentOrigins: database.contentOrigins,
     }))
     .use(createSearchRoutes({ requireSearchRead, canReadAssets }))
     .use(createRealtimeRoutes({

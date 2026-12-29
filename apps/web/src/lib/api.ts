@@ -1111,6 +1111,7 @@ export const Api = {
       path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
       content: string; labels: string; status?: Page['status']; locale?: string; navOrder?: number | null; pinned?: boolean
       reviews?: unknown[]
+      origins?: unknown[]
     }>
   }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>
     call<{ results: Array<{ path: string; ok: boolean; error?: string }> }>(client().api.import.site.post({ pages: manifest.pages, conflictPolicy })),

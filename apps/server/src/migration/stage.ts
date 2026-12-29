@@ -144,13 +144,13 @@ const readSource = async (run: JobRun, deps: StageDeps, source: OpenedSource, as
   const toRecord = createStager(run, deps, source.secrets, assetBytes)
   let position = start?.step === 'read' ? start.position : 0
   if (!start) {
-    run.check()
+    await run.pause()
     await deps.jobs.removeItems(run.job.id, run.claimId)
   }
   for await (const { items, cursor } of source.read(start?.step === 'read' ? start.cursor : null)) {
     const records: MigrationItemRecord[] = []
     for (const item of items) {
-      run.check()
+      await run.pause()
       if (position >= deps.limits.items) {
         throw new MigrationSourceError('too-many-items', `The source contains more than ${deps.limits.items} pages and files.`)
       }
@@ -165,7 +165,7 @@ const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: '
   for (let after = from; ;) {
     const items = await deps.jobs.listItems(run.job.id, { states: ['staged'] }, { after, limit: PLAN_BATCH })
     for (const { id, kind } of items) {
-      run.check()
+      await run.pause()
       const item = await deps.jobs.findItem(id)
       if (!item) continue
       const changes = step === 'place' ? await planner.place(item)

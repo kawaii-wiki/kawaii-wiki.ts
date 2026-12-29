@@ -93,7 +93,7 @@ export const createTestProcess = (wiki: TestWiki, { adapters, env = {}, wrap = (
     logger: { info: log, warn: log, error: log },
     adapters,
     fetcher,
-    resolver: async () => ['203.0.113.7'],
+    resolver: async () => ['93.184.216.34'],
   })
   // Tests say when the process works.
   return { wiki, runner: platform.runner, service: platform.service }

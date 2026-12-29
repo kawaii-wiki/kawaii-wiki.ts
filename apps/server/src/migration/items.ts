@@ -66,7 +66,7 @@ export const createItemWork = (run: JobRun, { jobs, origins }: ItemDeps): ItemWo
       for (let after = -1; ;) {
         const items = await jobs.listItems(run.job.id, { kind, states }, { after, limit: BATCH })
         for (const { id, position } of items) {
-          run.check()
+          await run.pause()
           const item = await jobs.findItem(id)
           if (item) {
             await patiently(item, () => work(item), () => giveUp(item))

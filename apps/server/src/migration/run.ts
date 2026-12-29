@@ -25,8 +25,11 @@ export interface JobRun {
   /** Aborts with a `RunStopped`. */
   readonly signal: AbortSignal
   readonly redact: Redact
-  /** Throws when the run has to stop. */
-  check(): void
+  /**
+   * To call before every item. Throws when the run has to stop, and lets the
+   * requests of people go first: with SQLite nothing else in a job ever waits.
+   */
+  pause(): Promise<void>
   /** Attempts, including this one, since the job last got further. */
   attempts(): number
   /** Save how far the job is. From here on the attempts count from zero again. */
@@ -53,7 +56,11 @@ export const createJobRun = (
   }
   const check = (): void => signal.throwIfAborted()
   return {
-    job, claimId, signal, redact, check,
+    job, claimId, signal, redact,
+    async pause() {
+      await new Promise((resolve) => setImmediate(resolve))
+      check()
+    },
     attempts: () => attempts,
     async advance(changes) {
       check()

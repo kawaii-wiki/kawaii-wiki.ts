@@ -78,11 +78,11 @@ const NOTES = zipOf({
   'logo.png': PNG,
 })
 
-/** `old` is there already and gets updated, the other pages and the file are new. */
+/** Someone writes `old` after the plan was made, so it gets updated. The other pages and the file are new. */
 const prepare = async (wiki: Wiki): Promise<{ process: TestProcess; id: string }> => {
-  valueOf(await wiki.services.pages.create({ path: 'old', title: 'Old', content: 'As it was', labels: ['mine'] }, wiki.admin))
   const process = createTestProcess(wiki)
   const { id } = await stageArchive(process, NOTES, { target: { conflicts: 'replace' } })
+  valueOf(await wiki.services.pages.create({ path: 'old', title: 'Old', content: 'As it was', labels: ['mine'] }, wiki.admin))
   return { process, id }
 }
 
