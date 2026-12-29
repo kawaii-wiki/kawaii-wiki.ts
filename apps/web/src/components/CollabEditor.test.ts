@@ -1,12 +1,21 @@
 import { mount } from '@vue/test-utils'
+import type * as Y from 'yjs'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { useAuth } from '@/stores/auth'
 import { Api, setToken } from '@/lib/api'
 
-const mocks = vi.hoisted(() => ({
-  providers: [] as Array<{ url: string; room: string; options: { params?: Record<string, string> } }>,
-}))
+interface FakeProvider {
+  url: string
+  room: string
+  options: { params?: Record<string, string>; disableBc?: boolean }
+  params: Record<string, string>
+  doc: Y.Doc
+  fire: (event: string, value?: unknown) => void
+  disconnect: () => void
+}
+
+const mocks = vi.hoisted(() => ({ providers: [] as FakeProvider[] }))
 
 vi.mock('codemirror', () => ({
   basicSetup: [],
@@ -32,10 +41,19 @@ vi.mock('y-codemirror.next', () => ({ yCollab: vi.fn(() => []) }))
 vi.mock('y-websocket', () => ({
   WebsocketProvider: class {
     awareness = { setLocalStateField: vi.fn() }
-    constructor(url: string, room: string, _doc: unknown, options: { params?: Record<string, string> }) {
-      mocks.providers.push({ url, room, options })
+    params: Record<string, string>
+    disconnect = vi.fn()
+    private readonly handlers = new Map<string, (value: unknown) => void>()
+    constructor(readonly url: string, readonly room: string, readonly doc: Y.Doc, readonly options: FakeProvider['options']) {
+      this.params = options.params ?? {}
+      mocks.providers.push(this)
     }
-    on(_event: string, _callback: unknown) {}
+    on(event: string, callback: (value: unknown) => void) {
+      this.handlers.set(event, callback)
+    }
+    fire(event: string, value?: unknown) {
+      this.handlers.get(event)?.(value)
+    }
     destroy() {}
   },
 }))
@@ -64,19 +82,77 @@ describe('CollabEditor', () => {
     }
   })
 
-  test('connects to the encoded room with the current auth token', async () => {
+  const mountEditor = async (modelValue = 'stored text') => {
     const CollabEditor = (await import('./CollabEditor.vue')).default
-    mount(CollabEditor, {
-      props: { room: 'docs/a page' },
+    const wrapper = mount(CollabEditor, {
+      props: { room: 'docs/a page', modelValue },
       global: { plugins: [pinia] },
       attachTo: document.body,
     })
-
     await vi.waitFor(() => expect(mocks.providers).toHaveLength(1))
-    expect(mocks.providers[0]).toMatchObject({
+    return { wrapper, provider: mocks.providers[0]! }
+  }
+
+  test('connects to the encoded room with the current auth token', async () => {
+    const { provider } = await mountEditor()
+    expect(provider).toMatchObject({
       url: 'ws://localhost:3000/api/collab',
       room: 'docs%2Fa%20page',
-      options: { params: { ticket: 'ticket-123' } },
+      options: { params: { ticket: 'ticket-123' }, disableBc: true },
     })
+  })
+
+  test('does not replace the page text before the shared text has arrived', async () => {
+    const { wrapper, provider } = await mountEditor()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    provider.doc.getMap('meta').set('room', 'session-1')
+    provider.doc.getText('content').insert(0, 'shared text')
+    provider.fire('sync', true)
+    provider.fire('sync', false)
+    expect(wrapper.emitted('session')).toEqual([['session-1'], [null]])
+    expect(wrapper.emitted('update:modelValue')).toEqual([['shared text']])
+  })
+
+  test('puts text added by the page into the shared text', async () => {
+    const { wrapper, provider } = await mountEditor()
+    const shared = provider.doc.getText('content')
+    shared.insert(0, 'first line\nlast line')
+    provider.fire('sync', true)
+    await wrapper.setProps({ modelValue: 'first line\nlast line' })
+
+    await wrapper.setProps({ modelValue: 'first line\nlast line\n\n[file](/assets/a.pdf)' })
+    expect(shared.toString()).toBe('first line\nlast line\n\n[file](/assets/a.pdf)')
+    await wrapper.setProps({ modelValue: 'first line changed\nlast line' })
+    expect(shared.toString()).toBe('first line changed\nlast line')
+  })
+
+  test('reconnects with a new ticket and the session it was in', async () => {
+    const { provider } = await mountEditor()
+    provider.doc.getMap('meta').set('room', 'session-1')
+    vi.spyOn(Api, 'realtimeTicket').mockResolvedValue({ ticket: 'ticket-456', expiresAt: Date.now() + 30_000 })
+    provider.fire('connection-close')
+    await vi.waitFor(() => expect(provider.params).toEqual({ ticket: 'ticket-456', session: 'session-1' }))
+  })
+
+  test('reports the saved version, and hands over when the page changed elsewhere or the session is gone', async () => {
+    const { wrapper, provider } = await mountEditor()
+    provider.fire('sync', true)
+    provider.doc.getMap('meta').set('updatedAt', 42)
+    expect(wrapper.emitted('version')).toEqual([[42]])
+    expect(wrapper.emitted('detached')).toBeUndefined()
+
+    provider.doc.getMap('meta').set('stale', true)
+    provider.fire('closed')
+    expect(wrapper.emitted('detached')).toHaveLength(1)
+    expect(provider.disconnect).toHaveBeenCalled()
+  })
+
+  test('hands over when no ticket can be had', async () => {
+    vi.spyOn(Api, 'realtimeTicket').mockRejectedValue(new Error('offline'))
+    const CollabEditor = (await import('./CollabEditor.vue')).default
+    const wrapper = mount(CollabEditor, { props: { room: 'docs/a', modelValue: 'text' }, global: { plugins: [pinia] } })
+    await vi.waitFor(() => expect(wrapper.emitted('detached')).toHaveLength(1))
+    expect(mocks.providers).toHaveLength(0)
   })
 })

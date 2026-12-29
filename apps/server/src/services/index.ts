@@ -5,6 +5,7 @@
 import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
 import type { AssetUploadEnv, AuthEnv, BrandingEnv, LocalizationEnv, MailEnv, SearchEnv, WebhookEnv } from '../env.ts'
 import type { StructuredLogger } from '../observability/logging.ts'
+import { createPageAccessService, type PageAccessService } from './page-access.ts'
 import { createPageService, type PageService } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
 import { createUserService, type UserService } from './users.ts'
@@ -54,6 +55,7 @@ export interface ServiceOptions {
 
 export interface Services {
   readonly pages: PageService
+  readonly pageAccess: PageAccessService
   readonly search: SearchService
   readonly users: UserService
   readonly assets: AssetService
@@ -176,14 +178,24 @@ export const createServiceLayer = (
     renderMarkdown: (content) => rendererForSettings().renderMarkdown(content),
     defaultLocale: () => settings.public().defaultLocale,
   })
+  const pageAccess = createPageAccessService({
+    authz,
+    pages: pageService,
+    privateWiki: () => settings.public().privateWiki,
+  })
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
     registration: () => settings.public().registration,
   })
   return {
     pages: pageService,
+    pageAccess,
     search: createSearchService(searchIndexer),
     users: createUserService(repositories.users),
-    assets: createAssetService(repositories.assets, { urlForStorageName: options.assetUrl, searchIndexer }),
+    assets: createAssetService(repositories.assets, {
+      urlForStorageName: options.assetUrl,
+      searchIndexer,
+      canSeePage: pageAccess.canSee,
+    }),
     admin: createAdminService(repositories.admin, authz),
     comments: createCommentService(repositories.comments, searchIndexer),
     analytics: createAnalyticsService(repositories.analytics),
@@ -220,4 +232,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, SearchService, UserService, AssetService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

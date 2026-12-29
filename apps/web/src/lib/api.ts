@@ -914,6 +914,7 @@ export const Api = {
     navOrder?: number | null
     pinned?: boolean
     expectedUpdatedAt?: number | null
+    collabSession?: string
   }) =>
     call<{ page: RawPage }>(client().api.page.put(body, { query: { path } }), isPageEnvelope).then((d) => pageOf(d.page)),
   restoreRevision: (path: string, revisionId: string) =>

@@ -695,6 +695,7 @@ export const en = {
 
   // Editor
   collabConnecting: 'connecting...',
+  collabLeft: 'Shared editing ended, so you are now editing on your own. Your text is still here, and saving checks for changes by other people.',
   collabLive: 'Live - collaborative editing',
   conflictDraftContent: 'Conflict draft content',
   conflictMergeHint: 'Latest version loaded; merge from your saved draft below, then save again.',

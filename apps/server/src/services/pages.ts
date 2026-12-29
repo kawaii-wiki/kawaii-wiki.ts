@@ -38,6 +38,7 @@ import {
 } from '@kawaii-wiki/core'
 import {
   DuplicatePagePathError,
+  StalePageWriteError,
   type PageLifecycle,
   type PageReadRepository,
   type PageRecord,
@@ -45,6 +46,7 @@ import {
   type PageWriteRepository,
   type RewrittenPageWrite,
 } from '../repositories/pages.ts'
+import { isPublished } from './page-access.ts'
 
 export interface PageSummary {
   readonly path: string
@@ -182,6 +184,7 @@ export interface UpsertPageFileOptions {
   readonly coverPosition?: string
   readonly labels?: readonly string[]
   readonly status?: PageStatus
+  readonly publishAt?: number | null
   readonly locale?: string | null
   readonly navOrder?: number | null
   readonly pinned?: boolean
@@ -202,7 +205,12 @@ export interface PageService {
   backlinks(path: string): Promise<PageBacklink[]>
   labels(): Promise<LabelCount[]>
   brokenLinks(): Promise<BrokenLink[]>
-  recentChanges(limit?: number, before?: number | null, canRead?: (path: string) => boolean): Promise<RecentChange[]>
+  /** `include` decides per change, given the current state of its page, so that a full page of results comes back. */
+  recentChanges(
+    limit?: number,
+    before?: number | null,
+    include?: (change: RecentChange, page: PageRecord | undefined) => Promise<boolean>,
+  ): Promise<RecentChange[]>
   redirects(principal: Principal | null): Promise<Result<PageRedirectView[], AppError>>
   createRedirect(fromPath: string, toPath: string, principal: Principal | null): Promise<Result<PageRedirectView, AppError>>
   deleteRedirect(fromPath: string, principal: Principal | null): Promise<Result<{ fromPath: string }, AppError>>
@@ -210,6 +218,8 @@ export interface PageService {
   history(path: string): Promise<Result<PageRevisionSummary[], AppError>>
   revisionInsights(path: string): Promise<Result<PageRevisionInsight, AppError>>
   getByPath(path: string): Promise<Result<PageRecord, AppError>>
+  /** The page at a path in any lifecycle state, including archived and deleted pages. */
+  findAny(path: string): Promise<PageRecord | undefined>
   resolveByPath(path: string): Promise<Result<ResolvedPage, AppError>>
   create(input: PageInput, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
@@ -220,12 +230,17 @@ export interface PageService {
     options: UpsertPageFileOptions,
     principal: Principal | null,
   ): Promise<Result<UpsertPageFileResult, AppError>>
-  /** Lightweight content save (no revision) — used by collaborative autosave. */
+  /**
+   * Lightweight content save (no revision) — used by collaborative autosave.
+   * `expectedContent` lets a save continue after a change that left the text
+   * alone, such as a label that an automation rule added.
+   */
   saveContent(
     path: string,
     content: string,
     principal: Principal | null,
     expectedUpdatedAt?: number | null,
+    expectedContent?: string,
   ): Promise<Result<PageRecord, AppError>>
   restoreRevision(path: string, revisionId: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   archive(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
@@ -344,12 +359,15 @@ export const createPageService = (
     },
     principal: Principal | null,
     revisionAction: 'updated' | null,
+    onlyIfUnchanged = false,
   ): Promise<PageRecord | undefined> => {
     const { html, toc } = renderPageMarkdown(next.content)
-    const now = Date.now()
+    // `updatedAt` is also the version that editors compare, so every write must move it.
+    const now = Math.max(Date.now(), current.updatedAt + 1)
 
     const page = await pageWrites.writeExisting({
       pageId: current.id,
+      ...(onlyIfUnchanged ? { expectedUpdatedAt: current.updatedAt } : {}),
       revision: revisionAction ? revisionFor(current, principal, revisionAction, now) : null,
       changes: {
           title: next.title,
@@ -474,16 +492,22 @@ export const createPageService = (
       return out
     },
 
-    async recentChanges(limit = 50, before = null, canRead) {
+    async recentChanges(limit = 50, before = null, include) {
       const capped = Math.min(Math.max(limit, 1), 200)
       const readable: RecentChange[] = []
       const batchSize = Math.min(Math.max(capped * 3, 50), 500)
+      const pagesById = new Map<string, Promise<PageRecord | undefined>>()
+      const pageFor = (id: string): Promise<PageRecord | undefined> => {
+        const known = pagesById.get(id) ?? pageWrites.findById(id)
+        pagesById.set(id, known)
+        return known
+      }
       let cursor = before ?? null
       for (let batch = 0; batch < 20 && readable.length < capped; batch += 1) {
         const rows = await pageReads.listRecentRevisions(cursor, batchSize)
         if (!rows.length) break
-        for (const row of rows) {
-          if (!canRead || canRead(row.path)) readable.push({ ...row, authorName: row.authorName ?? null })
+        for (const { pageId, ...row } of rows) {
+          if (!include || await include(row, pageId ? await pageFor(pageId) : undefined)) readable.push(row)
           if (readable.length === capped) break
         }
         if (rows.length < batchSize) break
@@ -559,6 +583,10 @@ export const createPageService = (
       return ok(page)
     },
 
+    async findAny(path) {
+      return await findByPath(path)
+    },
+
     async resolveByPath(path) {
       return await resolvePath(path)
     },
@@ -619,6 +647,9 @@ export const createPageService = (
       if (!source || source.lifecycle !== 'active') return err(notFound(`No page at "${fromPath}"`))
       const readable = requirePagePermission(principal, 'page:read', source.path)
       if (!readable.ok) return readable
+      if (!isPublished(source) && !requirePagePermission(principal, 'page:update', source.path).ok) {
+        return err(notFound(`No page at "${fromPath}"`))
+      }
       return await this.create({
         path: newPath,
         title: `${source.title} (copy)`,
@@ -641,9 +672,8 @@ export const createPageService = (
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:update', current.path)
       if (!allowed.ok) return allowed
-      if (patch.expectedUpdatedAt != null && current.updatedAt !== patch.expectedUpdatedAt) {
-        return err(conflict(`Page "${path}" changed since you opened it; reload the latest version before saving.`))
-      }
+      const changedMeanwhile = conflict(`Page "${path}" changed since you opened it; reload the latest version before saving.`)
+      if (patch.expectedUpdatedAt != null && current.updatedAt !== patch.expectedUpdatedAt) return err(changedMeanwhile)
 
       const validated = validatePageInput({
         path: current.path,
@@ -667,8 +697,13 @@ export const createPageService = (
       if (!validated.ok) return validated
       const v = validated.value
 
-      const page = await writeExistingPage(current, v, principal, 'updated')
-      return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being updated`))
+      try {
+        const page = await writeExistingPage(current, v, principal, 'updated', patch.expectedUpdatedAt != null)
+        return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being updated`))
+      } catch (error) {
+        if (error instanceof StalePageWriteError) return err(changedMeanwhile)
+        throw error
+      }
     },
 
     async upsertFromFile(path, file, options, principal) {
@@ -685,7 +720,8 @@ export const createPageService = (
           coverUrl: options.coverUrl ?? file.coverUrl,
           coverPosition: options.coverPosition ?? file.coverPosition,
           labels: options.labels,
-          status: options.status,
+          status: options.status ?? file.status,
+          publishAt: options.publishAt === undefined ? file.publishAt : options.publishAt,
           locale: options.locale,
           navOrder: options.navOrder,
           pinned: options.pinned,
@@ -703,7 +739,8 @@ export const createPageService = (
         coverUrl: options.coverUrl ?? file.coverUrl,
         coverPosition: options.coverPosition ?? file.coverPosition,
         labels: options.labels,
-        status: options.status,
+        status: options.status ?? file.status,
+        publishAt: options.publishAt === undefined ? file.publishAt : options.publishAt,
         locale: options.locale,
         navOrder: options.navOrder,
         pinned: options.pinned,
@@ -712,13 +749,14 @@ export const createPageService = (
       return ok({ page: page.value, created: true })
     },
 
-    async saveContent(path, content, principal, expectedUpdatedAt = null) {
+    async saveContent(path, content, principal, expectedUpdatedAt = null, expectedContent) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:update', current.path)
       if (!allowed.ok) return allowed
-      if (expectedUpdatedAt !== null && current.updatedAt !== expectedUpdatedAt) {
-        return err(conflict(`Page "${path}" changed outside the collaborative editor`))
+      const changedOutside = conflict(`Page "${path}" changed outside the collaborative editor`)
+      if (expectedUpdatedAt !== null && current.updatedAt !== expectedUpdatedAt && current.content !== expectedContent) {
+        return err(changedOutside)
       }
 
       const validated = validatePageInput({
@@ -741,13 +779,13 @@ export const createPageService = (
 
       // Lightweight save for collaborative autosave: refresh content + render +
       // search index WITHOUT snapshotting a revision (explicit Save does that).
-      const page = await writeExistingPage(
-        current,
-        validated.value,
-        principal,
-        null,
-      )
-      return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being saved`))
+      try {
+        const page = await writeExistingPage(current, validated.value, principal, null, expectedUpdatedAt !== null)
+        return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being saved`))
+      } catch (error) {
+        if (error instanceof StalePageWriteError) return err(changedOutside)
+        throw error
+      }
     },
 
     async restoreRevision(path, revisionId, principal) {
@@ -844,6 +882,8 @@ export const createPageService = (
       const v = validated.value
 
       if (v.path === current.path) return ok(current)
+      const allowedThere = requirePagePermission(principal, 'page:move', v.path)
+      if (!allowedThere.ok) return allowedThere
       const existing = await findByPath(v.path)
       if (existing) return err(pathConflict(existing, v.path))
 

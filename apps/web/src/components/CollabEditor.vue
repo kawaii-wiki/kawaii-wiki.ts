@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { yCollab } from 'y-codemirror.next'
@@ -19,8 +19,19 @@ import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
 import { useImageUpload } from '@/composables/useImageUpload'
 import { markdownEditorExtensions, useCodeMirrorCommands } from '@/composables/useCodeMirrorEditor'
 
-const props = defineProps<{ room: string; assetFolder?: string }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const props = defineProps<{ room: string; modelValue: string; assetFolder?: string }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  /** The page version that contains everything shared so far. */
+  version: [updatedAt: number]
+  /** The session our text is in sync with, or null while it is not. */
+  session: [id: string | null]
+  /** Shared editing is over for this session; the text so far stays with the parent. */
+  detached: []
+}>()
+
+/** How long to wait for the shared text before editing alone. */
+const JOIN_TIMEOUT_MS = 10_000
 
 const host = ref<HTMLElement | null>(null)
 const uploadInput = ref<HTMLInputElement | null>(null)
@@ -52,6 +63,38 @@ const { replaceSelection, insertSnippet, insertPendingLinkPreview, surround, ins
 let provider: WebsocketProvider | null = null
 let ydoc: Y.Doc | null = null
 let disposed = false
+/** The shared text has arrived. Before that, ours is empty and must not reach the parent. */
+let joined = false
+let detached = false
+let joinTimer: ReturnType<typeof setTimeout> | undefined
+
+function detach(): void {
+  if (disposed || detached) return
+  detached = true
+  clearTimeout(joinTimer)
+  provider?.disconnect()
+  emit('session', null)
+  emit('detached')
+}
+
+/** Replace only the part that differs, so that other people's cursors stay in place. */
+function replaceSharedText(ytext: Y.Text, next: string): void {
+  const current = ytext.toString()
+  let start = 0
+  while (start < current.length && start < next.length && current[start] === next[start]) start += 1
+  let end = 0
+  while (end < current.length - start && end < next.length - start && current.at(-1 - end) === next.at(-1 - end)) end += 1
+  ytext.doc?.transact(() => {
+    ytext.delete(start, current.length - start - end)
+    ytext.insert(start, next.slice(start, next.length - end))
+  })
+}
+
+// The parent adds text too: attachment links, for example.
+watch(() => props.modelValue, (value) => {
+  const ytext = ydoc?.getText('content')
+  if (joined && !detached && ytext && value !== ytext.toString()) replaceSharedText(ytext, value)
+})
 
 /** Deterministic per-user colour so remote cursors are stable & distinct. */
 function userColor(seed: string): string {
@@ -83,22 +126,52 @@ onMounted(async () => {
   const ytext = ydoc.getText('content')
   // WebsocketProvider connects to `${WS_BASE_URL}/api/collab/<room>` and speaks the
   // y-websocket protocol our server implements.
+  joinTimer = setTimeout(() => { if (!joined) detach() }, JOIN_TIMEOUT_MS)
   const token = getToken()
   const ticket = token ? await Api.realtimeTicket().catch(() => null) : null
-  if (disposed || (token && !ticket)) return
+  if (disposed || detached) return
+  if (token && !ticket) {
+    detach()
+    return
+  }
   provider = new WebsocketProvider(`${WS_BASE_URL}/api/collab`, encodeURIComponent(props.room), ydoc, {
     params: ticket ? { ticket: ticket.ticket } : {},
+    // Tabs sync through the server. A tab from an ended session must not merge its text into this one.
+    disableBc: true,
   })
+
+  const meta = ydoc.getMap('meta')
+  meta.observe(() => {
+    const updatedAt = meta.get('updatedAt')
+    if (typeof updatedAt === 'number') emit('version', updatedAt)
+    if (meta.get('stale') === true) detach()
+  })
+  // A ticket works once, so every new connection needs a fresh one. The session id
+  // lets the server refuse us when our document would no longer merge with its own.
+  provider.on('connection-close', () => {
+    void Api.realtimeTicket().then((next) => {
+      const session = meta.get('room')
+      if (provider) provider.params = { ticket: next.ticket, ...(typeof session === 'string' ? { session } : {}) }
+    }).catch(() => undefined)
+  })
+  provider.on('closed', detach)
 
   const name = auth.user?.name ?? t('anonymous')
   const color = userColor(name + (auth.user?.id ?? ''))
   provider.awareness.setLocalStateField('user', { name, color, colorLight: color })
   provider.on('sync', (isSynced: boolean) => {
     synced.value = isSynced
+    const session = meta.get('room')
+    if (!detached) emit('session', isSynced && typeof session === 'string' ? session : null)
+    if (!isSynced || joined) return
+    joined = true
+    clearTimeout(joinTimer)
+    pushUp()
   })
 
   // Mirror the shared text out for the live preview + the parent's Save.
   const pushUp = (): void => {
+    if (!joined || detached) return
     const value = ytext.toString()
     text.value = value
     emit('update:modelValue', value)
@@ -124,11 +197,11 @@ onMounted(async () => {
       }),
     }),
   })
-  pushUp()
 })
 
 onBeforeUnmount(() => {
   disposed = true
+  clearTimeout(joinTimer)
   view?.destroy()
   provider?.destroy()
   ydoc?.destroy()

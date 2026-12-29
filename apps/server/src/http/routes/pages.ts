@@ -6,6 +6,7 @@ import {
   parseJsonStringArray,
   type Principal,
 } from '@kawaii-wiki/core'
+import type { Services } from '../../services/index.ts'
 import { isUserActive } from '../../services/users.ts'
 import type { AutomationEvent } from '../../services/webhooks.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
@@ -20,6 +21,7 @@ import {
 } from '../page-write.ts'
 import { commentSnapshot } from '../representations.ts'
 import { publicUserProfile } from '../representations.ts'
+import type { createCollabRuntime } from '../../realtime/runtime.ts'
 import type { BaseApp } from '../base.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 
@@ -29,24 +31,18 @@ const pageOf = <T>(items: T[], limit = 100, offset = 0) => {
   return { items: items.slice(safeOffset, safeOffset + safeLimit), total: items.length, limit: safeLimit, offset: safeOffset }
 }
 
-const filterAsync = async <T>(items: readonly T[], predicate: (item: T) => Promise<boolean>): Promise<T[]> => {
-  const allowed = await Promise.all(items.map(predicate))
-  return items.filter((_, index) => allowed[index])
-}
+const visiblePages = async (services: Services, principal: Principal | null) =>
+  await services.pageAccess.visible(principal, await services.pages.list())
 
-const isPublished = (page: { status: string; publishAt: number | null }): boolean =>
-  page.status !== 'draft' && (page.publishAt === null || page.publishAt <= Date.now())
-
-const canSeePage = (principal: Principal | null, page: { path: string; status: string; publishAt: number | null }): boolean =>
-  isPublished(page) || can(principal, 'page:update', { path: page.path })
+const visiblePaths = async (services: Services, principal: Principal | null): Promise<Set<string>> =>
+  new Set((await visiblePages(services, principal)).map((page) => page.path))
 
 const shareTokenAuditId = (token: string): string =>
   createHash('sha256').update(token).digest('hex').slice(0, 12)
 
 export interface PageRoutesContext {
   readonly logger: StructuredLogger
-  readonly requirePageRead: (principal: Principal | null, path?: string) => Promise<void>
-  readonly canReadPage: (principal: Principal | null, path?: string) => Promise<boolean>
+  readonly collab: Pick<ReturnType<typeof createCollabRuntime>, 'baseVersion' | 'saved'>
   readonly emitPageChanged: (action: PageChangedAction, path: string, from?: string) => void
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
@@ -55,8 +51,7 @@ export interface PageRoutesContext {
 
 export const createPageRoutes = ({
   logger,
-  requirePageRead,
-  canReadPage,
+  collab,
   emitPageChanged,
   pageWriteEffects,
   publishAutomation,
@@ -64,16 +59,14 @@ export const createPageRoutes = ({
 }: PageRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/pages', async ({ query, services, principal }) => {
-      await requirePageRead(principal)
-      const visiblePages = await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))
-      const result = pageOf(visiblePages, query.limit, query.offset)
+      unwrap(await services.pageAccess.requireRead(principal))
+      const result = pageOf(await visiblePages(services, principal), query.limit, query.offset)
       return { pages: result.items, total: result.total, limit: result.limit, offset: result.offset }
     }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
     .get('/api/pages/popular', async ({ query, services, principal }) => {
-      await requirePageRead(principal)
+      unwrap(await services.pageAccess.requireRead(principal))
       const readable = new Map(
-        (await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page)))
-          .map((page) => [page.path, page]),
+        (await visiblePages(services, principal)).map((page) => [page.path, page]),
       )
       return {
         pages: (await services.analytics.popular(query.days, query.limit)).flatMap((insight) => {
@@ -88,10 +81,10 @@ export const createPageRoutes = ({
       }),
     })
     .get('/api/users/:id/profile', async ({ params, services, principal }) => {
-      await requirePageRead(principal)
+      unwrap(await services.pageAccess.requireRead(principal))
       const user = await services.users.findById(params.id)
       if (!isUserActive(user)) throw new HttpError(notFound('User profile not found'))
-      const readablePages = await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))
+      const readablePages = await visiblePages(services, principal)
       const byPath = new Map(readablePages.map((page) => [page.path, page]))
       const profile = publicUserProfile(user)
       const favoritePages = profile.profileFavoritePages.flatMap((path) => {
@@ -111,9 +104,8 @@ export const createPageRoutes = ({
       params: t.Object({ id: t.String() }),
     })
     .get('/api/spaces', async ({ query, services, principal }) => {
-      await requirePageRead(principal)
-      const visiblePages = await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))
-      const spaces = [...visiblePages.reduce((map, page) => {
+      unwrap(await services.pageAccess.requireRead(principal))
+      const spaces = [...(await visiblePages(services, principal)).reduce((map, page) => {
         const current = map.get(page.spaceKey)
         map.set(page.spaceKey, { key: page.spaceKey, pages: (current?.pages ?? 0) + 1, updatedAt: Math.max(current?.updatedAt ?? 0, page.updatedAt) })
         return map
@@ -123,12 +115,13 @@ export const createPageRoutes = ({
     }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
     .get('/api/pages/trash', async ({ query, services, principal }) => {
       requireHttpPermission(principal, 'page:delete')
-      const result = pageOf(await services.pages.trash(), query.limit, query.offset)
+      const deletable = (await services.pages.trash()).filter((page) => can(principal, 'page:delete', { path: page.path }))
+      const result = pageOf(await services.pageAccess.visible(principal, deletable), query.limit, query.offset)
       return { pages: result.items, total: result.total, limit: result.limit, offset: result.offset }
     }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
     .get('/api/graph', async ({ services, principal }) => {
-      await requirePageRead(principal)
-      const visible = new Set((await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))).map((page) => page.path))
+      unwrap(await services.pageAccess.requireRead(principal))
+      const visible = await visiblePaths(services, principal)
       const graph = await services.pages.graph()
       const kindByPath = new Map(graph.nodes.map((node) => [node.path, node.kind]))
       return {
@@ -137,29 +130,26 @@ export const createPageRoutes = ({
       }
     })
     .get('/api/events/index', async ({ services, principal }) => {
-      await requirePageRead(principal)
-      const visible = new Set((await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))).map((page) => page.path))
+      unwrap(await services.pageAccess.requireRead(principal))
+      const visible = await visiblePaths(services, principal)
       return { events: (await services.pages.events()).filter((event) => visible.has(event.sourcePath)) }
     })
     .get('/api/labels', async ({ services, principal }) => {
-      await requirePageRead(principal)
+      unwrap(await services.pageAccess.requireRead(principal))
       const counts = new Map<string, number>()
-      for (const page of await filterAsync(await services.pages.list(), async (item) => await canReadPage(principal, item.path) && canSeePage(principal, item))) {
+      for (const page of await visiblePages(services, principal)) {
         for (const label of parseJsonStringArray(page.labels)) counts.set(label, (counts.get(label) ?? 0) + 1)
       }
       return { labels: [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)) }
     })
     .get('/api/links/broken', async ({ services, principal }) => {
-      await requirePageRead(principal)
-      const readable = new Set((await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))).map((page) => page.path))
+      unwrap(await services.pageAccess.requireRead(principal))
+      const readable = await visiblePaths(services, principal)
       return { links: (await services.pages.brokenLinks()).filter((link) => readable.has(link.path)) }
     })
     .get('/api/changes', async ({ query, services, principal }) => {
-      await requirePageRead(principal)
-      const changes = await services.pages.recentChanges(query.limit, query.before)
-      return {
-        changes: await filterAsync(changes, (change) => canReadPage(principal, change.path)),
-      }
+      unwrap(await services.pageAccess.requireRead(principal))
+      return { changes: await services.pageAccess.recentChanges(principal, query.limit, query.before) }
     }, {
       query: t.Object({
         limit: t.Optional(t.Numeric()),
@@ -167,7 +157,8 @@ export const createPageRoutes = ({
       }),
     })
     .get('/api/redirects', async ({ services, principal }) => ({
-      redirects: unwrap(await services.pages.redirects(principal)),
+      redirects: unwrap(await services.pages.redirects(principal))
+        .filter(({ fromPath, toPath }) => [fromPath, toPath].every((path) => can(principal, 'page:read', { path }))),
     }))
     .post('/api/redirects', async ({ body, services, principal }) => {
       const redirect = unwrap(await services.pages.createRedirect(body.fromPath, body.toPath, principal))
@@ -247,20 +238,16 @@ export const createPageRoutes = ({
     .get(
       '/api/page',
       async ({ query, services, principal }) => {
-        await requirePageRead(principal, query.path)
-        const resolved = unwrap(await services.pages.resolveByPath(query.path))
-        const page = resolved.page
-        if (!canSeePage(principal, page)) throw new HttpError(notFound(`No page at "${query.path}"`))
+        const { page, redirectedFrom } = unwrap(await services.pageAccess.read(principal, query.path))
         unwrap(services.analytics.recordPageView(page.path, principal))
-        return { page, redirectedFrom: resolved.redirectedFrom }
+        return { page, redirectedFrom }
       },
       { query: t.Object({ path: t.String() }) },
     )
     .get(
       '/api/page/insights',
       async ({ query, services, principal }) => {
-        await requirePageRead(principal, query.path)
-        const page = unwrap(await services.pages.getByPath(query.path))
+        const page = unwrap(await services.pageAccess.readExact(principal, query.path))
         return {
           ...await services.analytics.page(page.path),
           ...unwrap(await services.pages.revisionInsights(page.path)),
@@ -306,8 +293,8 @@ export const createPageRoutes = ({
     .get(
       '/api/page/backlinks',
       async ({ query, services, principal }) => {
-        await requirePageRead(principal, query.path)
-        const visible = new Set((await filterAsync(await services.pages.list(), async (page) => await canReadPage(principal, page.path) && canSeePage(principal, page))).map((page) => page.path))
+        unwrap(await services.pageAccess.requireRead(principal, query.path))
+        const visible = await visiblePaths(services, principal)
         return { backlinks: (await services.pages.backlinks(query.path)).filter((link) => visible.has(link.path)) }
       },
       { query: t.Object({ path: t.String() }) },
@@ -315,17 +302,17 @@ export const createPageRoutes = ({
     .get(
       '/api/page/history',
       async ({ query, services, principal }) => {
-        await requirePageRead(principal, query.path)
-        return { revisions: unwrap(await services.pages.history(query.path)) }
+        const page = unwrap(await services.pageAccess.readExact(principal, query.path))
+        return { revisions: unwrap(await services.pages.history(page.path)) }
       },
       { query: t.Object({ path: t.String() }) },
     )
     .get(
       '/api/page/comments',
       async ({ query, services, principal }) => {
-        await requirePageRead(principal, query.path)
-        const policy = unwrap(await services.comments.policy(query.path, principal))
-        return { comments: policy.visible ? unwrap(await services.comments.list(query.path)) : [], policy }
+        const page = unwrap(await services.pageAccess.readExact(principal, query.path))
+        const policy = unwrap(await services.comments.policy(page.path, principal))
+        return { comments: policy.visible ? unwrap(await services.comments.list(page.path)) : [], policy }
       },
       { query: t.Object({ path: t.String() }) },
     )
@@ -333,7 +320,8 @@ export const createPageRoutes = ({
       '/api/page/comments',
       async ({ body, services, principal, request, server }) => {
         enforceCommentLimit(request, server, principal)
-        const comment = unwrap(await services.comments.create(body.path, body.body, principal))
+        const page = unwrap(await services.pageAccess.readExact(principal, body.path))
+        const comment = unwrap(await services.comments.create(page.path, body.body, principal))
         await services.notifications.notifyComment(comment)
         emitPageChanged('updated', comment.path)
         audit(logger, 'comment.create', {
@@ -410,8 +398,20 @@ export const createPageRoutes = ({
     .put(
       '/api/page',
       async ({ query, body, services, principal }) => {
-        const previous = valueIfOk(await services.pages.getByPath(query.path))
-        const page = unwrap(await services.pages.update(query.path, body, principal))
+        const { expectedUpdatedAt = null, collabSession, ...patch } = body
+        const attempt = async () => {
+          const previous = valueIfOk(await services.pages.getByPath(query.path))
+          const base = previous ? collab.baseVersion(previous, expectedUpdatedAt, collabSession) : expectedUpdatedAt
+          return { previous, base, result: await services.pages.update(query.path, { ...patch, expectedUpdatedAt: base }, principal) }
+        }
+        let outcome = await attempt()
+        // An autosave of the room this person edits in can land between the read and the write.
+        if (!outcome.result.ok && outcome.result.error.kind === 'conflict' && outcome.base !== expectedUpdatedAt) {
+          outcome = await attempt()
+        }
+        const { previous } = outcome
+        const page = unwrap(outcome.result)
+        if (previous) collab.saved(page, previous, collabSession, principal)
         return runPageWrite(pageWriteEffects, {
           action: 'updated',
           page,
@@ -443,6 +443,10 @@ export const createPageRoutes = ({
           locale: t.Optional(t.Union([t.String(), t.Null()])),
           navOrder: t.Optional(t.Union([t.Number(), t.Null()])),
           pinned: t.Optional(t.Boolean()),
+          /** The version this edit is based on. The save answers 409 when the page has changed since. */
+          expectedUpdatedAt: t.Optional(t.Union([t.Number(), t.Null()])),
+          /** The shared editing session whose current text this save contains. */
+          collabSession: t.Optional(t.String()),
         }),
       },
     )

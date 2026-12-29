@@ -694,6 +694,7 @@ export const ja = {
 
   // Editor
   collabConnecting: '接続しています...',
+  collabLeft: '共同編集が終了したため、一人での編集に切り替えました。入力した内容は残っています。保存するときに、ほかの人の変更がないか確認します。',
   collabLive: '共同編集に接続中',
   conflictDraftContent: '競合した下書きの内容',
   conflictMergeHint: '最新版を読み込みました。下に残した自分の下書きから必要な部分を反映し、もう一度保存してください。',

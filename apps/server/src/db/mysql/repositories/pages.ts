@@ -5,6 +5,7 @@ import type { MysqlDb } from '../client.ts'
 import { pageAnalytics, pageAssetRefs, pageComments, pageRedirects, pageRevisions, pages, searchOutbox, users } from '../schema.ts'
 import {
   DuplicatePagePathError,
+  StalePageWriteError,
   type PageReadRepository,
   type PageRecord,
   type PageRevisionRecord,
@@ -42,6 +43,7 @@ export const createMysqlPageReadRepository = (db: MysqlDb): PageReadRepository =
   async listRecentRevisions(before, limit) {
     const selection = {
       id: pageRevisions.id,
+      pageId: pageRevisions.pageId,
       path: pageRevisions.path,
       title: pageRevisions.title,
       authorId: pageRevisions.authorId,
@@ -136,6 +138,12 @@ export const createMysqlPageWriteRepository = (
 
   async writeExisting(input) {
     const page = await db.transaction(async (tx) => {
+      if (input.expectedUpdatedAt !== undefined) {
+        // The row lock makes a concurrent writer wait, and then see the new version.
+        const [current] = await tx.select({ updatedAt: pages.updatedAt }).from(pages)
+          .where(eq(pages.id, input.pageId)).limit(1).for('update')
+        if (current?.updatedAt !== input.expectedUpdatedAt) throw new StalePageWriteError()
+      }
       if (input.revision) await insertRevision(tx, input.revision)
       await tx.update(pages).set(input.changes).where(eq(pages.id, input.pageId))
       const [updated] = await tx.select().from(pages).where(eq(pages.id, input.pageId)).limit(1)

@@ -1,0 +1,262 @@
+/**
+ * No route may reveal a page that the reader cannot see. The sweep below calls
+ * every GET route of the app, so a new route is covered without a new test.
+ */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDb, type DB } from '../db/client.ts'
+import { createSqliteDatabaseAdapter } from './database-adapter.ts'
+import { createApp, type App } from './app.ts'
+import { testEnv } from './test-support.ts'
+import type { Env } from '../env.ts'
+
+const TIMEOUT_MS = 30_000
+const png = Uint8Array.from(atob(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+), (char) => char.charCodeAt(0))
+
+const open: Array<{ db: DB; app: App; dir: string }> = []
+
+const createFixture = (change: (env: Env) => Env = (env) => env): App => {
+  const dir = mkdtempSync(join(tmpdir(), 'page-access-'))
+  mkdirSync(join(dir, 'web-dist'), { recursive: true })
+  writeFileSync(join(dir, 'web-dist', 'index.html'), '<!doctype html><html><head><title>t</title></head><body></body></html>')
+  const db = createDb(':memory:', { ftsTokenizer: 'unicode61' })
+  const app = createApp({
+    database: createSqliteDatabaseAdapter(db),
+    env: change(testEnv(dir)),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  open.push({ db, app, dir })
+  return app
+}
+
+afterEach(() => {
+  for (const { db, app, dir } of open.splice(0)) {
+    app.server?.stop(true)
+    db.$client.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const request = (app: App, method: string, path: string, options: { token?: string; body?: unknown } = {}): Promise<Response> =>
+  app.handle(new Request(`http://localhost${path}`, {
+    method,
+    headers: {
+      ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
+    },
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+  }))
+
+const send = async (app: App, method: string, path: string, body: unknown, token: string): Promise<any> => {
+  const response = await request(app, method, path, { body, token })
+  if (response.status !== 200) throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`)
+  return await response.json()
+}
+
+const register = async (app: App, email: string): Promise<{ token: string; user: { id: string } }> =>
+  await (await request(app, 'POST', '/api/auth/register', { body: { email, name: email, password: 'password' } })).json() as any
+
+const upload = async (app: App, token: string, filename: string, folder: string): Promise<{ id: string; url: string }> => {
+  const form = new FormData()
+  form.set('file', new File([png], filename, { type: 'image/png' }))
+  form.set('folder', folder)
+  const response = await app.handle(new Request('http://localhost/api/assets', {
+    method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form,
+  }))
+  expect(response.status).toBe(200)
+  return await response.json() as { id: string; url: string }
+}
+
+const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'hidden-file']
+const PATH_TOKEN = 'hidden-path'
+
+/** Everything a hidden page touches: body, label, comment, asset, link, revision and an old path. */
+const addHiddenPage = async (app: App, admin: { token: string }, path: string, status: string): Promise<string[]> => {
+  const asset = await upload(app, admin.token, 'hidden-file.png', 'hidden-file-folder')
+  await send(app, 'POST', '/api/pages', {
+    path: `old/${path}`, title: 'HIDDEN-TITLE', content: `HIDDEN-BODY ![x](${asset.url}) [[docs/open]]`, status,
+  }, admin.token)
+  await send(app, 'POST', '/api/page/move', { oldPath: `old/${path}`, newPath: path }, admin.token)
+  await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ![x](${asset.url}) [[docs/open]]` }, admin.token)
+  await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, admin.token)
+  return [`old/${path}`, path, asset.url]
+}
+
+/** Routes that wait for events or call other sites. */
+const SKIPPED = ['/api/events', '/api/unfurl', '/api/youtube/latest', '/api/docs', '/api/openapi.json']
+
+const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): Promise<string[]> => {
+  const leaks: string[] = []
+  const routes = [...new Set(app.routes.filter((route) => route.method === 'GET').map((route) => route.path))]
+    .filter((path) => !SKIPPED.some((skipped) => path.startsWith(skipped)))
+  expect(routes.length).toBeGreaterThan(25)
+  const pagePaths = hiddenPaths.filter((path) => !path.startsWith('/assets/'))
+  const targets = [
+    ...routes.flatMap((route) => {
+      const url = route.replace(/:\w+/g, 'unknown-value-0000').replace('*', 'unknown')
+      return [
+        { url: `${url}?q=HIDDEN`, secrets: [...SECRETS, PATH_TOKEN] },
+        ...pagePaths.flatMap((path) => ['', '&format=html', '&format=print'].map((extra) => ({
+          // An error may repeat the path that was asked for, so only the content counts here.
+          url: `${url}?path=${path}${extra}`, secrets: SECRETS,
+        }))),
+      ]
+    }),
+    ...pagePaths.flatMap((path) => [`/${path}`, `/ui/${path}`].map((url) => ({ url, secrets: SECRETS }))),
+  ]
+  for (const { url, secrets } of targets) {
+    const text = await (await request(app, 'GET', url, { token })).text()
+    for (const secret of secrets) if (text.includes(secret)) leaks.push(`${url} → ${secret}`)
+  }
+  for (const url of hiddenPaths.filter((path) => path.startsWith('/assets/'))) {
+    if ((await request(app, 'GET', url, { token })).status === 200) leaks.push(url)
+  }
+  return leaks
+}
+
+describe('page access', () => {
+  test('drafts and scheduled pages stay hidden from readers on every route', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const viewer = await register(app, 'viewer@example.com')
+    await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'draft')
+
+    expect(await sweep(app, hidden)).toEqual([])
+    expect(await sweep(app, hidden, viewer.token)).toEqual([])
+    // The sweep itself works: an editor of the page does see it.
+    expect((await sweep(app, hidden, admin.token)).length).toBeGreaterThan(8)
+
+    await send(app, 'PUT', '/api/page?path=docs/hidden-path', { status: 'verified', publishAt: Date.now() + 3_600_000 }, admin.token)
+    expect(await sweep(app, hidden, viewer.token)).toEqual([])
+
+    await send(app, 'PUT', '/api/page?path=docs/hidden-path', { publishAt: null }, admin.token)
+    expect((await request(app, 'GET', '/api/page?path=old/docs/hidden-path')).status).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('a path rule also applies when the page is reached through its old path', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const viewer = await register(app, 'viewer@example.com')
+    await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    for (const subject of [{ subjectType: 'anonymous' }, { subjectType: 'user', subjectId: viewer.user.id }]) {
+      await send(app, 'POST', '/api/admin/page-rules', {
+        ...subject, action: 'page:read', effect: 'deny', matcher: 'prefix', pattern: 'team',
+      }, admin.token)
+    }
+    const hidden = await addHiddenPage(app, admin, 'team/hidden-path', 'verified')
+
+    expect(await sweep(app, hidden)).toEqual([])
+    expect(await sweep(app, hidden, viewer.token)).toEqual([])
+    expect((await request(app, 'GET', '/api/page?path=old/team/hidden-path')).status).toBe(404)
+  }, TIMEOUT_MS)
+
+  test('a private wiki reveals nothing without signing in, including asset names', async () => {
+    const app = createFixture((env) => ({ ...env, auth: { ...env.auth, privateWiki: true } }))
+    const admin = await register(app, 'admin@example.com')
+    await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'verified')
+
+    expect(await sweep(app, hidden)).toEqual([])
+    for (const path of ['/api/assets', '/api/assets/folders', '/api/assets/usage']) {
+      expect((await request(app, 'GET', path)).status).toBe(401)
+    }
+  }, TIMEOUT_MS)
+
+  test('hidden pages cannot be copied, commented on or moved into by people without access', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const viewer = await register(app, 'viewer@example.com')
+    await send(app, 'POST', '/api/pages', { path: 'docs/draft', title: 'D', content: 'x' }, admin.token)
+    const rule = (action: string, effect: string, pattern: string) => send(app, 'POST', '/api/admin/page-rules', {
+      subjectType: 'user', subjectId: viewer.user.id, action, effect, matcher: 'prefix', pattern,
+    }, admin.token)
+    await rule('page:write', 'allow', 'mine')
+    await send(app, 'POST', '/api/pages', { path: 'mine/a', title: 'A', content: 'a', status: 'verified' }, viewer.token)
+
+    const copy = await request(app, 'POST', '/api/page/copy', { token: viewer.token, body: { fromPath: 'docs/draft', newPath: 'mine/stolen' } })
+    expect(copy.status).toBe(404)
+    const comment = await request(app, 'POST', '/api/page/comments', { token: viewer.token, body: { path: 'docs/draft', body: 'hi' } })
+    expect(comment.status).toBe(404)
+    const move = await request(app, 'POST', '/api/page/move', { token: viewer.token, body: { oldPath: 'mine/a', newPath: 'docs/a' } })
+    expect(move.status).toBe(403)
+  }, TIMEOUT_MS)
+
+  test('an asset of a page the admin cannot read is not reported as unused', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const asset = await upload(app, admin.token, 'used.png', '')
+    await send(app, 'POST', '/api/pages', { path: 'team/a', title: 'A', content: `![x](${asset.url})`, status: 'verified' }, admin.token)
+    await send(app, 'POST', '/api/admin/page-rules', {
+      subjectType: 'user', subjectId: admin.user.id, action: 'page:read', effect: 'deny', matcher: 'prefix', pattern: 'team',
+    }, admin.token)
+    const orphans = await (await request(app, 'GET', '/api/assets/orphans', { token: admin.token })).json() as { assets: unknown[] }
+    expect(orphans.assets).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('change events only reach people who may see the page', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const viewer = await register(app, 'viewer@example.com')
+    await send(app, 'POST', '/api/admin/page-rules', {
+      subjectType: 'user', subjectId: viewer.user.id, action: 'page:read', effect: 'deny', matcher: 'prefix', pattern: 'team',
+    }, admin.token)
+
+    const stream = await request(app, 'GET', '/api/events', { token: viewer.token })
+    const reader = stream.body!.getReader()
+    await reader.read() // the connection comment
+    await send(app, 'POST', '/api/pages', { path: 'docs/draft', title: 'D', content: 'x' }, admin.token)
+    await send(app, 'POST', '/api/pages', { path: 'team/plan', title: 'P', content: 'x', status: 'verified' }, admin.token)
+    await send(app, 'POST', '/api/pages', { path: 'docs/a', title: 'A', content: 'x', status: 'verified' }, admin.token)
+    await send(app, 'POST', '/api/page/move', { oldPath: 'docs/a', newPath: 'team/a' }, admin.token)
+
+    const events: unknown[] = []
+    while (events.length < 2) {
+      const { value } = await reader.read()
+      for (const line of new TextDecoder().decode(value).split('\n')) {
+        if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
+      }
+    }
+    await reader.cancel()
+    expect(events).toEqual([
+      { type: 'page:changed', action: 'created', path: 'docs/a' },
+      { type: 'page:changed', action: 'deleted', path: 'docs/a' },
+    ])
+  }, TIMEOUT_MS)
+
+  test('unknown API routes answer 404 for every method', async () => {
+    const app = createFixture()
+    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+      expect((await request(app, method, '/api/no-such-route')).status).toBe(404)
+    }
+    const broken = await app.handle(new Request('http://localhost/api/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{',
+    }))
+    expect(broken.status).toBe(400)
+  }, TIMEOUT_MS)
+})
+
+test('a save based on an older version is refused, also when two arrive together', async () => {
+  const app = createFixture()
+  const { token } = await register(app, 'admin@example.com')
+  const { page } = await send(app, 'POST', '/api/pages', { path: 'docs/a', title: 'A', content: 'first' }, token)
+  const save = (content: string, expectedUpdatedAt?: number | null) =>
+    request(app, 'PUT', '/api/page?path=docs/a', { token, body: { content, expectedUpdatedAt } })
+
+  const answers = await Promise.all([save('one', page.updatedAt), save('two', page.updatedAt)])
+  expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409])
+  const saved = (await answers.find((answer) => answer.status === 200)!.json()).page
+  expect(saved.updatedAt).toBeGreaterThan(page.updatedAt)
+
+  const late = await save('late', page.updatedAt)
+  expect(late.status).toBe(409)
+  expect((await late.json()).error.kind).toBe('conflict')
+  expect((await send(app, 'GET', '/api/page?path=docs/a', undefined, token)).page.content).toBe(saved.content)
+
+  expect((await save('three', saved.updatedAt)).status).toBe(200)
+  expect((await save('without a version')).status).toBe(200) // API clients may still choose the last write
+}, TIMEOUT_MS)

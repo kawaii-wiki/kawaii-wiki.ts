@@ -1197,7 +1197,7 @@ describe('http app auth', () => {
     const { app } = createFixture()
     const { token } = await register(app, 'admin@example.com')
     const created = await app.handle(
-      jsonRequest('/api/pages', { path: 'docs/feed', title: 'Feed & <Title>', content: 'hello' }, token),
+      jsonRequest('/api/pages', { path: 'docs/feed', title: 'Feed & <Title>', content: 'hello', status: 'verified' }, token),
     )
     expect(created.status).toBe(200)
 
@@ -3856,6 +3856,7 @@ describe('http app web serving', () => {
         title: 'SEO & Title',
         description: 'Custom <description>',
         content: 'Intro body\n\n![Cover](/assets/cover.png)',
+        status: 'verified',
       }, token),
     )
     expect(created.status).toBe(200)
@@ -3895,6 +3896,7 @@ describe('http app web serving', () => {
       title: 'Custom Home',
       description: 'Root landing page',
       content: 'Welcome home',
+      status: 'verified',
     }, token))
     expect(created.status).toBe(200)
 

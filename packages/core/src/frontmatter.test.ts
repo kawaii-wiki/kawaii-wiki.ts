@@ -30,6 +30,18 @@ describe('frontmatter', () => {
     expect(parsed.content.trim()).toBe(page.content.trim())
   })
 
+  test('keeps the status and publication date, and ignores states of other tools', () => {
+    const publishAt = Date.UTC(2027, 0, 2, 3, 4, 5)
+    const page = { title: 'Plan', description: '', content: 'x' }
+    const file = serializePageFile({ ...page, status: 'draft', publishAt })
+    expect(file).toContain('status: draft\npublishAt: 2027-01-02T03:04:05.000Z\n')
+    expect(parsePageFile(file)).toMatchObject({ status: 'draft', publishAt })
+    expect(serializePageFile({ ...page, status: 'verified', publishAt: null })).toBe(serializePageFile(page))
+    const foreign = parsePageFile('---\ntitle: Plan\nstatus: done\npublishAt: soon\n---\n\nx')
+    expect(foreign.status).toBeUndefined()
+    expect(foreign.publishAt).toBeUndefined()
+  })
+
   test('quotes values that need it (colons, leading space)', () => {
     const file = serializePageFile({ title: 'A: B', description: '  spaced', content: 'x' })
     expect(parsePageFile(file).title).toBe('A: B')

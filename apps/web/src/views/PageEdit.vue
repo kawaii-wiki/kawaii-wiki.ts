@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '@/lib/friendlyErrors'
-import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { normalizePath } from '@kawaii-wiki/core'
 import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type UserPreferenceMap } from '@/lib/api'
@@ -70,6 +70,7 @@ const {
   reviewAt,
   publishAt,
   navOrder,
+  changes,
   dateInputValue,
 } = usePageEditor()
 const defaultLocale = ref('und')
@@ -85,6 +86,14 @@ const editorModeOptions = computed(() => [
   { value: 'visual', label: t('visual') },
 ])
 const collabDisabledForSession = ref(false)
+/** Shared editing ended by itself, so say why the editor changed. */
+const collabLeft = ref(false)
+const collabSession = ref<string | null>(null)
+
+function leaveSharedEditing(): void {
+  collabDisabledForSession.value = true
+  collabLeft.value = true
+}
 const pathManuallyEdited = ref(false)
 const advancedPathOpen = ref(false)
 const createParentPath = ref('')
@@ -499,18 +508,6 @@ async function save(): Promise<void> {
   error.value = null
   try {
     if (!isEdit.value && !path.value) path.value = createPathPreview.value
-    const metadata = {
-      labels: labels(),
-      icon: icon.value,
-      coverUrl: coverUrl.value,
-      coverPosition: coverPosition.value,
-      status: status.value,
-      reviewAt: reviewAt(),
-      publishAt: publishAt(),
-      locale: locale.value,
-      navOrder: navOrder(),
-      pinned: pinned.value,
-    }
     if (isEdit.value) {
       if (path.value !== originalPath.value) {
         const inbound = await Api.backlinks(originalPath.value).catch(() => [])
@@ -523,24 +520,37 @@ async function save(): Promise<void> {
           return
         }
       }
-      const updated = await Api.updatePage(originalPath.value, {
-        title: title.value,
-        content: content.value,
-        ...metadata,
-        expectedUpdatedAt: originalUpdatedAt.value,
-      })
-      originalUpdatedAt.value = updated.updatedAt
+      const edits = changes()
+      if (Object.keys(edits).length) {
+        const updated = await Api.updatePage(originalPath.value, {
+          ...edits,
+          expectedUpdatedAt: originalUpdatedAt.value,
+          ...(useCollaborativeMarkdown.value && collabSession.value ? { collabSession: collabSession.value } : {}),
+        })
+        originalUpdatedAt.value = updated.updatedAt
+      }
       if (path.value !== originalPath.value) {
         const moved = await Api.movePage(originalPath.value, path.value)
         path.value = moved.path
         originalPath.value = moved.path
         originalUpdatedAt.value = moved.updatedAt
-      } else {
-        path.value = updated.path
-        originalPath.value = updated.path
       }
     } else {
-      const created = await Api.createPage({ path: path.value, title: title.value, content: content.value, ...metadata })
+      const created = await Api.createPage({
+        path: path.value,
+        title: title.value,
+        content: content.value,
+        labels: labels(),
+        icon: icon.value,
+        coverUrl: coverUrl.value,
+        coverPosition: coverPosition.value,
+        status: status.value,
+        reviewAt: reviewAt(),
+        publishAt: publishAt(),
+        locale: locale.value,
+        navOrder: navOrder(),
+        pinned: pinned.value,
+      })
       originalUpdatedAt.value = created.updatedAt
     }
     conflictDraft.value = null
@@ -554,6 +564,10 @@ async function save(): Promise<void> {
     const rawMessage = apiError?.rawMessage ?? message
     if (isEdit.value && (apiError?.kind === 'conflict' || /changed since you opened|reload the latest/i.test(rawMessage))) {
       conflictDraft.value = captureDraft()
+      // Resolve it alone: the shared text belongs to the version that lost.
+      collabDisabledForSession.value = true
+      collabLeft.value = false
+      await nextTick()
       try {
         const latest = await Api.getPage(originalPath.value)
         applyPage(latest)
@@ -812,6 +826,7 @@ async function archive(): Promise<void> {
       <SegmentedControl :model-value="editorMode" :options="editorModeOptions" :label="t('editorMode')" @update:model-value="onEditorModeInput" />
     </div>
     <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="collabLeft" role="status" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ t('collabLeft') }}</p>
     <section v-if="conflictDraft" class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-100">{{ t('unsavedDraftKept') }}</h2>
@@ -848,7 +863,15 @@ async function archive(): Promise<void> {
     />
     <VisualEditor v-if="editorMode === 'visual'" v-model="content" :asset-folder="assetFolder" />
     <template v-else-if="isEdit">
-      <CollabEditor v-if="useCollaborativeMarkdown" :room="originalPath" :asset-folder="assetFolder" @update:modelValue="content = $event" />
+      <CollabEditor
+        v-if="useCollaborativeMarkdown"
+        v-model="content"
+        :room="originalPath"
+        :asset-folder="assetFolder"
+        @version="originalUpdatedAt = $event"
+        @session="collabSession = $event"
+        @detached="leaveSharedEditing"
+      />
       <MarkdownEditor v-else-if="originalPath" v-model="content" :asset-folder="assetFolder" />
       <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
     </template>

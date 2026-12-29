@@ -20,7 +20,7 @@ export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
     return db.select().from(assets).where(and(eq(assets.id, id), isNotNull(assets.deletedAt))).get()
   },
   async listActivePages() {
-    return db.select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content })
+    return db.select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content, status: pages.status, publishAt: pages.publishAt })
       .from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path)).all()
   },
   async listReferences(pageIds) {

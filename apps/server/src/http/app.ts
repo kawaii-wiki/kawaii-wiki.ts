@@ -247,12 +247,10 @@ export const createApp = ({
     return principalForUserId(row.userId)
   }
 
-  const canReadPage = async (principal: Principal | null, path?: string): Promise<boolean> =>
-    principal ? can(principal, 'page:read', { path }) : services.authz.canAnonymous('page:read', path)
-
-  const requirePageRead = async (principal: Principal | null, path?: string): Promise<void> => {
+  const requireAssetRead = async (principal: Principal | null): Promise<void> => {
     if (privateWiki() && !principal) throw new HttpError(unauthorized())
-    if (!(await canReadPage(principal, path))) throw new HttpError(forbidden())
+    const allowed = principal ? can(principal, 'asset:read') : await services.authz.canAnonymous('asset:read')
+    if (!allowed) throw new HttpError(forbidden())
   }
 
   const requireSearchRead = (principal: Principal | null): void => {
@@ -502,7 +500,9 @@ export const createApp = ({
             }
           : undefined,
         mirror: 'none',
-      })
+      }).catch((error) => logger.warn({
+        type: 'git', action: 'sync_effects_failed', path: write.path, error: error instanceof Error ? error.message : String(error),
+      }))
     },
   })
 
@@ -525,8 +525,8 @@ export const createApp = ({
   )
 
   const collab = createCollabRuntime({
-    persist: async (room, text, expectedUpdatedAt, principal) => {
-      const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt)
+    persist: async (room, text, expected, principal) => {
+      const result = await services.pages.saveContent(room, text, principal, expected.updatedAt, expected.text)
       if (result.ok) {
         void pageWriteEffects({
           action: 'updated',
@@ -538,13 +538,14 @@ export const createApp = ({
             actorId: principal?.id ?? null,
             data: { page: pageSnapshot(result.value) },
           },
-        })
+        }).catch((error) => logger.warn({
+          type: 'collab', action: 'autosave_effects_failed', room, error: error instanceof Error ? error.message : String(error),
+        }))
         return result.value.updatedAt
       }
-      if (result.error.kind === 'conflict') {
-        logger.warn({ type: 'collab', action: 'stale_autosave_skipped', room, error: result.error.message })
-      }
-      return null
+      // Changed, moved or deleted by someone outside the room: stop autosaving and let the editors decide.
+      logger.warn({ type: 'collab', action: 'stale_autosave_skipped', room, error: result.error.message })
+      return 'conflict'
     },
   })
 
@@ -585,8 +586,6 @@ export const createApp = ({
       services,
       publicSettings,
       feedCache,
-      requirePageRead,
-      canReadPage,
       enforceUnfurlLimit,
     }))
     .use(createSetupRoutes({
@@ -603,8 +602,7 @@ export const createApp = ({
     }))
     .use(createPageRoutes({
       logger,
-      requirePageRead,
-      canReadPage,
+      collab,
       emitPageChanged,
       pageWriteEffects,
       publishAutomation,
@@ -614,17 +612,15 @@ export const createApp = ({
     .use(createNotificationRoutes())
     .use(createTemplateRoutes({ logger }))
     .use(createExportImportRoutes({
-      requirePageRead,
       pageWriteEffects,
       assetStorage,
     }))
-    .use(createSearchRoutes({ requireSearchRead, canReadPage }))
+    .use(createSearchRoutes({ requireSearchRead }))
     .use(createRealtimeRoutes({
       services,
       bus,
       presenceRuntime,
       collab,
-      privateWiki,
       mintRealtimeTicket,
       consumeRealtimeTicket,
     }))
@@ -646,8 +642,7 @@ export const createApp = ({
       logger,
       assetStorage,
       assetPolicy,
-      privateWiki,
-      canReadPage,
+      requireAssetRead,
       enforceAssetUploadLimit,
       publishAutomation,
     }))
@@ -656,8 +651,6 @@ export const createApp = ({
       services,
       hasWebDist,
       webIndex,
-      privateWiki,
-      canReadPage,
     }))
 }
 

@@ -217,6 +217,16 @@ describe.each(drivers)('%s cross-driver service contract', (driver, create) => {
     expect(persisted?.config).toMatchObject({ trigger: 'page.updated', actions: { addLabel: `${driver}-reviewed` } })
   })
 
+  test('pages: only one of two saves based on the same version is written', async () => {
+    const path = `cross/${driver}/versions`
+    const created = await services.pages.create({ path, title: 'Versions', content: 'first' }, admin)
+    if (!created.ok) throw new Error(`page create failed: ${created.error.message}`)
+    await commit()
+    const results = await Promise.all(['one', 'two'].map((content) =>
+      services.pages.update(path, { content, expectedUpdatedAt: created.value.updatedAt }, admin)))
+    expect(results.map((result) => (result.ok ? 'saved' : result.error.kind)).sort()).toEqual(['conflict', 'saved'])
+  })
+
   test('import/export: markdown round-trip through the page service', async () => {
     const path = `cross/${driver}/import`
     const source = serializePageFile({ title: `Imported ${driver}`, description: 'imported doc', content: `import body ${driver}` })

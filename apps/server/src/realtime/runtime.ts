@@ -71,10 +71,12 @@ export const createCollabRuntime = (options: CollabOptions = {}) => {
       send: (data: Uint8Array) => unknown,
       seed: () => CollabSeed,
       principal: Principal,
-    ): void {
+      roomId?: string | null,
+    ): boolean {
       const conn: CollabConn = { send: (data) => void send(data) }
+      if (!hub.open(room, conn, seed, principal, roomId)) return false
       conns.set(id, { room, conn, principal })
-      hub.open(room, conn, seed, principal)
+      return true
     },
     message(id: string, message: unknown): void {
       const entry = conns.get(id)
@@ -88,5 +90,7 @@ export const createCollabRuntime = (options: CollabOptions = {}) => {
       hub.close(entry.room, entry.conn)
       conns.delete(id)
     },
+    baseVersion: hub.baseVersion,
+    saved: hub.saved,
   }
 }
