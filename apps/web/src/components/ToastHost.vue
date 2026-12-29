@@ -26,7 +26,7 @@ const toast = useToast()
       >
         <span aria-hidden="true">{{ item.tone === 'error' ? '!' : item.tone === 'success' ? '✓' : '•' }}</span>
         <span class="min-w-0 flex-1">{{ item.message }}</span>
-        <button class="link-quiet -m-1 p-1" type="button" :aria-label="t('dismissNotification')" @click="toast.dismiss(item.id)">×</button>
+        <button class="quiet-link -m-1 p-1" type="button" :aria-label="t('dismissNotification')" @click="toast.dismiss(item.id)">×</button>
       </div>
     </TransitionGroup>
   </div>

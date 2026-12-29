@@ -70,6 +70,8 @@ onMounted(async () => {
     observer = new ResizeObserver(position)
     observer.observe(panel.value)
   }
+  // The panel is hidden until it has its place, and what is hidden cannot take the focus.
+  await nextTick()
   if (panel.value?.contains(document.activeElement)) return
   (panel.value?.querySelector<HTMLElement>('[data-autofocus], input, textarea, select, button, [tabindex="0"]') ?? panel.value)?.focus()
 })

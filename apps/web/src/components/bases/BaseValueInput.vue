@@ -194,7 +194,7 @@ defineExpose({ commit })
     <template v-else-if="type === 'file'">
       <ul v-if="chosenItems.length" class="grid gap-1">
         <li v-for="item in chosenItems" :key="item.id" class="flex items-center justify-between gap-2">
-          <a v-if="item.href" class="link-quiet min-w-0 truncate" :href="item.href" target="_blank" rel="noopener">{{ item.text }}</a>
+          <a v-if="item.href" class="quiet-link min-w-0 truncate" :href="item.href" target="_blank" rel="noopener">{{ item.text }}</a>
           <span v-else class="min-w-0 truncate italic text-[var(--c-text-muted)]">{{ item.text }}</span>
           <button class="btn-ghost" type="button" :aria-label="t('baseRemoveItem', { name: item.text })" @click="toggle(item.id)">{{ t('remove') }}</button>
         </li>

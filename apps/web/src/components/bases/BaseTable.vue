@@ -30,7 +30,8 @@ const properties = computed(() => props.state.base.value?.properties ?? [])
 const columns = computed(() => orderedColumns(properties.value, config.value).filter(({ hidden }) => !hidden))
 const title = titleProperty()
 const allColumns = computed(() => [{ property: title, width: config.value.columns?.find(({ property }) => property === title.id)?.width }, ...columns.value])
-const widthOf = (width: number | undefined, first: boolean): string => `${width ?? (first ? 280 : 180)}px`
+/** On a narrow screen the titles leave room for the first property. */
+const widthOf = (width: number | undefined, first: boolean): number => width ?? (first ? Math.min(280, Math.round(window.innerWidth * 0.55)) : 180)
 
 interface Section { readonly key: string; readonly path: readonly (string | null)[]; readonly group: BaseRowGroup | null; readonly depth: number; readonly rows: readonly BaseRowView[] }
 const sections = computed<Section[]>(() => {
@@ -127,7 +128,11 @@ const endResize = (): void => {
   if (drag.value && drag.value.now !== drag.value.width) setWidth(drag.value.id, drag.value.now)
   drag.value = null
 }
-const shownWidth = (id: string, width: number | undefined, first: boolean): string => drag.value?.id === id ? `${drag.value.now}px` : widthOf(width, first)
+const EDGES = 48
+const shownWidth = (id: string, width: number | undefined, first: boolean): string => `${drag.value?.id === id ? drag.value.now : widthOf(width, first)}px`
+
+// Without a width of its own, a table with fixed columns would stretch them to what is in them.
+const tableWidth = computed(() => `${allColumns.value.reduce((sum, { property, width }, index) => sum + parseInt(shownWidth(property.id, width, index === 0)), canEdit.value ? EDGES + 40 : EDGES)}px`)
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 /** Rows have an order of their own only while nothing else orders them. */
@@ -184,16 +189,16 @@ const setTotal = (id: string, name: string): void => {
 
 <template>
   <div class="overflow-x-auto rounded-md border border-[var(--c-border)]" tabindex="-1">
-    <table ref="table" class="base-table" :role="canEdit ? 'grid' : undefined" :aria-label="state.view.value?.name" :aria-busy="state.loading.value" @keydown="onKeydown">
+    <table ref="table" class="base-table" :style="{ width: tableWidth }" :role="canEdit ? 'grid' : undefined" :aria-label="state.view.value?.name" :aria-busy="state.loading.value" @keydown="onKeydown">
       <colgroup>
-        <col v-if="canEdit" style="width: 2.5rem" />
+        <col v-if="canEdit" style="width: 40px" />
         <col v-for="(column, index) in allColumns" :key="column.property.id" :style="{ width: shownWidth(column.property.id, column.width, index === 0) }" />
-        <col style="width: 3rem" />
+        <col :style="{ width: `${EDGES}px` }" />
       </colgroup>
       <thead>
         <tr>
-          <th v-if="canEdit" scope="col" class="text-center">
-            <input type="checkbox" :checked="everySelected" :aria-label="t('baseSelectAll')" @change="emit('select', state.rows.value.map(({ id }) => id), !everySelected)" />
+          <th v-if="canEdit" scope="col">
+            <input type="checkbox" class="mx-auto my-2.5 block" :checked="everySelected" :aria-label="t('baseSelectAll')" @change="emit('select', state.rows.value.map(({ id }) => id), !everySelected)" />
           </th>
           <th v-for="(column, index) in allColumns" :key="column.property.id" scope="col" class="relative" :aria-sort="sortOf(column.property.id)">
             <button
@@ -204,7 +209,7 @@ const setTotal = (id: string, name: string): void => {
               <span class="min-w-0 truncate">{{ column.property.name }}</span>
               <span v-if="sortOf(column.property.id)" aria-hidden="true">{{ sortOf(column.property.id) === 'ascending' ? '↑' : '↓' }}</span>
             </button>
-            <span class="base-resizer" aria-hidden="true" @pointerdown.prevent="startResize($event, column.property.id, parseInt(widthOf(column.width, index === 0)))" @pointermove="resize" @pointerup="endResize" @pointercancel="drag = null"></span>
+            <span class="base-resizer" aria-hidden="true" @pointerdown.prevent="startResize($event, column.property.id, widthOf(column.width, index === 0))" @pointermove="resize" @pointerup="endResize" @pointercancel="drag = null"></span>
           </th>
           <th scope="col">
             <button v-if="canEdit" class="btn-ghost px-2" type="button" :aria-label="t('baseAddProperty')" :title="t('baseAddProperty')" @click="emit('addProperty')"><AppIcon name="plus" :size="16" /></button>
@@ -230,8 +235,8 @@ const setTotal = (id: string, name: string): void => {
               :class="[selected.has(row.id) ? 'bg-[var(--c-surface-muted)]' : '', over === row.id && dragged !== row.id ? 'base-drop' : '']"
               @dragover="dragged && ($event.preventDefault(), over = row.id)" @drop.prevent="drop(row.id)"
             >
-              <td v-if="canEdit" class="text-center">
-                <span class="flex items-center justify-center" :draggable="canMove" :class="canMove ? 'cursor-grab' : ''" @dragstart="dragged = row.id; $event.dataTransfer?.setData('text/plain', row.title)" @dragend="dragged = null; over = null">
+              <td v-if="canEdit">
+                <span class="flex min-h-8 items-center justify-center" :draggable="canMove" :class="canMove ? 'cursor-grab' : ''" @dragstart="dragged = row.id; $event.dataTransfer?.setData('text/plain', row.title)" @dragend="dragged = null; over = null">
                   <input type="checkbox" :checked="selected.has(row.id)" :aria-label="t('baseSelectRow', { title: row.title })" @change="emit('select', [row.id], !selected.has(row.id))" />
                 </span>
               </td>
@@ -303,7 +308,7 @@ const setTotal = (id: string, name: string): void => {
     </template>
     <label class="flex items-center justify-between gap-2 px-3 py-2">
       <span>{{ t('baseWidth') }}</span>
-      <input class="input w-24" type="number" min="60" max="1000" step="20" :value="parseInt(widthOf(allColumns[menu.index]?.width, menu.index === 0))" @change="setWidth(menu.property.id, Number(($event.target as HTMLInputElement).value))" />
+      <input class="input w-24" type="number" min="60" max="1000" step="20" :value="widthOf(allColumns[menu.index]?.width, menu.index === 0)" @change="setWidth(menu.property.id, Number(($event.target as HTMLInputElement).value))" />
     </label>
     <button v-if="menu.index > 0" class="menu-item" type="button" @click="hideColumn(menu.property.id)">{{ t('baseHideProperty') }}</button>
     <button v-if="canEdit && menu.index > 0" class="menu-item text-red-700 dark:text-red-400" type="button" @click="emit('removeProperty', menu.property); menu = null">{{ t('baseDeleteProperty') }}</button>

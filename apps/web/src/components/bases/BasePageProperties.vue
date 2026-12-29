@@ -47,7 +47,7 @@ const save = async (property: BaseProperty, value: Json, names?: BaseReferences)
 <template>
   <section class="mb-5 max-w-[72ch] border-b border-[var(--c-border)] pb-4" :aria-label="t('baseProperties')">
     <p class="mb-1 px-2 text-sm text-[var(--c-text-muted)]">
-      {{ t('baseRowOf') }} <RouterLink class="link-quiet" :to="`/${entry.base.page.path}`">{{ entry.base.name }}</RouterLink>
+      {{ t('baseRowOf') }} <RouterLink class="quiet-link" :to="`/${entry.base.page.path}`">{{ entry.base.name }}</RouterLink>
     </p>
     <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" @save="save" />
   </section>

@@ -14,6 +14,7 @@ import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { attachmentsForPage } from '@/lib/assets'
 import { settingsFromLink } from '@/lib/bases'
 import { setPageMeta } from '@/lib/meta'
+import { textWithoutTitle } from '@/lib/pageText'
 import EmptyState from '@/components/EmptyState.vue'
 import InteractiveGraph from '@/components/InteractiveGraph.vue'
 import PageComments from '@/components/PageComments.vue'
@@ -87,15 +88,7 @@ const contentToc = computed(() => toc.value.filter((entry, index) => !(
   && entry.level === 1
   && entry.text.trim().toLocaleLowerCase() === page.value?.title.trim().toLocaleLowerCase()
 )))
-const renderedContent = computed(() => {
-  const current = page.value
-  if (!current || typeof document === 'undefined') return current?.renderedHtml ?? ''
-  const template = document.createElement('template')
-  template.innerHTML = current.renderedHtml
-  const first = template.content.firstElementChild
-  if (first?.tagName === 'H1' && first.textContent?.trim() === current.title.trim()) first.remove()
-  return template.innerHTML
-})
+const renderedContent = computed(() => page.value ? textWithoutTitle(page.value) : '')
 
 async function refreshBases(): Promise<void> {
   const shown = page.value?.path

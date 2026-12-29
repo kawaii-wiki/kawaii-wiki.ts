@@ -7,6 +7,7 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
+import { textWithoutTitle } from '@/lib/pageText'
 import ModalDialog from '@/components/ModalDialog.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import BaseRowProperties from './BaseRowProperties.vue'
@@ -18,6 +19,7 @@ const { markdownFeatures } = useMarkdownFeatures()
 
 const row = computed(() => props.rowId ? props.state.findRow(props.rowId) : undefined)
 const page = ref<Page | null>(null)
+const text = computed(() => page.value ? textWithoutTitle(page.value).trim() : '')
 const error = ref<string | null>(null)
 // The row can leave the view while it is open, for example when its status no longer passes the filter.
 watch(row, (now) => { if (props.rowId && !now && !props.state.loading.value) emit('close') })
@@ -56,7 +58,7 @@ watch(() => row.value?.path, async (path) => {
       />
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <Skeleton v-else-if="!page" :label="t('loading')" :lines="3" />
-      <div v-else-if="page.renderedHtml.trim()" v-markdown-enhance="markdownFeatures" class="prose max-w-none border-t border-[var(--c-border)] pt-4 dark:prose-invert" v-html="page.renderedHtml"></div>
+      <div v-else-if="text" v-markdown-enhance="markdownFeatures" class="prose max-w-none border-t border-[var(--c-border)] pt-4 dark:prose-invert" v-html="text"></div>
       <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('baseEmptyPage') }}</p>
     </div>
   </ModalDialog>

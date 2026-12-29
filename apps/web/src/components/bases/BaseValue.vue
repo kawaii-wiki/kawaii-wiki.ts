@@ -26,10 +26,10 @@ const href = computed(() => {
   <span v-if="items.length" class="flex min-w-0 gap-1" :class="wrap ? 'flex-wrap' : 'overflow-hidden'">
     <template v-for="item in items" :key="item.id">
       <span v-if="item.color" class="base-option" :data-color="item.color">{{ item.text }}</span>
-      <a v-else-if="links && item.href" class="link-quiet truncate" :href="item.href">{{ item.text }}</a>
+      <a v-else-if="links && item.href" class="quiet-link truncate" :href="item.href">{{ item.text }}</a>
       <span v-else class="truncate rounded bg-[var(--c-surface-muted)] px-1.5" :class="item.missing ? 'italic text-[var(--c-text-muted)]' : ''">{{ item.text }}</span>
     </template>
   </span>
-  <a v-else-if="href" class="link-quiet block truncate" :href="href" rel="noopener noreferrer" :target="property.type === 'url' ? '_blank' : undefined">{{ text }}</a>
+  <a v-else-if="href" class="quiet-link block truncate" :href="href" rel="noopener noreferrer" :target="property.type === 'url' ? '_blank' : undefined">{{ text }}</a>
   <span v-else class="block min-w-0" :class="[wrap ? 'whitespace-pre-line break-words' : 'truncate', property.type === 'number' ? 'tabular-nums' : '']">{{ text }}</span>
 </template>

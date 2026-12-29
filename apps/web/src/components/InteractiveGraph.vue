@@ -240,14 +240,14 @@ function onCanvasKeydown(event: KeyboardEvent): void {
       </button>
       <div>
         <h4>{{ t('linksTo') }}</h4>
-        <button v-for="edge in outgoing" :key="`${edge.source}-${edge.target}-${edge.kind}`" class="link-quiet" type="button" @click="selectNode(edge.target)">
+        <button v-for="edge in outgoing" :key="`${edge.source}-${edge.target}-${edge.kind}`" class="quiet-link" type="button" @click="selectNode(edge.target)">
           /{{ edge.target }}
         </button>
         <p v-if="!outgoing.length">{{ t('noOutgoingLinks') }}</p>
       </div>
       <div>
         <h4>{{ t('linkedFrom') }}</h4>
-        <button v-for="edge in incoming" :key="`${edge.source}-${edge.target}-${edge.kind}`" class="link-quiet" type="button" @click="selectNode(edge.source)">
+        <button v-for="edge in incoming" :key="`${edge.source}-${edge.target}-${edge.kind}`" class="quiet-link" type="button" @click="selectNode(edge.source)">
           /{{ edge.source }}
         </button>
         <p v-if="!incoming.length">{{ t('noBacklinks') }}</p>

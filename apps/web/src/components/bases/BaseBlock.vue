@@ -196,7 +196,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
     <template v-else-if="base && view">
       <header class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="min-w-0 text-xl font-semibold">
-          <RouterLink v-if="base.page.path !== page" class="link-quiet" :to="`/${base.page.path}`">{{ base.name }}</RouterLink>
+          <RouterLink v-if="base.page.path !== page" class="quiet-link" :to="`/${base.page.path}`">{{ base.name }}</RouterLink>
           <template v-else>{{ base.name }}</template>
           <span v-if="embedded" class="font-normal text-[var(--c-text-muted)]"> / {{ view.name }}</span>
         </h2>
