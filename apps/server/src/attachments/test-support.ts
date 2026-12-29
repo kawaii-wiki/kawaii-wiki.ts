@@ -115,7 +115,7 @@ export const pdfFile = ({ pages, title, password, rawContent }: PdfFixture): Uin
 }
 
 /** A small PDF with a page that expands to `bytes` bytes. */
-export const overExpandingPdf = (bytes: number): Uint8Array =>
+export const overExpandingPdf = (bytes: number): Uint8Array<ArrayBuffer> =>
   pdfFile({ pages: ['x'], rawContent: { data: deflateSync(deflateSync(Buffer.alloc(bytes, ' '), { level: 1 })), filters: 2 } })
 
 // --- DOCX ------------------------------------------------------------------
