@@ -64,10 +64,11 @@ const send = async (app: App, method: string, path: string, body: unknown, token
 const register = async (app: App, email: string): Promise<{ token: string; user: { id: string } }> =>
   await (await request(app, 'POST', '/api/auth/register', { body: { email, name: email, password: 'password' } })).json() as any
 
-const upload = async (app: App, token: string, filename: string, folder: string, bytes = png, type = 'image/png'): Promise<{ id: string; url: string }> => {
+const upload = async (app: App, token: string, filename: string, folder: string, bytes = png, type = 'image/png', path?: string): Promise<{ id: string; url: string }> => {
   const form = new FormData()
   form.set('file', new File([bytes], filename, { type }))
   form.set('folder', folder)
+  if (path) form.set('path', path)
   const response = await app.handle(new Request('http://localhost/api/assets', {
     method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form,
   }))
@@ -85,40 +86,55 @@ const readText = async (app: App, assetId: string, text: string): Promise<void> 
   })
 }
 
-const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'HIDDEN-ATTACHMENT', 'hidden-file']
+const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'HIDDEN-ATTACHMENT', 'HIDDEN-SPACE', 'hidden-file']
 const PATH_TOKEN = 'hidden-path'
 
+const allowReviews = (app: App, admin: { token: string }): Promise<unknown> =>
+  send(app, 'POST', '/api/admin/review-policies', {
+    pathPrefix: '', requiredApprovals: 1, separateDuties: false, reviewers: [], validDays: null, remindDays: 14,
+  }, admin.token)
+
 /** Everything a hidden page touches: body, label, comment, asset, the text of an attachment, link, revision, review and an old path. */
-const addHiddenPage = async (app: App, admin: { token: string }, path: string, status: string): Promise<string[]> => {
-  const asset = await upload(app, admin.token, 'hidden-file.png', 'hidden-file-folder')
-  const attachment = await upload(app, admin.token, 'hidden-file.pdf', 'hidden-file-folder', pdfFile({ pages: ['x'] }), PDF_MIME)
+const addHiddenPage = async (
+  app: App,
+  admin: { token: string },
+  path: string,
+  status: string,
+  { author = admin, oldPath = `old/${path}` }: { author?: { token: string }; oldPath?: string } = {},
+): Promise<string[]> => {
+  const asset = await upload(app, author.token, 'hidden-file.png', 'hidden-file-folder', undefined, undefined, oldPath)
+  const attachment = await upload(app, author.token, 'hidden-file.pdf', 'hidden-file-folder', pdfFile({ pages: ['x'] }), PDF_MIME, oldPath)
   await readText(app, attachment.id, 'HIDDEN-ATTACHMENT text')
   const files = `![x](${asset.url}) [y](${attachment.url})`
   await send(app, 'POST', '/api/pages', {
-    path: `old/${path}`, title: 'HIDDEN-TITLE', content: `HIDDEN-BODY ${files} [[docs/open]]`, status,
-  }, admin.token)
-  await send(app, 'POST', '/api/page/move', { oldPath: `old/${path}`, newPath: path }, admin.token)
-  await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, admin.token)
-  await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, admin.token)
-  await send(app, 'POST', '/api/admin/review-policies', {
-    pathPrefix: '', requiredApprovals: 1, separateDuties: false, reviewers: [], validDays: null, remindDays: 14,
-  }, admin.token)
-  await send(app, 'POST', '/api/page/review/submit', { path, message: 'HIDDEN-BODY message' }, admin.token)
-  return [`old/${path}`, path, asset.url, attachment.url]
+    path: oldPath, title: 'HIDDEN-TITLE', content: `HIDDEN-BODY ${files} [[docs/open]]`, status,
+  }, author.token)
+  await send(app, 'POST', '/api/page/move', { oldPath, newPath: path }, author.token)
+  await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, author.token)
+  await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, author.token)
+  await send(app, 'POST', '/api/page/review/submit', { path, message: 'HIDDEN-BODY message' }, author.token)
+  return [oldPath, path, asset.url, attachment.url]
 }
 
 /** Routes that wait for events or call other sites. */
 const SKIPPED = ['/api/events', '/api/unfurl', '/api/youtube/latest', '/api/docs', '/api/openapi.json']
 
-const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): Promise<string[]> => {
-  const leaks: string[] = []
+const readableRoutes = (app: App): string[] => {
   const routes = [...new Set(app.routes.filter((route) => route.method === 'GET').map((route) => route.path))]
     .filter((path) => !SKIPPED.some((skipped) => path.startsWith(skipped)))
   expect(routes.length).toBeGreaterThan(25)
+  return routes
+}
+const urlOf = (route: string, value = 'unknown-value-0000'): string => route.replace(/:\w+/g, value).replace('*', 'unknown')
+
+const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): Promise<string[]> => {
+  const leaks: string[] = []
+  const routes = readableRoutes(app)
   const pagePaths = hiddenPaths.filter((path) => !path.startsWith('/assets/'))
+  const spaceKeys = [...new Set(pagePaths.map((path) => path.split('/')[0]!))]
   const targets = [
     ...routes.flatMap((route) => {
-      const url = route.replace(/:\w+/g, 'unknown-value-0000').replace('*', 'unknown')
+      const url = urlOf(route)
       return [
         { url: `${url}?q=HIDDEN`, secrets: [...SECRETS, PATH_TOKEN] },
         { url: `${url}?q=HIDDEN&type=attachment`, secrets: [...SECRETS, PATH_TOKEN] },
@@ -126,6 +142,7 @@ const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): 
           // An error may repeat the path that was asked for, so only the content counts here.
           url: `${url}?path=${path}${extra}`, secrets: SECRETS,
         }))),
+        ...(url === route ? [] : spaceKeys.map((key) => ({ url: urlOf(route, key), secrets: SECRETS }))),
       ]
     }),
     ...pagePaths.flatMap((path) => [`/${path}`, `/ui/${path}`].map((url) => ({ url, secrets: SECRETS }))),
@@ -146,6 +163,7 @@ describe('page access', () => {
     const admin = await register(app, 'admin@example.com')
     const viewer = await register(app, 'viewer@example.com')
     await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    await allowReviews(app, admin)
     const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'draft')
 
     expect(await sweep(app, hidden)).toEqual([])
@@ -170,6 +188,7 @@ describe('page access', () => {
         ...subject, action: 'page:read', effect: 'deny', matcher: 'prefix', pattern: 'team',
       }, admin.token)
     }
+    await allowReviews(app, admin)
     const hidden = await addHiddenPage(app, admin, 'team/hidden-path', 'verified')
 
     expect(await sweep(app, hidden)).toEqual([])
@@ -177,10 +196,75 @@ describe('page access', () => {
     expect((await request(app, 'GET', '/api/page?path=old/team/hidden-path')).status).toBe(404)
   }, TIMEOUT_MS)
 
+  test('a members-only space stays hidden on every route, whatever the role on the site', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const editor = await register(app, 'editor@example.com')
+    const member = await register(app, 'member@example.com')
+    await send(app, 'PUT', '/api/admin/users/role', { userId: editor.user.id, role: 'editor' }, admin.token)
+    await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    await send(app, 'POST', '/api/spaces', { key: 'team', name: 'HIDDEN-SPACE', description: 'HIDDEN-SPACE', access: 'members' }, admin.token)
+    await send(app, 'PUT', '/api/spaces/team/members', { subjectType: 'user', subjectId: member.user.id, role: 'viewer' }, admin.token)
+    await allowReviews(app, admin)
+    const hidden = await addHiddenPage(app, admin, 'team/hidden-path', 'verified')
+
+    expect(await sweep(app, hidden)).toEqual([])
+    expect(await sweep(app, hidden, editor.token)).toEqual([])
+    expect((await sweep(app, hidden, member.token)).length).toBeGreaterThan(8)
+
+    // Out of the space, out of everything, at once.
+    await send(app, 'DELETE', `/api/spaces/team/members?subjectType=user&subjectId=${member.user.id}`, undefined, admin.token)
+    expect(await sweep(app, hidden, member.token)).toEqual([])
+    await send(app, 'DELETE', '/api/spaces/team', undefined, admin.token)
+    expect((await sweep(app, hidden, admin.token)).filter((leak) => !/^\/api\/(spaces|admin|audit|export|assets)/.test(leak))).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('a personal space changes no answer for anybody else, administrators included', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const owner = await register(app, 'owner@example.com')
+    await send(app, 'PUT', '/api/admin/users/role', { userId: owner.user.id, role: 'editor' }, admin.token)
+    await send(app, 'PUT', '/api/admin/settings', { personalSpaces: true }, admin.token)
+    await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    await allowReviews(app, admin)
+
+    await request(app, 'GET', '/api/page?path=docs/open')
+
+    // Counts give a space away as well as names, so whole answers are compared. Reading adds views and audit entries,
+    // and sign-in is rate limited. The audit log has a test of its own in spaces.test.ts.
+    const answers = async (token?: string): Promise<Map<string, string>> => {
+      const found = new Map<string, string>()
+      for (const route of readableRoutes(app).filter((path) => path !== '/api/admin/audit' && !path.startsWith('/api/auth/'))) {
+        for (const url of [urlOf(route), `${urlOf(route)}?q=HIDDEN`, `${urlOf(route)}?path=docs/open`]) {
+          const response = await request(app, 'GET', url, { token })
+          found.set(url, `${response.status} ${(await response.text()).replace(/"(exportedAt|serverTime|generatedAt|views|totalViews|lastViewedAt)":("[^"]*"|\d+)/g, '')}`)
+        }
+      }
+      return found
+    }
+    const before = [await answers(), await answers(admin.token)]
+
+    const { space } = await send(app, 'POST', '/api/spaces/personal', { name: 'HIDDEN-SPACE' }, owner.token)
+    expect(space.key).toMatch(/^~[0-9a-f]{16}$/)
+    const hidden = await addHiddenPage(app, admin, `${space.key}/hidden-path`, 'verified', { author: owner, oldPath: `${space.key}/old` })
+    await send(app, 'POST', '/api/pages', { path: `${space.key}/trash`, title: 'HIDDEN-TITLE', content: 'HIDDEN-BODY' }, owner.token)
+    await send(app, 'DELETE', `/api/page?path=${space.key}/trash`, undefined, owner.token)
+
+    for (const [index, token] of [undefined, admin.token].entries()) {
+      const after = await answers(token)
+      const changed = [...after].filter(([url, answer]) => before[index]!.get(url) !== answer).map(([url]) => url)
+      expect(changed).toEqual([])
+      expect(await sweep(app, hidden, token)).toEqual([])
+      expect([...after.values()].filter((answer) => answer.includes(space.key))).toEqual([])
+    }
+    expect((await sweep(app, hidden, owner.token)).length).toBeGreaterThan(8)
+  }, TIMEOUT_MS)
+
   test('a private wiki reveals nothing without signing in, including asset names', async () => {
     const app = createFixture((env) => ({ ...env, auth: { ...env.auth, privateWiki: true } }))
     const admin = await register(app, 'admin@example.com')
     await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    await allowReviews(app, admin)
     const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'verified')
 
     expect(await sweep(app, hidden)).toEqual([])
