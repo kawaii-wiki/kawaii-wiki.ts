@@ -3,13 +3,15 @@
  * are assembled outside this directory and passed in explicitly.
  */
 import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
-import type { AssetUploadEnv, AuthEnv, BrandingEnv, LocalizationEnv, MailEnv, SearchEnv, WebhookEnv } from '../env.ts'
+import type { AssetUploadEnv, AttachmentTextEnv, AuthEnv, BrandingEnv, LocalizationEnv, MailEnv, SearchEnv, WebhookEnv } from '../env.ts'
 import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
 import { createPageService, type PageService } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
 import { createUserService, type UserService } from './users.ts'
-import { createAssetService, type AssetService } from './assets.ts'
+import { createAssetService, defaultAssetUrl, type AssetService } from './assets.ts'
+import { createAttachmentSearch } from './attachment-search.ts'
+import { createAttachmentTextService, type AttachmentTextService } from './attachment-texts.ts'
 import { createAdminService, type AdminService } from './admin.ts'
 import { createCommentService, type CommentService } from './comments.ts'
 import { createAnalyticsService, type AnalyticsService } from './analytics.ts'
@@ -39,6 +41,7 @@ export interface ServiceOptions {
   readonly assetUrl?: (storageName: string) => string
   readonly auth?: AuthEnv
   readonly assetUpload?: AssetUploadEnv
+  readonly attachmentText?: Pick<AttachmentTextEnv, 'enabled'>
   readonly search?: SearchEnv
   /** Composition-root override for an external search backend. */
   readonly searchIndexer?: SearchIndexer
@@ -59,6 +62,7 @@ export interface Services {
   readonly search: SearchService
   readonly users: UserService
   readonly assets: AssetService
+  readonly attachmentTexts: AttachmentTextService
   readonly admin: AdminService
   readonly comments: CommentService
   readonly analytics: AnalyticsService
@@ -124,6 +128,7 @@ export const createServiceLayer = (
   const authz = createAuthzService(repositories.authz)
   const auth = options.auth ?? defaultAuth
   const assetUpload = options.assetUpload ?? defaultAssetUpload
+  const readsAttachments = options.attachmentText?.enabled ?? true
   const branding = options.branding ?? defaultBranding
   const localization = options.localization ?? defaultLocalization
   const settings = createSettingsService(repositories.settings, {
@@ -189,13 +194,18 @@ export const createServiceLayer = (
   return {
     pages: pageService,
     pageAccess,
-    search: createSearchService(searchIndexer),
+    search: createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
+      urlForStorageName: options.assetUrl ?? defaultAssetUrl,
+      searchText: readsAttachments,
+    })),
     users: createUserService(repositories.users),
     assets: createAssetService(repositories.assets, {
       urlForStorageName: options.assetUrl,
       searchIndexer,
+      texts: repositories.assetTexts,
       canSeePage: pageAccess.canSee,
     }),
+    attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),
     admin: createAdminService(repositories.admin, authz),
     comments: createCommentService(repositories.comments, searchIndexer),
     analytics: createAnalyticsService(repositories.analytics),
@@ -232,4 +242,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

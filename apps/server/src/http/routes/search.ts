@@ -4,9 +4,10 @@ import type { BaseApp } from '../base.ts'
 
 export interface SearchRoutesContext {
   readonly requireSearchRead: (principal: Principal | null) => void
+  readonly canReadAssets: (principal: Principal | null) => Promise<boolean>
 }
 
-export const createSearchRoutes = ({ requireSearchRead }: SearchRoutesContext) => (app: BaseApp) =>
+export const createSearchRoutes = ({ requireSearchRead, canReadAssets }: SearchRoutesContext) => (app: BaseApp) =>
   app.get('/api/search', async ({ query, services, principal }) => {
     requireSearchRead(principal)
     const visible = await services.pageAccess.visible(principal, await services.pages.list())
@@ -18,6 +19,8 @@ export const createSearchRoutes = ({ requireSearchRead }: SearchRoutesContext) =
         offset: query.offset,
         scope: query.scope,
         sort: query.sort,
+        type: query.type,
+        fileType: query.fileType,
         filters: {
           pathPrefix: query.pathPrefix,
           label: query.label,
@@ -32,6 +35,7 @@ export const createSearchRoutes = ({ requireSearchRead }: SearchRoutesContext) =
       {
         readablePaths: [...readablePaths],
         canRead: (path) => readablePaths.has(path),
+        attachments: await canReadAssets(principal),
       },
     )
   }, {
@@ -41,6 +45,8 @@ export const createSearchRoutes = ({ requireSearchRead }: SearchRoutesContext) =
       offset: t.Optional(t.Numeric()),
       scope: t.Optional(t.Union([t.Literal('all'), t.Literal('title')])),
       sort: t.Optional(t.Union([t.Literal('relevance'), t.Literal('recent')])),
+      type: t.Optional(t.Union([t.Literal('page'), t.Literal('attachment')])),
+      fileType: t.Optional(t.Union([t.Literal('pdf'), t.Literal('docx')])),
       pathPrefix: t.Optional(t.String()),
       label: t.Optional(t.String()),
       status: t.Optional(t.String()),
