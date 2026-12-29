@@ -31,6 +31,15 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  MIGRATION_PHASES,
+  MIGRATION_STATUSES,
+  MIGRATION_OUTCOMES,
+  MIGRATION_ITEM_KINDS,
+  MIGRATION_ITEM_STATES,
+  MIGRATION_ITEM_ACTIONS,
+  MIGRATION_FIDELITIES,
+  MIGRATION_LOG_LEVELS,
+  CONTENT_ORIGIN_KINDS,
 } from './schema-enums'
 
 export const schemaMigrations = sqliteTable('schema_migrations', {
@@ -737,6 +746,119 @@ export const auditLog = sqliteTable(
     index('audit_log_created_idx').on(t.createdAt),
     index('audit_log_action_idx').on(t.action),
     index('audit_log_user_idx').on(t.userId),
+  ],
+)
+
+/** Imports from other systems, and how far they are. */
+export const migrationJobs = sqliteTable(
+  'migration_jobs',
+  {
+    id: text('id').primaryKey(),
+    adapter: text('adapter').notNull(),
+    adapterVersion: integer('adapter_version').notNull(),
+    name: text('name').notNull(),
+    options: text('options').notNull(),
+    phase: text('phase', { enum: MIGRATION_PHASES }).notNull(),
+    status: text('status', { enum: MIGRATION_STATUSES }).notNull(),
+    outcome: text('outcome', { enum: MIGRATION_OUTCOMES }),
+    sourceKey: text('source_key').notNull(),
+    sourceSize: integer('source_size').notNull(),
+    sourceParts: text('source_parts').notNull(),
+    sourceHash: text('source_hash'),
+    source: text('source'),
+    fingerprint: text('fingerprint'),
+    inventory: text('inventory'),
+    checkpoint: text('checkpoint'),
+    credentials: text('credentials'),
+    reason: text('reason'),
+    message: text('message'),
+    cancelRequested: integer('cancel_requested', { mode: 'boolean' }).notNull(),
+    attempts: integer('attempts').notNull(),
+    nextAttemptAt: integer('next_attempt_at').notNull(),
+    claimId: text('claim_id'),
+    actorId: text('actor_id'),
+    createdBy: text('created_by'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    finishedAt: integer('finished_at'),
+    cleanedAt: integer('cleaned_at'),
+  },
+  (t) => [
+    index('migration_jobs_due_idx').on(t.status, t.nextAttemptAt),
+    index('migration_jobs_fingerprint_idx').on(t.fingerprint),
+    index('migration_jobs_created_idx').on(t.createdAt),
+  ],
+)
+
+/** What a job brings, kept apart from the wiki until it is applied. Only administrators can read it. */
+export const migrationItems = sqliteTable(
+  'migration_items',
+  {
+    id: text('id').primaryKey(),
+    jobId: text('job_id').notNull(),
+    position: integer('position').notNull(),
+    kind: text('kind', { enum: MIGRATION_ITEM_KINDS }).notNull(),
+    externalId: text('external_id').notNull(),
+    title: text('title').notNull(),
+    url: text('url'),
+    targetId: text('target_id').notNull(),
+    targetPath: text('target_path'),
+    data: text('data').notNull(),
+    sourceHash: text('source_hash').notNull(),
+    size: integer('size').notNull(),
+    issues: text('issues').notNull(),
+    issueCount: integer('issue_count').notNull(),
+    fidelity: text('fidelity', { enum: MIGRATION_FIDELITIES }).notNull(),
+    included: integer('included', { mode: 'boolean' }).notNull(),
+    action: text('action', { enum: MIGRATION_ITEM_ACTIONS }).notNull(),
+    state: text('state', { enum: MIGRATION_ITEM_STATES }).notNull(),
+    reason: text('reason'),
+    message: text('message'),
+    retryable: integer('retryable', { mode: 'boolean' }).notNull(),
+    previous: text('previous'),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [
+    index('migration_items_order_idx').on(t.jobId, t.position),
+    index('migration_items_state_idx').on(t.jobId, t.state, t.position),
+    index('migration_items_path_idx').on(t.jobId, t.targetPath),
+  ],
+)
+
+export const migrationLog = sqliteTable(
+  'migration_log',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    jobId: text('job_id').notNull(),
+    level: text('level', { enum: MIGRATION_LOG_LEVELS }).notNull(),
+    code: text('code').notNull(),
+    message: text('message').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    index('migration_log_job_idx').on(t.jobId, t.id),
+  ],
+)
+
+/** Where a page or a file was imported from: one row per thing in a source. */
+export const contentOrigins = sqliteTable(
+  'content_origins',
+  {
+    id: text('id').primaryKey(),
+    source: text('source').notNull(),
+    externalId: text('external_id').notNull(),
+    kind: text('kind', { enum: CONTENT_ORIGIN_KINDS }).notNull(),
+    targetId: text('target_id').notNull(),
+    targetVersion: integer('target_version').notNull(),
+    sourceHash: text('source_hash').notNull(),
+    appliedHash: text('applied_hash').notNull(),
+    url: text('url'),
+    metadata: text('metadata').notNull(),
+    jobId: text('job_id'),
+    importedAt: integer('imported_at').notNull(),
+  },
+  (t) => [
+    index('content_origins_target_idx').on(t.targetId),
   ],
 )
 

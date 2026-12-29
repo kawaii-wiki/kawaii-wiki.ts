@@ -49,6 +49,15 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  MIGRATION_PHASES,
+  MIGRATION_STATUSES,
+  MIGRATION_OUTCOMES,
+  MIGRATION_ITEM_KINDS,
+  MIGRATION_ITEM_STATES,
+  MIGRATION_ITEM_ACTIONS,
+  MIGRATION_FIDELITIES,
+  MIGRATION_LOG_LEVELS,
+  CONTENT_ORIGIN_KINDS,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -756,5 +765,118 @@ export const auditLog = mysqlTable(
     index('audit_log_created_idx').on(t.createdAt),
     index('audit_log_action_idx').on(t.action),
     index('audit_log_user_idx').on(t.userId),
+  ],
+)
+
+/** Imports from other systems, and how far they are. */
+export const migrationJobs = mysqlTable(
+  'migration_jobs',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    adapter: varchar('adapter', { length: 255 }).notNull(),
+    adapterVersion: millis('adapter_version').notNull(),
+    name: text('name').notNull(),
+    options: longtext('options').notNull(),
+    phase: varchar('phase', { length: 32, enum: MIGRATION_PHASES }).notNull(),
+    status: varchar('status', { length: 32, enum: MIGRATION_STATUSES }).notNull(),
+    outcome: varchar('outcome', { length: 32, enum: MIGRATION_OUTCOMES }),
+    sourceKey: text('source_key').notNull(),
+    sourceSize: millis('source_size').notNull(),
+    sourceParts: longtext('source_parts').notNull(),
+    sourceHash: text('source_hash'),
+    source: text('source'),
+    fingerprint: varchar('fingerprint', { length: 255 }),
+    inventory: longtext('inventory'),
+    checkpoint: longtext('checkpoint'),
+    credentials: longtext('credentials'),
+    reason: text('reason'),
+    message: text('message'),
+    cancelRequested: boolean('cancel_requested').notNull(),
+    attempts: millis('attempts').notNull(),
+    nextAttemptAt: millis('next_attempt_at').notNull(),
+    claimId: text('claim_id'),
+    actorId: text('actor_id'),
+    createdBy: text('created_by'),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+    finishedAt: millis('finished_at'),
+    cleanedAt: millis('cleaned_at'),
+  },
+  (t) => [
+    index('migration_jobs_due_idx').on(t.status, t.nextAttemptAt),
+    index('migration_jobs_fingerprint_idx').on(t.fingerprint),
+    index('migration_jobs_created_idx').on(t.createdAt),
+  ],
+)
+
+/** What a job brings, kept apart from the wiki until it is applied. Only administrators can read it. */
+export const migrationItems = mysqlTable(
+  'migration_items',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    jobId: varchar('job_id', { length: 64 }).notNull(),
+    position: millis('position').notNull(),
+    kind: varchar('kind', { length: 32, enum: MIGRATION_ITEM_KINDS }).notNull(),
+    externalId: text('external_id').notNull(),
+    title: text('title').notNull(),
+    url: text('url'),
+    targetId: text('target_id').notNull(),
+    targetPath: varchar('target_path', { length: 512 }),
+    data: longtext('data').notNull(),
+    sourceHash: text('source_hash').notNull(),
+    size: millis('size').notNull(),
+    issues: longtext('issues').notNull(),
+    issueCount: millis('issue_count').notNull(),
+    fidelity: varchar('fidelity', { length: 32, enum: MIGRATION_FIDELITIES }).notNull(),
+    included: boolean('included').notNull(),
+    action: varchar('action', { length: 32, enum: MIGRATION_ITEM_ACTIONS }).notNull(),
+    state: varchar('state', { length: 32, enum: MIGRATION_ITEM_STATES }).notNull(),
+    reason: text('reason'),
+    message: text('message'),
+    retryable: boolean('retryable').notNull(),
+    previous: longtext('previous'),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [
+    index('migration_items_order_idx').on(t.jobId, t.position),
+    index('migration_items_state_idx').on(t.jobId, t.state, t.position),
+    index('migration_items_path_idx').on(t.jobId, t.targetPath),
+  ],
+)
+
+export const migrationLog = mysqlTable(
+  'migration_log',
+  {
+    id: bigint('id', { mode: 'number' }).autoincrement().primaryKey(),
+    jobId: varchar('job_id', { length: 64 }).notNull(),
+    level: varchar('level', { length: 32, enum: MIGRATION_LOG_LEVELS }).notNull(),
+    code: text('code').notNull(),
+    message: longtext('message').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [
+    index('migration_log_job_idx').on(t.jobId, t.id),
+  ],
+)
+
+/** Where a page or a file was imported from: one row per thing in a source. */
+export const contentOrigins = mysqlTable(
+  'content_origins',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    source: text('source').notNull(),
+    externalId: text('external_id').notNull(),
+    kind: varchar('kind', { length: 32, enum: CONTENT_ORIGIN_KINDS }).notNull(),
+    targetId: varchar('target_id', { length: 255 }).notNull(),
+    targetVersion: millis('target_version').notNull(),
+    sourceHash: text('source_hash').notNull(),
+    appliedHash: text('applied_hash').notNull(),
+    url: text('url'),
+    metadata: longtext('metadata').notNull(),
+    jobId: text('job_id'),
+    importedAt: millis('imported_at').notNull(),
+  },
+  (t) => [
+    index('content_origins_target_idx').on(t.targetId),
   ],
 )

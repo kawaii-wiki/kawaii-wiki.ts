@@ -726,6 +726,96 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at);
     CREATE INDEX IF NOT EXISTS audit_log_action_idx ON audit_log(action);
     CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log(user_id);
+
+    CREATE TABLE IF NOT EXISTS migration_jobs (
+      id               TEXT PRIMARY KEY,
+      adapter          TEXT NOT NULL,
+      adapter_version  INTEGER NOT NULL,
+      name             TEXT NOT NULL,
+      options          TEXT NOT NULL,
+      phase            TEXT NOT NULL,
+      status           TEXT NOT NULL,
+      outcome          TEXT,
+      source_key       TEXT NOT NULL,
+      source_size      INTEGER NOT NULL,
+      source_parts     TEXT NOT NULL,
+      source_hash      TEXT,
+      source           TEXT,
+      fingerprint      TEXT,
+      inventory        TEXT,
+      checkpoint       TEXT,
+      credentials      TEXT,
+      reason           TEXT,
+      message          TEXT,
+      cancel_requested INTEGER NOT NULL,
+      attempts         INTEGER NOT NULL,
+      next_attempt_at  INTEGER NOT NULL,
+      claim_id         TEXT,
+      actor_id         TEXT,
+      created_by       TEXT,
+      created_at       INTEGER NOT NULL,
+      updated_at       INTEGER NOT NULL,
+      finished_at      INTEGER,
+      cleaned_at       INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS migration_jobs_due_idx ON migration_jobs(status, next_attempt_at);
+    CREATE INDEX IF NOT EXISTS migration_jobs_fingerprint_idx ON migration_jobs(fingerprint);
+    CREATE INDEX IF NOT EXISTS migration_jobs_created_idx ON migration_jobs(created_at);
+
+    CREATE TABLE IF NOT EXISTS migration_items (
+      id          TEXT PRIMARY KEY,
+      job_id      TEXT NOT NULL,
+      position    INTEGER NOT NULL,
+      kind        TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      title       TEXT NOT NULL,
+      url         TEXT,
+      target_id   TEXT NOT NULL,
+      target_path TEXT,
+      data        TEXT NOT NULL,
+      source_hash TEXT NOT NULL,
+      size        INTEGER NOT NULL,
+      issues      TEXT NOT NULL,
+      issue_count INTEGER NOT NULL,
+      fidelity    TEXT NOT NULL,
+      included    INTEGER NOT NULL,
+      action      TEXT NOT NULL,
+      state       TEXT NOT NULL,
+      reason      TEXT,
+      message     TEXT,
+      retryable   INTEGER NOT NULL,
+      previous    TEXT,
+      updated_at  INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS migration_items_order_idx ON migration_items(job_id, position);
+    CREATE INDEX IF NOT EXISTS migration_items_state_idx ON migration_items(job_id, state, position);
+    CREATE INDEX IF NOT EXISTS migration_items_path_idx ON migration_items(job_id, target_path);
+
+    CREATE TABLE IF NOT EXISTS migration_log (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_id     TEXT NOT NULL,
+      level      TEXT NOT NULL,
+      code       TEXT NOT NULL,
+      message    TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS migration_log_job_idx ON migration_log(job_id, id);
+
+    CREATE TABLE IF NOT EXISTS content_origins (
+      id             TEXT PRIMARY KEY,
+      source         TEXT NOT NULL,
+      external_id    TEXT NOT NULL,
+      kind           TEXT NOT NULL,
+      target_id      TEXT NOT NULL,
+      target_version INTEGER NOT NULL,
+      source_hash    TEXT NOT NULL,
+      applied_hash   TEXT NOT NULL,
+      url            TEXT,
+      metadata       TEXT NOT NULL,
+      job_id         TEXT,
+      imported_at    INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS content_origins_target_idx ON content_origins(target_id);
   `)
 
   // The words of attachments, already split by attachments/words.ts. The tokenizer

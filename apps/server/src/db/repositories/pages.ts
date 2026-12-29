@@ -266,8 +266,12 @@ export const createSqlitePageWriteRepository = (
     await db.$syncAfterWrite?.()
     return page
   },
-  async purge(pageId, path) {
+  async purge(pageId, path, expectedUpdatedAt) {
     db.transaction((tx) => {
+      if (expectedUpdatedAt !== undefined) {
+        const current = tx.select({ updatedAt: pages.updatedAt }).from(pages).where(eq(pages.id, pageId)).get()
+        if (current?.updatedAt !== expectedUpdatedAt) throw new StalePageWriteError()
+      }
       const paths = new Set<string>([path])
       for (const row of tx.select({ path: pageRevisions.path }).from(pageRevisions).where(eq(pageRevisions.pageId, pageId)).all()) {
         paths.add(row.path)
