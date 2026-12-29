@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { assets, pageComments, pages } from './schema.ts'
 import { createPostgresContractDb, testPostgresUrl, type PostgresContractDb } from './test-support.ts'
 import { createPostgresSearchIndexer } from './repositories/search.ts'
+import { checkSearchAccess, seedSearchAccess } from '../search-access-contract.ts'
 import type { SearchRequest } from '../../services/search.ts'
 
 const request: Required<SearchRequest> = { limit: 20, offset: 0, filters: {}, scope: 'all', sort: 'relevance' }
@@ -80,4 +81,12 @@ describe.skipIf(!testPostgresUrl)('postgres search indexer contract', () => {
     // title scope: only p1 has the term in its title
     expect((await indexer.search('kiwiterm', { ...request, scope: 'title' })).hits.map((h) => h.path)).toEqual(['docs/alpha'])
   })
+  test('applies the reader\'s permissions inside the query', async () => {
+    const indexer = createPostgresSearchIndexer(harness.client)
+    await seedSearchAccess(indexer, {
+      insertPages: async (rows) => await harness.db.insert(pages).values(rows),
+      insertComment: async (row) => await harness.db.insert(pageComments).values(row),
+    })
+    await checkSearchAccess(indexer, { shared: 'sharedterm', comment: 'remarkterm' })
+  }, 30_000)
 })

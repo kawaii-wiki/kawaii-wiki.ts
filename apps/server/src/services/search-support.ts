@@ -15,6 +15,7 @@ import type {
   SearchHitKind,
   SearchRequest,
   SearchResponse,
+  SearchScope,
   SearchShortQueryHint,
   SearchSort,
   SearchTokenizer,
@@ -89,6 +90,15 @@ export const bestTextWindow = (value: string, terms: readonly string[]): string 
   const start = Math.max(first - 48, 0)
   const end = Math.min(start + 160, value.length)
   return `${start > 0 ? '…' : ''}${highlightedText(value.slice(start, end), terms)}${end < value.length ? '…' : ''}`
+}
+
+/** What a stored search row is matched against. `searchable` is everything, already in lower case. */
+export const searchedText = (
+  row: { readonly sTitle: string; readonly sDescription: string; readonly sContent: string; readonly searchable: string },
+  scope: SearchScope,
+): string => {
+  if (scope === 'all') return row.searchable
+  return (scope === 'title' ? row.sTitle : `${row.sTitle}\n${row.sDescription}\n${row.sContent}`).toLowerCase()
 }
 
 export interface SnippetChoice {

@@ -23,6 +23,7 @@ import {
   type SearchIndexStatus,
   type SearchRequest,
   type SearchResponse,
+  type SearchScope,
   type SearchTokenizer,
 } from '../../services/search.ts'
 import type { ElasticsearchClient } from './client.ts'
@@ -37,6 +38,11 @@ import {
 } from './index-management.ts'
 
 const SEARCH_FIELDS = ['title^4', 'description^2', 'content', 'comments', 'assets', 'assets.filename'] as const
+const SCOPE_FIELDS: Record<SearchScope, readonly string[]> = {
+  all: SEARCH_FIELDS,
+  title: ['title^4'],
+  page: ['title^4', 'description^2', 'content'],
+}
 const HIGHLIGHT_FIELDS = ['title', 'description', 'content', 'comments', 'assets'] as const
 const MAX_PREDICATE_CANDIDATES = 10_000
 const ACL_TERMS_CHUNK_SIZE = 2_000
@@ -216,7 +222,7 @@ export const createElasticsearchSearchIndexer = (deps: ElasticsearchSearchIndexe
       if (parsed.positive.length === 0 && parsed.phrases.length === 0) return emptyResponse(query, request)
       if (typeof access === 'object' && access.readablePaths.length === 0) return emptyResponse(query, request)
 
-      const fields = request.scope === 'title' ? ['title^4'] : SEARCH_FIELDS
+      const fields = SCOPE_FIELDS[request.scope]
       const must = [
         ...parsed.positive.map((term) => textMatch(term, fields, false)),
         ...parsed.phrases.map((phrase) => textMatch(phrase, fields, true)),

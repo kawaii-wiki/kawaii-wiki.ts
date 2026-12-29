@@ -42,6 +42,7 @@ const repositoryDocumentationSources: readonly RepositoryDocumentationSource[] =
   { path: 'docs/reference/configuration', title: '環境変数リファレンス', description: 'サーバー設定とSecretの完全な一覧。', sourcePath: '../../../docs/CONFIGURATION.md' },
   { path: 'docs/reference/upgrading', title: '更新とロールバック', description: 'バックアップを前提とした安全な更新手順。', sourcePath: '../../../docs/UPGRADING.md' },
   { path: 'docs/reference/api', title: 'API互換性ポリシー', description: 'REST/OpenAPIの1.x安定性方針。', sourcePath: '../../../docs/API.md' },
+  { path: 'docs/reference/mcp', title: 'MCPサーバー', description: '個人用APIキーで使うMCPサーバーの設定、ツール、制限。', sourcePath: '../../../docs/MCP.md' },
   { path: 'docs/reference/deploy-free', title: '低コストデプロイ', description: '無料・低コスト環境へのデプロイガイド。', sourcePath: '../../../docs/DEPLOY_FREE.md' },
   { path: 'docs/reference/design', title: 'アーキテクチャ', description: '設計、データフロー、検索、型安全性。', sourcePath: '../../../docs/DESIGN.md' },
   { path: 'docs/reference/handoff', title: '実装ハンドオフ', description: '実装状況、判断、拡張方法、注意点。', sourcePath: '../../../docs/HANDOFF.md' },
@@ -282,6 +283,10 @@ RailwayではVolumeのDaily/Weekly/Monthlyバックアップを設定できま�
 管理 → システム → 開発者APIから入口を開けます。APIキーは管理 → ユーザーと権限 → セキュリティで作成し、\`Authorization: Bearer ...\` で送ります。Web画面と同じロール・ページルールが適用されます。
 
 GraphQLは現在未対応です。存在しない機能を暗黙に提供せず、認可・監査・レート制限をRESTと共有できる形で設計してから追加します。
+
+## MCP
+
+MCPに対応したプログラムは、\`/api/mcp\` で利用者の代わりにWikiを読み、許可されていれば変更できます。自分のプロフィールページの「APIキー」で個人用キーを作り、必要なことだけを許可します。管理者が作るAPIキーとは別のもので、REST APIには使えません。
 
 ## Webhook
 

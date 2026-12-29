@@ -288,6 +288,28 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS api_keys_expires_idx ON api_keys(expires_at);
     CREATE INDEX IF NOT EXISTS api_keys_revoked_idx ON api_keys(revoked_at);
 
+    CREATE TABLE IF NOT EXISTS personal_api_keys (
+      id           TEXT PRIMARY KEY,
+      user_id      TEXT NOT NULL,
+      name         TEXT NOT NULL,
+      key_hash     TEXT NOT NULL UNIQUE,
+      scopes       TEXT NOT NULL,
+      expires_at   INTEGER,
+      last_used_at INTEGER,
+      revoked_at   INTEGER,
+      issued_at    INTEGER NOT NULL,
+      created_at   INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS personal_api_keys_user_idx ON personal_api_keys(user_id);
+
+    CREATE TABLE IF NOT EXISTS idempotency_keys (
+      id           TEXT PRIMARY KEY,
+      request_hash TEXT NOT NULL,
+      result       TEXT,
+      created_at   INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idempotency_keys_created_idx ON idempotency_keys(created_at);
+
     CREATE TABLE IF NOT EXISTS groups (
       id          TEXT PRIMARY KEY,
       key         TEXT NOT NULL UNIQUE,

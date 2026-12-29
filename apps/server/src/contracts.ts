@@ -39,6 +39,7 @@ export type {
 } from './services/admin.ts'
 export type { AuthzGroupView } from './services/authz.ts'
 export type { ApiKeyView } from './services/api-keys.ts'
+export type { OwnedPersonalApiKeyView, PersonalApiKeyView, PersonalApiKeyStatus } from './services/personal-api-keys.ts'
 export type {
   WebhookSubscriptionView,
   WebhookDeliveryView,

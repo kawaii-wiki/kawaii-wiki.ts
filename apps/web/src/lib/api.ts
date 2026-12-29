@@ -22,6 +22,8 @@ import type {
   AssetView as ServerAssetView,
   CommentView as ServerCommentView,
   AdminUserView as ServerAdminUserView,
+  OwnedPersonalApiKeyView,
+  PersonalApiKeyView,
   WebhookDeliveryView as ServerWebhookDeliveryView,
   BaseDetail,
   BaseOfPage,
@@ -34,6 +36,7 @@ import type {
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
+  ApiKeyScope,
   Json,
   ViewConfig,
   ExtractedCalendarEvent,
@@ -46,6 +49,7 @@ import type {
 import { API_BASE_URL } from './url'
 import { friendlyErrorMessage } from './friendlyErrors'
 
+export type { OwnedPersonalApiKeyView, PersonalApiKeyView } from '@kawaii-wiki/server/contracts'
 export type {
   BuiltInNavItem,
   BuiltInNavKey,
@@ -1284,6 +1288,18 @@ export const Api = {
     call<{ apiKey: ApiKeyView; secret: string }>(client().api.admin['api-keys'].post(body)),
   adminRevokeApiKey: (id: string) =>
     call<{ apiKey: ApiKeyView }>(client().api.admin['api-keys']({ id }).delete()).then((d) => d.apiKey),
+  adminPersonalApiKeys: () =>
+    call<{ apiKeys: OwnedPersonalApiKeyView[] }>(client().api.admin['personal-api-keys'].get()).then((d) => d.apiKeys),
+  adminRevokePersonalApiKey: (id: string) =>
+    call<{ apiKey: OwnedPersonalApiKeyView }>(client().api.admin['personal-api-keys']({ id }).delete()).then((d) => d.apiKey),
+  personalApiKeys: () =>
+    call<{ apiKeys: PersonalApiKeyView[] }>(client().api.me['api-keys'].get()).then((d) => d.apiKeys),
+  createPersonalApiKey: (body: { name: string; scopes: ApiKeyScope[]; expiresAt: number | null }) =>
+    call<{ apiKey: PersonalApiKeyView; secret: string }>(client().api.me['api-keys'].post(body)),
+  rotatePersonalApiKey: (id: string) =>
+    call<{ apiKey: PersonalApiKeyView; secret: string }>(client().api.me['api-keys']({ id }).rotate.post()),
+  revokePersonalApiKey: (id: string) =>
+    call<{ apiKey: PersonalApiKeyView }>(client().api.me['api-keys']({ id }).delete()).then((d) => d.apiKey),
   adminWebhooks: () =>
     call<{ webhooks: WebhookSubscriptionView[] }>(client().api.admin.webhooks.get()).then((d) => d.webhooks),
   adminCreateWebhook: (body: {

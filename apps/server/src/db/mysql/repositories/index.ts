@@ -9,6 +9,8 @@ import { createMysqlOidcStateRepository } from './oidc-states.ts'
 import { createMysqlPasskeyRepository } from './passkeys.ts'
 import { createMysqlTotpRepository } from './totp.ts'
 import { createMysqlApiKeyRepository } from './api-keys.ts'
+import { createMysqlPersonalApiKeyRepository } from './personal-api-keys.ts'
+import { createMysqlIdempotencyKeyRepository } from './idempotency-keys.ts'
 import { createMysqlPageShareRepository } from './page-shares.ts'
 import { createMysqlAnalyticsRepository } from './analytics.ts'
 import { createMysqlLinkPreviewRepository } from './link-previews.ts'
@@ -36,6 +38,8 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   passkeys: createMysqlPasskeyRepository(db),
   totp: createMysqlTotpRepository(db),
   apiKeys: createMysqlApiKeyRepository(db),
+  personalApiKeys: createMysqlPersonalApiKeyRepository(db),
+  idempotencyKeys: createMysqlIdempotencyKeyRepository(db),
   pageShares: createMysqlPageShareRepository(db),
   analytics: createMysqlAnalyticsRepository(db),
   linkPreviews: createMysqlLinkPreviewRepository(db),

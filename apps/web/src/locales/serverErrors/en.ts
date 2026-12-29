@@ -103,6 +103,7 @@ export const en = [
   // Administration
   'API key name is required',
   'API key name must be 100 characters or fewer',
+  'An API key needs the page:read scope',
   'Accent color must be a hex color like #c2185b',
   'At least one event type is required',
   'Default editor must be Markdown or visual',
@@ -116,7 +117,9 @@ export const en = [
   'Rule pattern is required',
   'Session lifetime must be between 5 minutes and 365 days',
   'Site title is required',
+  'This API key was revoked or has expired; create a new one',
   'Unknown API key role',
+  'Unknown API key scope',
   'Unknown action',
   'Unknown auth provider',
   'Unknown automation rule type',
