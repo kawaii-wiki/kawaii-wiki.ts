@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { SpaceAccess } from '@kawaii-wiki/core'
-import { Api, type ImportResult, type SpaceSubjectView, type SpaceView } from '@/lib/api'
+import { Api, type SpaceSubjectView, type SpaceView } from '@/lib/api'
 import { downloadBlob } from '@/lib/download'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
+import { importSummary } from '@/lib/importResults'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
 import { useDialogs } from '@/composables/useDialogs'
@@ -111,16 +112,17 @@ const exportSpace = (format: 'json' | 'zip'): Promise<boolean> =>
 async function importPages(files: FileList | null): Promise<void> {
   const file = files?.[0]
   if (!file) return
-  let results: ImportResult[] = []
+  let summary = ''
+  let isComplete = false
   const done = await run(async () => {
     const manifest = JSON.parse(await file.text()) as Parameters<typeof Api.importSpace>[1]
-    results = await Api.importSpace(props.space.key, manifest, skipExisting.value ? 'skip' : 'upsert')
+    const result = await Api.importSpace(props.space.key, manifest, skipExisting.value ? 'skip' : 'upsert')
+    summary = importSummary(result)
+    isComplete = [...result.results, ...result.bases].every(({ ok }) => ok)
   }, '')
   if (!done) return
-  const failed = results.filter(({ ok }) => !ok).length
-  const counts = { imported: results.length - failed, total: results.length }
-  if (failed) error.value = t('importedPagesPartly', { ...counts, failed })
-  else toast.success(t('importedPages', counts))
+  if (isComplete) toast.success(summary)
+  else error.value = summary
   await pagesStore.refresh()
   emit('changed')
 }

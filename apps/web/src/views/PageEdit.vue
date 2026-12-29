@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '@/lib/friendlyErrors'
-import { ref, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, provide, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { normalizePath, spaceKeyOf } from '@kawaii-wiki/core'
 import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type UserPreferenceMap } from '@/lib/api'
@@ -12,6 +12,7 @@ import { usePresence } from '@/composables/usePresence'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { assetFolderFromPagePath, attachmentsForPage } from '@/lib/assets'
 import { moveEffects } from '@/lib/pageMove'
+import { baseInsertionKey } from '@/lib/editorActions'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
@@ -34,6 +35,7 @@ import {
 const MarkdownEditor = defineAsyncComponent(() => import('@/components/MarkdownEditor.vue'))
 const CollabEditor = defineAsyncComponent(() => import('@/components/CollabEditor.vue'))
 const VisualEditor = defineAsyncComponent(() => import('@/components/VisualEditor.vue'))
+const BaseInsertDialog = defineAsyncComponent(() => import('@/components/bases/BaseInsertDialog.vue'))
 const PageAttachments = defineAsyncComponent(() => import('@/components/PageAttachments.vue'))
 
 const route = useRoute()
@@ -222,6 +224,16 @@ function switchEditorView(view: EditorView): void {
   openedFromEditor = view === 'settings'
 }
 const attachmentUploading = ref(false)
+
+const insertBase = ref<((markdown: string) => void) | null>(null)
+provide(baseInsertionKey, (insert) => {
+  if (originalPath.value) insertBase.value = insert
+  else toast.show(t('baseNeedsSavedPage'))
+})
+function onBaseChosen(markdown: string): void {
+  insertBase.value?.(markdown)
+  insertBase.value = null
+}
 
 const saveStatus = computed(() => {
   if (saving.value) return t('saving')
@@ -901,6 +913,7 @@ async function archive(): Promise<void> {
       <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
     </template>
     <MarkdownEditor v-else v-model="content" :asset-folder="assetFolder" />
+    <BaseInsertDialog v-if="originalPath" :open="Boolean(insertBase)" :page="originalPath" @close="insertBase = null" @insert="onBaseChosen" />
     <section class="mt-6 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-4">
       <h2 class="font-semibold">{{ t('attachments') }}</h2>
       <p class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('attachmentUploadHint') }}</p>

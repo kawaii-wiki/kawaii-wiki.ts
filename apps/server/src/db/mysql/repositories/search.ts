@@ -12,7 +12,7 @@
  * so the actual match set is decided by the shared substring filter, not by the
  * dialect's full-text ranking.
  */
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, notLike } from 'drizzle-orm'
 import { isPersonalPath, toPlainText } from '@kawaii-wiki/core'
 import { containsCjk, parseSearchQuery } from '../../../services/search-query.ts'
 import {
@@ -39,13 +39,16 @@ import {
   type SearchTokenizer,
 } from '../../../services/search.ts'
 import type { MysqlClient, MysqlDb } from '../client.ts'
+import { COMMENTS_OFF_PATTERN } from '../../../repositories/comments.ts'
 import { assets, pageAssetRefs, pageComments, pages } from '../schema.ts'
 import { syncMysqlPageAssetReferences } from './asset-references.ts'
 
 type PageRow = typeof pages.$inferSelect
 
 const commentTextForPage = async (db: MysqlDb, pageId: string): Promise<string> => {
-  const rows = await db.select({ body: pageComments.body }).from(pageComments).where(eq(pageComments.pageId, pageId))
+  const rows = await db.select({ body: pageComments.body }).from(pageComments)
+    .innerJoin(pages, eq(pages.id, pageComments.pageId))
+    .where(and(eq(pageComments.pageId, pageId), notLike(pages.labels, COMMENTS_OFF_PATTERN)))
   return rows.map((row) => toPlainText(row.body)).join('\n')
 }
 
@@ -150,7 +153,7 @@ export const createMysqlSearchIndexer = (
          AND (? IS NULL OR p.space_key = ?)
          AND (? IS NULL OR p.locale = ?)
          AND (? IS NULL OR p.author_id = ?
-              OR lower(coalesce(u.name, '')) LIKE ? OR lower(coalesce(u.email, '')) LIKE ?)
+              OR lower(coalesce(u.name, '')) LIKE ?)
          AND (? IS NULL OR p.updated_at >= ?)
          AND (? IS NULL OR p.updated_at <= ?)
        LIMIT ${limit}`,
@@ -173,7 +176,6 @@ export const createMysqlSearchIndexer = (
         locale,
         author,
         author,
-        authorLike,
         authorLike,
         updatedAfter,
         updatedAfter,
@@ -273,7 +275,9 @@ export const createMysqlSearchIndexer = (
       const commentsByPage = new Map<string, string[]>()
       const assetsByPage = new Map<string, string[]>()
       if (ids.length) {
-        for (const row of await db.select({ pageId: pageComments.pageId, body: pageComments.body }).from(pageComments).where(inArray(pageComments.pageId, ids))) {
+        for (const row of await db.select({ pageId: pageComments.pageId, body: pageComments.body }).from(pageComments)
+          .innerJoin(pages, eq(pages.id, pageComments.pageId))
+          .where(and(inArray(pageComments.pageId, ids), notLike(pages.labels, COMMENTS_OFF_PATTERN)))) {
           commentsByPage.set(row.pageId, [...(commentsByPage.get(row.pageId) ?? []), toPlainText(row.body)])
         }
         for (const row of await db.select({ pageId: pageAssetRefs.pageId, filename: assets.filename, folder: assets.folder }).from(pageAssetRefs).innerJoin(assets, eq(assets.id, pageAssetRefs.assetId)).where(inArray(pageAssetRefs.pageId, ids))) {

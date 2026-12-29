@@ -26,6 +26,7 @@ const fixedText: Record<string, MessageKey> = {
   Platform: 'blockPlatform',
   'Popular pages': 'blockPopularPages',
   'Recent changes': 'recentChanges',
+  'This table is shown in the wiki.': 'blockBaseNote',
   'Twitch embed': 'blockTwitchEmbed',
   'Watch stream': 'blockWatchStream',
   'YouTube embed': 'blockYouTubeEmbed',

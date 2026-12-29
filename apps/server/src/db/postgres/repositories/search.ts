@@ -8,7 +8,7 @@
  * highlighting, ACL filtering, and hit shaping reuse the dialect-neutral helpers
  * in `services/search-support.ts` — the same code the SQLite trigram path uses.
  */
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, notLike } from 'drizzle-orm'
 import { isPersonalPath, toPlainText } from '@kawaii-wiki/core'
 import { containsCjk, parseSearchQuery } from '../../../services/search-query.ts'
 import {
@@ -36,13 +36,16 @@ import {
   type SearchTokenizer,
 } from '../../../services/search.ts'
 import type { PostgresClient, PostgresDb } from '../client.ts'
+import { COMMENTS_OFF_PATTERN } from '../../../repositories/comments.ts'
 import { assets, pageAssetRefs, pageComments, pages } from '../schema.ts'
 import { syncPostgresPageAssetReferences } from './asset-references.ts'
 
 type PageRow = typeof pages.$inferSelect
 
 const commentTextForPage = async (db: PostgresDb, pageId: string): Promise<string> => {
-  const rows = await db.select({ body: pageComments.body }).from(pageComments).where(eq(pageComments.pageId, pageId))
+  const rows = await db.select({ body: pageComments.body }).from(pageComments)
+    .innerJoin(pages, eq(pages.id, pageComments.pageId))
+    .where(and(eq(pageComments.pageId, pageId), notLike(pages.labels, COMMENTS_OFF_PATTERN)))
   return rows.map((row) => toPlainText(row.body)).join('\n')
 }
 
@@ -143,7 +146,7 @@ export const createPostgresSearchIndexer = (
         AND (${spaceKey}::text IS NULL OR p.space_key = ${spaceKey})
         AND (${locale}::text IS NULL OR p.locale = ${locale})
         AND (${author}::text IS NULL OR p.author_id = ${author}
-             OR lower(coalesce(u.name, '')) LIKE ${authorLike} OR lower(coalesce(u.email, '')) LIKE ${authorLike})
+             OR lower(coalesce(u.name, '')) LIKE ${authorLike})
         AND (${updatedAfter}::bigint IS NULL OR p.updated_at >= ${updatedAfter})
         AND (${updatedBefore}::bigint IS NULL OR p.updated_at <= ${updatedBefore})
       LIMIT ${limit}
@@ -239,7 +242,9 @@ export const createPostgresSearchIndexer = (
       const commentsByPage = new Map<string, string[]>()
       const assetsByPage = new Map<string, string[]>()
       if (ids.length) {
-        for (const row of await db.select({ pageId: pageComments.pageId, body: pageComments.body }).from(pageComments).where(inArray(pageComments.pageId, ids))) {
+        for (const row of await db.select({ pageId: pageComments.pageId, body: pageComments.body }).from(pageComments)
+          .innerJoin(pages, eq(pages.id, pageComments.pageId))
+          .where(and(inArray(pageComments.pageId, ids), notLike(pages.labels, COMMENTS_OFF_PATTERN)))) {
           commentsByPage.set(row.pageId, [...(commentsByPage.get(row.pageId) ?? []), toPlainText(row.body)])
         }
         for (const row of await db.select({ pageId: pageAssetRefs.pageId, filename: assets.filename, folder: assets.folder }).from(pageAssetRefs).innerJoin(assets, eq(assets.id, pageAssetRefs.assetId)).where(inArray(pageAssetRefs.pageId, ids))) {

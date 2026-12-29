@@ -13,6 +13,7 @@ import { createDb, type DB } from '../db/client.ts'
 import { createSqliteAssetTextRepository } from '../db/repositories/asset-texts.ts'
 import { createSqliteDatabaseAdapter } from './database-adapter.ts'
 import { createApp, type App } from './app.ts'
+import { createRateLimiter } from './rate-limit.ts'
 import { testEnv } from './test-support.ts'
 import type { Env } from '../env.ts'
 
@@ -32,6 +33,8 @@ const createFixture = (change: (env: Env) => Env = (env) => env): App => {
     database: createSqliteDatabaseAdapter(db),
     env: change(testEnv(dir)),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
+    // A refused request would hide what the route answers.
+    rateLimiterFactory: () => createRateLimiter(Number.MAX_SAFE_INTEGER, TIMEOUT_MS),
   })
   open.push({ db, app, dir })
   return app
@@ -86,7 +89,7 @@ const readText = async (app: App, assetId: string, text: string): Promise<void> 
   })
 }
 
-const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'HIDDEN-ATTACHMENT', 'HIDDEN-SPACE', 'hidden-file']
+const SECRETS = ['HIDDEN-TITLE', 'HIDDEN-BODY', 'HIDDEN-ATTACHMENT', 'HIDDEN-SPACE', 'HIDDEN-BASE', 'hidden-file']
 const PATH_TOKEN = 'hidden-path'
 
 const allowReviews = (app: App, admin: { token: string }): Promise<unknown> =>
@@ -94,7 +97,7 @@ const allowReviews = (app: App, admin: { token: string }): Promise<unknown> =>
     pathPrefix: '', requiredApprovals: 1, separateDuties: false, reviewers: [], validDays: null, remindDays: 14,
   }, admin.token)
 
-/** Everything a hidden page touches: body, label, comment, asset, the text of an attachment, link, revision, review and an old path. */
+/** Everything a hidden page touches: body, label, comment, asset, the text of an attachment, link, revision, review, Base and an old path. */
 const addHiddenPage = async (
   app: App,
   admin: { token: string },
@@ -113,7 +116,11 @@ const addHiddenPage = async (
   await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, author.token)
   await send(app, 'POST', '/api/page/comments', { path, body: 'HIDDEN-BODY comment' }, author.token)
   await send(app, 'POST', '/api/page/review/submit', { path, message: 'HIDDEN-BODY message' }, author.token)
-  return [oldPath, path, asset.url, attachment.url]
+  const { base } = await send(app, 'POST', '/api/bases', {
+    page: path, name: 'HIDDEN-BASE', properties: [{ name: 'HIDDEN-BASE', type: 'text' }],
+  }, author.token)
+  await send(app, 'POST', `/api/bases/${base.id}/rows`, { title: 'HIDDEN-TITLE' }, author.token)
+  return [oldPath, path, asset.url, attachment.url, `/api/bases/${base.id}`]
 }
 
 /** Routes that wait for events or call other sites. */
@@ -130,8 +137,11 @@ const urlOf = (route: string, value = 'unknown-value-0000'): string => route.rep
 const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): Promise<string[]> => {
   const leaks: string[] = []
   const routes = readableRoutes(app)
-  const pagePaths = hiddenPaths.filter((path) => !path.startsWith('/assets/'))
-  const spaceKeys = [...new Set(pagePaths.map((path) => path.split('/')[0]!))]
+  const pagePaths = hiddenPaths.filter((path) => !path.startsWith('/'))
+  const names = [
+    ...new Set(pagePaths.map((path) => path.split('/')[0]!)),
+    ...hiddenPaths.filter((path) => path.startsWith('/api/bases/')).map((path) => path.split('/').at(-1)!),
+  ]
   const targets = [
     ...routes.flatMap((route) => {
       const url = urlOf(route)
@@ -142,7 +152,7 @@ const sweep = async (app: App, hiddenPaths: readonly string[], token?: string): 
           // An error may repeat the path that was asked for, so only the content counts here.
           url: `${url}?path=${path}${extra}`, secrets: SECRETS,
         }))),
-        ...(url === route ? [] : spaceKeys.map((key) => ({ url: urlOf(route, key), secrets: SECRETS }))),
+        ...(url === route ? [] : names.map((name) => ({ url: urlOf(route, name), secrets: SECRETS }))),
       ]
     }),
     ...pagePaths.flatMap((path) => [`/${path}`, `/ui/${path}`].map((url) => ({ url, secrets: SECRETS }))),
@@ -230,11 +240,11 @@ describe('page access', () => {
 
     await request(app, 'GET', '/api/page?path=docs/open')
 
-    // Counts give a space away as well as names, so whole answers are compared. Reading adds views and audit entries,
-    // and sign-in is rate limited. The audit log has a test of its own in spaces.test.ts.
+    // Counts give a space away as well as names, so whole answers are compared. Reading adds views and audit entries.
+    // The audit log has a test of its own in spaces.test.ts.
     const answers = async (token?: string): Promise<Map<string, string>> => {
       const found = new Map<string, string>()
-      for (const route of readableRoutes(app).filter((path) => path !== '/api/admin/audit' && !path.startsWith('/api/auth/'))) {
+      for (const route of readableRoutes(app).filter((path) => path !== '/api/admin/audit')) {
         for (const url of [urlOf(route), `${urlOf(route)}?q=HIDDEN`, `${urlOf(route)}?path=docs/open`]) {
           const response = await request(app, 'GET', url, { token })
           found.set(url, `${response.status} ${(await response.text()).replace(/"(exportedAt|serverTime|generatedAt|views|totalViews|lastViewedAt)":("[^"]*"|\d+)/g, '')}`)

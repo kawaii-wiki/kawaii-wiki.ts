@@ -1,6 +1,7 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, notLike } from 'drizzle-orm'
 import { toPlainText } from '@kawaii-wiki/core'
 import type { MysqlDb } from '../client.ts'
+import { COMMENTS_OFF_PATTERN } from '../../../repositories/comments.ts'
 import { assets, pageAssetRefs, pageComments, pages, users } from '../schema.ts'
 import type { ElasticsearchSearchDataSource, PageIndexRecord } from '../../../search/elasticsearch/search.ts'
 import type { PageIndexSource } from '../../../search/elasticsearch/document.ts'
@@ -38,7 +39,8 @@ export const createMysqlElasticsearchDataSource = (db: MysqlDb): ElasticsearchSe
     const comments = (await db
       .select({ body: pageComments.body })
       .from(pageComments)
-      .where(eq(pageComments.pageId, pageId)))
+      .innerJoin(pages, eq(pages.id, pageComments.pageId))
+      .where(and(eq(pageComments.pageId, pageId), notLike(pages.labels, COMMENTS_OFF_PATTERN))))
       .map((comment) => toPlainText(comment.body))
       .join('\n')
     const assetText = (await db

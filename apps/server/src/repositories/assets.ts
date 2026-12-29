@@ -24,14 +24,36 @@ export interface PageAssetReferenceRecord {
   readonly assetId: string
 }
 
+/** A page that uses an asset, with what decides who may see the page. */
+export interface AssetUse {
+  readonly assetId: string
+  readonly page: Pick<AssetPageRecord, 'id' | 'path' | 'status' | 'publishAt'>
+}
+
+/**
+ * What the cells of file properties of a Base use, and the files a property starts with: a row uses
+ * them as much as a page uses what its text shows. `pageId` is the row's page, or the Base's.
+ */
+export const fileReferences = (
+  cells: readonly { readonly pageId: string; readonly value: string }[],
+  properties: readonly { readonly pageId: string; readonly config: string }[],
+): PageAssetReferenceRecord[] => [
+  ...cells.flatMap(({ pageId, value }) => (JSON.parse(value) as string[]).map((assetId) => ({ pageId, assetId }))),
+  ...properties.flatMap(({ pageId, config }) => ((JSON.parse(config) as { default?: string[] }).default ?? []).map((assetId) => ({ pageId, assetId }))),
+]
+
 export interface AssetRepository {
   listActive(folder?: string): Promise<AssetRecord[]>
   listDeleted(): Promise<AssetRecord[]>
   findActive(id: string): Promise<AssetRecord | undefined>
   findDeleted(id: string): Promise<AssetRecord | undefined>
-  findActiveByStorageName(storageName: string): Promise<AssetRecord | undefined>
+  /** Also a file in the trash. */
+  findByStorageName(storageName: string): Promise<AssetRecord | undefined>
   listActivePages(): Promise<AssetPageRecord[]>
+  /** What these pages use: in their text, or as a row or the page of a Base. */
   listReferences(pageIds: readonly string[]): Promise<PageAssetReferenceRecord[]>
+  /** The published or draft pages that use these assets, leaving out deleted and archived ones. */
+  listPagesOfAssets(assetIds: readonly string[]): Promise<AssetUse[]>
   insertReferences(pageIds: readonly string[], assetId: string): Promise<void>
   listAffectedPageIds(assetId: string): Promise<string[]>
   listAccessPaths(storageName: string): Promise<string[]>

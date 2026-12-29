@@ -2,7 +2,7 @@ import { t } from 'elysia'
 import { type Principal, can, unauthorized } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import { isPublished } from '../../services/page-access.ts'
-import type { EventBus, PageEvent, WikiEvent } from '../../realtime/bus.ts'
+import type { BaseEvent, EventBus, PageEvent, WikiEvent } from '../../realtime/bus.ts'
 import { createCollabRuntime, createPresenceRuntime } from '../../realtime/runtime.ts'
 import type { CollabSeed } from '../../realtime/collab.ts'
 import { HttpError, unwrap } from '../errors.ts'
@@ -25,7 +25,9 @@ export const COLLAB_REFUSED = 4403
 export const COLLAB_ROOM_GONE = 4409
 
 /** The event as this principal may see it, or null when it would reveal a hidden page. */
-const visibleEvent = async (services: Services, principal: Principal, event: PageEvent): Promise<PageEvent | null> => {
+const visibleEvent = async (services: Services, principal: Principal, event: PageEvent | BaseEvent): Promise<PageEvent | BaseEvent | null> => {
+  // An event about a hidden row would tell that the row exists.
+  if (event.type === 'base:changed') return await services.bases.canSee(principal, event.base, event.row) ? event : null
   const page = await services.pages.findAny(event.path)
   const known = page
     ? await services.pageAccess.canKnow(principal, page)

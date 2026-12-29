@@ -283,8 +283,8 @@ describe.each(drivers)('%s cross-driver service contract', (driver, create) => {
       )
 
       await Bun.sleep(75)
-      expect(seenA.filter((event) => 'path' in event && event.path === fromA.path)).toHaveLength(1)
-      expect(seenB.filter((event) => 'path' in event && event.path === fromB.path)).toHaveLength(1)
+      expect(seenA.filter((event) => event.type === 'page:changed' && event.path === fromA.path)).toHaveLength(1)
+      expect(seenB.filter((event) => event.type === 'page:changed' && event.path === fromB.path)).toHaveLength(1)
     } finally {
       busA.close()
       busB.close()

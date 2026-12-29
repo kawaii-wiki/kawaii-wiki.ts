@@ -1,7 +1,21 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { assets, pageAssetRefs, pages } from '../schema.ts'
-import type { AssetRepository } from '../../repositories/assets.ts'
+import { assets, baseCells, baseProperties, bases, pageAssetRefs, pages } from '../schema.ts'
+import { type AssetRepository, fileReferences } from '../../repositories/assets.ts'
+
+const CHUNK = 500
+const chunksOf = <T>(items: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(items.length / CHUNK) }, (_, index) => items.slice(index * CHUNK, (index + 1) * CHUNK))
+
+/** What Bases use; with an id, only the cells that may name it. */
+const baseReferences = async (db: DB, assetId?: string) => fileReferences(
+  await db.select({ pageId: baseCells.rowId, value: baseCells.value }).from(baseCells)
+    .innerJoin(baseProperties, eq(baseProperties.id, baseCells.propertyId))
+    .where(and(eq(baseProperties.type, 'file'), assetId ? like(baseCells.value, `%"${assetId}"%`) : undefined)).all(),
+  await db.select({ pageId: bases.pageId, config: baseProperties.config }).from(baseProperties)
+    .innerJoin(bases, eq(bases.id, baseProperties.baseId))
+    .where(eq(baseProperties.type, 'file')).all(),
+)
 
 export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
   async listActive(folder) {
@@ -19,17 +33,37 @@ export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
   async findDeleted(id) {
     return db.select().from(assets).where(and(eq(assets.id, id), isNotNull(assets.deletedAt))).get()
   },
-  async findActiveByStorageName(storageName) {
-    return db.select().from(assets).where(and(eq(assets.storageName, storageName), isNull(assets.deletedAt))).get()
+  async findByStorageName(storageName) {
+    return db.select().from(assets).where(eq(assets.storageName, storageName)).get()
   },
   async listActivePages() {
     return db.select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content, status: pages.status, publishAt: pages.publishAt })
       .from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path)).all()
   },
   async listReferences(pageIds) {
-    return pageIds.length
-      ? db.select().from(pageAssetRefs).where(inArray(pageAssetRefs.pageId, [...pageIds])).all()
-      : []
+    if (!pageIds.length) return []
+    const wanted = new Set(pageIds)
+    const found = new Map((await baseReferences(db)).filter(({ pageId }) => wanted.has(pageId)).map((use) => [`${use.pageId} ${use.assetId}`, use]))
+    for (const chunk of chunksOf(pageIds)) {
+      for (const use of db.select().from(pageAssetRefs).where(inArray(pageAssetRefs.pageId, chunk)).all()) found.set(`${use.pageId} ${use.assetId}`, use)
+    }
+    return [...found.values()]
+  },
+  async listPagesOfAssets(assetIds) {
+    if (!assetIds.length) return []
+    const wanted = new Set(assetIds)
+    const uses = (await baseReferences(db)).filter(({ assetId }) => wanted.has(assetId))
+    for (const chunk of chunksOf(assetIds)) uses.push(...db.select().from(pageAssetRefs).where(inArray(pageAssetRefs.assetId, chunk)).all())
+    const found = new Map<string, { id: string; path: string; status: string; publishAt: number | null }>()
+    for (const chunk of chunksOf([...new Set(uses.map(({ pageId }) => pageId))])) {
+      const rows = await db.select({ id: pages.id, path: pages.path, status: pages.status, publishAt: pages.publishAt }).from(pages)
+        .where(and(inArray(pages.id, chunk), eq(pages.lifecycle, 'active'))).all()
+      for (const page of rows) found.set(page.id, page)
+    }
+    return uses.flatMap(({ assetId, pageId }) => {
+      const page = found.get(pageId)
+      return page ? [{ assetId, page }] : []
+    })
   },
   async insertReferences(pageIds, assetId) {
     if (!pageIds.length) return
@@ -40,11 +74,17 @@ export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
       .where(eq(pageAssetRefs.assetId, assetId)).all().map((row) => row.id)
   },
   async listAccessPaths(storageName) {
-    return db.select({ path: pages.path }).from(assets)
+    const shown = db.select({ path: pages.path }).from(assets)
       .innerJoin(pageAssetRefs, eq(pageAssetRefs.assetId, assets.id))
       .innerJoin(pages, eq(pages.id, pageAssetRefs.pageId))
       .where(and(eq(assets.storageName, storageName), eq(pages.lifecycle, 'active')))
-      .all().map((row) => row.path)
+      .all()
+    const asset = db.select({ id: assets.id }).from(assets).where(eq(assets.storageName, storageName)).get()
+    const rows = asset ? (await baseReferences(db, asset.id)).filter(({ assetId }) => assetId === asset.id) : []
+    for (const chunk of chunksOf([...new Set(rows.map(({ pageId }) => pageId))])) {
+      shown.push(...db.select({ path: pages.path }).from(pages).where(and(inArray(pages.id, chunk), eq(pages.lifecycle, 'active'))).all())
+    }
+    return [...new Set(shown.map((row) => row.path))]
   },
   async insert(record) {
     db.insert(assets).values(record).run()

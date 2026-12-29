@@ -13,6 +13,9 @@ import { createAssetService, defaultAssetUrl, type AssetService } from './assets
 import { createAttachmentSearch } from './attachment-search.ts'
 import { createAttachmentTextService, type AttachmentTextService } from './attachment-texts.ts'
 import { createAdminService, type AdminService } from './admin.ts'
+import { createBaseBackupService, type BaseBackupService } from './base-backup.ts'
+import { rowsPartedBy } from './base-rows.ts'
+import { createBaseService, type BaseChange, type BaseService } from './bases.ts'
 import { createCommentService, type CommentService } from './comments.ts'
 import { createAnalyticsService, type AnalyticsService } from './analytics.ts'
 import { createSettingsService, type SettingsService } from './settings.ts'
@@ -60,11 +63,15 @@ export interface ServiceOptions {
   readonly webhookResolver?: WebhookHostnameResolver
   readonly allowPrivateWebhookTargets?: boolean
   readonly webhookPolicy?: Omit<WebhookEnv, 'allowPrivateTargets'>
+  /** Told about every change to a Base, for the audit log and for everyone who has it open. */
+  readonly onBaseChange?: (change: BaseChange) => void
 }
 
 export interface Services {
   readonly pages: PageService
   readonly pageAccess: PageAccessService
+  readonly bases: BaseService
+  readonly baseBackup: BaseBackupService
   readonly search: SearchService
   readonly users: UserService
   readonly assets: AssetService
@@ -195,6 +202,7 @@ export const createServiceLayer = (
     renderMarkdown: (content) => rendererForSettings().renderMarkdown(content),
     defaultLocale: () => settings.public().defaultLocale,
     hides: authz.hides,
+    partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
   })
   const pageAccess = createPageAccessService({
     authz,
@@ -215,22 +223,39 @@ export const createServiceLayer = (
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
     registration: () => settings.public().registration,
   })
+  const assets = createAssetService(repositories.assets, {
+    urlForStorageName: options.assetUrl,
+    searchIndexer,
+    texts: repositories.assetTexts,
+    canSeePage: pageAccess.canSee,
+    authz,
+  })
   const users = createUserService(repositories.users)
   return {
     pages: pageService,
     pageAccess,
+    bases: createBaseService({
+      repository: repositories.bases,
+      pages: pageService,
+      access: pageAccess,
+      assets,
+      users: () => repositories.admin.listUsers(),
+      timeZone: () => settings.public().timezone,
+      onChange: options.onBaseChange,
+    }),
+    baseBackup: createBaseBackupService({
+      repository: repositories.bases,
+      pages: pageService,
+      assets,
+      users: () => repositories.admin.listUsers(),
+      onChange: options.onBaseChange,
+    }),
     search: createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
       urlForStorageName: options.assetUrl ?? defaultAssetUrl,
       searchText: readsAttachments,
     })),
     users,
-    assets: createAssetService(repositories.assets, {
-      urlForStorageName: options.assetUrl,
-      searchIndexer,
-      texts: repositories.assetTexts,
-      canSeePage: pageAccess.canSee,
-      authz,
-    }),
+    assets,
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),
     admin: createAdminService(repositories.admin, authz),
     comments: createCommentService(repositories.comments, searchIndexer, authz),
@@ -287,4 +312,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

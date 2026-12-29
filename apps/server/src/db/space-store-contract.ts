@@ -81,6 +81,7 @@ const move = (paths: ReadonlyArray<readonly [string, string]>, ids: Readonly<Rec
   rewrittenPages: [],
   leaveRedirects: true,
   endSharesAt: null,
+  endedRows: [],
 })
 
 export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: PageShareRepository): Promise<void> => {

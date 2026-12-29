@@ -72,3 +72,14 @@ export type {
   SpaceView,
 } from './services/spaces.ts'
 export type { AccessEffect, CopyPreview, MovePreview, MovePreviewPage } from './services/page-moves.ts'
+export type {
+  BaseDetail,
+  BaseOfPage,
+  BaseQueryAnswer,
+  BaseReferences,
+  BaseRowGroup,
+  BaseRowView,
+  BaseSummary,
+  BaseView,
+  PropertyChange,
+} from './services/bases.ts'

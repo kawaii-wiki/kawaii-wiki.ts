@@ -1,7 +1,9 @@
 import { t, type Static } from 'elysia'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import {
+  can,
   cleanSpaceSettings,
+  forbidden,
   isPersonalPath,
   isPersonalSpaceKey,
   normalizeLinkPath,
@@ -14,6 +16,7 @@ import {
   spaceKeyOf,
   type Principal,
 } from '@kawaii-wiki/core'
+import { contentDisposition } from '../content-disposition.ts'
 import { unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
@@ -24,15 +27,13 @@ import type { AssetView } from '../../services/assets.ts'
 import type { Services } from '../../services/index.ts'
 import { replaceMissingSpaceAdmins } from './spaces.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
+import type { RestoredBase } from '../../services/base-backup.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
 
-const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
+const optionalNumber = t.Optional(t.Union([t.Number(), t.Null()]))
 
-/** HTTP headers are ASCII only, so other characters go in the encoded form that every browser prefers. */
-const contentDisposition = (type: 'inline' | 'attachment', filename: string): string => {
-  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
-  return `${type}; filename="${filename.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encoded}`
-}
+const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 export interface ExportImportRoutesContext {
   readonly logger: StructuredLogger
@@ -44,12 +45,24 @@ export interface ExportImportRoutesContext {
 }
 
 const importedPageSchema = t.Object({
-  path: t.String(), title: t.String(), description: t.Optional(t.String()), icon: t.Optional(t.String()),
+  id: t.Optional(t.String()), path: t.String(), title: t.String(), description: t.Optional(t.String()), icon: t.Optional(t.String()),
   coverUrl: t.Optional(t.String()), coverPosition: t.Optional(t.String()), content: t.String(), labels: t.String(),
   status: t.Optional(t.Union([t.Literal('draft'), t.Literal('in-review'), t.Literal('verified'), t.Literal('outdated')])),
   locale: t.Optional(t.String()), navOrder: t.Optional(t.Union([t.Number(), t.Null()])), pinned: t.Optional(t.Boolean()),
+  ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
   reviews: t.Optional(t.Array(t.Unknown())),
 })
+
+const importedBaseSchema = t.Object({
+  id: t.String(), page: t.String(), name: t.String(), description: t.String(), createdAt: t.Number(),
+  kind: t.Union([t.Literal('page'), t.Literal('inline')]), lifecycle: t.Union([t.Literal('active'), t.Literal('archived')]),
+  properties: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown() })),
+  views: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown(), page: t.Union([t.String(), t.Null()]) })),
+  rows: t.Array(t.Object({ page: t.String(), values: t.Record(t.String(), t.Unknown()) })),
+})
+type ImportedPage = Static<typeof importedPageSchema>
+type ImportedBase = Static<typeof importedBaseSchema>
+type BaseImportResult = { id: string; name: string; ok: boolean; error?: string } & Partial<RestoredBase>
 
 const importedSpaceSchema = t.Object({
   key: t.String({ minLength: 1 }),
@@ -82,6 +95,7 @@ export const createExportImportRoutes = ({
       manifestVersion: 1,
       exportedAt: new Date().toISOString(),
       pages: pages.map((page) => ({
+        id: page.id,
         path: page.path,
         title: page.title,
         description: page.description,
@@ -103,6 +117,7 @@ export const createExportImportRoutes = ({
         reviews: reviews.get(page.id) ?? [],
       })),
       assets: assets.map((asset) => ({ ...asset, archivePath: `assets/${asset.storageName}` })),
+      bases: await services.baseBackup.export(pages),
     }
   }
 
@@ -128,11 +143,13 @@ export const createExportImportRoutes = ({
 
   const importPages = async (
     services: Services,
-    pages: ReadonlyArray<Static<typeof importedPageSchema>>,
+    pages: readonly ImportedPage[],
     principal: Principal | null,
     conflictPolicy: 'upsert' | 'skip' = 'upsert',
   ): Promise<Array<{ path: string; ok: boolean; error?: string }>> => {
     const results: Array<{ path: string; ok: boolean; error?: string }> = []
+    const owners = new Set<string>()
+    for (const id of new Set(pages.map(({ ownerId }) => ownerId))) if (id && await services.users.findById(id)) owners.add(id)
     for (const source of pages) {
       try {
         const existing = await services.pages.getByPath(source.path)
@@ -148,6 +165,10 @@ export const createExportImportRoutes = ({
           coverPosition: source.coverPosition,
           labels: parseJsonStringArray(source.labels),
           status: source.status,
+          // An owner from another server is nobody here.
+          ownerId: source.ownerId && !owners.has(source.ownerId) ? undefined : source.ownerId,
+          reviewAt: source.reviewAt,
+          publishAt: source.publishAt,
           locale: source.locale,
           navOrder: source.navOrder,
           pinned: source.pinned,
@@ -161,6 +182,30 @@ export const createExportImportRoutes = ({
         results.push({ path: result.page.path, ok: true })
       } catch (error) {
         results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    return results
+  }
+
+  /** After the pages, because a Base belongs to one and its rows are pages. */
+  const importBases = async (
+    services: Services,
+    { pages, bases = [] }: { readonly pages: readonly ImportedPage[]; readonly bases?: readonly ImportedBase[] },
+    principal: Principal | null,
+    conflictPolicy: 'upsert' | 'skip' = 'upsert',
+    mayRestore: (base: ImportedBase) => Promise<boolean> = async () => true,
+  ): Promise<BaseImportResult[]> => {
+    const paths = new Map(pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
+    const results: BaseImportResult[] = []
+    for (const base of bases) {
+      const { id, name } = base
+      if (!await mayRestore(base)) {
+        results.push({ id, name, ok: false, error: forbidden('This Base belongs to a page that you cannot change here').message })
+      } else if (conflictPolicy === 'skip' && await services.baseBackup.homeOf(id) !== null) {
+        results.push({ id, name, ok: true })
+      } else {
+        const restored = await services.baseBackup.restore(principal, base, (oldId) => paths.get(oldId))
+        results.push({ id, name, ...(restored.ok ? { ok: true, ...restored.value } : { ok: false, error: restored.error.message }) })
       }
     }
     return results
@@ -249,6 +294,7 @@ export const createExportImportRoutes = ({
       const restored = new Set(spaces.filter((space) => space.restored).map(({ key }) => key))
       const writer = principal && await services.spaces.asRestorer(principal, [...restored].filter(isPersonalSpaceKey))
       const results = await importPages(services, body.pages, writer, body.conflictPolicy)
+      const bases = await importBases(services, body, writer, body.conflictPolicy)
       for (const { key, state } of backups) {
         if (state !== 'active' && restored.has(key)) await services.spaces.restoreState(key, state)
       }
@@ -256,12 +302,13 @@ export const createExportImportRoutes = ({
       if (spaces.length) {
         audit(logger, 'space.import', { userId: principal?.id ?? null, keys: spaces.map(({ key }) => key).filter((key) => !isPersonalSpaceKey(key)) })
       }
-      return { results, spaces }
+      return { results, spaces, bases }
     }, {
       body: t.Object({
         conflictPolicy: t.Optional(t.Union([t.Literal('upsert'), t.Literal('skip')])),
         pages: t.Array(importedPageSchema),
         spaces: t.Optional(t.Array(importedSpaceSchema)),
+        bases: t.Optional(t.Array(importedBaseSchema)),
       }),
     })
     .get('/api/spaces/:key/export', async ({ params, query, services, principal }) => {
@@ -286,23 +333,36 @@ export const createExportImportRoutes = ({
       const space = unwrap(await services.spaces.get(principal, params.key))
       unwrap(requirePermission(principal, 'space:manage', { path: space.key }))
       // Whatever space the pages come from, they go into this one, and so do the links between them.
-      const newPaths = new Map(body.pages.map(({ path }) => {
-        const from = normalizePath(path)
-        return [normalizeLinkPath(from), [space.key, ...from.split('/').slice(1)].join('/')]
-      }))
+      const newPathOf = (path: string): string => [space.key, ...normalizePath(path).split('/').slice(1)].join('/')
+      const newPaths = new Map(body.pages.map(({ path }) => [normalizeLinkPath(normalizePath(path)), newPathOf(path)]))
       const pages = body.pages.map((page) => ({
         ...page,
-        path: newPaths.get(normalizeLinkPath(page.path)) ?? space.key,
+        path: newPathOf(page.path),
         content: redirectPageLinks(page.content, (path) => newPaths.get(path)),
       }))
+      const mayEdit = ({ page }: { readonly page: string }): boolean => can(principal, 'page:update', { path: page })
+      const bases = (body.bases ?? []).map((base) => ({
+        ...base,
+        page: newPathOf(base.page),
+        views: base.views.flatMap((view) => {
+          const page = view.page === null ? null : newPathOf(view.page)
+          return page === null || mayEdit({ page }) ? [{ ...view, page }] : []
+        }),
+        rows: base.rows.map((row) => ({ ...row, page: newPathOf(row.page) })).filter(mayEdit),
+      }))
       const results = await importPages(services, pages, principal, body.conflictPolicy)
+      const restored = await importBases(services, { pages, bases }, principal, body.conflictPolicy, async ({ id, page }) => {
+        const home = await services.baseBackup.homeOf(id)
+        return mayEdit({ page }) && (home === null || (spaceKeyOf(home) === space.key && mayEdit({ page: home })))
+      })
       audit(logger, 'space.import', { userId: principal?.id ?? null, path: space.key, pages: results.filter(({ ok }) => ok).length })
-      return { results }
+      return { results, bases: restored }
     }, {
       params: t.Object({ key: t.String({ minLength: 1 }) }),
       body: t.Object({
         conflictPolicy: t.Optional(t.Union([t.Literal('upsert'), t.Literal('skip')])),
         pages: t.Array(importedPageSchema),
+        bases: t.Optional(t.Array(importedBaseSchema)),
       }),
     })
     .post('/api/import/official-docs', async ({ services, principal }) => {

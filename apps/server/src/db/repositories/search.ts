@@ -1,7 +1,8 @@
 /** SQLite FTS5 adapter for the driver-neutral search boundary. */
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, notLike } from 'drizzle-orm'
 import { isPersonalPath, toPlainText } from '@kawaii-wiki/core'
 import type { DB } from '../client.ts'
+import { COMMENTS_OFF_PATTERN } from '../../repositories/comments.ts'
 import { assets, pageAssetRefs, pageComments, pages } from '../schema.ts'
 import { FTS_TOKENIZER_SQL, type FtsTokenizer } from '../migrate.ts'
 import { syncPageAssetReferences } from './asset-references.ts'
@@ -107,7 +108,6 @@ const filterArgs = (filters: SearchFilters): unknown[] => {
     author || null,
     author || null,
     authorLike,
-    authorLike,
     updatedAfter,
     updatedAfter,
     updatedBefore,
@@ -125,7 +125,6 @@ const filterSql = `
     ? IS NULL
     OR p.author_id = ?
     OR lower(coalesce(u.name, '')) LIKE ? ESCAPE '\\'
-    OR lower(coalesce(u.email, '')) LIKE ? ESCAPE '\\'
   )
   AND (? IS NULL OR p.updated_at >= ?)
   AND (? IS NULL OR p.updated_at <= ?)
@@ -148,7 +147,8 @@ const commentTextForPage = (db: DB, pageId: string): string =>
   db
     .select({ body: pageComments.body })
     .from(pageComments)
-    .where(eq(pageComments.pageId, pageId))
+    .innerJoin(pages, eq(pages.id, pageComments.pageId))
+    .where(and(eq(pageComments.pageId, pageId), notLike(pages.labels, COMMENTS_OFF_PATTERN)))
     .all()
     .map((comment) => toPlainText(comment.body))
     .join('\n')
@@ -158,7 +158,8 @@ const supplementalTextForPages = (db: DB, pageIds: readonly string[]) => {
   const assetText = new Map<string, string[]>()
   if (!pageIds.length) return { comments, assetText }
   for (const row of db.select({ pageId: pageComments.pageId, body: pageComments.body })
-    .from(pageComments).where(inArray(pageComments.pageId, [...pageIds])).all()) {
+    .from(pageComments).innerJoin(pages, eq(pages.id, pageComments.pageId))
+    .where(and(inArray(pageComments.pageId, [...pageIds]), notLike(pages.labels, COMMENTS_OFF_PATTERN))).all()) {
     const values = comments.get(row.pageId) ?? []
     values.push(toPlainText(row.body))
     comments.set(row.pageId, values)
@@ -246,7 +247,7 @@ export const createFtsSearchIndexer = (
         lower(p.title) LIKE ? ESCAPE '\\'
         OR lower(p.description) LIKE ? ESCAPE '\\'
         OR lower(p.content) LIKE ? ESCAPE '\\'
-        OR (? AND lower(coalesce((SELECT group_concat(pc.body, char(10)) FROM page_comments pc WHERE pc.page_id = p.id), '')) LIKE ? ESCAPE '\\')
+        OR (? AND p.labels NOT LIKE '${COMMENTS_OFF_PATTERN}' AND lower(coalesce((SELECT group_concat(pc.body, char(10)) FROM page_comments pc WHERE pc.page_id = p.id), '')) LIKE ? ESCAPE '\\')
       ))
       ${readableSql}
       ${filterSql}

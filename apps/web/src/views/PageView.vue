@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { friendlyError } from '@/lib/friendlyErrors'
-import { ref, watch, computed, onUnmounted } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Api, ApiClientError, type AssetView, type Page, type PageBacklink, type PageLookup, type PageReviewView, type ReviewSummary } from '@/lib/api'
+import { Api, ApiClientError, type AssetView, type Page, type PageBacklink, type PageBases, type PageLookup, type PageReviewView, type ReviewSummary } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
@@ -13,7 +13,9 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { attachmentsForPage } from '@/lib/assets'
+import { settingsFromLink } from '@/lib/bases'
 import { setPageMeta } from '@/lib/meta'
+import { textWithoutTitle } from '@/lib/pageText'
 import EmptyState from '@/components/EmptyState.vue'
 import InteractiveGraph from '@/components/InteractiveGraph.vue'
 import PageComments from '@/components/PageComments.vue'
@@ -27,6 +29,10 @@ import type { PageGraph } from '@/lib/api'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useReadingPreferences } from '@/composables/useReadingPreferences'
 import AppIcon from '@/components/AppIcon.vue'
+
+const BaseBlock = defineAsyncComponent(() => import('@/components/bases/BaseBlock.vue'))
+const BaseEmbeds = defineAsyncComponent(() => import('@/components/bases/BaseEmbeds.vue'))
+const BasePageProperties = defineAsyncComponent(() => import('@/components/bases/BasePageProperties.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -51,6 +57,12 @@ const page = ref<Page | null>(null)
 const graph = ref<PageGraph>({ nodes: [], edges: [] })
 const backlinks = ref<PageBacklink[]>([])
 const attachments = ref<AssetView[]>([])
+const NO_BASES: PageBases = { bases: [], row: null }
+const bases = ref<PageBases>(NO_BASES)
+const contentElement = ref<HTMLElement | null>(null)
+const linkedView = computed(() => typeof route.query.view === 'string' ? route.query.view : undefined)
+const linkedSettings = computed(() => settingsFromLink(route.query.settings))
+const separateBases = computed(() => bases.value.bases.filter(({ inText }) => !inText))
 const review = ref<PageReviewView | null>(null)
 const reviewSummary = ref<ReviewSummary | null>(null)
 const submittingReview = ref(false)
@@ -83,15 +95,14 @@ const contentToc = computed(() => toc.value.filter((entry, index) => !(
   && entry.level === 1
   && entry.text.trim().toLocaleLowerCase() === page.value?.title.trim().toLocaleLowerCase()
 )))
-const renderedContent = computed(() => {
-  const current = page.value
-  if (!current || typeof document === 'undefined') return current?.renderedHtml ?? ''
-  const template = document.createElement('template')
-  template.innerHTML = current.renderedHtml
-  const first = template.content.firstElementChild
-  if (first?.tagName === 'H1' && first.textContent?.trim() === current.title.trim()) first.remove()
-  return template.innerHTML
-})
+const renderedContent = computed(() => page.value ? textWithoutTitle(page.value) : '')
+
+async function refreshBases(): Promise<void> {
+  const shown = page.value?.path
+  if (!shown) return
+  const next = await Api.bases.ofPage(shown).catch(() => null)
+  if (next && page.value?.path === shown) bases.value = next
+}
 
 async function setGraphVisible(next: boolean): Promise<void> {
   graphVisible.value = next
@@ -127,6 +138,7 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
     graph.value = { nodes: [], edges: [] }
     backlinks.value = []
     attachments.value = []
+    bases.value = NO_BASES
     review.value = null
     reviewSummary.value = null
     submittingReview.value = false
@@ -135,19 +147,21 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
   try {
     const { result, view } = await loadPageAndReview()
     const loadGraph = options.showLoading && graphVisible.value
-    const [nextGraph, nextBacklinks, nextUsage] = options.showLoading
+    const [nextGraph, nextBacklinks, nextUsage, nextBases] = options.showLoading
       ? await Promise.all([
           loadGraph ? Api.graph().catch((): PageGraph => ({ nodes: [], edges: [] })) : Promise.resolve({ nodes: [], edges: [] } as PageGraph),
           Api.backlinks(result.page.path).catch(() => []),
           Api.assetUsage(result.page.path).catch(() => []),
+          Api.bases.ofPage(result.page.path).catch(() => NO_BASES),
         ])
-      : [graph.value, backlinks.value, []]
+      : [graph.value, backlinks.value, [], await Api.bases.ofPage(result.page.path).catch(() => bases.value)]
     review.value = view
     reviewSummary.value = view?.review ?? result.review ?? null
     page.value = result.page
     missing.value = false
     graph.value = nextGraph
     backlinks.value = nextBacklinks
+    bases.value = nextBases
     if (options.showLoading) attachments.value = attachmentsForPage(nextUsage, result.page.path)
     setPageMeta(result.page)
     redirectedFrom.value = result.redirectedFrom.length ? [...result.redirectedFrom] : redirectedFrom.value
@@ -199,6 +213,7 @@ onUnmounted(stopAccessChange)
         :review="reviewSummary"
         :can-submit-review="Boolean(review && !review.review && review.actions.includes('submit'))"
         @submit-review="submittingReview = true"
+        @base-added="refreshBases"
       />
       <PageReviewPanel
         v-if="review"
@@ -243,6 +258,7 @@ onUnmounted(stopAccessChange)
           <template v-else>{{ t('viewingNow', { count: viewers.length }) }}</template>
         </span>
       </div>
+      <BasePageProperties v-if="bases.row" :entry="bases.row" />
       <details
         v-if="contentToc.length"
         class="mb-4 xl:hidden"
@@ -291,15 +307,23 @@ onUnmounted(stopAccessChange)
         <Skeleton v-if="graphLoading" :label="t('loading')" :lines="3" />
         <InteractiveGraph v-else :graph="graph" :focus-path="page.path" compact />
       </div>
-      <div
-        v-markdown-enhance="markdownFeatures"
-        class="prose dark:prose-invert"
-        :class="[
-          reading.width.value === 'comfortable' ? 'max-w-[72ch]' : 'max-w-none',
-          reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base',
-        ]"
-        v-html="renderedContent"
-      ></div>
+      <div class="page-text">
+        <div
+          ref="contentElement"
+          v-markdown-enhance="markdownFeatures"
+          class="prose dark:prose-invert"
+          :class="[
+            reading.width.value === 'comfortable' ? 'max-w-[72ch]' : 'max-w-none',
+            reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base',
+          ]"
+          v-html="renderedContent"
+        ></div>
+      </div>
+      <BaseEmbeds v-if="renderedContent.includes('data-wiki-base')" :container="contentElement" :html="renderedContent" :page="page.path" :linked-view="linkedView" :linked-settings="linkedSettings" />
+      <BaseBlock
+        v-for="base in separateBases" :key="base.id" class="mt-8" :base="base.id" :view="linkedView" :settings="linkedSettings" :page="page.path"
+        :linked="Boolean(linkedView) && separateBases.length === 1 && !renderedContent.includes(linkedView!)" @removed="refreshBases"
+      />
       <PageAttachments :assets="attachments" />
       <section v-if="backlinks.length" class="mt-10 border-t border-[var(--c-border)] pt-5">
         <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('linkedFrom') }}</h2>

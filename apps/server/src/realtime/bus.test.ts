@@ -23,7 +23,7 @@ describe('event bus', () => {
 
     bus.emit({ type: 'page:changed', action: 'created', path: 'a' })
     expect(seen).toHaveLength(1)
-    expect(seen[0]).toMatchObject({ path: 'a' })
+    expect(seen[0]).toEqual({ type: 'page:changed', action: 'created', path: 'a' })
 
     unsubscribe()
     expect(bus.size()).toBe(0)

@@ -84,6 +84,28 @@ export const mysqlSchemaStatements = (): string[] =>
     return `CREATE TABLE IF NOT EXISTS ${quoteIdent(config.name)} (\n  ${lines.join(',\n  ')}\n)`
   })
 
+const SEARCH_LONG_COLUMNS = ['content', 'comments', 'assets', 'searchable'] as const
+
+/**
+ * Columns that began as TEXT, which holds no more than 64 KiB, and are LONGTEXT now.
+ * `CREATE TABLE IF NOT EXISTS` leaves an existing table as it was.
+ */
+const widenTextColumns = async (pool: Pool): Promise<void> => {
+  const [rows] = (await pool.query(
+    "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND DATA_TYPE = 'text'",
+  )) as [Array<{ table_name: string; column_name: string }>, unknown]
+  const short = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`.toLowerCase()))
+  const wanted = [
+    ...tables().flatMap((config) => config.columns
+      .filter((column) => column.getSQLType() === 'longtext')
+      .map((column) => ({ table: config.name, column: column.name, definition: columnDefinition(column) }))),
+    ...SEARCH_LONG_COLUMNS.map((name) => ({ table: 'page_search', column: name, definition: `${quoteIdent(name)} longtext NOT NULL` })),
+  ]
+  for (const { table, column, definition } of wanted) {
+    if (short.has(`${table}.${column}`.toLowerCase())) await pool.query(`ALTER TABLE ${quoteIdent(table)} MODIFY ${definition}`)
+  }
+}
+
 /**
  * DDL for the search index. Kept out of the mysql-core schema (like the Postgres
  * `page_search`) because the mysql-core builder cannot express `FULLTEXT ... WITH
@@ -98,10 +120,7 @@ export const mysqlSearchStatements = (): string[] => [
   \`page_id\` varchar(255) NOT NULL,
   \`title\` text NOT NULL,
   \`description\` text NOT NULL,
-  \`content\` text NOT NULL,
-  \`comments\` text NOT NULL,
-  \`assets\` text NOT NULL,
-  \`searchable\` text NOT NULL,
+  ${SEARCH_LONG_COLUMNS.map((name) => `\`${name}\` longtext NOT NULL`).join(',\n  ')},
   PRIMARY KEY (\`page_id\`),
   FULLTEXT KEY \`page_search_ft\` (\`searchable\`) WITH PARSER ngram
 )`,
@@ -121,6 +140,7 @@ export const runMysqlMigrations = async (pool: Pool): Promise<void> => {
   for (const statement of [...mysqlSchemaStatements(), ...mysqlSearchStatements()]) {
     await pool.query(statement)
   }
+  await widenTextColumns(pool)
 }
 
 /** Fail loudly if the live database is missing any declared column or index. */

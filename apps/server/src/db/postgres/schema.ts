@@ -33,6 +33,8 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  BASE_KINDS,
+  BASE_LIFECYCLES,
   REVIEW_STEPS,
   REVIEW_PERSON_ROLES,
   REVIEWER_TYPES,
@@ -638,6 +640,81 @@ export const collabChanges = pgTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('collab_changes_session_idx').on(t.sessionId, t.id)],
+)
+
+// Bases: tables whose rows are pages. One record per cell, so that a column can
+// be read on its own and an edit does not rewrite the row.
+export const bases = pgTable(
+  'bases',
+  {
+    id: text('id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    kind: text('kind', { enum: BASE_KINDS }).notNull(),
+    lifecycle: text('lifecycle', { enum: BASE_LIFECYCLES }).notNull(),
+    schemaVersion: millis('schema_version').notNull(),
+    createdBy: text('created_by'),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('bases_page_idx').on(t.pageId)],
+)
+
+export const baseProperties = pgTable(
+  'base_properties',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    config: text('config').notNull(),
+    position: text('position').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_properties_base_idx').on(t.baseId)],
+)
+
+export const baseViews = pgTable(
+  'base_views',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    pageId: text('page_id'),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    config: text('config').notNull(),
+    position: text('position').notNull(),
+    version: millis('version').notNull(),
+    createdBy: text('created_by'),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_views_base_idx').on(t.baseId)],
+)
+
+export const baseRows = pgTable(
+  'base_rows',
+  {
+    pageId: text('page_id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    position: text('position').notNull(),
+    version: millis('version').notNull(),
+    updatedBy: text('updated_by'),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_rows_order_idx').on(t.baseId, t.position, t.pageId)],
+)
+
+export const baseCells = pgTable(
+  'base_cells',
+  {
+    rowId: text('row_id').notNull(),
+    propertyId: text('property_id').notNull(),
+    value: text('value').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.rowId, t.propertyId] }), index('base_cells_property_idx').on(t.propertyId)],
 )
 
 export const searchOutbox = pgTable(

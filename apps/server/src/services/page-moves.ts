@@ -65,6 +65,8 @@ export interface MovePreview {
   readonly access: AccessEffect
   /** Pages whose public link stops working. */
   readonly shares: readonly MovePreviewPage[]
+  /** Pages that stop being rows of their Base, and lose their values there. */
+  readonly endedRows: readonly MovePreviewPage[]
   /** Whether versions from before the move are only shown to people who are in the old space. */
   readonly historyHidden: boolean
 }
@@ -88,7 +90,7 @@ export interface PageMoveServiceOptions {
   readonly spaces: Pick<SpaceService, 'isClosed'>
 }
 
-const summary = ({ path, title }: PageRecord): MovePreviewPage => ({ path, title })
+const summary = ({ path, title }: Pick<PageRecord, 'path' | 'title'>): MovePreviewPage => ({ path, title })
 const stepOf = ({ page, newPath }: PageMove) => ({ from: page.path, to: newPath, title: page.title })
 const linkedPaths = ({ content }: PageRecord): string[] => extractPageLinks(content).map(({ path }) => path)
 const obstacleOf = ({ path, lifecycle }: PageRecord) => ({ path, inTrash: lifecycle !== 'active' })
@@ -116,7 +118,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
     async previewMove(principal, oldPath, newPath, subtree = false) {
       const plan = await pages.planMove(oldPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: moves, conflicts, refused, relinked } = plan.value
+      const { from, to, pages: moves, conflicts, refused, relinked, parted } = plan.value
       const [fromSpace, toSpace] = [spaceKeyOf(from), spaceKeyOf(to)]
       const moving = new Set(moves.map(({ page }) => page.id))
       const oldPaths = new Set(moves.map(({ page }) => normalizeLinkPath(page.path)))
@@ -143,6 +145,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
         },
         access: await accessEffect(moves),
         shares: shared.flat().map(summary),
+        endedRows: (await access.visible(principal, parted)).map(summary),
         historyHidden: fromSpace !== toSpace && await spaces.isClosed(fromSpace),
       })
     },

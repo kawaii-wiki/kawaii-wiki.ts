@@ -3,6 +3,7 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { ref } from 'vue'
 import { Api, type Page } from '@/lib/api'
 import { downloadBlob } from '@/lib/download'
+import { importCounts, importSummary } from '@/lib/importResults'
 import { usePages } from '@/stores/pages'
 import { useSpaces } from '@/stores/spaces'
 import { useI18n } from '@/lib/i18n'
@@ -48,11 +49,6 @@ async function exportZip(): Promise<void> {
   }
 }
 
-const importCounts = (results: ReadonlyArray<{ ok: boolean }>): { imported: number; total: number; failed: number } => {
-  const failed = results.filter((item) => !item.ok).length
-  return { imported: results.length - failed, total: results.length, failed }
-}
-
 async function importBackup(files: FileList | null): Promise<void> {
   const file = files?.[0]
   if (!file) return
@@ -61,8 +57,7 @@ async function importBackup(files: FileList | null): Promise<void> {
   try {
     const manifest = JSON.parse(await file.text()) as Parameters<typeof Api.importSite>[0]
     const result = await Api.importSite(manifest)
-    const { failed, ...counts } = importCounts(result.results)
-    resultMessage.value = failed ? t('importedPagesPartly', { ...counts, failed }) : t('importedPages', counts)
+    resultMessage.value = importSummary(result)
     await Promise.all([pagesStore.refresh(), spacesStore.refresh()])
   } catch (e) {
     error.value = friendlyError(e)

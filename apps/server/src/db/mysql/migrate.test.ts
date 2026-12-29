@@ -29,6 +29,20 @@ describe.skipIf(!testMysqlUrl)('mysql migrations', () => {
     await expect(verifyMysqlSchema(harness.client.pool)).resolves.toBeUndefined()
   })
 
+  test('gives columns made as TEXT room for long pages', async () => {
+    const { pool } = harness.client
+    const types = async (): Promise<string[]> => {
+      const [rows] = (await pool.query(
+        "SELECT DATA_TYPE AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('pages', 'content'), ('page_search', 'searchable')) ORDER BY TABLE_NAME",
+      )) as [Array<{ type: string }>, unknown]
+      return rows.map((row) => row.type)
+    }
+    await pool.query('ALTER TABLE `pages` MODIFY `content` text NOT NULL')
+    await pool.query('ALTER TABLE `page_search` MODIFY `searchable` text NOT NULL')
+    await runMysqlMigrations(pool)
+    expect(await types()).toEqual(['longtext', 'longtext'])
+  })
+
   test('emits one CREATE TABLE per declared table', () => {
     expect(mysqlSchemaStatements().length).toBe(mysqlTableNames().length)
   })

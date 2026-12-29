@@ -9,6 +9,7 @@ import type { AttachmentSearchRepository } from './attachment-search.ts'
 import type { AuthAccountRepository } from './auth-accounts.ts'
 import type { AuthRecoveryRepository } from './auth-recovery.ts'
 import type { AuthzRepository } from './authz.ts'
+import type { BaseRepository } from './bases.ts'
 import type { CommentRepository } from './comments.ts'
 import type { LinkPreviewRepository } from './link-previews.ts'
 import type { NotificationRepository } from './notifications.ts'
@@ -53,6 +54,7 @@ export interface ServiceRepositories {
   readonly attachmentSearch: AttachmentSearchRepository
   readonly settings: SettingsRepository
   readonly pageReads: PageReadRepository
+  readonly bases: BaseRepository
   readonly reviews: ReviewRepository
   readonly spaces: SpaceRepository
 }

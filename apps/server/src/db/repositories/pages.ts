@@ -20,6 +20,7 @@ import {
 } from '../schema.ts'
 import { isUniqueConstraintError } from '../errors.ts'
 import type { SearchIndexer } from '../../services/search.ts'
+import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -152,6 +153,7 @@ export const createSqlitePageWriteRepository = (
           .onConflictDoUpdate({ target: [pageTextAuthors.pageId, pageTextAuthors.userId], set: { changedAt } }).run()
       }
       tx.update(pages).set(input.changes).where(eq(pages.id, input.pageId)).run()
+      if (input.editorId !== undefined) touchBaseRow(tx, input.pageId, input.editorId, input.changes.updatedAt ?? Date.now())
       const updated = tx.select().from(pages).where(eq(pages.id, input.pageId)).get()
       if (updated && externalSearch) enqueueSearchOutbox(tx, updated.id, 'index')
       else if (updated && !db.$syncAfterWrite) searchIndexer.indexPage(updated)
@@ -161,15 +163,16 @@ export const createSqlitePageWriteRepository = (
     await db.$syncAfterWrite?.()
     return page
   },
-  async create(page, revision) {
-    return (await this.createAll([{ page, revision }]))[0]
+  async create(page, revision, asRow) {
+    return (await this.createAll([{ page, revision, asRow }]))[0]
   },
   async createAll(entries) {
     try {
-      const created = db.transaction((tx) => entries.flatMap(({ page, revision }) => {
+      const created = db.transaction((tx) => entries.flatMap(({ page, revision, asRow }) => {
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path)).run()
         tx.insert(pages).values(page).run()
         insertRevision(tx, revision)
+        if (asRow) insertBaseRow(tx, asRow)
         if (externalSearch) enqueueSearchOutbox(tx, page.id, 'index')
         else if (!db.$syncAfterWrite) searchIndexer.indexPage(page)
         return tx.select().from(pages).where(eq(pages.id, page.id)).get() ?? []
@@ -233,6 +236,7 @@ export const createSqlitePageWriteRepository = (
               .where(and(eq(pageShares.path, oldPath), isNull(pageShares.revokedAt))).run()
           }
         }
+        for (const id of input.endedRows) endBaseRow(tx, id)
         for (const { pageId, revision, content, renderedHtml, toc, updatedAt } of input.rewrittenPages) {
           insertRevision(tx, revision)
           tx.update(pages).set({ content, renderedHtml, toc, updatedAt }).where(eq(pages.id, pageId)).run()
@@ -281,6 +285,7 @@ export const createSqlitePageWriteRepository = (
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath)).run()
         tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath)).run()
       }
+      forgetPageInBases(tx, pageId)
       tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId)).run()
       tx.delete(pageComments).where(eq(pageComments.pageId, pageId)).run()
       for (const { id } of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).all()) {

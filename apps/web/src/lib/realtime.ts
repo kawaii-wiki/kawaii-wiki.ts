@@ -14,10 +14,18 @@ export interface WikiEvent {
   from?: string
 }
 
+/** A Base changed, or only one of its rows. */
+export interface BaseEvent {
+  type: 'base:changed'
+  base: string
+  row?: string
+}
+
 type Listener = (event: WikiEvent) => void
 
 const listeners = new Set<Listener>()
 const accessListeners = new Set<() => void>()
+const baseListeners = new Set<(event: BaseEvent) => void>()
 export type RealtimeStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline'
 const status = ref<RealtimeStatus>(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'connecting')
 export const realtimeStatus = readonly(status)
@@ -89,11 +97,13 @@ const openRealtime = async (): Promise<void> => {
   }
   next.onmessage = (msg) => {
     try {
-      const event = JSON.parse(msg.data) as WikiEvent | { type: 'access:changed' }
+      const event = JSON.parse(msg.data) as WikiEvent | BaseEvent | { type: 'access:changed' }
       if (event?.type === 'page:changed') {
         for (const listener of listeners) listener(event)
       } else if (event?.type === 'access:changed') {
         announceAccessChange()
+      } else if (event?.type === 'base:changed') {
+        for (const listener of baseListeners) listener(event)
       }
     } catch {
       /* ignore malformed frames */
@@ -132,5 +142,12 @@ export function onAccessChange(listener: () => void): () => void {
   accessListeners.add(listener)
   return () => {
     accessListeners.delete(listener)
+  }
+}
+
+export function onBaseEvent(listener: (event: BaseEvent) => void): () => void {
+  baseListeners.add(listener)
+  return () => {
+    baseListeners.delete(listener)
   }
 }
