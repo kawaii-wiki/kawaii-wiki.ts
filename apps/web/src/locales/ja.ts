@@ -1403,6 +1403,7 @@ export const ja = {
   purgeNamedSpace: '{name} を完全に削除',
   purgeSpace: '完全に削除',
   purgeSpaceConfirm: '「{name}」を、すべてのページと履歴ごと完全に削除しますか。元に戻せません。',
+  purgeClosedSpaceConfirm: '「{name}」を、すべてのページ、履歴、ファイルごと完全に削除しますか。ほかのスペースに移したページは残りますが、ここにあったときの版は消えます。元に戻せません。',
   spacePurged: '{name} を完全に削除しました',
   moveNamedUp: '{name} を上へ移動',
   moveNamedDown: '{name} を下へ移動',

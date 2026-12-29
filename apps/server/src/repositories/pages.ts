@@ -180,4 +180,9 @@ export interface PageWriteRepository {
   move(input: MovePagesWrite): Promise<PageRecord[]>
   remove(input: RemovePageWrite): Promise<PageRecord | undefined>
   purge(pageId: string, path: string): Promise<void>
+  /**
+   * Delete what is still recorded under the paths of a space whose pages are gone: the versions of pages
+   * that moved out of it, with the reviews of these versions, redirects, public links and view counts.
+   */
+  forgetSpace(key: string): Promise<void>
 }

@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gte, isNull, like, lte, notExists, notLike, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull, like, lte, notLike, sql, type SQL } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { auditLog, groupMemberships, groups, pageMetadataRevisions, pageReviews, pageRevisions, pages, pageTextAuthors, users } from '../schema.ts'
+import { auditLog, groupMemberships, groups, pageRevisions, pages, users } from '../schema.ts'
 import type { AdminRepository, AdminUserRecord } from '../../../repositories/admin.ts'
+import { deleteRevision, isNotUnderReview } from './revisions.ts'
 
 const userSelection = {
   id: users.id,
@@ -17,9 +18,6 @@ const userSelection = {
 /** Statistics and lists leave personal spaces out, because even their number says something. */
 const isShared = notLike(pages.path, '~%')
 const isSharedRevision = notLike(pageRevisions.path, '~%')
-
-const isNotUnderReview = (db: Pick<PostgresDb, 'select'>): SQL =>
-  notExists(db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, pageRevisions.id)))
 
 /** PostgreSQL implementation of the driver-neutral admin contract. */
 export const createPostgresAdminRepository = (db: PostgresDb): AdminRepository => ({
@@ -53,18 +51,7 @@ export const createPostgresAdminRepository = (db: PostgresDb): AdminRepository =
 
   async deleteRevisions(ids) {
     await db.transaction(async (tx) => {
-      for (const id of ids) {
-        const [purged] = await tx.delete(pageRevisions).where(and(eq(pageRevisions.id, id), isNotUnderReview(tx))).returning()
-        if (!purged) continue
-        const [keptText] = await tx.select().from(pageMetadataRevisions).where(eq(pageMetadataRevisions.revisionId, id))
-        await tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.revisionId, id))
-        if (keptText || !purged.authorId || (purged.action !== 'created' && purged.action !== 'updated')) continue
-        await tx.insert(pageTextAuthors).values({ pageId: purged.pageId, userId: purged.authorId, changedAt: purged.createdAt })
-          .onConflictDoUpdate({
-            target: [pageTextAuthors.pageId, pageTextAuthors.userId],
-            set: { changedAt: sql`greatest(${pageTextAuthors.changedAt}, ${purged.createdAt})` },
-          })
-      }
+      for (const id of ids) await deleteRevision(tx, id)
     })
   },
 

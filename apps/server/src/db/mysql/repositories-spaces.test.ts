@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { idleIndexer } from '../review-repository-contract.ts'
-import { checkPageTreeWrites, checkSpaceRepository } from '../space-store-contract.ts'
+import { checkPageTreeWrites, checkSpaceRemains, checkSpaceRepository } from '../space-store-contract.ts'
 import { runMysqlMigrations } from './migrate.ts'
+import { createMysqlAssetRepository } from './repositories/assets.ts'
 import { createMysqlPageShareRepository } from './repositories/page-shares.ts'
 import { createMysqlPageWriteRepository } from './repositories/pages.ts'
+import { createMysqlReviewRepository } from './repositories/reviews.ts'
 import { createMysqlSpaceRepository } from './repositories/spaces.ts'
 import { createMysqlContractDb, testMysqlUrl, type MysqlContractDb } from './test-support.ts'
 
@@ -25,5 +27,14 @@ describe.skipIf(!testMysqlUrl)('mysql space store', () => {
 
   test('moves and creates page trees completely or not at all', async () => {
     await checkPageTreeWrites(createMysqlPageWriteRepository(harness.db, idleIndexer), createMysqlPageShareRepository(harness.db))
+  }, 30_000)
+
+  test('forgets what a removed space left behind, and knows who else needs its files', async () => {
+    await checkSpaceRemains(
+      createMysqlPageWriteRepository(harness.db, idleIndexer),
+      createMysqlPageShareRepository(harness.db),
+      createMysqlReviewRepository(harness.db),
+      createMysqlAssetRepository(harness.db),
+    )
   }, 30_000)
 })

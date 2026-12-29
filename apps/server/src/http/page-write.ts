@@ -15,6 +15,8 @@ export interface PageWriteEffectsInput {
   readonly auditData?: Record<string, unknown>
   readonly automation?: AutomationEvent
   readonly mirror?: 'save' | 'delete' | 'move' | 'none'
+  /** Nobody could see the page any more, so open pages are not told. */
+  readonly unseen?: boolean
 }
 
 export type PageWriteEffects = (input: PageWriteEffectsInput) => Promise<void>

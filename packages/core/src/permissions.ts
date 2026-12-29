@@ -243,6 +243,12 @@ const spaceRulesAt = (path: string, policy: PermissionPolicy | undefined): Space
   return rules?.type === 'personal' ? rules : UNKNOWN_PERSONAL_SPACE
 }
 
+const isClosed = ({ access, type }: SpaceRules): boolean => access === 'members' || type === 'personal'
+
+/** Whether only members, or the owner, can open the space at this path. */
+export const isClosedSpace = (path: string, policy: PermissionPolicy | undefined): boolean =>
+  isClosed(spaceRulesAt(path, policy))
+
 /**
  * The role that somebody holds in a space itself: the highest one of all the
  * ways to be a member. A personal space has only its owner, and administrators
@@ -281,7 +287,8 @@ const holdsActionSomewhere = (
  *    rule can add something only for those who are in it.
  * 6. elsewhere page rules, grants and the site role decide
  *
- * Without a path the question is whether it is possible anywhere.
+ * Without a path the question is whether it is possible anywhere. What concerns
+ * the whole site, or has no place, asks `canOnSite` instead.
  */
 export const can = (
   principal: Principal | null,
@@ -303,7 +310,7 @@ export const can = (
 
   const role = heldSpaceRole(principal, space, policy)
   if (role && includesAction(SPACE_MATRIX[role], action)) return true
-  if (space.access === 'members' || space.type === 'personal') return role !== null && rule === 'allow'
+  if (isClosed(space)) return role !== null && rule === 'allow'
   return siteAllows
 }
 
@@ -323,7 +330,7 @@ export const isHiddenBySpace = (
 ): boolean => {
   const space = spaceRulesAt(path, policy)
   if (space.state === 'deleted') return true
-  return (space.access === 'members' || space.type === 'personal') && heldSpaceRole(principal, space, policy) === null
+  return isClosed(space) && heldSpaceRole(principal, space, policy) === null
 }
 
 /** Whether nobody can change anything at this path now, because its space is archived or deleted. */

@@ -63,10 +63,14 @@ export const createSpaceRoutes = ({ logger, commands, pageWriteEffects, publishA
         principal,
         auditAction: 'page.purge',
         automation: { type: 'page.purged', actorId: principal?.id ?? null, data: { path, ...removedPagePayload(page) } },
+        // An event could reach its readers after the key is free, when it no longer says that the path was closed.
+        unseen: true,
       })
     }
-    // Files of an open space stay, as they do when a page is removed for good. Those of a closed one have no other place.
+    // Without the space nothing says any more that its paths were closed. What an open space leaves behind was never hidden,
+    // and its files stay, as they do when a page is removed for good.
     if (await services.spaces.isClosed(key)) {
+      await services.pages.forgetSpace(key)
       for (const asset of await services.assets.eraseSpace(key)) await removeFile(assetStorage, asset)
     }
     return pages.length
@@ -120,6 +124,7 @@ export const createSpaceRoutes = ({ logger, commands, pageWriteEffects, publishA
       .patch('/api/spaces/:key', async ({ params, body, services, principal }) => {
         const before = unwrap(await services.spaces.get(principal, params.key))
         const space = unwrap(await services.spaces.update(principal, params.key, body))
+        if (body.access === 'members') await services.assets.settleSpace(space.key)
         await announce('update', principal, space, {
           fields: Object.keys(body),
           ...(before.access === space.access ? {} : { access: space.access, previousAccess: before.access }),

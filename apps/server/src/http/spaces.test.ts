@@ -1,23 +1,28 @@
 /** Spaces over HTTP: how they live, who gets in, and what moves, copies, exports and administrators do to them. */
 import { afterEach, describe, expect, test } from 'bun:test'
+import { wikiEvents } from '../db/schema.ts'
 import { closeWikis, callTool, createWiki, type Account, type Json, type Wiki } from './mcp-test-support.ts'
 
 const TIMEOUT_MS = 30_000
 afterEach(closeWikis)
 
-const uploadTo = async ({ app }: Wiki, { token }: Account, path: string): Promise<Json> => {
+const upload = async ({ app }: Wiki, { token }: Account, place: Readonly<Record<string, string>>): Promise<{ status: number; body: Json }> => {
   const form = new FormData()
   form.set('file', new File(['name,size'], 'SECRET-FILE.csv', { type: 'text/csv' }))
-  form.set('path', path)
+  for (const [name, value] of Object.entries(place)) form.set(name, value)
   const response = await app.handle(new Request('http://localhost/api/assets', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form }))
-  if (response.status !== 200) throw new Error(`upload to ${path}: ${response.status} ${await response.text()}`)
-  return await response.json() as Json
+  return { status: response.status, body: await response.json() as Json }
+}
+const uploadTo = async (wiki: Wiki, account: Account, path: string): Promise<Json> => {
+  const { status, body } = await upload(wiki, account, { path })
+  if (status !== 200) throw new Error(`upload to ${path}: ${status} ${JSON.stringify(body)}`)
+  return body
 }
 const fileStatus = async ({ app }: Wiki, url: unknown, token?: string): Promise<number> =>
   (await app.handle(new Request(`http://localhost${String(url)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }))).status
 
-const setUp = async (options: Parameters<typeof createWiki>[1] = {}) => {
-  const wiki = createWiki(undefined, options)
+const setUp = async (options: Parameters<typeof createWiki>[1] = {}, change?: Parameters<typeof createWiki>[0]) => {
+  const wiki = createWiki(change, options)
   const admin = await wiki.account('admin')
   const editor = await wiki.editor(admin, 'editor')
   const viewer = await wiki.account('viewer')
@@ -371,6 +376,173 @@ describe('moves and copies between spaces', () => {
     expect(await statusOf(wiki, '/api/page?path=team/a', viewer.token)).toBe(404)
     expect((await wiki.request('POST', '/api/page/copy', editor.token, body)).status).toBe(409)
     expect(await statusOf(wiki, '/api/page?path=docs/a', admin.token)).toBe(200)
+  }, TIMEOUT_MS)
+})
+
+describe('files of a space for members', () => {
+  const link = ({ url }: Json): Json => ({ content: `[file](${String(url)})` })
+  const namesOf = async (wiki: Wiki, { token }: Account): Promise<unknown[]> =>
+    ((await wiki.must('GET', '/api/assets', token)).assets as Json[]).map(({ filename }) => filename)
+
+  test('are changed by those who can edit there, whatever their role on the site is', async () => {
+    const { wiki, admin, editor, viewer, addPage, addSpace, setRole } = await setUp()
+    await addSpace('team', { access: 'members' })
+    for (const person of [editor, viewer]) await setRole('team', person, 'editor')
+    await addPage('team/a')
+    const [used, unused] = [await uploadTo(wiki, editor, 'team/a'), await uploadTo(wiki, editor, 'team/a')]
+    await wiki.must('PUT', '/api/page?path=team/a', admin.token, link(used))
+    const attempt = async (person: Account, { id }: Json) => [
+      (await wiki.request('PATCH', `/api/assets/${id}`, person.token, { filename: 'renamed.csv' })).status,
+      (await wiki.request('PATCH', `/api/assets/${id}`, person.token, { folder: 'elsewhere' })).status,
+      (await wiki.request('DELETE', `/api/assets/${id}`, person.token)).status,
+    ]
+
+    // The editor of the site uploaded both files, and is only a viewer of the space now.
+    await setRole('team', editor, 'viewer')
+    expect(await attempt(editor, used)).toEqual([403, 403, 403])
+    expect((await attempt(editor, unused)).every((status) => status !== 200)).toBe(true)
+    expect(await fileStatus(wiki, used.url, admin.token)).toBe(200)
+    // The viewer of the site can edit in the space. A file that is moved elsewhere stays in the space.
+    const { asset } = await wiki.must('PATCH', `/api/assets/${used.id}`, viewer.token, { folder: 'elsewhere' }) as { asset: Json }
+    expect(asset.folder).toBe('team/elsewhere')
+    expect(await attempt(viewer, unused)).toEqual([200, 200, 200])
+    expect((await upload(wiki, editor, { path: 'team/a' })).status).toBe(403)
+    const own = await uploadTo(wiki, editor, 'docs/a')
+    expect((await wiki.request('PATCH', `/api/assets/${own.id}`, editor.token, { folder: 'team' })).status).toBe(403)
+  }, TIMEOUT_MS)
+
+  test('that pages elsewhere use as well need a role in both places, and a personal space is no reason to refuse', async () => {
+    const { wiki, admin, editor, viewer, addPage, addSpace, setRole, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    const file = await uploadTo(wiki, admin, 'docs/a')
+    await addPage('docs/a', link(file))
+    await addSpace('team', { access: 'members' })
+    await addPage('team/a', link(file))
+    const rename = async (person: Account) => reasonOf(await wiki.request('PATCH', `/api/assets/${file.id}`, person.token, { filename: 'renamed.csv' }))
+    const refusal = [403, 'You do not have permission to do that']
+    expect(await rename(editor)).toEqual(refusal)
+    await setRole('team', editor, 'editor')
+    expect((await rename(editor))[0]).toBe(200)
+    await setRole('team', viewer, 'editor')
+    expect(await rename(viewer)).toEqual(refusal)
+
+    const other = await wiki.editor(admin, 'other')
+    const shared = await uploadTo(wiki, admin, 'docs/b')
+    await addPage('docs/b', link(shared))
+    await addPage(`${await openPersonal(editor)}/a`, link(shared), editor)
+    expect((await wiki.request('PATCH', `/api/assets/${shared.id}`, other.token, { filename: 'renamed.csv' })).status).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('stay out of sight when the last page that used them is in the trash', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    // One was uploaded before the space was closed, one came with a page from another space.
+    const [early, moved] = [await uploadTo(wiki, admin, 'team/a'), await uploadTo(wiki, admin, 'docs/a')]
+    await addPage('team/a', link(early))
+    await addPage('docs/a', link(moved))
+    expect((await namesOf(wiki, editor)).length).toBe(2)
+    await wiki.must('PATCH', '/api/spaces/team', admin.token, { access: 'members' })
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'docs/a', newPath: 'team/b' })
+    for (const path of ['team/a', 'team/b']) await wiki.must('DELETE', `/api/page?path=${path}`, admin.token)
+    expect([await namesOf(wiki, editor), (await namesOf(wiki, admin)).length]).toEqual([[], 2])
+    for (const { url } of [early, moved]) expect([await fileStatus(wiki, url, editor.token), await fileStatus(wiki, url), await fileStatus(wiki, url, admin.token)]).toEqual([404, 404, 200])
+
+    // The same after a move from one closed space to another. A page in the trash elsewhere keeps a file where everybody had it.
+    await addSpace('hr', { access: 'members' })
+    await wiki.must('POST', '/api/page/restore', admin.token, { path: 'team/a' })
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'team/a', newPath: 'hr/a' })
+    const folderOf = async ({ id }: Json) => ((await wiki.must('GET', '/api/assets', admin.token)).assets as Json[]).find((asset) => asset.id === id)?.folder
+    expect(await folderOf(early)).toBe('hr')
+    const open = await uploadTo(wiki, admin, 'docs/c')
+    await addPage('docs/c', link(open))
+    await wiki.must('DELETE', '/api/page?path=docs/c', admin.token)
+    await addPage('hr/c', link(open))
+    expect(await folderOf(open)).toBe('')
+  }, TIMEOUT_MS)
+
+  test('need permission on the site when they are for no place, and so does the list of redirects', async () => {
+    const { wiki, editor, viewer, addPage, addSpace, setRole } = await setUp()
+    await addPage('docs/a')
+    await addSpace('team')
+    await setRole('team', viewer, 'full')
+    const uploads = async (person: Account) =>
+      (await Promise.all([{}, { folder: 'docs' }, { path: 'docs/a' }, { path: 'team/a' }].map((place) => upload(wiki, person, place)))).map(({ status }) => status)
+    expect(await uploads(viewer)).toEqual([403, 403, 403, 200])
+    expect(await uploads(editor)).toEqual([200, 200, 200, 200])
+    expect([await statusOf(wiki, '/api/redirects', viewer.token), await statusOf(wiki, '/api/redirects', editor.token)]).toEqual([403, 200])
+  }, TIMEOUT_MS)
+})
+
+describe('a space that is removed for good', () => {
+  const remove = async (wiki: Wiki, admin: Account, key: string): Promise<Json> => {
+    await wiki.must('DELETE', `/api/spaces/${key}`, admin.token)
+    return await wiki.must('DELETE', `/api/spaces/${key}/purge`, admin.token)
+  }
+
+  test('takes along what pages had there before they moved out, also for whoever uses the key next', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp({}, (env) => ({ ...env, realtime: { ...env.realtime, eventBus: 'db' } }))
+    await addSpace('secret', { access: 'members' })
+    await addPage('secret/plan', { title: 'Plan', content: 'SECRET-TEXT' })
+    await wiki.must('PUT', '/api/page?path=secret/plan', admin.token, { content: 'public text' })
+    await addPage('secret/other')
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'secret/plan', newPath: 'docs/plan' })
+    await wiki.must('PUT', '/api/page?path=docs/plan', admin.token, { content: 'public text 2' })
+    const seen = async (token?: string): Promise<string> => JSON.stringify([
+      await wiki.must('GET', '/api/page/history?path=docs/plan', token),
+      await wiki.must('GET', '/api/changes', token),
+      ...token ? [await wiki.must('GET', '/api/redirects', token)] : [],
+    ])
+    expect(await seen(editor.token)).not.toContain('secret/')
+    const told = () => wiki.db.select().from(wikiEvents).all().length
+
+    await wiki.must('DELETE', '/api/spaces/secret', admin.token)
+    const before = told()
+    expect(await wiki.must('DELETE', '/api/spaces/secret/purge', admin.token)).toEqual({ key: 'secret', pages: 1 })
+    // Open pages are told that access changed, not which pages are gone.
+    expect(wiki.db.select().from(wikiEvents).all().slice(before).map(({ eventType, path }) => [eventType, path])).toEqual([['access:changed', '']])
+    for (const token of [undefined, editor.token, admin.token]) {
+      expect(await seen(token)).not.toContain('SECRET-TEXT')
+      expect(await seen(token)).not.toContain('secret/')
+    }
+    expect(((await wiki.must('GET', '/api/page/history?path=docs/plan')).revisions as Json[]).map(({ content }) => content)).toEqual(['public text'])
+
+    await addSpace('secret', {}, editor)
+    expect(await seen(editor.token)).not.toContain('secret/')
+    expect(await statusOf(wiki, '/api/page?path=secret/plan', editor.token)).toBe(404)
+  }, TIMEOUT_MS)
+
+  test('leaves the versions alone that came from an open space', async () => {
+    const { wiki, admin, addPage, addSpace } = await setUp()
+    await addSpace('team')
+    await addPage('team/a', { content: 'first' })
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'team/a', newPath: 'docs/a' })
+    await remove(wiki, admin, 'team')
+    expect(((await wiki.must('GET', '/api/page/history?path=docs/a')).revisions as Json[]).map(({ path }) => path)).toEqual(['team/a', 'team/a'])
+  }, TIMEOUT_MS)
+
+  test('takes its files along, except those that something elsewhere still needs', async () => {
+    const { wiki, admin, viewer, addPage, addSpace } = await setUp()
+    await addSpace('team', { access: 'members' })
+    await addPage('docs/home')
+    const place = async (name: string): Promise<Json> => {
+      const file = await uploadTo(wiki, admin, `team/${name}`)
+      await addPage(`team/${name}`, { content: `[file](${String(file.url)})` })
+      return file
+    }
+    const [gone, trashed, archived, older] = [await place('gone'), await place('trashed'), await place('archived'), await place('older')]
+    for (const name of ['trashed', 'archived', 'older']) await wiki.must('POST', '/api/page/move', admin.token, { oldPath: `team/${name}`, newPath: `docs/${name}` })
+    await wiki.must('DELETE', '/api/page?path=docs/trashed', admin.token)
+    await wiki.must('POST', '/api/page/archive', admin.token, { path: 'docs/archived' })
+    await wiki.must('PUT', '/api/page?path=docs/older', admin.token, { content: 'without the file' })
+    const cover = await uploadTo(wiki, admin, 'team/cover')
+    await wiki.must('PUT', '/api/page?path=docs/home', admin.token, { coverUrl: cover.url })
+
+    await remove(wiki, admin, 'team')
+    expect(await fileStatus(wiki, gone.url, admin.token)).toBe(404)
+    for (const path of ['docs/trashed', 'docs/archived']) await wiki.must('POST', '/api/page/restore', admin.token, { path })
+    for (const { url } of [trashed, archived, older, cover]) expect(await fileStatus(wiki, url, viewer.token)).toBe(200)
+    // They are no longer in the folder of the space, so they do not fall to the next one with this key.
+    await addSpace('team', { access: 'members' })
+    for (const { url } of [trashed, archived, older, cover]) expect(await fileStatus(wiki, url, viewer.token)).toBe(200)
   }, TIMEOUT_MS)
 })
 

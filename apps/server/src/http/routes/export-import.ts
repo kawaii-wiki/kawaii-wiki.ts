@@ -297,6 +297,9 @@ export const createExportImportRoutes = ({
       const writer = principal && await services.spaces.asRestorer(principal, [...restored].filter(isPersonalSpaceKey))
       const results = await importPages(services, body.pages, writer, body.conflictPolicy)
       const bases = await importBases(services, body, writer, body.conflictPolicy)
+      for (const { key, access } of backups) {
+        if (access === 'members' && restored.has(key)) await services.assets.settleSpace(key)
+      }
       for (const { key, state } of backups) {
         if (state !== 'active' && restored.has(key)) await services.spaces.restoreState(key, state)
       }

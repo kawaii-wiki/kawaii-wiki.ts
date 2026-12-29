@@ -1,7 +1,9 @@
 /** What every driver's store of spaces, and its moves of page trees, must do. Called from each driver's own test file. */
 import { expect } from 'bun:test'
+import type { AssetRepository } from '../repositories/assets.ts'
 import type { PageShareRepository } from '../repositories/page-shares.ts'
 import { DuplicatePagePathError, type MovePagesWrite, type PageRecord, type PageRevisionRecord, type PageWriteRepository } from '../repositories/pages.ts'
+import { reviewId, type ReviewRepository } from '../repositories/reviews.ts'
 import type { SpaceMemberRecord, SpaceRecord, SpaceRepository } from '../repositories/spaces.ts'
 
 const space = (key: string, changes: Partial<SpaceRecord> = {}): SpaceRecord => ({
@@ -123,4 +125,70 @@ export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: Pa
   await pages.move({ ...move([['team/old', '~0000000000000001/old']], { 'team/old': 'id-docs/a' }), leaveRedirects: false, endSharesAt: 42 })
   expect(await Promise.all(['team/old', 'docs/a'].map((path) => pages.findRedirect(path)))).toEqual([null, null])
   expect((await shares.findByToken('second'))?.revokedAt).toBe(42)
+}
+
+/** What a space leaves behind when it is removed for good, and who else still needs its files. Uses keys of its own. */
+export const checkSpaceRemains = async (
+  pages: PageWriteRepository,
+  shares: PageShareRepository,
+  reviews: ReviewRepository,
+  assets: AssetRepository,
+): Promise<void> => {
+  const FILE = '0f0e-plan.pdf'
+  const add = async (path: string, changes: Partial<PageRecord> = {}): Promise<PageRecord> => {
+    const added = { ...page(path), ...changes }
+    return (await pages.create(added, revision(added, 'created')))!
+  }
+  /** A version from when the page was at this path. */
+  const addVersion = async (of: PageRecord, path: string, content = ''): Promise<string> => {
+    const version = { ...revision({ ...of, path }, 'updated'), content, authorId: `author of ${path}`, createdAt: 5 }
+    await pages.writeExisting({ pageId: of.id, changes: { updatedAt: 9 }, revision: version })
+    return version.id
+  }
+  const review = async (of: PageRecord, number: number, path: string): Promise<string> => {
+    const version = { ...revision({ ...of, path }, 'submitted'), content: of.content }
+    expect(await reviews.submit({
+      review: {
+        id: reviewId(of.id, number), pageId: of.id, number, revisionId: version.id, step: 'approved', version: 1, requiredApprovals: 1, separateDuties: false,
+        validDays: null, remindDays: 7, submittedBy: 'u1', submittedAt: 1, pageVersion: 9, message: '', decidedAt: 2, expiresAt: null,
+      },
+      people: [{ reviewId: reviewId(of.id, number), role: 'author', subjectType: 'user', subjectId: 'u1' }],
+      revision: version,
+      pageUpdatedAt: 9,
+    })).toBe(true)
+    return version.id
+  }
+
+  // The keys か, が and か2 are different ones, whatever the database thinks of them.
+  const outside = await add('wide/plan')
+  const [secret, other, similar] = [await addVersion(outside, 'か/plan'), await addVersion(outside, 'が/plan'), await addVersion(outside, 'か2/plan')]
+  const [reviewed, kept] = [await review(outside, 1, 'か'), await review(outside, 2, 'wide/plan')]
+  for (const [token, path] of [['remains-1', 'か/plan'], ['remains-2', 'wide/plan']] as const) {
+    await shares.insert({ token, path, createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 })
+  }
+  for (const [fromPath, toPath] of [['か/plan', 'wide/plan'], ['wide/old', 'か/other'], ['が/else', 'wide/plan']] as const) {
+    await pages.createRedirect({ fromPath, toPath, createdAt: 1 })
+  }
+  await pages.forgetSpace('か')
+  expect(await Promise.all([secret, reviewed].map((id) => pages.findRevision(id)))).toEqual([undefined, undefined])
+  expect((await Promise.all([other, similar, kept].map((id) => pages.findRevision(id)))).map((found) => found?.path)).toEqual(['が/plan', 'か2/plan', 'wide/plan'])
+  expect((await reviews.current(outside.id))?.review.number).toBe(2)
+  expect(await reviews.listPeople([reviewId(outside.id, 1), reviewId(outside.id, 2)])).toHaveLength(1)
+  // Who wrote the text then still may not approve it alone.
+  expect(await reviews.textAuthorsAfter(outside.id, 1)).toEqual(['author of か/plan'])
+  expect(await Promise.all(['か/plan', 'wide/old', 'が/else'].map((path) => pages.findRedirect(path)))).toEqual([null, null, 'wide/plan'])
+  expect([await shares.findByToken('remains-1'), (await shares.findByToken('remains-2'))?.path]).toEqual([undefined, 'wide/plan'])
+
+  // A page in the trash and an archived one use a file as much as others do, but do not decide who may open it.
+  await assets.insert({ id: 'file', filename: 'plan.pdf', storageName: FILE, folder: '', mime: 'application/pdf', size: 1, authorId: null, createdAt: 1, deletedAt: null })
+  const users = [await add('files/active'), await add('files/archived', { lifecycle: 'archived' }), await add('files/deleted', { lifecycle: 'deleted' })]
+  expect([await assets.listUsePaths('file'), await assets.listMentions(FILE)]).toEqual([[], []])
+  await assets.insertReferences(users.map(({ id }) => id), 'file')
+  expect((await assets.listUsePaths('file')).sort()).toEqual(['files/active', 'files/archived', 'files/deleted'])
+  expect(await assets.listAccessPaths(FILE)).toEqual(['files/active'])
+  expect((await assets.listPageIdsIn('files')).sort()).toEqual(users.map(({ id }) => id).sort())
+  // Neither a cover nor an older version is a use, but both would miss the file.
+  await add('files/cover', { coverUrl: `/assets/${FILE}` })
+  await addVersion(users[2]!, 'files/before', `[plan](/assets/${FILE})`)
+  expect((await assets.listMentions(FILE)).sort()).toEqual(['files/cover', 'files/deleted'])
 }

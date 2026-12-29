@@ -1404,6 +1404,7 @@ export const en = {
   purgeNamedSpace: 'Remove {name} for good',
   purgeSpace: 'Remove for good',
   purgeSpaceConfirm: 'Remove "{name}" with all its pages and their history? This cannot be undone.',
+  purgeClosedSpaceConfirm: 'Remove "{name}" with all its pages, their history and its files? Pages that moved out of it stay, but lose the versions they had there. This cannot be undone.',
   spacePurged: '{name} was removed for good',
   moveNamedUp: 'Move {name} up',
   moveNamedDown: 'Move {name} down',

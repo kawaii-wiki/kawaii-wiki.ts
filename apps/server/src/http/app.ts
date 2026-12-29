@@ -523,7 +523,7 @@ export const createApp = ({
     if (!path) return
     feedCache.clear()
     // Each reader gets the event as they may see it, also about a personal space.
-    emitPageChanged(action, path, from)
+    if (!input.unseen) emitPageChanged(action, path, from)
     if (page?.lifecycle === 'active') await services.assets.settle(page)
     const shared = sharedPageWrite(input)
     const told = shared ?? { action, path, from }

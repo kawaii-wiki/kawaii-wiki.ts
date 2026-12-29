@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, getTableColumns, isNull, lt, ne, or, sql } from 'drizzle-orm'
+import { spaceKeyOf } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, getTableColumns, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { SearchIndexer } from '../../../services/search.ts'
 import type { PostgresDb } from '../client.ts'
@@ -8,9 +9,6 @@ import {
   pageComments,
   pageExternalReviews,
   pageRedirects,
-  pageReviewDecisions,
-  pageReviewPeople,
-  pageReviewReminders,
   pageReviews,
   pageRevisions,
   pages,
@@ -21,6 +19,7 @@ import {
   users,
 } from '../schema.ts'
 import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
+import { deleteReview, deleteRevision } from './revisions.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -315,12 +314,7 @@ export const createPostgresPageWriteRepository = (
       await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
-      for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) {
-        await tx.delete(pageReviewPeople).where(eq(pageReviewPeople.reviewId, id))
-        await tx.delete(pageReviewDecisions).where(eq(pageReviewDecisions.reviewId, id))
-        await tx.delete(pageReviewReminders).where(eq(pageReviewReminders.reviewId, id))
-      }
-      await tx.delete(pageReviews).where(eq(pageReviews.pageId, pageId))
+      for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) await deleteReview(tx, id)
       await tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId))
       await tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId))
       await tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId))
@@ -329,6 +323,27 @@ export const createPostgresPageWriteRepository = (
       if (externalSearch) await enqueueSearchOutbox(tx, pageId, 'delete')
     })
     if (!externalSearch) await searchIndexer.removePage(pageId)
+  },
+  async forgetSpace(key) {
+    // The database compares less exactly than the keys do, so what it finds is compared again.
+    const near = `${key}%`
+    const isInside = (path: string): boolean => spaceKeyOf(path) === key
+    await db.transaction(async (tx) => {
+      const versions = await tx.select({ id: pageRevisions.id, path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, near))
+      for (const { id } of versions.filter(({ path }) => isInside(path))) {
+        for (const review of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, id))) await deleteReview(tx, review.id)
+        await deleteRevision(tx, id)
+      }
+      for (const { fromPath, toPath } of await tx.select().from(pageRedirects).where(or(like(pageRedirects.fromPath, near), like(pageRedirects.toPath, near)))) {
+        if (isInside(fromPath) || isInside(toPath)) await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, fromPath))
+      }
+      for (const { token, path } of await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near))) {
+        if (isInside(path)) await tx.delete(pageShares).where(eq(pageShares.token, token))
+      }
+      for (const { path } of await tx.select({ path: pageAnalytics.path }).from(pageAnalytics).where(like(pageAnalytics.path, near))) {
+        if (isInside(path)) await tx.delete(pageAnalytics).where(eq(pageAnalytics.path, path))
+      }
+    })
   },
   }
 }

@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, getTableColumns, isNull, lt, ne, or, sql } from 'drizzle-orm'
+import { spaceKeyOf } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, getTableColumns, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
   pageAnalytics,
@@ -6,9 +7,6 @@ import {
   pageComments,
   pageExternalReviews,
   pageRedirects,
-  pageReviewDecisions,
-  pageReviewPeople,
-  pageReviewReminders,
   pageReviews,
   pageRevisions,
   pages,
@@ -21,6 +19,7 @@ import {
 import { isUniqueConstraintError } from '../errors.ts'
 import type { SearchIndexer } from '../../services/search.ts'
 import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
+import { deleteReview, deleteRevision } from './revisions.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -288,12 +287,7 @@ export const createSqlitePageWriteRepository = (
       forgetPageInBases(tx, pageId)
       tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId)).run()
       tx.delete(pageComments).where(eq(pageComments.pageId, pageId)).run()
-      for (const { id } of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).all()) {
-        tx.delete(pageReviewPeople).where(eq(pageReviewPeople.reviewId, id)).run()
-        tx.delete(pageReviewDecisions).where(eq(pageReviewDecisions.reviewId, id)).run()
-        tx.delete(pageReviewReminders).where(eq(pageReviewReminders.reviewId, id)).run()
-      }
-      tx.delete(pageReviews).where(eq(pageReviews.pageId, pageId)).run()
+      for (const { id } of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).all()) deleteReview(tx, id)
       tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId)).run()
       tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId)).run()
       tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId)).run()
@@ -303,6 +297,28 @@ export const createSqlitePageWriteRepository = (
       else if (!db.$syncAfterWrite) searchIndexer.removePage(pageId)
     })
     if (db.$syncAfterWrite && !externalSearch) searchIndexer.removePage(pageId)
+    await db.$syncAfterWrite?.()
+  },
+  async forgetSpace(key) {
+    // The database compares less exactly than the keys do, so what it finds is compared again.
+    const near = `${key}%`
+    const isInside = (path: string): boolean => spaceKeyOf(path) === key
+    db.transaction((tx) => {
+      const versions = tx.select({ id: pageRevisions.id, path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, near)).all()
+      for (const { id } of versions.filter(({ path }) => isInside(path))) {
+        for (const review of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, id)).all()) deleteReview(tx, review.id)
+        deleteRevision(tx, id)
+      }
+      for (const { fromPath, toPath } of tx.select().from(pageRedirects).where(or(like(pageRedirects.fromPath, near), like(pageRedirects.toPath, near))).all()) {
+        if (isInside(fromPath) || isInside(toPath)) tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, fromPath)).run()
+      }
+      for (const { token, path } of tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near)).all()) {
+        if (isInside(path)) tx.delete(pageShares).where(eq(pageShares.token, token)).run()
+      }
+      for (const { path } of tx.select({ path: pageAnalytics.path }).from(pageAnalytics).where(like(pageAnalytics.path, near)).all()) {
+        if (isInside(path)) tx.delete(pageAnalytics).where(eq(pageAnalytics.path, path)).run()
+      }
+    })
     await db.$syncAfterWrite?.()
   },
   })

@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { can, canOnSite, isHiddenBySpace, spaceRoleAt, type Action, type PageRule, type PermissionGrant, type PermissionPolicy, type Principal, type Role } from './permissions.ts'
+import { can, canOnSite, isClosedSpace, isHiddenBySpace, spaceRoleAt, type Action, type PageRule, type PermissionGrant, type PermissionPolicy, type Principal, type Role } from './permissions.ts'
 import { cleanSpaceSettings, isPersonalSpaceKey, personalSpaceKey, type SpaceRole, type SpaceRules, type SpaceState } from './spaces.ts'
 
 const PERSONAL = '~0123456789abcdef'
@@ -184,6 +184,12 @@ describe('access in spaces', () => {
     }
     // A shared space at such a key would open it to the site, so it does not count.
     expect(spaceRoleAt(person('admin'), PERSONAL, inSpaces({ [PERSONAL]: team() }))).toBeNull()
+  })
+
+  test('a space is closed when only its members, or its owner, can open it', () => {
+    const policy = inSpaces({ team: team(), hr: { ...team(), access: 'members' }, [MINE]: personal('me') })
+    expect(['docs/a', 'team/a', 'hr', 'hr/a', 'hr2/a', `${MINE}/a`, '~aaaaaaaaaaaaaaaa/a'].map((path) => isClosedSpace(path, policy)))
+      .toEqual([false, false, true, true, false, true, true])
   })
 
   test('a limited key stays within its scopes in every space', () => {

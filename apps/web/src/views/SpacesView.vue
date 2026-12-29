@@ -89,7 +89,7 @@ const restore = (space: SpaceView): Promise<boolean> => run(() => Api.restoreSpa
 async function purge(space: SpaceView): Promise<void> {
   if (!await dialogs.confirm({
     title: t('purgeSpace'),
-    message: t('purgeSpaceConfirm', { name: space.name }),
+    message: t(space.access === 'members' ? 'purgeClosedSpaceConfirm' : 'purgeSpaceConfirm', { name: space.name }),
     danger: true,
     confirmLabel: t('purgeSpace'),
   })) return

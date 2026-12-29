@@ -309,6 +309,8 @@ export interface PageService {
   moveTree(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<MovedPage[], AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
   purge(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
+  /** What is left of a space after its pages were purged, see the repository. The caller has checked who asks. */
+  forgetSpace(key: string): Promise<void>
 }
 
 export interface PageServiceOptions {
@@ -827,9 +829,7 @@ export const createPageService = (
     },
 
     async redirects(principal) {
-      const allowed = requirePermission(principal, 'page:update')
-      if (!allowed.ok) return allowed
-      return ok(await pageReads.listRedirects())
+      return canOnSite(principal, 'page:update') ? ok(await pageReads.listRedirects()) : err(forbidden())
     },
 
     async createRedirect(fromPath, toPath, principal) {
@@ -1194,6 +1194,10 @@ export const createPageService = (
       await pageWrites.purge(current.id, current.path)
       touchDerived()
       return ok({ path: current.path })
+    },
+
+    async forgetSpace(key) {
+      await pageWrites.forgetSpace(key)
     },
   }
 }
