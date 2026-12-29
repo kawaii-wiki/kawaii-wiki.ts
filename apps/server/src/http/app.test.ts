@@ -3121,6 +3121,25 @@ describe('http app page utilities', () => {
     expect(tableCount(db, 'page_analytics')).toBe(0)
   }, HTTP_TEST_TIMEOUT_MS)
 
+  test('page lists can leave out the text', async () => {
+    const { app } = createFixture()
+    const { token, user } = await register(app, 'admin@example.com')
+    await createPage(app, token, 'docs/one', 'long text')
+    await app.handle(new Request('http://localhost/api/page?path=docs/one', { headers: { authorization: `Bearer ${token}` } }))
+    const pagesOf = async (path: string): Promise<Array<Record<string, unknown>>> => {
+      const body = await (await app.handle(new Request(`http://localhost${path}`))).json() as Record<string, any>
+      return body.pages ?? body.authoredPages
+    }
+
+    for (const path of ['/api/pages?', '/api/pages/popular?', `/api/users/${user.id}/profile?`]) {
+      const [whole] = await pagesOf(path)
+      const [summary] = await pagesOf(`${path}fields=summary`)
+      expect(whole).toMatchObject({ path: 'docs/one', content: 'long text' })
+      const { content: _content, renderedHtml: _renderedHtml, toc: _toc, ...rest } = whole!
+      expect(summary).toEqual(rest)
+    }
+  }, HTTP_TEST_TIMEOUT_MS)
+
   test('exports pages/site data and imports markdown frontmatter', async () => {
     const { app } = createFixture()
     const { token } = await register(app, 'admin@example.com')

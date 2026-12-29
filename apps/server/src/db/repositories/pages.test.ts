@@ -81,6 +81,9 @@ describe.each(drivers)('%s page read repository contract', (_driver, create) => 
     const repository = createSqlitePageReadRepository(db)
 
     expect((await repository.listActive()).map((page) => page.id)).toEqual(['a', 'b'])
+    expect(await repository.listActiveSummaries()).toEqual(
+      (await repository.listActive()).map(({ content: _content, renderedHtml: _renderedHtml, toc: _toc, ...summary }) => summary),
+    )
     expect((await repository.listInactive()).map((page) => page.id)).toEqual(['archived'])
     expect((await repository.listRecentRevisions(null, 2)).map((row) => row.id)).toEqual(['revision-3', 'revision-2'])
     expect((await repository.listRecentRevisions(200, 10)).map((row) => row.id)).toEqual(['revision-2', 'revision-1'])

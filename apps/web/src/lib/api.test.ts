@@ -61,11 +61,30 @@ describe('Api client', () => {
     await Api.adminAudit({ action: 'page.', userId: 'u1', from: 10, to: 20, limit: 25 })
     await Api.totpRecoveryCodes('123456')
 
-    expect(popular).toHaveBeenCalledWith({ query: { days: 7, limit: 3 } })
+    expect(popular).toHaveBeenCalledWith({ query: { fields: 'summary', days: 7, limit: 3 } })
     expect(audit).toHaveBeenCalledWith({
       query: { action: 'page.', userId: 'u1', from: 10, to: 20, limit: 25 },
     })
     expect(recoveryCodes).toHaveBeenCalledWith({ code: '123456' })
+  })
+
+  test('lists every page of a large wiki, without their text', async () => {
+    const paths = Array.from({ length: 2_300 }, (_, index) => `docs/${String(index).padStart(4, '0')}`)
+    const get = vi.fn(({ query }: { query: { limit: number; offset: number } }) => {
+      // Someone creates a page at the start while the list is loading.
+      if (query.offset === 1_000) paths.unshift('docs/!new')
+      return ok({
+        pages: paths.slice(query.offset, query.offset + query.limit).map((path) => ({ path, title: path, labels: '["a"]' })),
+        total: paths.length,
+      })
+    })
+    eden.setRoot({ api: { pages: { get } } })
+
+    const pages = await Api.listPages()
+
+    expect(get.mock.calls.map(([{ query }]) => query)).toEqual([0, 1_000, 2_000].map((offset) => ({ fields: 'summary', limit: 1_000, offset })))
+    expect(pages.map(({ path }) => path)).toEqual(paths.slice(1))
+    expect(pages[0]!.labels).toEqual(['a'])
   })
 
   test('maps Eden error envelopes to ApiClientError', async () => {

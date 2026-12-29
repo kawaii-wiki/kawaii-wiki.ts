@@ -787,6 +787,20 @@ type ApiContracts = [
 ]
 void (0 as unknown as ApiContracts)
 
+/** The server answers with at most 1,000 pages at a time. */
+const allPages = async (): Promise<PageSummary[]> => {
+  const pages = new Map<string, PageSummary>()
+  for (let offset = 0; ;) {
+    const batch = await call<{ pages: RawPageSummary[]; total: number }>(
+      client().api.pages.get({ query: { fields: 'summary', limit: 1_000, offset } }),
+    )
+    // A page created in the meantime moves the others along, so one can come twice.
+    for (const page of batch.pages) pages.set(page.path, pageSummaryOf(page))
+    offset += batch.pages.length
+    if (!batch.pages.length || offset >= batch.total) return [...pages.values()]
+  }
+}
+
 export const Api = {
   health: () => call<{ ok: true; name: string; version: string }>(client().api.health.get()),
   publicSettings: () => call<PublicSettings>(client().api.settings.public.get(), isPublicSettings),
@@ -835,7 +849,7 @@ export const Api = {
   }) =>
     call<{ user: PublicUser }>(client().api.auth.profile.put(body)).then((d) => d.user),
   userProfile: (id: string) =>
-    call<UserProfileResponse>(client().api.users({ id }).profile.get()),
+    call<UserProfileResponse>(client().api.users({ id }).profile.get({ query: { fields: 'summary' } })),
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
     call<{ user: PublicUser }>(client().api.auth.password.put(body)).then((d) => d.user),
   authProviders: () =>
@@ -862,7 +876,7 @@ export const Api = {
     call<AuthResult & { passkey: PasskeyView }>(client().api.auth.passkeys.login.verify.post({ response })),
 
   // Pages
-  listPages: () => call<{ pages: RawPageSummary[] }>(client().api.pages.get({ query: { limit: 1_000 } })).then((d) => d.pages.map(pageSummaryOf)),
+  listPages: allPages,
   trashPages: () => call<{ pages: RawPageSummary[] }>(client().api.pages.trash.get({ query: { limit: 1_000 } })).then((d) => d.pages.map(pageSummaryOf)),
   getPageResult: (path: string) =>
     call<{ page: RawPage; redirectedFrom: string[] }>(client().api.page.get({ query: { path } }), isPageLookupEnvelope)
@@ -942,7 +956,7 @@ export const Api = {
     ),
   popularPages: (days?: number, limit?: number) =>
     call<{ pages: Array<Omit<PopularPage, 'labels'> & { labels: string | string[] }> }>(
-      client().api.pages.popular.get({ query: { ...(days ? { days } : {}), ...(limit ? { limit } : {}) } }),
+      client().api.pages.popular.get({ query: { fields: 'summary', ...(days ? { days } : {}), ...(limit ? { limit } : {}) } }),
     ).then((d) => d.pages.map((page) => ({ ...page, labels: parseStringArray(page.labels) }))),
   pageInsights: (path: string) =>
     call<PageInsight>(client().api.page.insights.get({ query: { path } })),

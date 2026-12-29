@@ -22,4 +22,6 @@ APIキーは`Authorization: Bearer <key>`を使用し、割り当てられたロ
 
 ほかの人の編集を上書きしないためには、読み込んだ版の `updatedAt` を `PUT /api/page` の `expectedUpdatedAt` に指定します。その後にページが変更されていた場合は、エラー種別 `conflict` の `409` を返します。もう一度読み込んでから変更を反映してください。この項目を省略すると、最後の保存が優先されます。
 
+ページの一覧（`GET /api/pages`、`/api/pages/popular`、`/api/users/{id}/profile`）は、ページ全体を返します。`fields=summary` を付けると `content`、`renderedHtml`、`toc` を省き、応答が大幅に小さくなります。一度に返すのは最大1,000件です。続きは `limit`、`offset` と、応答の `total` を使って読み込んでください。
+
 破壊的変更は新しいメジャーアプリケーションリリースを必要とします。バージョン管理されたWebhookペイロードは、新しいペイロードバージョンを独立して導入でき、古いサポートされているバージョンは変更履歴に記載されたままです。

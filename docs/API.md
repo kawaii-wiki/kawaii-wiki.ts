@@ -39,6 +39,12 @@ read as `expectedUpdatedAt` in `PUT /api/page`. The answer is `409` with the
 error kind `conflict` when the page has changed since; read it again and
 reapply your change. Without the field, the last write wins.
 
+Page lists (`GET /api/pages`, `/api/pages/popular`, and
+`/api/users/{id}/profile`) return whole pages. Add `fields=summary` to leave out
+`content`, `renderedHtml`, and `toc`, which makes the answer much smaller. A list
+returns at most 1,000 entries at a time; use `limit`, `offset`, and the `total`
+in the answer to read the rest.
+
 Breaking changes require a new major application release. Versioned webhook
 payloads may introduce a new payload version independently while old supported
 versions remain documented in the changelog.

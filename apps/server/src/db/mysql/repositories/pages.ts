@@ -1,4 +1,4 @@
-import { asc, desc, eq, lt, ne, sql } from 'drizzle-orm'
+import { asc, desc, eq, getTableColumns, lt, ne, sql } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { SearchIndexer } from '../../../services/search.ts'
 import type { MysqlDb } from '../client.ts'
@@ -34,6 +34,11 @@ const revisionOrder = [desc(pageRevisions.createdAt), desc(pageRevisions.id)] as
 export const createMysqlPageReadRepository = (db: MysqlDb): PageReadRepository => ({
   async listActive() {
     return db.select().from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path))
+  },
+
+  async listActiveSummaries() {
+    const { content: _content, renderedHtml: _renderedHtml, toc: _toc, ...summary } = getTableColumns(pages)
+    return db.select(summary).from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path))
   },
 
   async listInactive() {

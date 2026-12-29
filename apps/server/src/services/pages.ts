@@ -399,7 +399,7 @@ export const createPageService = (
     },
 
     async list() {
-      return await pageReads.listActive()
+      return await pageReads.listActiveSummaries()
     },
 
     async trash() {
@@ -408,7 +408,7 @@ export const createPageService = (
 
     async spaces() {
       const spaces = new Map<string, PageSpace>()
-      for (const page of await pageReads.listActive()) {
+      for (const page of await pageReads.listActiveSummaries()) {
         const current = spaces.get(page.spaceKey)
         spaces.set(page.spaceKey, {
           key: page.spaceKey,
@@ -465,7 +465,7 @@ export const createPageService = (
 
     async labels() {
       const counts = new Map<string, number>()
-      for (const page of await pageReads.listActive()) {
+      for (const page of await pageReads.listActiveSummaries()) {
         for (const label of parseLabels(page.labels)) {
           counts.set(label, (counts.get(label) ?? 0) + 1)
         }
