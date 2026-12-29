@@ -83,7 +83,7 @@ function showGroup(value: string): void {
       <button class="btn-primary" type="submit" :disabled="loading">{{ t('apply') }}</button>
     </form>
     <AdminAsyncState :error="error" :loading="loading" @retry="load(offset)" />
-    <div class="card overflow-hidden">
+    <div class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t('pages')">
       <table class="w-full text-sm">
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>

@@ -106,7 +106,7 @@ async function remove(policy: ReviewPolicyView): Promise<void> {
     <AdminAsyncState :error="error" :loading="loading" @retry="reload" />
     <Skeleton v-if="loading && !policies.length" class="mb-3" :label="t('loading')" :lines="3" />
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <div class="card overflow-hidden self-start">
+      <div class="card self-start overflow-x-auto" role="region" tabindex="0" :aria-label="t('adminReviewPolicies')">
         <table class="w-full text-sm">
           <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
             <tr>

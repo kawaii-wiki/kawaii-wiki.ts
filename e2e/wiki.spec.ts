@@ -314,7 +314,12 @@ test('a page is submitted, approved by someone else, and no longer verified afte
     await page.goto('/_login')
     await page.evaluate((value) => localStorage.setItem('token', value), token)
   }
-  const fitsTheScreen = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
+  const fitsTheScreen = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    // Nothing is cut off either: a table that is wider scrolls.
+    && [...document.querySelectorAll('main table')].every((table) => {
+      const box = table.parentElement!
+      return box.scrollWidth <= box.clientWidth || getComputedStyle(box).overflowX === 'auto'
+    }))
 
   const owner = await send('POST', '/api/auth/login', null, { email: 'owner@example.com', password: 'correct horse battery staple' })
   const reviewer = await send('POST', '/api/auth/register', null, { email: 'reviewer@example.com', name: 'E2E Reviewer', password: 'correct horse battery staple' })
@@ -376,5 +381,6 @@ test('a page is submitted, approved by someone else, and no longer verified afte
   expect(await barriers()).toEqual([])
   await page.goto('/_admin#review-policies')
   await expect(page.getByRole('heading', { name: 'New review policy' })).toBeVisible()
+  expect(await fitsTheScreen()).toBe(true)
   expect(await barriers()).toEqual([])
 })
