@@ -202,7 +202,7 @@ describe('PageEdit', () => {
     api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
     const mounted = await mountEdit()
     wrappers.push(mounted.wrapper)
-    const shared = mounted.wrapper.findAllComponents({ name: 'EditorStub' }).at(-1)!
+    const shared = mounted.wrapper.findComponent({ name: 'EditorStub' })
     shared.vm.$emit('session', 'session-1')
     shared.vm.$emit('update:modelValue', '# Shared text')
     await settle()
@@ -218,15 +218,15 @@ describe('PageEdit', () => {
     const mounted = await mountEdit()
     wrappers.push(mounted.wrapper)
 
-    const shared = mounted.wrapper.findAllComponents({ name: 'EditorStub' }).at(-1)!
+    const shared = mounted.wrapper.findComponent({ name: 'EditorStub' })
     shared.vm.$emit('update:modelValue', '# Shared text')
     shared.vm.$emit('version', 25)
     shared.vm.$emit('detached')
     await settle()
 
     expect(mounted.wrapper.text()).toContain('Shared editing ended')
-    // The last stub is the editor; the attachment list is one too.
-    expect((mounted.wrapper.findAll('textarea[aria-label="Editor content"]').at(-1)!.element as HTMLTextAreaElement).value).toBe('# Shared text')
+    // The first stub is the editor; the attachment list is one too.
+    expect((mounted.wrapper.find('textarea[aria-label="Editor content"]').element as HTMLTextAreaElement).value).toBe('# Shared text')
     await saveButton(mounted.wrapper).trigger('click')
     await settle()
     expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: '# Shared text', expectedUpdatedAt: 25 })
