@@ -5,7 +5,9 @@ import AdminAccountPanel from './AdminAccountPanel.vue'
 import AdminApiKeysPanel from './AdminApiKeysPanel.vue'
 import AdminPasskeysPanel from './AdminPasskeysPanel.vue'
 import AdminTotpPanel from './AdminTotpPanel.vue'
+import { useI18n } from '@/lib/i18n'
 
+const { t } = useI18n()
 const requireTwoFactor = ref(false)
 
 onMounted(async () => {
@@ -17,10 +19,10 @@ onMounted(async () => {
 
 <template>
   <section>
-	    <h2 class="text-lg font-semibold mb-3">Account security</h2>
+	    <h2 class="text-lg font-semibold mb-3">{{ t('accountSecurity') }}</h2>
 	    <div class="card p-4 max-w-xl space-y-4">
 	      <p v-if="requireTwoFactor" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
-	        Two-factor authentication is required by site policy.
+	        {{ t('twoFactorRequiredByPolicy') }}
 	      </p>
       <AdminAccountPanel />
       <AdminTotpPanel />

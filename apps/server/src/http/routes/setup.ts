@@ -62,6 +62,7 @@ export const createSetupRoutes = ({
           siteTitle,
           theme: body.theme,
           homePath: 'home',
+          ...(body.locale ? { defaultLocale: body.locale } : {}),
           enableEmoji: true,
           enableMermaid: true,
         }))
@@ -69,7 +70,10 @@ export const createSetupRoutes = ({
         const home = unwrap(await services.pages.create({
           path: 'home',
           title: siteTitle,
-          content: createHomeContent(siteTitle, { includeGuideLinks: body.sampleContent }),
+          content: createHomeContent(siteTitle, {
+            includeGuideLinks: body.sampleContent,
+            locale: body.locale,
+          }),
           labels: ['getting-started'],
           status: 'verified',
           navOrder: 0,
@@ -108,6 +112,7 @@ export const createSetupRoutes = ({
           theme: t.Union([t.Literal('system'), t.Literal('light'), t.Literal('dark')]),
           tokenizer: t.Union([t.Literal('unicode61'), t.Literal('trigram')]),
           sampleContent: t.Boolean(),
+          locale: t.Optional(t.Union([t.Literal('en'), t.Literal('ja')])),
         }),
       },
     )

@@ -6,11 +6,11 @@ import { useDialogs } from '@/composables/useDialogs'
 describe('DialogHost', () => {
   test('always renders visible cancel and confirm actions', async () => {
     const wrapper = mount(DialogHost, { attachTo: document.body })
-    const result = useDialogs().confirm({ message: 'Archive this page?' })
+    const result = useDialogs().confirm({ message: 'Archive this page?', confirmLabel: 'Archive' })
     await flushPromises()
 
     const buttons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Cancel', 'Confirm'])
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['Cancel', 'Archive'])
     expect(buttons[1]?.classList.contains('btn-primary')).toBe(true)
 
     buttons[1]?.click()

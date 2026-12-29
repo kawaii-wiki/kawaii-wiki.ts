@@ -3,7 +3,9 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { ref } from 'vue'
 import { Api, type ProfileLink } from '@/lib/api'
 import { useAuth } from '@/stores/auth'
+import { useI18n } from '@/lib/i18n'
 
+const { t } = useI18n()
 const auth = useAuth()
 const name = ref(auth.user?.name ?? '')
 const bio = ref(auth.user?.profileBio ?? '')
@@ -33,7 +35,7 @@ async function saveProfile(): Promise<void> {
     coverUrl.value = auth.user.profileCoverUrl
     links.value = auth.user.profileLinks.length ? [...auth.user.profileLinks] : [{ label: 'YouTube', url: '' }]
     favoritePagesText.value = auth.user.profileFavoritePages.join('\n')
-    message.value = 'Profile updated'
+    message.value = t('profileUpdated')
   } catch (e) {
     error.value = friendlyError(e)
   } finally {
@@ -52,7 +54,7 @@ async function savePassword(): Promise<void> {
     })
     currentPassword.value = ''
     newPassword.value = ''
-    message.value = 'Password updated'
+    message.value = t('passwordUpdated')
   } catch (e) {
     error.value = friendlyError(e)
   } finally {
@@ -74,40 +76,40 @@ function removeLink(index: number): void {
   <div class="space-y-3">
     <div class="flex items-center justify-between gap-3">
       <div>
-        <h3 class="font-medium">Profile</h3>
-        <p class="text-sm text-gray-500">{{ auth.user?.email }}</p>
+        <h3 class="font-medium">{{ t('profile') }}</h3>
+        <p class="text-sm text-[var(--c-text-muted)]">{{ auth.user?.email }}</p>
       </div>
-      <button class="btn-ghost" type="button" :disabled="busy || !name.trim()" @click="saveProfile">Save</button>
+      <button class="btn-ghost" type="button" :disabled="busy || !name.trim()" @click="saveProfile">{{ t('save') }}</button>
     </div>
-    <input v-model="name" class="input" placeholder="Display name" aria-label="Display name" />
-    <textarea v-model="bio" class="input min-h-28" maxlength="2000" placeholder="Profile bio (Markdown)" aria-label="Profile bio"></textarea>
-    <input v-model="coverUrl" class="input" placeholder="Cover image URL" aria-label="Cover image URL" />
+    <input v-model="name" class="input" :placeholder="t('displayName')" :aria-label="t('displayName')" />
+    <textarea v-model="bio" class="input min-h-28" maxlength="2000" :placeholder="t('profileBioPlaceholder')" :aria-label="t('profileBio')"></textarea>
+    <input v-model="coverUrl" class="input" :placeholder="t('coverImageUrl')" :aria-label="t('coverImageUrl')" />
 
     <div class="space-y-2">
       <div class="flex items-center justify-between gap-3">
-        <h4 class="text-sm font-medium">Profile links</h4>
-        <button class="btn-ghost py-1 text-xs" type="button" @click="addLink">Add link</button>
+        <h4 class="text-sm font-medium">{{ t('profileLinks') }}</h4>
+        <button class="btn-ghost py-1 text-xs" type="button" @click="addLink">{{ t('addLink') }}</button>
       </div>
       <div v-for="(link, index) in links" :key="index" class="grid gap-2 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto]">
-        <input v-model="link.label" class="input" placeholder="Label" :aria-label="`Link ${index + 1} label`" />
-        <input v-model="link.url" class="input" placeholder="https://..." :aria-label="`Link ${index + 1} URL`" />
-        <button class="btn-ghost" type="button" @click="removeLink(index)">Remove</button>
+        <input v-model="link.label" class="input" :placeholder="t('linkLabel')" :aria-label="t('numberedLinkLabel', { number: index + 1 })" />
+        <input v-model="link.url" class="input" placeholder="https://..." :aria-label="t('numberedLinkUrl', { number: index + 1 })" />
+        <button class="btn-ghost" type="button" @click="removeLink(index)">{{ t('remove') }}</button>
       </div>
     </div>
 
     <textarea
       v-model="favoritePagesText"
       class="input min-h-20 font-mono text-sm"
-      placeholder="Featured page paths, one per line"
-      aria-label="Featured page paths"
+      :placeholder="t('featuredPagePathsPlaceholder')"
+      :aria-label="t('featuredPagePaths')"
     ></textarea>
     <RouterLink v-if="auth.user" class="btn-ghost w-fit" :to="{ name: 'user-profile', params: { id: auth.user.id } }">
-      View public profile
+      {{ t('viewPublicProfile') }}
     </RouterLink>
 
     <div class="grid sm:grid-cols-2 gap-2">
-      <input v-model="currentPassword" class="input" type="password" placeholder="Current password" aria-label="Current password" autocomplete="current-password" />
-      <input v-model="newPassword" class="input" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" />
+      <input v-model="currentPassword" class="input" type="password" :placeholder="t('currentPassword')" :aria-label="t('currentPassword')" autocomplete="current-password" />
+      <input v-model="newPassword" class="input" type="password" :placeholder="t('newPassword')" :aria-label="t('newPassword')" autocomplete="new-password" />
     </div>
     <button
       class="btn-primary"
@@ -115,9 +117,9 @@ function removeLink(index: number): void {
       :disabled="busy || !currentPassword || newPassword.length < 6"
       @click="savePassword"
     >
-      Change password
+      {{ t('changePassword') }}
     </button>
-    <p v-if="message" class="text-sm text-emerald-600">{{ message }}</p>
-    <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
+    <p v-if="message" class="text-sm text-emerald-700 dark:text-emerald-400">{{ message }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
   </div>
 </template>

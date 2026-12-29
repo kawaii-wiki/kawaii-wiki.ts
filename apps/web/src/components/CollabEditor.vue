@@ -4,7 +4,6 @@ import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { yCollab } from 'y-codemirror.next'
 import { EditorState } from '@codemirror/state'
-import { type Completion, type CompletionContext } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
 import { Api, getToken } from '@/lib/api'
 import { WS_BASE_URL } from '@/lib/url'
@@ -12,8 +11,8 @@ import { clipboardHttpUrl } from '@/lib/linkPreview'
 import { useAuth } from '@/stores/auth'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
-import { useI18n, type MessageKey } from '@/lib/i18n'
-import { embedSnippet, eventSnippet, infoboxSnippet, linksSnippet, streamSnippet, twitchSnippet, youtubeSnippet } from '@/lib/editorSnippets'
+import { useI18n } from '@/lib/i18n'
+import { blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
@@ -61,65 +60,17 @@ function userColor(seed: string): string {
   return `hsl(${h}, 70%, 55%)`
 }
 
-interface EditorAction {
-  id: string
-  group: 'text' | 'insert' | 'media'
-  label: MessageKey
-  icon: string
-  detail: string
-  keywords: string[]
-  run: () => void
-}
-
 function chooseImage(): void {
   uploadInput.value?.click()
 }
 
-const editorActions = computed<EditorAction[]>(() => [
-  { id: 'heading', group: 'text', label: 'toolbarHeading', icon: 'H2', detail: 'Add a section heading', keywords: ['heading', 'title', '見出し'], run: () => insertLinePrefix('## ', 'Heading') },
-  { id: 'bold', group: 'text', label: 'toolbarBold', icon: 'B', detail: 'Make selected text bold', keywords: ['bold', '太字'], run: () => surround('**', '**', 'bold') },
-  { id: 'link', group: 'text', label: 'toolbarLink', icon: '[]', detail: 'Insert a Markdown link', keywords: ['link', 'url', 'リンク'], run: () => surround('[', '](https://)', 'link') },
-  { id: 'code', group: 'text', label: 'toolbarCode', icon: '</>', detail: 'Format selected text as code', keywords: ['code', 'コード'], run: () => surround('`', '`', 'code') },
-  { id: 'table', group: 'insert', label: 'toolbarTable', icon: '| |', detail: 'Insert a two-column table', keywords: ['table', '表'], run: () => insertSnippet('| Column | Value |\\n| --- | --- |\\n|  |  |\\n') },
-  { id: 'event', group: 'insert', label: 'toolbarEvent', icon: 'Cal', detail: 'Insert an event card block', keywords: ['event', 'calendar', '予定', 'イベント'], run: () => insertSnippet(eventSnippet()) },
-  { id: 'stream', group: 'insert', label: 'toolbarStream', icon: 'Live', detail: 'Insert a stream schedule block', keywords: ['stream', 'live', '配信'], run: () => insertSnippet(streamSnippet()) },
-  { id: 'youtube', group: 'insert', label: 'toolbarYouTube', icon: 'YT', detail: 'Insert a click-to-load YouTube embed', keywords: ['youtube', 'video', '動画'], run: () => insertSnippet(youtubeSnippet()) },
-  { id: 'twitch', group: 'insert', label: 'toolbarTwitch', icon: 'Tw', detail: 'Insert a click-to-load Twitch embed', keywords: ['twitch', 'stream', 'clip'], run: () => insertSnippet(twitchSnippet()) },
-  { id: 'callout', group: 'insert', label: 'toolbarCallout', icon: '!', detail: 'Insert a highlighted note block', keywords: ['callout', 'note', '注意', 'メモ'], run: () => insertSnippet('```callout\\ntype: info\\ntitle: Note\\n\\nCallout text\\n```\\n') },
-  { id: 'infobox', group: 'insert', label: 'toolbarInfobox', icon: 'ID', detail: 'Insert a profile or info card', keywords: ['infobox', 'profile', 'プロフィール'], run: () => insertSnippet(infoboxSnippet()) },
-  { id: 'embed', group: 'insert', label: 'toolbarEmbed', icon: '<>', detail: 'Insert a rich link card', keywords: ['embed', 'bookmark', 'card', '埋め込み'], run: () => insertSnippet(embedSnippet()) },
-  { id: 'links', group: 'insert', label: 'toolbarLinks', icon: '@', detail: 'Insert social/link buttons', keywords: ['links', 'social', 'sns', 'リンク集'], run: () => insertSnippet(linksSnippet()) },
-  { id: 'image', group: 'media', label: 'toolbarImage', icon: 'Img', detail: 'Upload and insert an image', keywords: ['image', 'upload', '画像'], run: chooseImage },
-  { id: 'assets', group: 'media', label: 'toolbarAssets', icon: 'Lib', detail: 'Browse uploaded assets', keywords: ['asset', 'file', '添付'], run: () => { showAssets.value = true } },
-])
+const editorActions: readonly EditorAction[] = [
+  ...markdownTextActions({ insertSnippet, surround, insertLinePrefix }),
+  ...blockActions(insertSnippet),
+  ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
+]
 
-const slashCompletions = (context: CompletionContext) => {
-  const line = context.state.doc.lineAt(context.pos)
-  const before = context.state.sliceDoc(line.from, context.pos)
-  const match = before.match(/^\s*\/([\p{L}\p{N}_-]*)$/u)
-  if (!match) return null
-  const query = (match[1] ?? '').toLowerCase()
-  const from = line.from + before.lastIndexOf('/')
-  const options: Completion[] = editorActions.value
-    .filter((action) => {
-      const label = t(action.label).toLowerCase()
-      return !query || label.includes(query) || action.id.includes(query) || action.keywords.some((keyword) => keyword.toLowerCase().includes(query))
-    })
-    .map((action) => ({
-      label: t(action.label),
-      detail: action.detail,
-      type: action.group === 'media' ? 'file' : 'keyword',
-      apply(completionView) {
-        completionView.dispatch({
-          changes: { from, to: context.pos, insert: '' },
-          selection: { anchor: from },
-          scrollIntoView: true,
-        })
-        action.run()
-      },
-    }))
-  return { from, options, validFor: /^\/[\p{L}\p{N}_-]*$/u }
-}
+const slashCompletions = slashCompletionSource(() => editorActions)
 
 function insertAsset(markdown: string): void {
   insertSnippet(markdown)
@@ -139,7 +90,7 @@ onMounted(async () => {
     params: ticket ? { ticket: ticket.ticket } : {},
   })
 
-  const name = auth.user?.name ?? 'Anonymous'
+  const name = auth.user?.name ?? t('anonymous')
   const color = userColor(name + (auth.user?.id ?? ''))
   provider.awareness.setLocalStateField('user', { name, color, colorLight: color })
   provider.on('sync', (isSynced: boolean) => {
@@ -187,16 +138,16 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-      <div class="flex items-center gap-1.5 text-xs" :class="synced ? 'text-green-600 dark:text-green-400' : 'text-[var(--c-text-muted)]'">
+      <div class="flex items-center gap-1.5 text-xs" :class="synced ? 'text-green-700 dark:text-green-400' : 'text-[var(--c-text-muted)]'">
         <span class="w-2 h-2 rounded-full" :class="synced ? 'bg-green-500' : 'bg-gray-400'"></span>
-        {{ synced ? 'Live - collaborative editing' : 'connecting...' }}
+        {{ synced ? t('collabLive') : t('collabConnecting') }}
       </div>
       <EditorToolbar :actions="editorActions" :busy-id="uploading ? 'image' : undefined" :disabled-ids="pendingImageFiles.length ? ['image'] : []">
-        <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple aria-label="Upload image files" @change="onImageInput" />
+        <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
       </EditorToolbar>
     </div>
     <p class="mb-2 text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }}</p>
-    <p v-if="uploadError" class="text-sm text-red-600 mb-2">{{ uploadError }}</p>
+    <p v-if="uploadError" class="text-sm text-red-600 dark:text-red-400 mb-2">{{ uploadError }}</p>
     <div class="inline-flex rounded-[var(--radius)] border border-[var(--c-border)] bg-[var(--c-surface)] p-1 text-sm lg:hidden">
       <button
         class="rounded px-3 py-1.5"
@@ -205,7 +156,7 @@ onBeforeUnmount(() => {
         :aria-pressed="mode === 'write'"
         @click="mode = 'write'"
       >
-        Write
+        {{ t('write') }}
       </button>
       <button
         class="rounded px-3 py-1.5"
@@ -214,7 +165,7 @@ onBeforeUnmount(() => {
         :aria-pressed="mode === 'preview'"
         @click="mode = 'preview'"
       >
-        Preview
+        {{ t('preview') }}
       </button>
     </div>
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:h-[60vh]">

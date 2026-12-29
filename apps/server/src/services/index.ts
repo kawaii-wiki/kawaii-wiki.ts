@@ -169,6 +169,7 @@ export const createServiceLayer = (
   }
   const mail = createMailService(options.mail ?? defaultMail, {
     sender: options.mailSender,
+    locale: () => settings.public().defaultLocale,
     logger: options.logger,
   })
   const pageService = createPageService(repositories.pageReads, pageWrites, {

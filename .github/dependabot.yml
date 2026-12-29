@@ -7,6 +7,10 @@ updates:
     groups:
       bun-packages:
         patterns: ["*"]
+    ignore:
+      # vue-tsc 3 loads typescript/lib/tsc, which TypeScript 7 no longer exports.
+      - dependency-name: typescript
+        versions: [">=7"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

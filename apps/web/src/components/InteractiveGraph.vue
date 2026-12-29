@@ -3,6 +3,7 @@ import { nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import type { PageGraph, PageGraphNode } from '@/lib/api'
 import { useForceGraph } from '@/composables/useForceGraph'
+import { useI18n } from '@/lib/i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -13,11 +14,12 @@ const props = withDefaults(
   }>(),
   {
     focusPath: null,
-    title: 'Interactive graph',
+    title: undefined,
     compact: false,
   },
 )
 
+const { t } = useI18n()
 const router = useRouter()
 const helpId = `interactive-graph-help-${Math.random().toString(36).slice(2)}`
 const nodeElements = new Map<string, SVGGElement>()
@@ -31,7 +33,7 @@ const nodeTo = (node: PageGraphNode): string | { name: string; query: { path: st
   node.kind === 'missing' ? { name: 'new', query: { path: node.path } } : '/' + node.path
 
 const nodeAriaLabel = (node: PageGraphNode): string =>
-  `${node.kind === 'missing' ? 'Missing page' : 'Page'} ${node.title}, /${node.path}`
+  `${t(node.kind === 'missing' ? 'missingPage' : 'page')}: ${node.title}, /${node.path}`
 
 const setNodeElement = (path: string, element: unknown): void => {
   if (element instanceof SVGGElement) nodeElements.set(path, element)
@@ -129,49 +131,47 @@ function onCanvasKeydown(event: KeyboardEvent): void {
   <section class="interactive-graph" :class="{ 'interactive-graph-compact': compact }">
     <div class="interactive-graph-head">
       <div>
-        <h2>{{ title }}</h2>
-        <p v-if="!compact">{{ visibleGraph.nodes.length }} nodes / {{ visibleGraph.edges.length }} links</p>
+        <h2>{{ title ?? t('interactiveGraph') }}</h2>
+        <p v-if="!compact">{{ t('graphNodeCount', { count: visibleGraph.nodes.length }) }} / {{ t('graphLinkCount', { count: visibleGraph.edges.length }) }}</p>
       </div>
       <div class="interactive-graph-actions">
-        <button class="btn-ghost" type="button" title="Reset view" aria-label="Reset graph view" @click="resetView">Reset</button>
-        <RouterLink v-if="compact" to="/_graph" class="btn-ghost" title="Open graph">Open</RouterLink>
+        <button class="btn-ghost" type="button" :title="t('resetView')" :aria-label="t('resetGraphView')" @click="resetView">{{ t('reset') }}</button>
+        <RouterLink v-if="compact" to="/_graph" class="btn-ghost" :title="t('openGraph')">{{ t('open') }}</RouterLink>
       </div>
     </div>
 
     <div v-if="!compact" class="interactive-graph-controls">
       <label>
         <input v-model="localOnly" type="checkbox" :disabled="!focusPath" />
-        Local
+        {{ t('graphLocal') }}
       </label>
       <label>
         <input v-model="showMissing" type="checkbox" />
-        Missing
+        {{ t('graphMissing') }}
       </label>
       <label>
-        Depth
+        {{ t('graphDepth') }}
         <input v-model.number="localDepth" class="graph-range" type="range" min="1" max="4" />
       </label>
       <label>
-        Link distance
+        {{ t('graphLinkDistance') }}
         <input v-model.number="linkDistance" class="graph-range" type="range" min="60" max="220" />
       </label>
       <label>
-        Force
+        {{ t('graphForce') }}
         <input v-model.number="repulsion" class="graph-range" type="range" min="800" max="6200" />
       </label>
     </div>
 
     <p v-if="!compact" :id="helpId" class="sr-only">
-      Focus the graph canvas and use arrow keys to pan, plus and minus to zoom.
-      Focus a node and use arrow keys to move to the nearest node in that direction.
-      Press Enter on a node to open it.
+      {{ t('graphHelp') }}
     </p>
 
     <svg
       class="interactive-graph-canvas"
       :viewBox="`0 0 ${width} ${height}`"
       role="img"
-      aria-label="Interactive wiki graph"
+      :aria-label="t('graphCanvas')"
       :aria-describedby="compact ? undefined : helpId"
       tabindex="0"
       @pointerdown="startPan"
@@ -231,34 +231,34 @@ function onCanvasKeydown(event: KeyboardEvent): void {
 
     <div v-if="selectedNode && !compact" class="interactive-graph-detail">
       <div>
-        <p class="interactive-graph-kicker">{{ selectedNode.kind === 'missing' ? 'Missing page' : 'Page' }}</p>
+        <p class="interactive-graph-kicker">{{ t(selectedNode.kind === 'missing' ? 'missingPage' : 'page') }}</p>
         <h3>{{ selectedNode.title }}</h3>
         <p class="font-mono">/{{ selectedNode.path }}</p>
       </div>
       <button class="btn-primary" type="button" @click="openNode(selectedNode)">
-        {{ selectedNode.kind === 'missing' ? 'Create page' : 'Open page' }}
+        {{ t(selectedNode.kind === 'missing' ? 'createPage' : 'openPage') }}
       </button>
       <div>
-        <h4>Links to</h4>
+        <h4>{{ t('linksTo') }}</h4>
         <button v-for="edge in outgoing" :key="`${edge.source}-${edge.target}-${edge.kind}`" class="link-quiet" type="button" @click="selectNode(edge.target)">
           /{{ edge.target }}
         </button>
-        <p v-if="!outgoing.length">No outgoing links.</p>
+        <p v-if="!outgoing.length">{{ t('noOutgoingLinks') }}</p>
       </div>
       <div>
-        <h4>Linked from</h4>
+        <h4>{{ t('linkedFrom') }}</h4>
         <button v-for="edge in incoming" :key="`${edge.source}-${edge.target}-${edge.kind}`" class="link-quiet" type="button" @click="selectNode(edge.source)">
           /{{ edge.source }}
         </button>
-        <p v-if="!incoming.length">No backlinks.</p>
+        <p v-if="!incoming.length">{{ t('noBacklinks') }}</p>
       </div>
     </div>
 
-    <nav v-if="!compact" class="sr-only" aria-label="Graph pages as links">
+    <nav v-if="!compact" class="sr-only" :aria-label="t('graphPagesAsLinks')">
       <ul>
         <li v-for="node in visibleGraph.nodes" :key="`fallback:${node.path}`">
           <RouterLink :to="nodeTo(node)">
-            {{ node.title }}<span v-if="node.kind === 'missing'"> (missing)</span>
+            {{ node.title }}<span v-if="node.kind === 'missing'"> {{ t('missingSuffix') }}</span>
           </RouterLink>
         </li>
       </ul>

@@ -30,6 +30,7 @@
   --fs-2xl: 1.05rem;
   --fs-3xl: 1.1rem;
   --fs-4xl: 1.25rem;
+  --fs-title: 1.75rem;
   --fs-5xl: 2rem;
   --fs-hero: clamp(2rem, 6vw, 4.5rem);
   --fs-hero-sm: clamp(2rem, 6vw, 3.25rem);
@@ -213,16 +214,8 @@ body {
   flex: 0 0 1.75rem;
   place-items: center;
   border-radius: var(--radius);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--c-accent) 78%, #ffffff), var(--c-accent));
+  background: var(--c-accent);
   color: #ffffff;
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.28),
-    0 2px 8px color-mix(in srgb, var(--c-accent) 24%, transparent);
-  transform: rotate(-3deg);
-}
-
-.brand-mark svg {
-  transform: rotate(3deg);
 }
 
 .accent-text {
@@ -259,6 +252,7 @@ body {
 
 .icon-control {
   position: relative;
+  justify-content: center;
 }
 
 .icon-control::after {
@@ -305,6 +299,11 @@ body {
 .icon-control[data-tooltip-align='end']:hover::after,
 .icon-control[data-tooltip-align='end']:focus-visible::after {
   transform: translateY(0);
+}
+
+/* The opened menu says what the button is; the tooltip would only cover it. */
+details[open] > .icon-control::after {
+  opacity: 0;
 }
 
 .admin-content,
@@ -393,7 +392,12 @@ body {
 
 @media (max-width: 640px) {
   .admin-content table {
-    min-width: 32rem;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .admin-content td {
+    max-width: 20rem;
   }
 }
 
@@ -1924,9 +1928,9 @@ html.dark {
 .profile-main h1 {
   margin: 0;
   color: var(--c-text);
-  font-size: var(--fs-hero-sm);
-  font-weight: var(--fw-extrabold);
-  line-height: var(--lh-none);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
 }
 
 .profile-role {
@@ -2039,15 +2043,25 @@ html.dark {
 }
 
 .page-tree-actions {
-  position: absolute;
-  right: 0.2rem;
-  z-index: var(--z-content-raised);
-  border-radius: var(--radius-md);
-  background: var(--c-surface-muted);
+  display: flex;
+  flex: 0 0 auto;
 }
 
-.page-tree-line:not(:hover):not(:focus-within) .page-tree-actions {
-  pointer-events: none;
+/* With a pointer the actions float over the row only while it is in use. Touch
+   screens have no hover, so there they stay in the row. */
+@media (hover: hover) {
+  .page-tree-actions {
+    position: absolute;
+    right: 0.2rem;
+    z-index: var(--z-content-raised);
+    border-radius: var(--radius-md);
+    background: var(--c-surface-muted);
+  }
+
+  .page-tree-line:not(:hover):not(:focus-within) .page-tree-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .page-tree-actions-menu {
@@ -2056,7 +2070,7 @@ html.dark {
   right: 0;
   z-index: var(--z-menu);
   display: grid;
-  width: 10.5rem;
+  width: 13rem;
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
   background: var(--c-surface);
@@ -2092,6 +2106,15 @@ html.dark {
   flex: 0 0 1.35rem;
 }
 
+@media (hover: none) {
+  .page-tree-icon,
+  .page-tree-spacer {
+    width: 2rem;
+    height: 2rem;
+    flex-basis: 2rem;
+  }
+}
+
 .page-tree-icon {
   display: inline-flex;
   align-items: center;
@@ -2107,19 +2130,6 @@ html.dark {
   color: rgb(17 24 39);
 }
 
-.page-tree-move {
-  flex: 0 0 auto;
-  border-radius: var(--radius-sm);
-  padding: var(--space-2xs) var(--space-xs);
-  color: rgb(107 114 128);
-  font-size: var(--fs-2xs);
-  line-height: var(--lh-none);
-}
-
-.page-tree-move:hover {
-  background: rgb(243 244 246);
-  color: rgb(17 24 39);
-}
 
 .page-tree-row {
   color: rgb(75 85 99);
@@ -2151,7 +2161,7 @@ html.dark {
 }
 
 .page-tree-folder {
-  color: rgb(156 163 175);
+  color: var(--c-text-muted);
   font-weight: var(--fw-semibold);
 }
 
@@ -2181,6 +2191,20 @@ html.dark {
   padding: 0 var(--space-2xl);
 }
 
+/* The mark keeps added and removed text apart without relying on colour. */
+.history-added,
+.history-removed {
+  text-decoration: none;
+}
+
+.history-added::before {
+  content: '+ ';
+}
+
+.history-removed::before {
+  content: '− ';
+}
+
 .history-added {
   background: rgb(220 252 231);
   color: rgb(22 101 52);
@@ -2196,6 +2220,11 @@ html.dark {
 }
 
 html.dark {
+  /* Diagrams are drawn with dark lines and labels, so they keep a light sheet. */
+  .wiki-mermaid-rendered {
+    background: rgb(249 250 251);
+  }
+
   .page-tree-row {
     color: rgb(209 213 219);
   }
@@ -2206,9 +2235,6 @@ html.dark {
     color: var(--c-text);
   }
 
-  .page-tree-folder {
-    color: rgb(107 114 128);
-  }
 
   .page-tree-icon {
     color: rgb(156 163 175);

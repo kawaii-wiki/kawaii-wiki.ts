@@ -101,13 +101,19 @@ const items = computed<CommandItem[]>(() => {
     })
   }
 
+  // Commands follow the same query as the pages, so a search does not end in unrelated entries.
+  const needle = search.q.value.trim().toLowerCase()
+  const pushCommand = (item: CommandItem): void => {
+    if (!needle || `${item.label} ${item.detail}`.toLowerCase().includes(needle)) out.push(item)
+  }
+
   const todayPage = pageByPath.value.get(todayNotePath.value)
   if (todayPage || auth.canEdit) {
-    out.push({
+    pushCommand({
       key: 'today-note',
       icon: todayPage?.icon || '🗓️',
       label: t('todayNote'),
-      detail: todayPage ? `/${todayPage.path}` : `Create /${todayNotePath.value}`,
+      detail: todayPage ? `/${todayPage.path}` : t('createAtPath', { path: `/${todayNotePath.value}` }),
       run: () => {
         if (todayPage) router.push('/' + todayPage.path)
         else router.push({
@@ -122,44 +128,44 @@ const items = computed<CommandItem[]>(() => {
     })
   }
 
-  out.push({
+  pushCommand({
     key: 'events',
     label: t('events'),
     detail: t('calendarIndex'),
     run: () => router.push('/_events'),
   })
-  out.push({
+  pushCommand({
     key: 'graph',
     label: t('graph'),
     detail: t('graphView'),
     run: () => router.push('/_graph'),
   })
-  out.push({
+  pushCommand({
     key: 'tags',
     label: t('tags'),
     detail: t('browseByLabel'),
     run: () => router.push('/_tags'),
   })
-  out.push({
+  pushCommand({
     key: 'changes',
     label: t('changes'),
     detail: t('activityFeed'),
     run: () => router.push('/_changes'),
   })
-  out.push({
+  pushCommand({
     key: 'shortcuts',
     label: t('keyboardShortcuts'),
     detail: t('showHelp'),
     run: () => window.dispatchEvent(new Event('open-shortcuts-help')),
   })
-  out.push({
+  pushCommand({
     key: 'links',
     label: t('brokenLinks'),
     detail: t('findMissingPages'),
     run: () => router.push('/_links'),
   })
   if (auth.canEdit) {
-    out.push({
+    pushCommand({
       key: 'new',
       label: t('newPage'),
       detail: t('blankDraft'),
@@ -256,7 +262,7 @@ onBeforeUnmount(() => {
       :aria-activedescendant="navigation.activeId('command-palette-item')"
     />
     <div v-if="!search.q.value.trim() && search.recentSearches.value.length" class="border-b border-gray-100 px-4 py-3 dark:border-gray-800">
-      <div class="mb-2 text-xs font-medium uppercase tracking-wide text-gray-500">{{ t('recent') }}</div>
+      <div class="mb-2 text-xs font-medium uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('recent') }}</div>
       <div class="flex flex-wrap gap-2">
         <button
           v-for="recent in search.recentSearches.value"
@@ -285,7 +291,7 @@ onBeforeUnmount(() => {
         <span v-if="item.icon" class="shrink-0 text-lg" aria-hidden="true">{{ item.icon }}</span>
         <span class="min-w-0 flex-1">
           <span class="block font-medium truncate">{{ item.label }}</span>
-          <span class="block text-xs text-gray-500 truncate">{{ item.detail }}</span>
+          <span class="block text-xs text-[var(--c-text-muted)] truncate">{{ item.detail }}</span>
         </span>
         <span v-if="index === navigation.selected.value" class="text-xs text-[var(--c-text-muted)]">{{ t('enter') }}</span>
       </button>

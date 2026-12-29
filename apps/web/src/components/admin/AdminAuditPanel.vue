@@ -6,7 +6,7 @@ import Skeleton from '@/components/Skeleton.vue'
 import { useAsyncData } from '@/composables/useAsyncData'
 import AdminAsyncState from './AdminAsyncState.vue'
 
-const { formatDateTime } = useI18n()
+const { formatDateTime, t } = useI18n()
 const events = ref<AdminAuditEvent[]>([])
 const action = ref('')
 const userId = ref('')
@@ -69,34 +69,34 @@ function nextPage(): void {
 
 <template>
   <section>
-    <h2 class="mb-3 text-lg font-semibold">Audit log</h2>
+    <h2 class="mb-3 text-lg font-semibold">{{ t('auditLog') }}</h2>
     <AdminAsyncState :error="error" :loading="loading" @retry="load()" />
     <div class="card overflow-hidden">
       <form class="flex flex-wrap gap-2 border-b border-[var(--c-border)] p-3" @submit.prevent="applyFilters">
-        <input v-model="action" class="input max-w-48" placeholder="action" aria-label="Audit action" />
-        <input v-model="userId" class="input max-w-64" placeholder="user id" aria-label="Audit user id" />
-        <input v-model="from" class="input max-w-56" type="datetime-local" aria-label="Audit from" />
-        <input v-model="to" class="input max-w-56" type="datetime-local" aria-label="Audit to" />
-        <button class="btn-primary" type="submit" :disabled="loading">Filter</button>
-        <button class="btn-ghost" type="button" :disabled="loading" @click="load()">Refresh</button>
+        <input v-model="action" class="input max-w-48" :placeholder="t('auditActionPlaceholder')" :aria-label="t('auditAction')" />
+        <input v-model="userId" class="input max-w-64" :placeholder="t('userId')" :aria-label="t('auditUserId')" />
+        <input v-model="from" class="input max-w-56" type="datetime-local" :aria-label="t('auditFrom')" />
+        <input v-model="to" class="input max-w-56" type="datetime-local" :aria-label="t('auditTo')" />
+        <button class="btn-primary" type="submit" :disabled="loading">{{ t('filter') }}</button>
+        <button class="btn-ghost" type="button" :disabled="loading" @click="load()">{{ t('refresh') }}</button>
       </form>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[820px] text-sm">
           <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
             <tr>
-              <th class="p-3 font-medium">Time</th>
-              <th class="p-3 font-medium">Action</th>
-              <th class="p-3 font-medium">User</th>
-              <th class="p-3 font-medium">Path</th>
-              <th class="p-3 font-medium">Data</th>
+              <th class="p-3 font-medium">{{ t('time') }}</th>
+              <th class="p-3 font-medium">{{ t('auditActionPlaceholder') }}</th>
+              <th class="p-3 font-medium">{{ t('user') }}</th>
+              <th class="p-3 font-medium">{{ t('path') }}</th>
+              <th class="p-3 font-medium">{{ t('data') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading && !events.length">
-              <td class="p-3" colspan="5"><Skeleton label="Loading audit log" :lines="4" /></td>
+              <td class="p-3" colspan="5"><Skeleton :label="t('loadingAuditLog')" :lines="4" /></td>
             </tr>
             <tr v-else-if="!events.length">
-              <td class="p-3 text-[var(--c-text-muted)]" colspan="5">No audit events.</td>
+              <td class="p-3 text-[var(--c-text-muted)]" colspan="5">{{ t('noAuditEvents') }}</td>
             </tr>
             <tr v-for="event in events" :key="event.id" class="border-b border-[var(--c-border)] last:border-0">
               <td class="whitespace-nowrap p-3 text-[var(--c-text-muted)]">{{ formatDateTime(event.createdAt) }}</td>
@@ -111,10 +111,10 @@ function nextPage(): void {
         </table>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--c-border)] p-3 text-sm text-[var(--c-text-muted)]">
-        <span>{{ total }} events</span>
+        <span>{{ t('eventCount', { count: total }) }}</span>
         <div class="flex gap-2">
-          <button class="btn-ghost" type="button" :disabled="loading || !hasPrevious" @click="previousPage">Previous</button>
-          <button class="btn-ghost" type="button" :disabled="loading || !hasNext" @click="nextPage">Next</button>
+          <button class="btn-ghost" type="button" :disabled="loading || !hasPrevious" @click="previousPage">{{ t('previous') }}</button>
+          <button class="btn-ghost" type="button" :disabled="loading || !hasNext" @click="nextPage">{{ t('next') }}</button>
         </div>
       </div>
     </div>

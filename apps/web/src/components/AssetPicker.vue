@@ -101,7 +101,7 @@ watch(() => props.folder, (folder) => {
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
         <div class="min-w-0">
           <h2 class="font-semibold">{{ t('assets') }}</h2>
-          <div class="text-xs text-gray-500">{{ displayAssetFolder(folderFilter) }}</div>
+          <div class="text-xs text-[var(--c-text-muted)]">{{ displayAssetFolder(folderFilter) }}</div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <input
@@ -120,11 +120,11 @@ watch(() => props.folder, (folder) => {
             @input="load"
           />
           <datalist id="asset-picker-folders">
-            <option value="" label="Root"></option>
+            <option value="" :label="t('rootFolder')"></option>
             <option v-for="folder in folders" :key="folder" :value="folder"></option>
           </datalist>
           <button class="btn-ghost" type="button" :disabled="uploading" @click="uploadInput?.click()">
-            {{ uploading ? 'Uploading...' : 'Upload' }}
+            {{ uploading ? t('uploading') : t('upload') }}
           </button>
           <button class="btn-ghost" type="button" @click="emit('close')">{{ t('close') }}</button>
         </div>
@@ -132,7 +132,7 @@ watch(() => props.folder, (folder) => {
           ref="uploadInput"
           class="hidden"
           type="file"
-          aria-label="Upload assets"
+          :aria-label="t('uploadAssets')"
           multiple
           accept="image/*,.pdf,.txt,.md,.csv,.json,.zip,.docx,.xlsx,.pptx,.odt,.ods,.odp"
           @change="uploadFiles(($event.target as HTMLInputElement).files)"
@@ -140,9 +140,9 @@ watch(() => props.folder, (folder) => {
       </div>
 
       <div class="max-h-[calc(84vh-4.5rem)] overflow-auto p-4">
-        <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
-        <Skeleton v-else-if="loading" label="Loading assets" :lines="4" />
-        <p v-else-if="!assets.length" class="text-gray-500">{{ t('noAssetsInFolder') }}</p>
+        <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        <Skeleton v-else-if="loading" :label="t('loadingAssets')" :lines="4" />
+        <p v-else-if="!assets.length" class="text-[var(--c-text-muted)]">{{ t('noAssetsInFolder') }}</p>
         <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           <div
             v-for="asset in assets"
@@ -158,10 +158,11 @@ watch(() => props.folder, (folder) => {
             <input
               class="input w-full text-sm font-medium"
               :value="asset.filename"
+              :aria-label="t('renameFile', { name: asset.filename })"
               @change="renameAsset(asset, ($event.target as HTMLInputElement).value)"
             />
-            <div class="mt-1 truncate text-xs text-gray-500">{{ displayAssetFolder(asset.folder) }}</div>
-            <div class="mt-1 truncate font-mono text-xs text-gray-500">{{ asset.url }}</div>
+            <div class="mt-1 truncate text-xs text-[var(--c-text-muted)]">{{ displayAssetFolder(asset.folder) }}</div>
+            <div class="mt-1 truncate font-mono text-xs text-[var(--c-text-muted)]">{{ asset.url }}</div>
             <button class="btn-ghost mt-2 w-full" type="button" @click="insert(asset)">{{ t('insert') }}</button>
           </div>
         </div>

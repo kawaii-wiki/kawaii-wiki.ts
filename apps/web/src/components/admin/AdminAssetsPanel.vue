@@ -2,11 +2,13 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, ref } from 'vue'
 import { Api, type AssetUsagePage, type AssetView } from '@/lib/api'
-import { displayAssetFolder } from '@/lib/assets'
+import { displayAssetFolder, formatBytes } from '@/lib/assets'
 import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useAsyncData } from '@/composables/useAsyncData'
+import { useI18n } from '@/lib/i18n'
 
+const { t } = useI18n()
 const assets = ref<AssetView[]>([])
 const folders = ref<string[]>([])
 const folderFilter = ref('')
@@ -16,9 +18,6 @@ const orphanAssetIds = ref<string[]>([])
 const selectedOrphanIds = ref<string[]>([])
 const cleaning = ref(false)
 const dialogs = useDialogs()
-
-const formatBytes = (value: number): string =>
-  value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(value / 1024)} KB`
 
 const { loading, error, reload: load } = useAsyncData(async () => {
     const [nextAssets, nextUsage, nextOrphans, nextFolders] = await Promise.all([
@@ -35,7 +34,7 @@ const { loading, error, reload: load } = useAsyncData(async () => {
 })
 
 async function deleteAsset(asset: AssetView): Promise<void> {
-  if (!await dialogs.confirm({ message: `Delete asset "${asset.filename}"?`, danger: true })) return
+  if (!await dialogs.confirm({ message: t('deleteAssetConfirm', { name: asset.filename }), danger: true, confirmLabel: t('moveToTrash') })) return
   error.value = null
   try {
     await Api.deleteAsset(asset.id)
@@ -98,7 +97,7 @@ function clearSelection(): void {
 async function deleteSelectedOrphans(): Promise<void> {
   const ids = [...selectedOrphanIds.value]
   if (!ids.length) return
-  if (!await dialogs.confirm({ message: `Move ${ids.length} orphaned asset${ids.length === 1 ? '' : 's'} to trash?`, danger: true })) return
+  if (!await dialogs.confirm({ message: t('trashOrphansConfirm', { count: ids.length }), danger: true, confirmLabel: t('moveToTrash') })) return
   cleaning.value = true
   error.value = null
   try {
@@ -106,7 +105,7 @@ async function deleteSelectedOrphans(): Promise<void> {
     selectedOrphanIds.value = []
     await load()
     if (result.skipped) {
-      error.value = `${result.skipped} selected asset${result.skipped === 1 ? '' : 's'} skipped because it is now used.`
+      error.value = t('orphansSkipped', { count: result.skipped })
     }
   } catch (e) {
     error.value = friendlyError(e)
@@ -120,70 +119,70 @@ async function deleteSelectedOrphans(): Promise<void> {
 <template>
   <section>
     <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-lg font-semibold">Assets</h2>
+      <h2 class="text-lg font-semibold">{{ t('assets') }}</h2>
       <div class="flex flex-wrap items-center gap-2">
         <input
           v-model.trim="folderFilter"
           class="input h-9 w-56 text-sm"
           list="admin-asset-folders"
-          placeholder="Folder"
-          aria-label="Asset folder"
+          :placeholder="t('folder')"
+          :aria-label="t('assetFolder')"
           @change="load"
         />
         <input
           v-model.trim="query"
           class="input h-9 w-56 text-sm"
-          placeholder="Search files"
-          aria-label="Search files"
+          :placeholder="t('searchFiles')"
+          :aria-label="t('searchFiles')"
           @input="load"
         />
         <datalist id="admin-asset-folders">
-          <option value="" label="Root"></option>
+          <option value="" :label="t('rootFolder')"></option>
           <option v-for="folder in folders" :key="folder" :value="folder"></option>
         </datalist>
         <button class="btn-ghost" type="button" :disabled="loading" @click="load">
-          {{ loading ? 'Loading...' : 'Refresh' }}
+          {{ loading ? t('loading') : t('refresh') }}
         </button>
       </div>
     </div>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
     <div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
-      <span class="text-gray-500">{{ orphanAssets.length }} orphaned</span>
+      <span class="text-[var(--c-text-muted)]">{{ t('orphanCount', { count: orphanAssets.length }) }}</span>
       <button class="btn-ghost" type="button" :disabled="!orphanAssets.length || cleaning" @click="selectAllOrphans">
-        Select all orphans
+        {{ t('selectAllOrphans') }}
       </button>
       <button class="btn-ghost" type="button" :disabled="!selectedOrphanIds.length || cleaning" @click="clearSelection">
-        Clear selection
+        {{ t('clearSelection') }}
       </button>
       <button class="btn-danger" type="button" :disabled="!selectedOrphanIds.length || cleaning" @click="deleteSelectedOrphans">
-        {{ cleaning ? 'Deleting...' : `Delete selected (${selectedOrphanIds.length})` }}
+        {{ cleaning ? t('deleting') : t('deleteSelected', { count: selectedOrphanIds.length }) }}
       </button>
     </div>
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
         <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
           <tr>
-            <th class="p-3 font-medium w-10">Select</th>
-            <th class="p-3 font-medium">File</th>
-            <th class="p-3 font-medium">Folder</th>
-            <th class="p-3 font-medium">Type</th>
-            <th class="p-3 font-medium">Size</th>
-            <th class="p-3 font-medium">Used on</th>
-            <th class="p-3 font-medium w-32">Actions</th>
+            <th class="p-3 font-medium w-10">{{ t('select') }}</th>
+            <th class="p-3 font-medium">{{ t('file') }}</th>
+            <th class="p-3 font-medium">{{ t('folder') }}</th>
+            <th class="p-3 font-medium">{{ t('type') }}</th>
+            <th class="p-3 font-medium">{{ t('size') }}</th>
+            <th class="p-3 font-medium">{{ t('usedOn') }}</th>
+            <th class="p-3 font-medium w-32">{{ t('actions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="loading && !assets.length">
-            <td class="p-3" colspan="7"><Skeleton label="Loading assets" :lines="3" /></td>
+            <td class="p-3" colspan="7"><Skeleton :label="t('loadingAssets')" :lines="3" /></td>
           </tr>
-          <tr v-else-if="!assets.length"><td class="p-3 text-gray-500" colspan="7">No uploaded assets yet.</td></tr>
+          <tr v-else-if="!assets.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="7">{{ t('noAssetsYet') }}</td></tr>
           <tr v-for="asset in assets" :key="asset.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
             <td class="p-3">
               <input
                 v-if="isOrphan(asset)"
                 type="checkbox"
                 :checked="isSelected(asset)"
-                :aria-label="`Select ${asset.filename}`"
+                :aria-label="t('selectNamed', { name: asset.filename })"
                 @change="toggleOrphan(asset)"
               />
               <span v-else class="text-xs text-gray-300" aria-hidden="true">--</span>
@@ -199,11 +198,11 @@ async function deleteSelectedOrphans(): Promise<void> {
                 <input
                   class="input max-w-56 text-sm font-medium"
                   :value="asset.filename"
-                  :aria-label="`Rename ${asset.filename}`"
+                  :aria-label="t('renameFile', { name: asset.filename })"
                   @change="renameAsset(asset, ($event.target as HTMLInputElement).value)"
                 />
               </div>
-              <div class="mt-1 text-xs font-mono text-gray-500">{{ asset.url }}</div>
+              <div class="mt-1 text-xs font-mono text-[var(--c-text-muted)]">{{ asset.url }}</div>
             </td>
             <td class="p-3">
               <input
@@ -211,16 +210,16 @@ async function deleteSelectedOrphans(): Promise<void> {
                 :value="asset.folder"
                 list="admin-asset-folders"
                 :placeholder="displayAssetFolder('')"
-                :aria-label="`Folder for ${asset.filename}`"
+                :aria-label="t('folderForFile', { name: asset.filename })"
                 @change="updateAssetFolder(asset, ($event.target as HTMLInputElement).value)"
               />
-              <div class="mt-1 text-xs text-gray-500">{{ displayAssetFolder(asset.folder) }}</div>
+              <div class="mt-1 text-xs text-[var(--c-text-muted)]">{{ displayAssetFolder(asset.folder) }}</div>
             </td>
-            <td class="p-3 text-gray-500">{{ asset.mime }}</td>
-            <td class="p-3 text-gray-500">{{ formatBytes(asset.size) }}</td>
-            <td class="p-3 text-gray-500">
-              <span v-if="!usedOn(asset).length" :class="isOrphan(asset) ? 'text-amber-600 dark:text-amber-400' : ''">
-                {{ isOrphan(asset) ? 'Orphan' : 'Unused' }}
+            <td class="p-3 text-[var(--c-text-muted)]">{{ asset.mime }}</td>
+            <td class="p-3 text-[var(--c-text-muted)]">{{ formatBytes(asset.size) }}</td>
+            <td class="p-3 text-[var(--c-text-muted)]">
+              <span v-if="!usedOn(asset).length" :class="isOrphan(asset) ? 'text-amber-700 dark:text-amber-400' : ''">
+                {{ isOrphan(asset) ? t('orphan') : t('unused') }}
               </span>
               <div v-else class="flex flex-wrap gap-1.5">
                 <RouterLink
@@ -236,7 +235,7 @@ async function deleteSelectedOrphans(): Promise<void> {
                 </span>
               </div>
             </td>
-            <td class="p-3"><button class="btn-danger" type="button" @click="deleteAsset(asset)">Delete</button></td>
+            <td class="p-3"><button class="btn-danger" type="button" @click="deleteAsset(asset)">{{ t('delete') }}</button></td>
           </tr>
         </tbody>
       </table>

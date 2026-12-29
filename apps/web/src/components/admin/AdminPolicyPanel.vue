@@ -96,7 +96,7 @@ async function save(): Promise<void> {
     <h2 class="mb-3 text-lg font-semibold">{{ t('sitePolicy') }}</h2>
     <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <p v-if="notice" class="mb-3 text-sm text-emerald-700 dark:text-emerald-300">{{ notice }}</p>
-    <Skeleton v-if="loading" class="mb-3" label="Loading site policy" :lines="4" />
+    <Skeleton v-if="loading" class="mb-3" :label="t('loadingSitePolicy')" :lines="4" />
 
     <form v-if="settings" class="card max-w-3xl space-y-5 p-4" @submit.prevent="save">
       <div class="grid gap-3 sm:grid-cols-2">

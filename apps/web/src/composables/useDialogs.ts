@@ -3,7 +3,8 @@ import { readonly, ref } from 'vue'
 export interface ConfirmDialogOptions {
   readonly title?: string
   readonly message: string
-  readonly confirmLabel?: string
+  /** Names the action itself ("Move to trash"), so the button never just says "OK". */
+  readonly confirmLabel: string
   readonly cancelLabel?: string
   readonly danger?: boolean
 }
@@ -30,19 +31,11 @@ const enqueue = (request: DialogRequest): void => {
   if (!active.value) advance()
 }
 
-const confirmDialog = (options: ConfirmDialogOptions | string): Promise<boolean> =>
-  new Promise((resolve) => enqueue({
-    kind: 'confirm',
-    ...(typeof options === 'string' ? { message: options } : options),
-    resolve,
-  }))
+const confirmDialog = (options: ConfirmDialogOptions): Promise<boolean> =>
+  new Promise((resolve) => enqueue({ kind: 'confirm', ...options, resolve }))
 
-const promptDialog = (options: PromptDialogOptions | string): Promise<string | null> =>
-  new Promise((resolve) => enqueue({
-    kind: 'prompt',
-    ...(typeof options === 'string' ? { message: options } : options),
-    resolve,
-  }))
+const promptDialog = (options: PromptDialogOptions): Promise<string | null> =>
+  new Promise((resolve) => enqueue({ kind: 'prompt', ...options, resolve }))
 
 const settle = (value: boolean | string | null): void => {
   const request = active.value

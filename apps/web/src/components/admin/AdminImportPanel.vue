@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import { Api, type Page } from '@/lib/api'
 import { usePages } from '@/stores/pages'
 import { useI18n } from '@/lib/i18n'
+import { pageStatuses, statusLabel } from '@/lib/labels'
 import FileInput from '@/components/FileInput.vue'
 
 const pagesStore = usePages()
@@ -52,6 +53,11 @@ async function exportZip(): Promise<void> {
   }
 }
 
+const importCounts = (results: ReadonlyArray<{ ok: boolean }>): { imported: number; total: number; failed: number } => {
+  const failed = results.filter((item) => !item.ok).length
+  return { imported: results.length - failed, total: results.length, failed }
+}
+
 async function importBackup(files: FileList | null): Promise<void> {
   const file = files?.[0]
   if (!file) return
@@ -60,8 +66,8 @@ async function importBackup(files: FileList | null): Promise<void> {
   try {
     const manifest = JSON.parse(await file.text()) as Parameters<typeof Api.importSite>[0]
     const result = await Api.importSite(manifest)
-    const failed = result.results.filter((item) => !item.ok)
-    resultMessage.value = `Imported ${result.results.length - failed.length}/${result.results.length} pages${failed.length ? `; ${failed.length} failed` : ''}.`
+    const { failed, ...counts } = importCounts(result.results)
+    resultMessage.value = failed ? t('importedPagesPartly', { ...counts, failed }) : t('importedPages', counts)
     await pagesStore.refresh()
   } catch (e) {
     error.value = friendlyError(e)
@@ -76,8 +82,8 @@ async function importBulk(files: FileList | null): Promise<void> {
   error.value = null
   try {
     const result = await Api.importBulk([...files])
-    const failed = result.results.filter((item) => !item.ok)
-    resultMessage.value = `Imported ${result.results.length - failed.length}/${result.results.length} Markdown files${failed.length ? `; ${failed.length} failed` : ''}.`
+    const { failed, ...counts } = importCounts(result.results)
+    resultMessage.value = failed ? t('importedFilesPartly', { ...counts, failed }) : t('importedFiles', counts)
     await pagesStore.refresh()
   } catch (e) {
     error.value = friendlyError(e)
@@ -113,7 +119,7 @@ async function installOfficialDocs(): Promise<void> {
   error.value = null
   try {
     const result = await Api.installOfficialDocs()
-    resultMessage.value = `Official documentation ${result.version}: ${result.results.length} pages installed or updated.`
+    resultMessage.value = t('docsInstalled', { version: result.version, count: result.results.length })
     await pagesStore.refresh()
   } catch (e) {
     error.value = friendlyError(e)
@@ -126,7 +132,7 @@ async function installOfficialDocs(): Promise<void> {
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('backupAndImport') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
     <p v-else-if="resultMessage" class="mb-3 text-sm text-emerald-700 dark:text-emerald-300">{{ resultMessage }}</p>
     <div class="admin-import-grid">
       <section class="admin-full-row card p-4">
@@ -148,10 +154,10 @@ async function installOfficialDocs(): Promise<void> {
       </section>
       <form class="card p-4 space-y-3" @submit.prevent="importMarkdown">
         <h3 class="font-semibold">{{ t('markdownImport') }}</h3>
-        <input v-model="path" class="input" placeholder="path/to/page" aria-label="Page path" />
+        <input v-model="path" class="input" :placeholder="t('pathPlaceholder')" :aria-label="t('pagePath')" />
         <textarea v-model="content" class="input min-h-40 font-mono text-sm" :placeholder="t('markdownContent')" :aria-label="t('markdownContent')"></textarea>
         <input v-model="labels" class="input" :placeholder="t('labelsCommaSeparated')" :aria-label="t('labels')" />
-        <select v-model="status" class="input" aria-label="Page status"><option value="draft">draft</option><option value="in-review">in-review</option><option value="verified">verified</option><option value="outdated">outdated</option></select>
+        <select v-model="status" class="input" :aria-label="t('pageStatus')"><option v-for="option in pageStatuses" :key="option" :value="option">{{ statusLabel(option) }}</option></select>
         <button class="btn-primary" type="submit" :disabled="importing || !path || !content">{{ importing ? t('importing') : t('importMarkdown') }}</button>
       </form>
       <section class="admin-full-row card p-4">

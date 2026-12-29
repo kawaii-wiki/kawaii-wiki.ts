@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from '@/lib/i18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   open: boolean
@@ -123,7 +126,7 @@ onBeforeUnmount(cleanup)
           <h2 :id="titleId" class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">
             {{ title }}
           </h2>
-          <button class="btn-ghost h-9 w-9 px-0" type="button" aria-label="Close navigation" @click="close">
+          <button class="btn-ghost h-9 w-9 px-0" type="button" :aria-label="t('closeNavigation')" @click="close">
             ×
           </button>
         </div>

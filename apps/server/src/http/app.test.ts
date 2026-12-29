@@ -304,6 +304,25 @@ describe('http app setup', () => {
     expect(complete.status).toBe(403)
   }, HTTP_TEST_TIMEOUT_MS)
 
+  test('starts the wiki in the language used during setup', async () => {
+    const mail = captureMail()
+    const { app } = createFixture(undefined, {
+      mailSender: mail.sender,
+      env: (env) => ({ ...env, mail: { ...env.mail, smtpUrl: 'smtp://mail.test' } }),
+    })
+
+    const complete = await app.handle(jsonRequest('/api/setup/complete', { ...setupBody, locale: 'ja' }))
+    expect(complete.status).toBe(201)
+    const body = await complete.json() as { settings: { defaultLocale: string }; home: { content: string; locale: string } }
+    expect(body.home.locale).toBe('ja')
+    expect(body.home.content).toContain('はじめの一歩')
+    expect(body.settings.defaultLocale).toBe('ja')
+
+    await app.handle(jsonRequest('/api/auth/forgot', { email: setupBody.email }))
+    expect(mail.messages[0]!.subject).toContain('パスワード再設定')
+    expect(mail.messages[0]!.text).toContain('/_reset?token=')
+  }, HTTP_TEST_TIMEOUT_MS)
+
   test('rejects invalid setup input before creating the owner account', async () => {
     const { app, db } = createFixture()
 

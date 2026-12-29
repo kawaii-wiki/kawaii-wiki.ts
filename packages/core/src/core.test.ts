@@ -305,6 +305,20 @@ First stream was a **karaoke** night.
     expect(html).toContain('<strong>karaoke</strong>')
   })
 
+  test('infobox fields accept labels in any script', () => {
+    const { html } = renderMarkdown(`\`\`\`infobox
+title: 星野ひかり
+所属: 個人勢
+デビュー日: 2024-05-01
+ファンネーム・愛称: ほしのこ
+生日: 5月1日
+\`\`\``)
+    expect(html.match(/wiki-infobox-row/g)).toHaveLength(4)
+    expect(html).toContain('所属')
+    expect(html).toContain('ファンネーム・愛称')
+    expect(html).not.toContain('wiki-infobox-body')
+  })
+
   test('infobox drops unsafe image URLs; `profile` is an alias', () => {
     const { html } = renderMarkdown(`\`\`\`profile
 title: Test

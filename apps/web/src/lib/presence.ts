@@ -10,6 +10,9 @@ import { WS_BASE_URL } from './url'
 
 export type ViewerMode = 'viewing' | 'editing'
 
+/** Name sent for signed-out readers. Each reader sees it in their own language. */
+export const ANONYMOUS_NAME = 'Anonymous'
+
 export interface PresenceViewer {
   userId: string | null
   name: string

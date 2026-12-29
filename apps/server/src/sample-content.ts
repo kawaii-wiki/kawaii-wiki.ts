@@ -8,10 +8,32 @@ export interface SamplePageInput extends PageInput {
   readonly status: PageStatus
 }
 
+/** Languages the first-run home page is written in. */
+export type SetupLocale = 'en' | 'ja'
+
 export const createHomeContent = (
   siteTitle: string,
-  options: { readonly includeGuideLinks?: boolean } = {},
+  options: { readonly includeGuideLinks?: boolean; readonly locale?: SetupLocale } = {},
 ): string => {
+  if (options.locale === 'ja') {
+    const guideLinks = options.includeGuideLinks
+      ? `
+- [基本の編集 (日本語)](/help/ja/basic-editing) または [Basic editing (English)](/help/en/basic-editing) を読む。
+`
+      : ''
+
+    return `# ${siteTitle}
+
+ここはあなたの Wiki です。この紹介文を、これから育ててつないでいきたい知識に書き換えてください。
+
+## はじめの一歩
+
+- このページを編集して、小さな変更を 1 つ保存する。
+- 実際に使う話題のページを作る。例: \`team/contacts\`
+- [[team/contacts]] のように書いてページをつなぐ。
+${guideLinks}`
+  }
+
   const guideLinks = options.includeGuideLinks
     ? `
 - Start with [Basic editing (English)](/help/en/basic-editing) or [基本の編集 (日本語)](/help/ja/basic-editing).

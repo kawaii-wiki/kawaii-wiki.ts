@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { EditorState } from '@codemirror/state'
-import { type Completion, type CompletionContext } from '@codemirror/autocomplete'
 import { EditorView } from '@codemirror/view'
 import {
   parseIcsEvents,
@@ -11,8 +10,8 @@ import {
 import { clipboardHttpUrl } from '@/lib/linkPreview'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
-import { useI18n, type MessageKey } from '@/lib/i18n'
-import { embedSnippet, eventSnippet, infoboxSnippet, linksSnippet, streamSnippet, twitchSnippet, youtubeSnippet } from '@/lib/editorSnippets'
+import { useI18n } from '@/lib/i18n'
+import { blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
@@ -53,154 +52,10 @@ const {
 const preview = computed(() => markdownRenderer.value.renderMarkdown(props.modelValue).html)
 const icsEvents = computed(() => parseIcsEvents(icsText.value))
 
-interface EditorAction {
-  id: string
-  group: 'text' | 'insert' | 'media'
-  label: MessageKey
-  icon: string
-  detail: MessageKey
-  keywords: string[]
-  run: () => void
-}
-
-const editorActions = computed<EditorAction[]>(() => [
-  {
-    id: 'heading',
-    group: 'text',
-    label: 'toolbarHeading',
-    icon: 'H2',
-    detail: 'toolbarHeadingDetail',
-    keywords: ['heading', 'title', '見出し'],
-    run: () => insertLinePrefix('## ', 'Heading'),
-  },
-  {
-    id: 'bold',
-    group: 'text',
-    label: 'toolbarBold',
-    icon: 'B',
-    detail: 'toolbarBoldDetail',
-    keywords: ['bold', '太字'],
-    run: () => surround('**', '**', 'bold'),
-  },
-  {
-    id: 'link',
-    group: 'text',
-    label: 'toolbarLink',
-    icon: '[]',
-    detail: 'toolbarLinkDetail',
-    keywords: ['link', 'url', 'リンク'],
-    run: () => surround('[', '](https://)', 'link'),
-  },
-  {
-    id: 'code',
-    group: 'text',
-    label: 'toolbarCode',
-    icon: '</>',
-    detail: 'toolbarCodeDetail',
-    keywords: ['code', 'コード'],
-    run: () => surround('`', '`', 'code'),
-  },
-  {
-    id: 'table',
-    group: 'insert',
-    label: 'toolbarTable',
-    icon: '| |',
-    detail: 'toolbarTableDetail',
-    keywords: ['table', '表'],
-    run: () => insertSnippet('| Column | Value |\\n| --- | --- |\\n|  |  |\\n'),
-  },
-  {
-    id: 'event',
-    group: 'insert',
-    label: 'toolbarEvent',
-    icon: 'Cal',
-    detail: 'toolbarEventDetail',
-    keywords: ['event', 'calendar', '予定', 'イベント'],
-    run: () => insertSnippet(eventSnippet()),
-  },
-  {
-    id: 'stream',
-    group: 'insert',
-    label: 'toolbarStream',
-    icon: 'Live',
-    detail: 'toolbarStreamDetail',
-    keywords: ['stream', 'live', '配信'],
-    run: () => insertSnippet(streamSnippet()),
-  },
-  {
-    id: 'youtube',
-    group: 'insert',
-    label: 'toolbarYouTube',
-    icon: 'YT',
-    detail: 'toolbarYouTubeDetail',
-    keywords: ['youtube', 'video', '動画'],
-    run: () => insertSnippet(youtubeSnippet()),
-  },
-  {
-    id: 'twitch',
-    group: 'insert',
-    label: 'toolbarTwitch',
-    icon: 'Tw',
-    detail: 'toolbarTwitchDetail',
-    keywords: ['twitch', 'stream', 'clip'],
-    run: () => insertSnippet(twitchSnippet()),
-  },
-  {
-    id: 'callout',
-    group: 'insert',
-    label: 'toolbarCallout',
-    icon: '!',
-    detail: 'toolbarCalloutDetail',
-    keywords: ['callout', 'note', '注意', 'メモ'],
-    run: () => insertSnippet('```callout\\ntype: info\\ntitle: Note\\n\\nCallout text\\n```\\n'),
-  },
-  {
-    id: 'infobox',
-    group: 'insert',
-    label: 'toolbarInfobox',
-    icon: 'ID',
-    detail: 'toolbarInfoboxDetail',
-    keywords: ['infobox', 'profile', 'プロフィール'],
-    run: () => insertSnippet(infoboxSnippet()),
-  },
-  {
-    id: 'embed',
-    group: 'insert',
-    label: 'toolbarEmbed',
-    icon: '<>',
-    detail: 'toolbarEmbedDetail',
-    keywords: ['embed', 'bookmark', 'card', '埋め込み'],
-    run: () => insertSnippet(embedSnippet()),
-  },
-  {
-    id: 'links',
-    group: 'insert',
-    label: 'toolbarLinks',
-    icon: '@',
-    detail: 'toolbarLinksDetail',
-    keywords: ['links', 'social', 'sns', 'リンク集'],
-    run: () => insertSnippet(linksSnippet()),
-  },
-  {
-    id: 'image',
-    group: 'media',
-    label: 'toolbarImage',
-    icon: 'Img',
-    detail: 'toolbarImageDetail',
-    keywords: ['image', 'upload', '画像'],
-    run: chooseImage,
-  },
-  {
-    id: 'assets',
-    group: 'media',
-    label: 'toolbarAssets',
-    icon: 'Lib',
-    detail: 'toolbarAssetsDetail',
-    keywords: ['asset', 'file', '添付'],
-    run: () => {
-      showAssets.value = true
-    },
-  },
+const editorActions: readonly EditorAction[] = [
+  ...markdownTextActions({ insertSnippet, surround, insertLinePrefix }),
+  ...blockActions(insertSnippet),
+  ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
   {
     id: 'ics',
     group: 'media',
@@ -210,35 +65,9 @@ const editorActions = computed<EditorAction[]>(() => [
     keywords: ['ics', 'calendar', '予定'],
     run: chooseIcs,
   },
-])
+]
 
-const slashCompletions = (context: CompletionContext) => {
-  const line = context.state.doc.lineAt(context.pos)
-  const before = context.state.sliceDoc(line.from, context.pos)
-  const match = before.match(/^\s*\/([\p{L}\p{N}_-]*)$/u)
-  if (!match) return null
-  const query = (match[1] ?? '').toLowerCase()
-  const from = line.from + before.lastIndexOf('/')
-  const options: Completion[] = editorActions.value
-    .filter((action) => {
-      const label = t(action.label).toLowerCase()
-      return !query || label.includes(query) || action.id.includes(query) || action.keywords.some((keyword) => keyword.toLowerCase().includes(query))
-    })
-    .map((action) => ({
-      label: t(action.label),
-      detail: t(action.detail),
-      type: action.group === 'media' ? 'file' : 'keyword',
-      apply(completionView) {
-        completionView.dispatch({
-          changes: { from, to: context.pos, insert: '' },
-          selection: { anchor: from },
-          scrollIntoView: true,
-        })
-        action.run()
-      },
-    }))
-  return { from, options, validFor: /^\/[\p{L}\p{N}_-]*$/u }
-}
+const slashCompletions = slashCompletionSource(() => editorActions)
 
 function chooseImage(): void {
   uploadInput.value?.click()
@@ -307,12 +136,12 @@ onBeforeUnmount(() => view?.destroy())
 
 <template>
   <div class="space-y-3">
-    <EditorToolbar :actions="editorActions.map((action) => ({ ...action, detail: t(action.detail) }))" :busy-id="uploading ? 'image' : undefined" :disabled-ids="pendingImageFiles.length ? ['image'] : []">
+    <EditorToolbar :actions="editorActions" :busy-id="uploading ? 'image' : undefined" :disabled-ids="pendingImageFiles.length ? ['image'] : []">
       <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
       <input ref="icsInput" class="hidden" type="file" accept=".ics,text/calendar" :aria-label="t('importIcs')" @change="onIcsInput" />
     </EditorToolbar>
     <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }}</p>
-    <p v-if="uploadError" class="text-sm text-red-600">{{ uploadError }}</p>
+    <p v-if="uploadError" class="text-sm text-red-600 dark:text-red-400">{{ uploadError }}</p>
     <div class="inline-flex rounded-[var(--radius)] border border-[var(--c-border)] bg-[var(--c-surface)] p-1 text-sm lg:hidden">
       <button
         class="rounded px-3 py-1.5"
@@ -366,13 +195,13 @@ onBeforeUnmount(() => view?.destroy())
           >
             <div class="min-w-0">
               <div class="font-semibold truncate">{{ event.title }}</div>
-              <div class="text-sm text-gray-500">{{ event.start }}<template v-if="event.end"> - {{ event.end }}</template></div>
-              <div v-if="event.location" class="text-sm text-gray-500 truncate">{{ event.location }}</div>
+              <div class="text-sm text-[var(--c-text-muted)]">{{ event.start }}<template v-if="event.end"> - {{ event.end }}</template></div>
+              <div v-if="event.location" class="text-sm text-[var(--c-text-muted)] truncate">{{ event.location }}</div>
             </div>
             <button class="btn-primary shrink-0" type="button" @click="insertIcsEvent(event)">{{ t('insert') }}</button>
           </div>
         </div>
-        <p v-else class="text-sm text-gray-500">{{ t('noEventsFound') }}</p>
+        <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('noEventsFound') }}</p>
     </ModalDialog>
     <AssetPicker :open="showAssets" :folder="props.assetFolder" @close="showAssets = false" @insert="insertAsset" />
     <ImageUploadDialog

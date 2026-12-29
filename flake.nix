@@ -9,22 +9,22 @@
       # Match the version pinned in package.json (packageManager / engines.bun).
       # nixpkgs ships a slightly older Bun, so we pin the official release
       # binary per system to keep local dev byte-for-byte with CI.
-      bunVersion = "1.4.4";
+      bunVersion = "1.5.0";
 
       # `nix store prefetch-file` hashes for
       #   https://github.com/oven-sh/bun/releases/download/bun-v${bunVersion}/bun-<asset>.zip
       bunAssets = {
         "x86_64-linux" = {
           asset = "linux-x64";
-          hash = "sha256-v4zL+ysLgBWeD5ptFcVTF63YB3U028YTCj7bUvzLOVw=";
+          hash = "sha256-qIJw1DASw90L9B8Zd691OFHDg7F5yImuHbqCLENTO44=";
         };
         "aarch64-linux" = {
           asset = "linux-aarch64";
-          hash = "sha256-uqa7NvUdblhWHgK76oJQOKnfRU9nPW13bou/hvjHhQ4=";
+          hash = "sha256-JPAjC8twdHz0iSAZeiK6TgV9Z2NjgaOnZLanf3Bi8Vk=";
         };
         "aarch64-darwin" = {
           asset = "darwin-aarch64";
-          hash = "sha256-wkDX8My5DCY6hJ/NsJt+5iYw2SE0jtaq/ahrnVd7xRA=";
+          hash = "sha256-8ZTCyXwYzzseVbW+hrzG8x2PthThltomaYbfRAJ+bmc=";
         };
       };
 

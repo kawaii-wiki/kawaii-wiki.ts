@@ -1,3 +1,5 @@
+import { t } from './i18n'
+
 export interface ImageCropRect {
   x: number
   y: number
@@ -98,7 +100,7 @@ const loadImage = (file: File): Promise<HTMLImageElement> =>
     }
     image.onerror = () => {
       cleanup()
-      reject(new Error('Could not load image'))
+      reject(new Error(t('imageLoadFailed')))
     }
     image.src = url
   })
@@ -107,7 +109,7 @@ const canvasToBlob = (canvas: HTMLCanvasElement, mime: string): Promise<Blob> =>
   new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob)
-      else reject(new Error('Could not render edited image'))
+      else reject(new Error(t('imageRenderFailed')))
     }, mime, 0.9)
   })
 
@@ -125,7 +127,7 @@ export async function renderEditedImageFile(file: File, options: ImageEditOption
   canvas.width = output.width
   canvas.height = output.height
   const context = canvas.getContext('2d')
-  if (!context) throw new Error('Image editing is not supported in this browser')
+  if (!context) throw new Error(t('imageEditUnsupported'))
   context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, output.width, output.height)
   const mime = imageMimeForOutput(file.type)
   const blob = await canvasToBlob(canvas, mime)

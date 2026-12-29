@@ -12,6 +12,7 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { assetFolderFromPagePath, attachmentsForPage } from '@/lib/assets'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useDialogs } from '@/composables/useDialogs'
+import { useToast } from '@/composables/useToast'
 import { unsupportedVisualMarkdownFeatures } from '@/lib/visualMarkdownCapabilities'
 import Skeleton from '@/components/Skeleton.vue'
 import FormField from '@/components/FormField.vue'
@@ -39,6 +40,7 @@ const auth = useAuth()
 const pagesStore = usePages()
 const { t, locale: interfaceLocale } = useI18n()
 const dialogs = useDialogs()
+const toast = useToast()
 const { markdownRenderer } = useMarkdownFeatures()
 
 const isEdit = computed(() => route.name === 'edit')
@@ -310,7 +312,7 @@ async function loadTemplates(): Promise<void> {
 }
 
 function openSaveTemplate(): void {
-  templateName.value = title.value || 'Page template'
+  templateName.value = title.value || t('pageTemplate')
   templateDescription.value = ''
   templateIcon.value = ''
   showTemplateSave.value = true
@@ -489,7 +491,7 @@ window.addEventListener('beforeunload', beforeUnload)
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 onBeforeRouteLeave(async () => {
   if (!dirty.value || saving.value) return true
-  return dialogs.confirm({ message: t('discardUnsavedChanges'), danger: true })
+  return dialogs.confirm({ message: t('discardUnsavedChanges'), danger: true, confirmLabel: t('discardChanges') })
 })
 
 async function save(): Promise<void> {
@@ -514,7 +516,8 @@ async function save(): Promise<void> {
         const inbound = await Api.backlinks(originalPath.value).catch(() => [])
         if (inbound.length > 0 && !await dialogs.confirm({
           title: t('movePage'),
-          message: t(inbound.length === 1 ? 'inboundLinkMoveConfirm' : 'inboundLinksMoveConfirm', { count: inbound.length, path: originalPath.value }),
+          message: t('inboundLinksMoveConfirm', { count: inbound.length, path: originalPath.value }),
+          confirmLabel: t('move'),
         })) {
           path.value = originalPath.value
           return
@@ -543,6 +546,7 @@ async function save(): Promise<void> {
     conflictDraft.value = null
     await pagesStore.refresh()
     markSaved()
+    toast.success(t('pageSaved'))
     router.push('/' + path.value)
   } catch (e) {
     const apiError = e instanceof ApiClientError ? e : null
@@ -554,17 +558,18 @@ async function save(): Promise<void> {
         const latest = await Api.getPage(originalPath.value)
         applyPage(latest)
         markSaved()
-        error.value = `${message} Latest version loaded; merge from your saved draft below, then save again.`
+        error.value = `${message} ${t('conflictMergeHint')}`
         switchEditorView('content')
       } catch {
         error.value = message
       }
     } else if (!isEdit.value && (apiError?.kind === 'conflict' || /already exists|duplicate/i.test(rawMessage))) {
-      const suggested = nextAvailablePath(path.value || suggestedCreatePath())
+      const taken = path.value
+      const suggested = nextAvailablePath(taken || suggestedCreatePath())
       path.value = suggested
       pathManuallyEdited.value = true
       advancedPathOpen.value = true
-      error.value = `${message} Suggested path: /${suggested}`
+      error.value = `${t('pathTaken', { path: taken })} ${t('suggestedPath', { path: suggested })}`
     } else {
       error.value = message
     }
@@ -584,10 +589,11 @@ function discardConflictDraft(): void {
 
 async function remove(): Promise<void> {
   const targetPath = originalPath.value
-  if (!await dialogs.confirm({ message: t('deletePageConfirm', { title: title.value, path: targetPath }), danger: true })) return
+  if (!await dialogs.confirm({ message: t('deletePageConfirm', { title: title.value, path: targetPath }), danger: true, confirmLabel: t('moveToTrash') })) return
   try {
     await Api.deletePage(targetPath)
     await pagesStore.refresh()
+    toast.success(t('pageTrashed'))
     router.push('/')
   } catch (e) {
     error.value = friendlyError(e)
@@ -600,6 +606,7 @@ async function archive(): Promise<void> {
   try {
     await Api.archivePage(targetPath)
     await pagesStore.refresh()
+    toast.success(t('pageArchived'))
     router.push('/')
   } catch (e) {
     error.value = friendlyError(e)
@@ -612,11 +619,8 @@ async function archive(): Promise<void> {
     <Skeleton v-if="initializing" :label="t('loadingEditor')" title :lines="8" />
     <section v-else-if="editorView === 'settings'">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] pb-3">
-      <div>
-        <p class="text-xs font-semibold uppercase tracking-wide text-[var(--c-accent-text)]">{{ isEdit ? t('editingMode') : t('creatingMode') }}</p>
-        <h1 class="mt-1 text-xl font-bold">{{ t('pageSettings') }}</h1>
-      </div>
-      <button class="btn-primary" type="button" :disabled="!title.trim()" @click="switchEditorView('content')">
+      <h1 class="page-title">{{ isEdit ? t('pageSettings') : t('newPage') }}</h1>
+      <button :class="isEdit ? 'btn-ghost' : 'btn-primary'" type="button" :disabled="!title.trim()" @click="switchEditorView('content')">
         {{ isEdit ? t('backToEditor') : t('startWriting') }}
       </button>
     </div>
@@ -783,13 +787,13 @@ async function archive(): Promise<void> {
     <section v-else>
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] pb-3">
       <div class="min-w-0">
-        <p class="text-xs font-semibold uppercase tracking-wide text-[var(--c-accent-text)]">{{ t('contentEditor') }}</p>
-        <h1 class="mt-1 truncate text-xl font-bold">{{ title }}</h1>
+        <h1 class="page-title truncate">{{ title }}</h1>
         <p class="truncate font-mono text-xs text-[var(--c-text-muted)]">/{{ path || createPathPreview }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
+        <RouterLink class="btn-ghost" :to="'/' + originalPath">{{ t('close') }}</RouterLink>
         <button class="btn-ghost" type="button" @click="switchEditorView('settings')">{{ t('pageSettings') }}</button>
-        <button class="btn-primary" type="button" :disabled="saving || !title || !(path || createPathPreview)" @click="save">
+        <button class="btn-primary" type="button" :disabled="saving || !title || !(path || createPathPreview) || (isEdit && !dirty)" @click="save">
           {{ saving ? t('saving') : t('save') }}
         </button>
       </div>
@@ -797,7 +801,7 @@ async function archive(): Promise<void> {
     <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
       <span
         class="font-medium"
-        :class="error ? 'text-red-600' : dirty ? 'text-amber-600 dark:text-amber-400' : 'text-green-600 dark:text-green-400'"
+        :class="error ? 'text-red-600 dark:text-red-400' : dirty ? 'text-amber-700 dark:text-amber-400' : 'text-green-700 dark:text-green-400'"
       >
         {{ saveStatus }}
       </span>
@@ -807,7 +811,7 @@ async function archive(): Promise<void> {
       <Skeleton v-if="templatesLoading" class="w-40" :label="t('loadingTemplates')" :lines="1" />
       <SegmentedControl :model-value="editorMode" :options="editorModeOptions" :label="t('editorMode')" @update:model-value="onEditorModeInput" />
     </div>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
     <section v-if="conflictDraft" class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-100">{{ t('unsavedDraftKept') }}</h2>
@@ -819,7 +823,7 @@ async function archive(): Promise<void> {
       <textarea
         class="input mt-3 min-h-32 font-mono text-xs"
         :value="conflictDraft.content"
-        aria-label="Conflict draft content"
+        :aria-label="t('conflictDraftContent')"
         readonly
       ></textarea>
     </section>

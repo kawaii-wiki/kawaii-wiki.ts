@@ -29,7 +29,7 @@ async function createRedirect(): Promise<void> {
 }
 
 async function deleteRedirect(redirect: PageRedirectView): Promise<void> {
-  if (!await dialogs.confirm({ message: `Delete redirect "/${redirect.fromPath}"?`, danger: true })) return
+  if (!await dialogs.confirm({ message: t('deleteRedirectConfirm', { path: redirect.fromPath }), danger: true, confirmLabel: t('delete') })) return
   error.value = null
   try {
     await Api.deleteRedirect(redirect.fromPath)
@@ -50,7 +50,7 @@ async function deleteRedirect(redirect: PageRedirectView): Promise<void> {
         <button class="btn-primary" type="button" @click="adding = !adding">{{ t('addRedirect') }}</button>
       </div>
     </div>
-    <p v-if="error" class="text-sm text-red-600 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
     <form v-if="adding" class="card mb-4 grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] sm:items-end" @submit.prevent="createRedirect">
       <label class="grid gap-1 text-sm"><span class="font-medium">{{ t('oldPath') }}</span><input v-model.trim="fromPath" class="input font-mono" placeholder="old/path" /></label>
       <span class="hidden pb-2 text-[var(--c-text-muted)] sm:block" aria-hidden="true">→</span>
@@ -74,14 +74,14 @@ async function deleteRedirect(redirect: PageRedirectView): Promise<void> {
           </thead>
           <tbody>
             <tr v-if="loading && !redirects.length">
-              <td class="p-3" colspan="4"><Skeleton label="Loading redirects" :lines="3" /></td>
+              <td class="p-3" colspan="4"><Skeleton :label="t('loadingRedirects')" :lines="3" /></td>
             </tr>
             <tr v-for="redirect in redirects" :key="redirect.fromPath" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
               <td class="p-3 font-mono text-gray-700 dark:text-gray-200">/{{ redirect.fromPath }}</td>
               <td class="p-3">
                 <RouterLink class="link-quiet font-mono" :to="'/' + redirect.toPath">/{{ redirect.toPath }}</RouterLink>
               </td>
-              <td class="p-3 text-gray-500">{{ formatDateTime(redirect.createdAt) }}</td>
+              <td class="p-3 text-[var(--c-text-muted)]">{{ formatDateTime(redirect.createdAt) }}</td>
               <td class="p-3">
                 <button class="btn-danger py-1 text-xs" type="button" @click="deleteRedirect(redirect)">{{ t('delete') }}</button>
               </td>

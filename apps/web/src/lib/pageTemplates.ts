@@ -1,4 +1,5 @@
 import type { Page, PageTemplate, PageTemplateMetadata } from './api'
+import type { Locale } from './i18n'
 
 export interface PageTemplateOption {
   key: string
@@ -20,7 +21,7 @@ export const browserTimeZone = (): string => {
 
 export const builtInPageTemplates = (
   timeZone = browserTimeZone(),
-  interfaceLocale: 'en' | 'ja' = 'en',
+  interfaceLocale: Locale = 'en',
 ): PageTemplateOption[] => {
   const templates: PageTemplateOption[] = [
   {
@@ -147,7 +148,7 @@ description: 公式アーカイブ
     label: 'Song list',
     description: 'Track originals, covers, karaoke cuts, credits, and source links.',
     icon: 'Music',
-    content: `# タレント名 Song List
+    content: `# タレント名 楽曲一覧
 
 ## オリジナル曲
 
@@ -175,7 +176,7 @@ url: https://www.youtube.com/watch?v=VIDEO_ID
 [Apple Music](https://music.apple.com/)
 \`\`\`
 `,
-    metadata: { title: 'タレント名 Song List', path: 'songs/new-song-list', labels: ['vtuber', 'music'], locale: 'ja' },
+    metadata: { title: 'タレント名 楽曲一覧', path: 'songs/new-song-list', labels: ['vtuber', 'music'], locale: 'ja' },
     builtIn: true,
   },
   {
@@ -241,8 +242,8 @@ description: 告知文の要約
 
 \`\`\`links
 [YouTube](https://youtube.com/@handle)
-[X announcement](https://x.com/handle/status/POST_ID)
-[Official page](https://example.com/event)
+[Xの告知](https://x.com/handle/status/POST_ID)
+[公式ページ](https://example.com/event)
 \`\`\`
 
 ## 関連資料
@@ -308,9 +309,10 @@ description:
   },
   ]
 
-  if (interfaceLocale !== 'ja') return templates
-
-  const overrides: Record<string, Partial<PageTemplateOption>> = {
+  // Starter pages are content, so a language without its own version keeps the
+  // English one. Template names come from the message catalogs.
+  const localizedTemplates: Partial<Record<Locale, Record<string, Partial<PageTemplateOption>>>> = {
+    ja: {
     'builtin:blank': {
       content: '# 新しいページ\n\nここから本文を書き始めます。\n',
     },
@@ -333,7 +335,6 @@ description:
     'builtin:song-list': {
       description: 'オリジナル曲、カバー、歌枠、クレジット、配信リンクを整理します。',
       icon: '🎵',
-      metadata: { title: 'タレント名 楽曲一覧', path: 'songs/new-song-list', labels: ['vtuber', 'music'], locale: 'ja' },
     },
     'builtin:glossary': {
       description: 'VTuber用語、ミーム、タグ、コミュニティ内の表現をまとめます。',
@@ -371,7 +372,11 @@ description:
       content: '# 仕様書\n\n## 課題\n\n## 目標\n\n## 対象外\n\n## 設計\n\n## リリース計画\n',
       metadata: { title: '仕様書', path: 'specs/new-spec', locale: 'ja' },
     },
+    },
   }
+
+  const overrides = localizedTemplates[interfaceLocale]
+  if (!overrides) return templates
 
   return templates.map((template) => {
     const override = overrides[template.key]
@@ -380,14 +385,6 @@ description:
       ...template,
       ...override,
       metadata: { ...template.metadata, ...override.metadata },
-    }
-    if (template.key === 'builtin:song-list') {
-      localized.content = localized.content.replace('Song List', '楽曲一覧')
-    }
-    if (template.key === 'builtin:event-announcement') {
-      localized.content = localized.content
-        .replace('[X announcement]', '[Xの告知]')
-        .replace('[Official page]', '[公式ページ]')
     }
     return localized
   })

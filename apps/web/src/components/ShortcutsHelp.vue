@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import ModalDialog from '@/components/ModalDialog.vue'
+import { useI18n } from '@/lib/i18n'
 import { modifierKeyLabel } from '@/lib/platform'
 
+const { t } = useI18n()
 const open = ref(false)
 
 const mod = computed(modifierKeyLabel)
 
 const shortcuts = computed(() => [
-  { keys: [mod.value, 'K'], label: 'Open command palette' },
-  { keys: ['?'], label: 'Show this help' },
-  { keys: ['Esc'], label: 'Close dialogs' },
+  { keys: [mod.value, 'K'], label: t('shortcutOpenPalette') },
+  { keys: ['?'], label: t('shortcutShowHelp') },
+  { keys: ['Esc'], label: t('shortcutCloseDialogs') },
 ])
 
 function isTyping(): boolean {
@@ -44,17 +46,17 @@ onUnmounted(() => {
 <template>
   <ModalDialog
     :open="open"
-    title="Keyboard shortcuts"
+    :title="t('keyboardShortcuts')"
     panel-class="card w-full max-w-sm p-5"
     @close="open = false"
   >
         <div class="flex items-center justify-between">
-          <h2 class="text-lg font-semibold">Keyboard shortcuts</h2>
-          <button class="btn-ghost" type="button" aria-label="Close" @click="open = false">✕</button>
+          <h2 class="text-lg font-semibold">{{ t('keyboardShortcuts') }}</h2>
+          <button class="btn-ghost" type="button" :aria-label="t('close')" @click="open = false">✕</button>
         </div>
         <ul class="mt-4 space-y-2">
           <li v-for="s in shortcuts" :key="s.label" class="flex items-center justify-between gap-4 text-sm">
-            <span class="text-gray-600 dark:text-gray-300">{{ s.label }}</span>
+            <span class="text-[var(--c-text-muted)]">{{ s.label }}</span>
             <span class="flex gap-1">
               <kbd
                 v-for="k in s.keys"

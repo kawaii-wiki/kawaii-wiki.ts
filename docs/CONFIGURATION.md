@@ -28,6 +28,14 @@ the preferred prefix; legacy `TS_WIKI_*` aliases remain accepted for 1.x.
 | `DATABASE_POOL_MAX` | driver default | Upper bound on pooled Postgres or MySQL connections |
 | `KAWAII_WIKI_FTS_TOKENIZER` | `unicode61` | `unicode61` or `trigram`; back up before changing an existing index |
 
+MySQL without TLS can fail to log in with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`,
+typically after the MySQL server restarts, because the client no longer fetches
+the server's RSA key over an unencrypted connection. Set `DATABASE_SSL` to
+`true` or `require`. If TLS is not available, pin the server's key by adding
+`?serverPublicKey=<URL-encoded PEM>` to `DATABASE_URL`. Adding
+`?allowPublicKeyRetrieval=true` instead restores the old behaviour, which lets
+anyone on the network path recover the database password.
+
 ## Search
 
 | Variable | Default | Purpose |

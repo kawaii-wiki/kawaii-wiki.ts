@@ -37,7 +37,7 @@ const sync = async (): Promise<void> => {
   syncing.value = true
   try {
     const result = await Api.gitSync()
-    toast.success(`Git sync completed: ${result.upserted.length} imported, ${result.deleted.length} deleted.`)
+    toast.success(t('gitSyncCompleted', { imported: result.upserted.length, deleted: result.deleted.length }))
     await state.reload()
   } catch (error) {
     toast.error(error instanceof Error ? error.message : String(error))
@@ -58,7 +58,7 @@ const status = (): GitStatus | undefined => state.data.value
       </div>
       <button v-if="status()?.enabled" class="btn-primary" type="button" :disabled="syncing" @click="sync">{{ syncing ? t('syncing') : t('syncNow') }}</button>
     </div>
-    <Skeleton v-if="state.loading.value" label="Loading Git status" :lines="4" />
+    <Skeleton v-if="state.loading.value" :label="t('loadingGitStatus')" :lines="4" />
     <div v-else-if="status()?.enabled" class="card grid gap-3 p-4 text-sm sm:grid-cols-2">
       <div><span class="text-[var(--c-text-muted)]">{{ t('state') }}</span><div class="font-medium text-emerald-700 dark:text-emerald-300">{{ t('enabled') }}</div></div>
       <div><span class="text-[var(--c-text-muted)]">{{ t('gitMode') }}</span><div class="font-medium">{{ status()?.sourceOfTruth ? t('gitSourceOfTruth') : t('gitContentMirror') }}</div></div>

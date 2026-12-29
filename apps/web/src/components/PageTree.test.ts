@@ -129,10 +129,10 @@ describe('PageTree', () => {
     await flushPromises()
 
     expect(JSON.parse(window.localStorage.getItem('kawaii-wiki.ts:starred-pages') ?? '[]')).toEqual(['docs/server'])
-    expect(wrapper.text()).toContain('Starred')
+    expect(wrapper.text()).toContain('Favorites')
     expect(wrapper.text()).toContain('Server')
 
-    await wrapper.findAll('button[title="Star page"]')[1]?.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Add to favorites')?.trigger('click')
     expect(api.updatePreferences).toHaveBeenCalledWith({ 'nav:starred': ['docs/local', 'docs/server'] })
   })
 })

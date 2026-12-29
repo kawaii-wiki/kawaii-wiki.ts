@@ -18,7 +18,9 @@ docker compose -f "$compose_file" up -d --wait mysql
 
 # Root credentials: the contract harness isolates each test file in its own
 # database (MySQL has no per-schema search_path), which needs CREATE/DROP DATABASE.
-export KAWAII_WIKI_TEST_MYSQL_URL="mysql://root:wiki@127.0.0.1:13306/wiki"
+# TLS (the image's self-signed certificate): mysql2 no longer fetches the server's
+# RSA key over plaintext, so a cold login needs it.
+export KAWAII_WIKI_TEST_MYSQL_URL="mysql://root:wiki@127.0.0.1:13306/wiki?ssl=%7B%22rejectUnauthorized%22%3Afalse%7D"
 
 echo "== mysql contract: db/mysql =="
 # Run each contract file on its own: every file provisions its own isolated

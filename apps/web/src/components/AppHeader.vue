@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router'
 import { defaultPublicSettings } from '@kawaii-wiki/core'
 import { Api, type PublicSettings } from '@/lib/api'
 import { useAuth } from '@/stores/auth'
-import { setDateFormatSettings, useI18n } from '@/lib/i18n'
+import { localeOptions, setDateFormatSettings, useI18n, type Locale, type MessageKey } from '@/lib/i18n'
+import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { useTheme, applySiteDefault } from '@/composables/useTheme'
 import { applyBranding } from '@/lib/branding'
 import { setMarkdownFeatureSettings } from '@/lib/markdownEnhance'
@@ -24,12 +25,14 @@ const settings = ref<PublicSettings>(defaultPublicSettings())
 const headerEl = ref<HTMLElement | null>(null)
 const homeTo = computed(() => `/${settings.value.homePath || 'home'}`)
 const commandShortcut = shortcutLabel('K')
-const realtimeLabel = computed(() => ({
-  connected: t('liveConnected'),
-  connecting: t('liveConnecting'),
-  reconnecting: t('liveReconnecting'),
-  offline: t('liveOffline'),
-}[realtimeStatus.value]))
+const realtimeMessages = {
+  connected: { label: 'liveConnected', short: 'liveStatusConnected' },
+  connecting: { label: 'liveConnecting', short: 'liveStatusConnecting' },
+  reconnecting: { label: 'liveReconnecting', short: 'liveStatusConnecting' },
+  offline: { label: 'liveOffline', short: 'liveOffline' },
+} as const satisfies Record<typeof realtimeStatus.value, { label: MessageKey; short: MessageKey }>
+const realtimeLabel = computed(() => t(realtimeMessages[realtimeStatus.value].label))
+const realtimeShortLabel = computed(() => t(realtimeMessages[realtimeStatus.value].short))
 const builtInNav = computed(() => {
   const definitions = {
     changes: { to: '/_changes', label: t('recentChanges'), show: true },
@@ -45,6 +48,10 @@ const builtInNav = computed(() => {
     .filter((item) => item.show)
 })
 
+function onLocaleChange(event: Event): void {
+  setLocale((event.target as HTMLSelectElement).value as Locale)
+}
+
 function submitSearch(): void {
   const query = q.value.trim()
   if (query) router.push({ name: 'search', query: { q: query } })
@@ -58,32 +65,21 @@ function openMobileNavigation(): void {
   window.dispatchEvent(new Event('open-mobile-navigation'))
 }
 
-const closeMenus = (): void => {
-  headerEl.value?.querySelectorAll('details[open]').forEach((menu) => menu.removeAttribute('open'))
+function signOut(): void {
+  closeMenus()
+  auth.logout()
 }
 
-const closeMenusOutside = (event: PointerEvent): void => {
-  const target = event.target as Node | null
-  headerEl.value?.querySelectorAll('details[open]').forEach((menu) => {
-    if (!target || !menu.contains(target)) menu.removeAttribute('open')
-  })
-}
-
-const closeMenusOnEscape = (event: KeyboardEvent): void => {
-  if (event.key === 'Escape') closeMenus()
-}
-
+const closeMenus = useMenuDismiss(headerEl)
 let removeRouteHook: (() => void) | null = null
 
 onMounted(() => {
-  document.addEventListener('pointerdown', closeMenusOutside)
-  document.addEventListener('keydown', closeMenusOnEscape)
+
   removeRouteHook = router.afterEach(closeMenus)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', closeMenusOutside)
-  document.removeEventListener('keydown', closeMenusOnEscape)
+
   removeRouteHook?.()
 })
 
@@ -118,7 +114,7 @@ onMounted(async () => {
         <AppIcon name="menu" />
       </button>
 
-      <RouterLink :to="homeTo" class="flex min-w-0 shrink-0 items-center gap-1.5 text-lg font-bold">
+      <RouterLink :to="homeTo" class="flex min-w-0 items-center gap-1.5 text-lg font-bold">
         <img v-if="settings.logoUrl" :src="settings.logoUrl" alt="" class="h-7 w-7 rounded object-cover" />
         <span v-else class="brand-mark" aria-hidden="true">
           <AppIcon name="sparkles" :size="18" />
@@ -129,6 +125,7 @@ onMounted(async () => {
       <form class="app-header-search hidden min-w-0 max-w-md flex-1 sm:block" @submit.prevent="submitSearch">
         <input v-model="q" class="input w-full py-1.5 text-sm sm:text-base" :placeholder="t('search')" :aria-label="t('search')" />
       </form>
+
 
       <div class="app-header-actions ml-auto flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
         <span
@@ -141,20 +138,21 @@ onMounted(async () => {
             :class="realtimeStatus === 'connected' ? 'bg-emerald-500' : realtimeStatus === 'offline' ? 'bg-gray-400' : 'bg-amber-500 animate-pulse'"
             aria-hidden="true"
           ></span>
-          {{ realtimeStatus === 'connected' ? 'Live' : realtimeStatus === 'offline' ? 'Offline' : 'Syncing' }}
+          {{ realtimeShortLabel }}
         </span>
-        <select
-          class="input hidden w-auto py-1 text-xs md:block"
-          :value="locale"
-          :aria-label="t('locale')"
-          @change="setLocale(($event.target as HTMLSelectElement).value === 'ja' ? 'ja' : 'en')"
+        <!-- Stands in for the sidebar's "New page" button while the sidebar is a drawer. -->
+        <RouterLink
+          v-if="auth.canEdit"
+          to="/_new"
+          class="btn-ghost icon-control h-9 w-9 px-0 md:hidden"
+          :title="t('newPage')"
+          :aria-label="t('newPage')"
         >
-          <option value="en">EN</option>
-          <option value="ja">日本語</option>
-        </select>
+          <AppIcon name="plus" />
+        </RouterLink>
         <NotificationBell v-if="auth.isAuthed" />
         <button
-          class="btn-ghost icon-control h-9 w-9 px-0"
+          class="btn-ghost icon-control h-9 w-9 px-0 sm:hidden"
           type="button"
           :title="t('searchAndCommands')"
           :aria-label="t('searchAndCommands')"
@@ -163,17 +161,41 @@ onMounted(async () => {
         >
           <AppIcon name="search" />
         </button>
-        <button
-          class="btn-ghost icon-control hidden h-9 w-9 px-0 md:inline-flex"
-          type="button"
-          :title="themeLabel"
-          :aria-label="themeLabel"
-          :data-tooltip="themeLabel"
-          @click="theme.cycle()"
-        >
-          <AppIcon :name="themeIcon" />
-        </button>
-        <details class="relative">
+        <details class="sm:relative">
+          <summary
+            class="btn-ghost icon-control flex h-9 w-9 cursor-pointer list-none items-center justify-center px-0"
+            :aria-label="auth.isAuthed ? t('accountMenu') : t('displayMenu')"
+            :title="auth.isAuthed ? t('accountMenu') : t('displayMenu')"
+            :data-tooltip="auth.isAuthed ? t('accountMenu') : t('displayMenu')"
+            data-tooltip-align="end"
+          >
+            <AppIcon :name="auth.isAuthed ? 'user' : 'sliders'" />
+          </summary>
+          <div class="absolute inset-x-2 top-full mt-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-lg sm:left-auto sm:right-0 sm:w-64">
+            <template v-if="auth.user">
+              <RouterLink :to="{ name: 'user-profile', params: { id: auth.user.id } }" class="menu-item">
+                <span class="block truncate font-semibold">{{ auth.user.name }}</span>
+                <span class="block text-xs text-[var(--c-text-muted)]">{{ t('viewProfile') }}</span>
+              </RouterLink>
+              <hr class="my-1 border-[var(--c-border)]" />
+            </template>
+            <label class="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+              <span>{{ t('displayLanguage') }}</span>
+              <select class="input w-auto py-1 text-sm" :value="locale" @change="onLocaleChange">
+                <option v-for="option in localeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+            <button class="menu-item flex items-center justify-between gap-3" type="button" @click="theme.cycle()">
+              <span>{{ themeLabel }}</span>
+              <AppIcon :name="themeIcon" :size="16" />
+            </button>
+            <template v-if="auth.isAuthed">
+              <hr class="my-1 border-[var(--c-border)]" />
+              <button class="menu-item" type="button" @click="signOut">{{ t('signOut') }}</button>
+            </template>
+          </div>
+        </details>
+        <details class="sm:relative">
           <summary
             class="btn-ghost icon-control flex h-9 w-9 cursor-pointer list-none items-center justify-center px-0"
             :aria-label="t('openMenu')"
@@ -183,27 +205,11 @@ onMounted(async () => {
           >
             <AppIcon name="more" />
           </summary>
-          <div class="absolute right-0 mt-2 flex w-[min(18rem,calc(100vw-1rem))] flex-col rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-lg">
-            <div class="flex items-center gap-2 border-b border-[var(--c-border)] px-3 py-2 md:hidden">
-              <select
-                class="input min-w-0 flex-1 py-1 text-xs"
-                :value="locale"
-                :aria-label="t('locale')"
-                @change="setLocale(($event.target as HTMLSelectElement).value === 'ja' ? 'ja' : 'en')"
-              >
-                <option value="en">EN</option>
-                <option value="ja">日本語</option>
-              </select>
-              <button
-                class="btn-ghost h-8 px-2"
-                type="button"
-                :title="themeLabel"
-                :aria-label="themeLabel"
-                @click="theme.cycle()"
-              >
-                <AppIcon :name="themeIcon" />
-              </button>
-            </div>
+          <div class="absolute inset-x-2 top-full mt-2 flex flex-col sm:left-auto sm:right-0 sm:w-72 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-lg">
+            <button class="menu-item hidden sm:flex sm:items-center sm:justify-between" type="button" @click="openCommandPalette(); closeMenus()">
+              <span>{{ t('searchAndCommands') }}</span>
+              <kbd class="text-xs text-[var(--c-text-muted)]">{{ commandShortcut }}</kbd>
+            </button>
             <template v-for="link in settings.navLinks" :key="'mobile:' + link.url + link.label">
               <a v-if="!link.children.length" class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]" :href="link.url">
                 <span v-if="link.icon">{{ link.icon }} </span>{{ link.label }}
@@ -235,14 +241,6 @@ onMounted(async () => {
             >
               {{ t('admin') }}
             </RouterLink>
-            <button
-              v-if="auth.isAuthed"
-              class="rounded px-3 py-2 text-left text-sm hover:bg-[var(--c-surface-muted)]"
-              type="button"
-              @click="auth.logout()"
-            >
-              {{ t('signOut') }}
-            </button>
           </div>
         </details>
         <RouterLink v-if="!auth.isAuthed" to="/_login" class="btn-ghost shrink-0">{{ t('signIn') }}</RouterLink>

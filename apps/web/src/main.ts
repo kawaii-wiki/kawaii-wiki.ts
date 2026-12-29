@@ -1,8 +1,10 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
-import 'uno.css'
+// The reset must come first: it clears button backgrounds with the same
+// specificity as the utilities, so whichever is loaded later wins.
 import '@unocss/reset/tailwind.css'
+import 'uno.css'
 import './app.css'
 
 import App from './App.vue'

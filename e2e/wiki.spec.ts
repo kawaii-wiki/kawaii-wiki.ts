@@ -119,6 +119,17 @@ test('owner setup, page creation, and search work through the production app', a
   await expect(page.getByRole('button', { name: 'Search pages and commands' })).toBeVisible()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
 
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/e2e-release-page')
+  await page.getByText('More actions', { exact: true }).click()
+  const pageMenu = await page.getByRole('button', { name: 'Move to trash' }).evaluate((item) => {
+    const rect = item.parentElement!.getBoundingClientRect()
+    return { left: rect.left, right: rect.right }
+  })
+  expect(pageMenu.left).toBeGreaterThanOrEqual(0)
+  expect(pageMenu.right).toBeLessThanOrEqual(320)
+  await page.setViewportSize({ width: 390, height: 844 })
+
   await page.goto('/_admin')
   await expect(page).toHaveURL(/\/_admin$/)
   const settingsSearch = page.getByRole('searchbox', { name: 'Search settings' })
@@ -139,10 +150,15 @@ test('owner setup, page creation, and search work through the production app', a
   await confirmDialog.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Back to editor' }).click()
   await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible()
+  // The CSS reset clears button backgrounds; loaded after the utilities it left white text on white.
+  const saveBackground = await page.getByRole('button', { name: 'Save', exact: true })
+    .evaluate((button) => getComputedStyle(button).backgroundColor)
+  expect(saveBackground).not.toBe('rgba(0, 0, 0, 0)')
 
   await page.evaluate(() => localStorage.removeItem('token'))
   await page.goto('/_login')
   await expect(page.getByLabel('Email')).toBeVisible()
   await expect(page.getByLabel('Password')).toBeVisible()
   await expect(page.getByLabel('6-digit authentication code or backup code')).toHaveCount(0)
+
 })

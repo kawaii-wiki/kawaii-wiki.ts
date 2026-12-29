@@ -2,11 +2,11 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { Api } from '@/lib/api'
 import { clipboardHttpUrl, linkPreviewToEmbedFence } from '@/lib/linkPreview'
-import { useI18n, type MessageKey } from '@/lib/i18n'
+import { useI18n } from '@/lib/i18n'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
 import { useDialogs } from '@/composables/useDialogs'
-import { embedSnippet, eventSnippet, infoboxSnippet, linksSnippet, streamSnippet, twitchSnippet, youtubeSnippet } from '@/lib/editorSnippets'
+import { blockActions, matchesEditorAction, mediaActions, type EditorAction } from '@/lib/editorActions'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import { editableDomToMarkdown, escapeAttr, escapeHtml, markdownToEditableHtml } from '@/lib/visualMarkdown'
 import { useImageUpload } from '@/composables/useImageUpload'
@@ -38,16 +38,6 @@ const {
   afterCancel: () => { savedImageInsertRange = null },
   insert: (asset, alt) => insertImage(asset.url, alt),
 })
-
-interface VisualAction {
-  id: string
-  group: 'text' | 'insert' | 'media'
-  label: MessageKey
-  icon: string
-  detail: string
-  keywords: string[]
-  run: () => void | Promise<void>
-}
 
 const currentMarkdown = (): string => {
   return editor.value ? editableDomToMarkdown(editor.value) : ''
@@ -181,10 +171,10 @@ async function createLink(): Promise<void> {
   ensureSelection()
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed) {
-    insertHtml(`<a href="https://">link</a>`)
+    insertHtml(`<a href="https://">${escapeHtml(t('snippetLink'))}</a>`)
     return
   }
-  const href = await dialogs.prompt({ message: 'Enter the link destination.', inputLabel: 'Link URL', defaultValue: 'https://' })
+  const href = await dialogs.prompt({ message: t('linkDestinationPrompt'), inputLabel: t('linkUrl'), defaultValue: 'https://', confirmLabel: t('insertLink') })
   if (!href) return
   wrapSelection('a', { href })
 }
@@ -192,16 +182,8 @@ async function createLink(): Promise<void> {
 function inlineCode(): void {
   ensureSelection()
   const selection = window.getSelection()
-  const selected = selection?.toString() || 'code'
+  const selected = selection?.toString() || t('snippetCode')
   insertHtml(`<code>${escapeHtml(selected)}</code>`)
-}
-
-function insertTable(): void {
-  insertHtml('<table><thead><tr><th>Column</th><th>Value</th></tr></thead><tbody><tr><td></td><td></td></tr></tbody></table><p><br></p>')
-}
-
-function insertCallout(): void {
-  insertMarkdownSnippet('```callout\ntype: info\ntitle: Note\n\nCallout text\n```\n')
 }
 
 function insertMarkdownSnippet(markdown: string): void {
@@ -224,35 +206,21 @@ function chooseImage(): void {
   uploadInput.value?.click()
 }
 
-const visualActions: VisualAction[] = [
-  { id: 'paragraph', group: 'text', label: 'toolbarParagraph', icon: 'P', detail: 'Use normal paragraph text', keywords: ['paragraph', '本文'], run: () => formatBlock('p') },
-  { id: 'heading', group: 'text', label: 'toolbarHeading', icon: 'H2', detail: 'Add a section heading', keywords: ['heading', '見出し'], run: () => formatBlock('h2') },
-  { id: 'bold', group: 'text', label: 'toolbarBold', icon: 'B', detail: 'Make selected text bold', keywords: ['bold', '太字'], run: () => wrapSelection('strong') },
-  { id: 'italic', group: 'text', label: 'toolbarItalic', icon: 'I', detail: 'Make selected text italic', keywords: ['italic', '斜体'], run: () => wrapSelection('em') },
-  { id: 'code', group: 'text', label: 'toolbarCode', icon: '</>', detail: 'Format selected text as code', keywords: ['code', 'コード'], run: inlineCode },
-  { id: 'link', group: 'text', label: 'toolbarLink', icon: '[]', detail: 'Insert or edit a link', keywords: ['link', 'url', 'リンク'], run: createLink },
-  { id: 'bullets', group: 'text', label: 'toolbarUnorderedList', icon: '-', detail: 'Make a bullet list', keywords: ['list', '箇条書き'], run: () => replaceCurrentBlockWithList(false) },
-  { id: 'numbers', group: 'text', label: 'toolbarOrderedList', icon: '1.', detail: 'Make a numbered list', keywords: ['numbered', '番号'], run: () => replaceCurrentBlockWithList(true) },
-  { id: 'table', group: 'insert', label: 'toolbarTable', icon: '| |', detail: 'Insert a two-column table', keywords: ['table', '表'], run: insertTable },
-  { id: 'callout', group: 'insert', label: 'toolbarCallout', icon: '!', detail: 'Insert a highlighted note block', keywords: ['callout', 'note', 'メモ'], run: insertCallout },
-  { id: 'event', group: 'insert', label: 'toolbarEvent', icon: 'Cal', detail: 'Insert an event card block', keywords: ['event', 'calendar', '予定'], run: () => insertMarkdownSnippet(eventSnippet()) },
-  { id: 'stream', group: 'insert', label: 'toolbarStream', icon: 'Live', detail: 'Insert a stream schedule block', keywords: ['stream', 'live', '配信'], run: () => insertMarkdownSnippet(streamSnippet()) },
-  { id: 'youtube', group: 'insert', label: 'toolbarYouTube', icon: 'YT', detail: 'Insert a click-to-load YouTube embed', keywords: ['youtube', 'video', '動画'], run: () => insertMarkdownSnippet(youtubeSnippet()) },
-  { id: 'twitch', group: 'insert', label: 'toolbarTwitch', icon: 'Tw', detail: 'Insert a click-to-load Twitch embed', keywords: ['twitch', 'stream', 'clip'], run: () => insertMarkdownSnippet(twitchSnippet()) },
-  { id: 'infobox', group: 'insert', label: 'toolbarInfobox', icon: 'ID', detail: 'Insert a profile or info card', keywords: ['infobox', 'profile'], run: () => insertMarkdownSnippet(infoboxSnippet()) },
-  { id: 'embed', group: 'insert', label: 'toolbarEmbed', icon: '<>', detail: 'Insert a rich link card', keywords: ['embed', 'bookmark'], run: () => insertMarkdownSnippet(embedSnippet()) },
-  { id: 'links', group: 'insert', label: 'toolbarLinks', icon: '@', detail: 'Insert social/link buttons', keywords: ['links', 'social'], run: () => insertMarkdownSnippet(linksSnippet()) },
-  { id: 'image', group: 'media', label: 'toolbarImage', icon: 'Img', detail: 'Upload and insert an image', keywords: ['image', 'upload', '画像'], run: chooseImage },
-  { id: 'assets', group: 'media', label: 'toolbarAssets', icon: 'Lib', detail: 'Browse uploaded assets', keywords: ['asset', 'file', '添付'], run: () => { showAssets.value = true } },
+const visualActions: readonly EditorAction[] = [
+  { id: 'paragraph', group: 'text', label: 'toolbarParagraph', icon: 'P', detail: 'toolbarParagraphDetail', keywords: ['paragraph', '本文'], run: () => formatBlock('p') },
+  { id: 'heading', group: 'text', label: 'toolbarHeading', icon: 'H2', detail: 'toolbarHeadingDetail', keywords: ['heading', '見出し'], run: () => formatBlock('h2') },
+  { id: 'bold', group: 'text', label: 'toolbarBold', icon: 'B', detail: 'toolbarBoldDetail', keywords: ['bold', '太字'], run: () => wrapSelection('strong') },
+  { id: 'italic', group: 'text', label: 'toolbarItalic', icon: 'I', detail: 'toolbarItalicDetail', keywords: ['italic', '斜体'], run: () => wrapSelection('em') },
+  { id: 'code', group: 'text', label: 'toolbarCode', icon: '</>', detail: 'toolbarCodeDetail', keywords: ['code', 'コード'], run: inlineCode },
+  { id: 'link', group: 'text', label: 'toolbarLink', icon: '[]', detail: 'toolbarVisualLinkDetail', keywords: ['link', 'url', 'リンク'], run: createLink },
+  { id: 'bullets', group: 'text', label: 'toolbarUnorderedList', icon: '-', detail: 'toolbarUnorderedListDetail', keywords: ['list', '箇条書き'], run: () => replaceCurrentBlockWithList(false) },
+  { id: 'numbers', group: 'text', label: 'toolbarOrderedList', icon: '1.', detail: 'toolbarOrderedListDetail', keywords: ['numbered', '番号'], run: () => replaceCurrentBlockWithList(true) },
+  ...blockActions(insertMarkdownSnippet),
+  ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
 ]
 
-const visibleSlashActions = (): VisualAction[] => {
-  const query = slashQuery.value.toLowerCase()
-  return visualActions.filter((action) => {
-    const label = t(action.label).toLowerCase()
-    return !query || label.includes(query) || action.id.includes(query) || action.keywords.some((keyword) => keyword.toLowerCase().includes(query))
-  })
-}
+const visibleSlashActions = (): EditorAction[] =>
+  visualActions.filter((action) => matchesEditorAction(action, slashQuery.value))
 
 function removeSlashTrigger(): void {
   const selection = window.getSelection()
@@ -288,7 +256,7 @@ function updateSlashMenu(): void {
   slashQuery.value = match?.[1] ?? ''
 }
 
-function runSlashAction(action: VisualAction): void {
+function runSlashAction(action: EditorAction): void {
   removeSlashTrigger()
   slashMenuOpen.value = false
   action.run()
@@ -360,10 +328,10 @@ watch(
       :busy-id="uploading ? 'image' : undefined"
       :disabled-ids="uploading || pendingImageFiles.length ? ['image'] : []"
     >
-      <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple aria-label="Upload image files" @change="onImageInput" />
+      <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
     </EditorToolbar>
     <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }}</p>
-    <p v-if="uploadError" class="text-sm text-red-600">{{ uploadError }}</p>
+    <p v-if="uploadError" class="text-sm text-red-600 dark:text-red-400">{{ uploadError }}</p>
     <div v-if="slashMenuOpen" class="slash-menu">
       <button
         v-for="action in visibleSlashActions()"
@@ -377,12 +345,15 @@ watch(
           <span class="mr-2 font-semibold">{{ action.icon }}</span>
           {{ t(action.label) }}
         </span>
-        <span class="text-xs text-[var(--c-text-muted)]">{{ action.detail }}</span>
+        <span class="text-xs text-[var(--c-text-muted)]">{{ t(action.detail) }}</span>
       </button>
     </div>
     <div
       ref="editor"
       class="visual-editor prose dark:prose-invert max-w-none min-h-[60vh] rounded-lg border border-gray-200 bg-white p-5 outline-none dark:border-gray-800 dark:bg-gray-900"
+      role="textbox"
+      aria-multiline="true"
+      :aria-label="t('contentEditor')"
       contenteditable="true"
       spellcheck="true"
       @input="onEditorInput"

@@ -213,7 +213,7 @@ search state are not fully represented by Markdown files.
 
 ## Intentionally simple (for now)
 
-Kept out of v0 on purpose, easy to add later: multi-site, i18n, SSR, and
+Kept out of v0 on purpose, easy to add later: multi-site, SSR, and
 heavier editor/plugin marketplaces. The architecture has seams for them (e.g.
 `permissions.ts`, the storage-agnostic service layer, `assets`, `SearchIndexer`,
 and the Markdown renderer factory).
