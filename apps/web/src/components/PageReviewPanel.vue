@@ -76,10 +76,9 @@ const externalStatement = (item: ExternalReviewView): string => {
     <div v-if="review" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <p class="min-w-0">
         {{ statement(review) }}
-        <template v-if="details && review.state === 'in-review'">
-          {{ t('approvalProgress', { count: details.approvals, required: details.requiredApprovals }) }}
-        </template>
-        <RouterLink class="link-quiet" :to="versionLink(review.revisionId)">{{ t('showReviewedVersion') }}</RouterLink>
+        <span v-if="details && review.state === 'in-review'">{{ t('approvalProgress', { count: details.approvals, required: details.requiredApprovals }) }}</span>
+        {{ ' ' }}
+        <RouterLink class="accent-text underline underline-offset-2" :to="versionLink(review.revisionId)">{{ t('showReviewedVersion') }}</RouterLink>
       </p>
       <div v-if="view.actions.length" class="flex flex-wrap gap-2">
         <button
@@ -101,7 +100,7 @@ const externalStatement = (item: ExternalReviewView): string => {
     </p>
     <p v-if="view.lastApproval && view.lastApproval.revisionId !== review?.revisionId">
       {{ t('lastApprovedVersion', { date: formatDate(view.lastApproval.approvedAt) }) }}
-      <RouterLink class="link-quiet" :to="versionLink(view.lastApproval.revisionId)">{{ t('showApprovedVersion') }}</RouterLink>
+      <RouterLink class="accent-text underline underline-offset-2" :to="versionLink(view.lastApproval.revisionId)">{{ t('showApprovedVersion') }}</RouterLink>
     </p>
 
     <details v-if="details" :key="details.id" :open="openDetails">
@@ -136,8 +135,7 @@ const externalStatement = (item: ExternalReviewView): string => {
       <p class="text-[var(--c-text-muted)]">{{ t('externalReviewsHint') }}</p>
       <ul class="grid gap-1">
         <li v-for="(item, index) in view.external" :key="index" class="break-words">
-          {{ externalStatement(item) }}
-          <template v-if="item.outdated">{{ t('externalReviewOutdated') }}</template>
+          {{ externalStatement(item) }} {{ item.outdated ? t('externalReviewOutdated') : '' }}
         </li>
       </ul>
     </div>

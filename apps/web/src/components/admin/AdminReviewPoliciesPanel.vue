@@ -119,7 +119,7 @@ async function remove(policy: ReviewPolicyView): Promise<void> {
           <tbody>
             <tr v-if="!policies.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="4">{{ t('noReviewPoliciesYet') }}</td></tr>
             <tr v-for="policy in policies" :key="policy.id" class="border-b border-gray-100 last:border-0 dark:border-gray-800/60">
-              <td class="break-all p-3 font-medium">{{ pathLabel(policy) }}</td>
+              <td class="min-w-32 break-words p-3 font-medium">{{ pathLabel(policy) }}</td>
               <td class="p-3 text-[var(--c-text-muted)]">
                 <p>{{ t('approvalsNeeded', { count: policy.requiredApprovals }) }}</p>
                 <p>{{ policy.separateDuties ? t('authorsCannotApprove') : t('authorsCanApprove') }}</p>

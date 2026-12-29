@@ -191,3 +191,61 @@ test('owner setup, page creation, and search work through the production app', a
   await expect(printable.getByText('下書きの本文')).toBeVisible()
   await expect(printable.locator('html')).toHaveAttribute('lang', 'ja')
 })
+
+test('a page is submitted, approved by someone else, and no longer verified after an edit', async ({ page, request }) => {
+  const send = async (method: string, path: string, token: string | null, data?: unknown) => {
+    const response = await request.fetch(path, { method, data, headers: token ? { authorization: `Bearer ${token}` } : {} })
+    expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true)
+    return await response.json()
+  }
+  const signIn = async (token: string): Promise<void> => {
+    await page.goto('/_login')
+    await page.evaluate((value) => localStorage.setItem('token', value), token)
+  }
+  const fitsTheScreen = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
+
+  const owner = await send('POST', '/api/auth/login', null, { email: 'owner@example.com', password: 'correct horse battery staple' })
+  const reviewer = await send('POST', '/api/auth/register', null, { email: 'reviewer@example.com', name: 'E2E Reviewer', password: 'correct horse battery staple' })
+  await send('PUT', '/api/admin/users/role', owner.token, { userId: reviewer.user.id, role: 'editor' })
+  await send('POST', '/api/pages', owner.token, { path: 'reviewed', title: 'Reviewed Page', content: 'First version', status: 'verified' })
+  const badge = page.locator('article header')
+
+  await signIn(owner.token)
+  await page.goto('/reviewed')
+  await page.getByText('More actions', { exact: true }).click()
+  await page.getByRole('button', { name: 'Submit for review' }).click()
+  const submission = page.getByRole('dialog', { name: 'Submit for review' })
+  await submission.getByLabel('E2E Reviewer').check()
+  await submission.getByRole('button', { name: 'Submit for review' }).click()
+  await expect(badge.getByText('In review')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+
+  await signIn(reviewer.token)
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/_reviews')
+  await page.getByRole('main').getByRole('link', { name: 'Reviewed Page' }).click()
+  const approve = page.getByRole('button', { name: 'Approve', exact: true })
+  await expect(approve).toBeVisible()
+  expect(await fitsTheScreen()).toBe(true)
+  // The dialog works with the keyboard, and gives the focus back.
+  await approve.press('Enter')
+  const decision = page.getByRole('dialog', { name: 'Approve' })
+  await expect(decision.getByLabel('Comment (optional)')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(approve).toBeFocused()
+  await approve.press('Enter')
+  await decision.getByRole('button', { name: 'Approve' }).click()
+  await expect(badge.getByText('Verified')).toBeVisible()
+
+  await send('PUT', '/api/page?path=reviewed', owner.token, { content: 'Second version' })
+  await page.goto('/reviewed')
+  await expect(badge.getByText('Changed since review')).toBeVisible()
+  await expect(badge.getByText('Verified')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Show the reviewed version' }).click()
+  await expect(page.getByText('First version')).toBeVisible()
+
+  await signIn(owner.token)
+  await page.goto('/_admin#reviews')
+  await expect(page.getByRole('link', { name: 'Reviewed Page' })).toBeVisible()
+  expect(await fitsTheScreen()).toBe(true)
+})

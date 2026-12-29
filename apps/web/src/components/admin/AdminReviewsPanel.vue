@@ -103,7 +103,7 @@ function showGroup(value: string): void {
           </tr>
           <tr v-for="page in pages" :key="page.path" class="border-b border-gray-100 last:border-0 dark:border-gray-800/60">
             <td class="p-3">
-              <RouterLink class="link-quiet font-medium" :to="'/' + page.path">{{ page.title }}</RouterLink>
+              <RouterLink class="accent-text font-medium hover:underline" :to="'/' + page.path">{{ page.title }}</RouterLink>
               <div class="break-all font-mono text-xs text-[var(--c-text-muted)]">/{{ page.path }}</div>
             </td>
             <td class="p-3">

@@ -34,7 +34,7 @@ const { data: reviews, loading, error, reload } = useAsyncData(
       <Skeleton v-if="loading && !reviews.length" :label="t('loading')" :lines="4" />
       <ul v-else-if="reviews.length" class="card divide-y divide-gray-100 dark:divide-gray-800">
         <li v-for="item in reviews" :key="item.path" class="grid gap-1 px-4 py-3">
-          <RouterLink class="link-quiet break-words font-medium" :to="'/' + item.path">{{ item.title }}</RouterLink>
+          <RouterLink class="accent-text break-words font-medium hover:underline" :to="'/' + item.path">{{ item.title }}</RouterLink>
           <p class="text-sm text-[var(--c-text-muted)]">
             {{ t('reviewSubmittedByOn', { name: item.submittedBy.name ?? t('unknown'), date: formatDate(item.submittedAt) }) }}
             {{ t('approvalProgress', { count: item.approvals, required: item.requiredApprovals }) }}
