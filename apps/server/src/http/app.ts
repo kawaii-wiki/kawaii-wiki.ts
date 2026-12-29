@@ -44,6 +44,7 @@ import {
 import { createBaseApp, type JwtVerifier } from './base.ts'
 import { pageSnapshot } from './representations.ts'
 import type { PageChangedAction, PageWriteEffectsInput } from './page-write.ts'
+import { createPageCommands } from './page-commands.ts'
 import { unrefTimer } from '../utils/timers.ts'
 import { createAdminRoutes } from './routes/admin.ts'
 import { createAssetRoutes } from './routes/assets.ts'
@@ -554,6 +555,10 @@ export const createApp = ({
     },
   })
 
+  const commandsFor = (auditData?: Record<string, unknown>) => createPageCommands({
+    services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation,
+  }, auditData)
+
   return createBaseApp({
     env,
     services,
@@ -607,7 +612,7 @@ export const createApp = ({
     }))
     .use(createPageRoutes({
       logger,
-      collab,
+      commands: commandsFor(),
       emitPageChanged,
       pageWriteEffects,
       publishAutomation,
