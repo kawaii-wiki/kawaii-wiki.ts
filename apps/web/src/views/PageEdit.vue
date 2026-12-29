@@ -242,10 +242,9 @@ const openThreadCount = computed(() => draftThreads.value.filter(({ root }) => !
 const commentsShown = ref(false)
 const editorElement = ref<CommentableEditor | null>(null)
 const editorComments = ref<InstanceType<typeof EditorComments> | null>(null)
-// The source and its preview need the width that the comments would take beside them.
-const commentLayout = computed(() => editorMode.value === 'visual'
-  ? { columns: 'grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]', list: 'xl:max-h-[75vh] xl:overflow-y-auto' }
-  : { columns: 'grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_20rem]', list: '2xl:max-h-[75vh] 2xl:overflow-y-auto' })
+// The comments go below the editor when the text would get too narrow, also because it is enlarged.
+// The source has its preview beside it, and needs more.
+const editorWidth = computed(() => (editorMode.value === 'visual' ? 'basis-[32rem]' : 'basis-[44rem]'))
 const mentionPath = computed(() => originalPath.value || createPathPreview.value)
 
 async function toggleComments(): Promise<void> {
@@ -906,8 +905,8 @@ async function archive(): Promise<void> {
         readonly
       ></textarea>
     </section>
-    <div :class="commentsShown ? commentLayout.columns : ''">
-      <div class="min-w-0">
+    <div class="flex flex-wrap gap-6">
+      <div class="min-w-0 grow-999" :class="editorWidth">
         <VisualEditor
           v-if="editorMode === 'visual'"
           ref="editorElement"
@@ -946,7 +945,7 @@ async function archive(): Promise<void> {
       <EditorComments
         v-if="commentsShown"
         ref="editorComments"
-        :class="commentLayout.list"
+        class="grow basis-[20rem] xl:max-h-[75vh] xl:overflow-y-auto"
         :path="originalPath"
         :comments="comments"
         :threads="draftThreads"

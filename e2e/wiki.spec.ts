@@ -531,6 +531,12 @@ test('comments stay with their text, are answered on a phone, and are attached a
   await page.getByRole('button', { name: 'Comments (2)' }).click()
   const editorList = page.getByRole('region', { name: 'Comments' })
   await expect(editorList.getByRole('button', { name: 'Show in the text' })).toHaveCount(2)
+  const editorWidth = () => page.getByRole('textbox', { name: 'Content editor' }).evaluate((element) => element.getBoundingClientRect().width)
+  expect(await editorWidth()).toBeGreaterThan(500)
+  // Enlarged text needs the width that the comments take beside it.
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+  expect(await editorWidth()).toBeGreaterThan(500)
+  await page.evaluate(() => { document.documentElement.style.fontSize = '' })
   await page.getByRole('textbox', { name: 'Content editor' }).getByText('See the handbook.').click()
   await page.keyboard.press('Home')
   await page.keyboard.press('Shift+End')
