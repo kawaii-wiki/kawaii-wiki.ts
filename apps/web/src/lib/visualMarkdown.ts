@@ -1,4 +1,6 @@
 /** Pure Markdown ⇄ editable-DOM conversion used by the visual editor. */
+import { isBlockIdValue } from '@kawaii-wiki/core'
+
 interface CalloutBlock {
   /** Comments find the callout by it. */
   id: string
@@ -45,8 +47,9 @@ const parseCallout = (content: string): CalloutBlock => {
 
   for (const line of content.split('\n')) {
     const match = !inBody ? line.match(/^([A-Za-z][A-Za-z_-]*):\s*(.*)$/) : null
-    if (match && ['id', 'type', 'title'].includes(match[1]!.toLowerCase())) {
-      fields.set(match[1]!.toLowerCase(), match[2]!.trim())
+    const [key, value] = [match?.[1]?.toLowerCase(), match?.[2]?.trim() ?? '']
+    if (key === 'type' || key === 'title' || (key === 'id' && isBlockIdValue(value))) {
+      fields.set(key, value)
       continue
     }
     inBody = true
@@ -62,12 +65,65 @@ const parseCallout = (content: string): CalloutBlock => {
   }
 }
 
+const LINK = /^!?\[[^\]]*\]\([^)]+\)/
+const CODE = /^`[^`]+`/
+const ESCAPED = /^\\[!-/:-@[-`{-~]/
+
+const isSpace = (character: string): boolean => character === '' || /\s/.test(character)
+const isLetter = (character: string): boolean => /[\p{L}\p{N}]/u.test(character)
+const isPunctuation = (character: string): boolean => !isSpace(character) && !isLetter(character)
+
+/** Whether the `_` here can begin or end emphasis. CommonMark lets it do neither inside a word, as in `max_retries`. */
+const underscoreAt = (markdown: string, index: number): { readonly opens: boolean; readonly closes: boolean } => {
+  const [before, after] = [markdown.charAt(index - 1), markdown.charAt(index + 1)]
+  const leftFlanking = !isSpace(after) && (isLetter(after) || !isLetter(before))
+  const rightFlanking = !isSpace(before) && (isLetter(before) || !isLetter(after))
+  return {
+    opens: leftFlanking && (!rightFlanking || isPunctuation(before)),
+    closes: rightFlanking && (!leftFlanking || isPunctuation(after)),
+  }
+}
+
+const isDoubled = (markdown: string, index: number): boolean => markdown[index - 1] === '_' || markdown[index + 1] === '_'
+
+/**
+ * What the `_` at the start emphasizes, or null. An `_` in a link or in code ends nothing.
+ * In doubt, as with `__`, the text stays as it was typed.
+ */
+const underscored = (markdown: string, start: number): string | null => {
+  if (isDoubled(markdown, start) || !underscoreAt(markdown, start).opens) return null
+  let index = start + 1
+  while (index < markdown.length) {
+    const rest = markdown.slice(index)
+    const whole = rest.match(ESCAPED) ?? rest.match(CODE) ?? rest.match(LINK)
+    if (whole) {
+      index += whole[0].length
+      continue
+    }
+    if (rest.startsWith('_')) {
+      const { opens, closes } = underscoreAt(markdown, index)
+      if (isDoubled(markdown, index)) return null
+      if (closes) return markdown.slice(start + 1, index)
+      if (opens) return null
+    }
+    index += 1
+  }
+  return null
+}
+
 const inlineToHtml = (markdown: string): string => {
   let html = ''
   let index = 0
 
   while (index < markdown.length) {
     const rest = markdown.slice(index)
+    const escaped = rest.match(ESCAPED)
+    if (escaped) {
+      html += escapeHtml(escaped[0])
+      index += escaped[0].length
+      continue
+    }
+
     const image = rest.match(/^!\[([^\]]*)\]\(([^)]+)\)/)
     if (image) {
       html += `<img src="${escapeAttr(image[2] ?? '')}" alt="${escapeAttr(image[1] ?? '')}" />`
@@ -96,10 +152,10 @@ const inlineToHtml = (markdown: string): string => {
       continue
     }
 
-    const underItalic = rest.match(/^_([^_]+)_/)
-    if (underItalic) {
-      html += `<em>${inlineToHtml(underItalic[1] ?? '')}</em>`
-      index += underItalic[0].length
+    const underItalic = rest.startsWith('_') ? underscored(markdown, index) : null
+    if (underItalic !== null) {
+      html += `<em>${inlineToHtml(underItalic)}</em>`
+      index += underItalic.length + 2
       continue
     }
 
