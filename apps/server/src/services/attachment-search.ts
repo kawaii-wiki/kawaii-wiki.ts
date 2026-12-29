@@ -2,8 +2,9 @@
  * Finds attachments by their text and their file name.
  *
  * Access comes first: the reader's own attachments are determined before any
- * text is looked at. Hits, snippets, the total and the time that a search takes
- * depend on nothing else, so they cannot tell that another file has a word.
+ * text is looked at. Hits, their order, snippets and the total depend on nothing
+ * else, so they cannot tell that another file has a word. The database may still
+ * need a few microseconds for each other file that has it, as in page search.
  */
 import { DOCX_MIME, PDF_MIME } from '../attachments/types.ts'
 import { containsWords, queryWords, wordsOf } from '../attachments/words.ts'
