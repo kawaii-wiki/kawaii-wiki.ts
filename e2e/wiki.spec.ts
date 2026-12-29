@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { docxFile, pdfFile } from '../apps/server/src/attachments/test-support.ts'
 
 // This flow owns a fresh database and cannot be replayed against the same
 // server after setup has completed. The structural assertions below remain
@@ -275,6 +276,53 @@ test('every theme is readable, and the default one looks as it did', async ({ pa
     }
   }
   expect([...new Set(problems)]).toEqual([])
+})
+
+test('the text of an attachment is found, and administrators see what could not be read', async ({ page }) => {
+  await page.goto('/_login')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+
+  const headers = { authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('token'))}` }
+  const upload = async (name: string, mimeType: string, bytes: Uint8Array): Promise<string> => {
+    const response = await page.request.post('/api/assets', { headers, multipart: { file: { name, mimeType, buffer: Buffer.from(bytes) } } })
+    expect(response.ok()).toBe(true)
+    return (await response.json() as { url: string }).url
+  }
+  const links = [
+    await upload('contract.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', docxFile({ paragraphs: ['業務委託契約書の第三条'] })),
+    await upload('scan.pdf', 'application/pdf', pdfFile({ pages: [''] })),
+  ]
+  const created = await page.request.post('/api/pages', {
+    headers,
+    data: { path: 'legal/contracts', title: 'Contracts', content: links.map((url) => `[file](${url})`).join(' '), status: 'verified' },
+  })
+  expect(created.ok()).toBe(true)
+
+  await page.goto('/_admin#attachment-text')
+  const scan = page.getByRole('row', { name: /scan\.pdf/ })
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await expect(scan).toContainText('No text', { timeout: 1_000 })
+    await expect(page.getByRole('row', { name: /contract\.docx/ })).toContainText('Searchable', { timeout: 1_000 })
+  }).toPass({ timeout: 25_000 })
+  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'])).toEqual([])
+  await scan.getByRole('button', { name: 'Read scan.pdf again' }).click()
+  await expect(scan).toContainText('Waiting')
+
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/_search?q=委託契約')
+  await page.getByRole('button', { name: 'Attachments', exact: true }).click()
+  await page.getByRole('combobox', { name: 'File type' }).selectOption('docx')
+  const result = page.getByRole('option', { name: /contract\.docx/ })
+  await expect(result).toContainText('Attachment of “Contracts”')
+  await expect(result.locator('mark')).toHaveText('委託契約')
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'])).toEqual([])
+  await result.click()
+  await expect(page).toHaveURL(/\/legal\/contracts#attachments$/)
 })
 
 test('on a phone the text is on the first screen, and the settings are a step away by keyboard', async ({ page }) => {
