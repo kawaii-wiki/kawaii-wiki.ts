@@ -164,6 +164,8 @@ const NOTES = {
   'home.md': '# Home\n\n[Guide](guide.md) ![Logo](logo.png)\n',
   'guide.md': '# Guide\n',
   'old.md': '# From the import\n',
+  'row.md': 'A page that becomes a row of a Base',
+  'table.md': 'A page that gets a Base',
   'logo.png': PNG,
 }
 
@@ -180,7 +182,7 @@ export const checkMigrationJobs = async (database: DatabaseAdapter, dir: string)
 
   const input = { target: { conflicts: 'replace' as const } }
   const staged = await stageArchive(one, zipOf(NOTES), input)
-  expect(staged.summary).toMatchObject({ pages: { created: 2, updated: 1 }, assets: { created: 1 } })
+  expect(staged.summary).toMatchObject({ pages: { created: 4, updated: 1 }, assets: { created: 1 } })
   expect(await contentOf('home')).toBeNull()
   valueOf(await one.service.apply(staged.id, true, admin))
   await Promise.all([one, two].map(workOff))
@@ -189,10 +191,15 @@ export const checkMigrationJobs = async (database: DatabaseAdapter, dir: string)
   expect(await contentOf('home')).toMatch(/^# Home\n\n\[Guide\]\(\/guide\) !\[Logo\]\(\/assets\//)
 
   const again = await stageArchive(two, zipOf(NOTES), input)
-  expect(again.summary).toMatchObject({ pages: { unchanged: 3 }, assets: { unchanged: 1 } })
+  expect(again.summary).toMatchObject({ pages: { unchanged: 5 }, assets: { unchanged: 1 } })
 
   valueOf(await services.comments.create('guide', 'Thanks', admin))
+  const base = valueOf(await services.bases.create(admin, { page: 'table', name: 'Table' }))
+  valueOf(await services.bases.adoptPage(admin, base.id, 'row'))
   const withdrawn = await run(one, staged.id, 'rollBack')
-  expect(withdrawn).toMatchObject({ outcome: 'partial', summary: { pages: { withdrawn: 2, kept: 1 }, assets: { withdrawn: 1 } } })
+  expect(withdrawn).toMatchObject({ outcome: 'partial', summary: { pages: { withdrawn: 2, kept: 3 }, assets: { withdrawn: 1 } } })
+  const kept = valueOf(await one.service.items(staged.id, { states: ['kept'] }, { limit: 10, offset: 0 }))
+  expect(kept.map(({ path, reason, message }) => [path, reason, message]))
+    .toEqual([['guide', 'in-use', 'comment'], ['row', 'in-use', 'base'], ['table', 'in-use', 'base']])
   expect(await Promise.all(['home', 'guide', 'old'].map(contentOf))).toEqual([null, '# Guide\n', 'As it was'])
 }

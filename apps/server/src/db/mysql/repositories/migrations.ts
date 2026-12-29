@@ -1,6 +1,8 @@
 import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, lt, lte, ne, sql, type SQL } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import {
+  baseRows,
+  bases,
   contentOrigins,
   migrationItems,
   migrationJobs,
@@ -182,6 +184,8 @@ export const createMysqlMigrationRepository = (db: MysqlDb): MigrationRepository
       if ((await db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).limit(1)).length) uses.push('review')
       if ((await db.select({ path: pageShares.path }).from(pageShares).where(eq(pageShares.path, path)).limit(1)).length) uses.push('share')
       if ((await db.select({ path: pageRedirects.toPath }).from(pageRedirects).where(eq(pageRedirects.toPath, path)).limit(1)).length) uses.push('redirect')
+      if ((await db.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId)).limit(1)).length
+        || (await db.select({ id: baseRows.pageId }).from(baseRows).where(eq(baseRows.pageId, pageId)).limit(1)).length) uses.push('base')
       return uses
     },
   }

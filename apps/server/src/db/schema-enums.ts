@@ -36,7 +36,7 @@ export const PAGE_REVISION_ACTIONS = ['created', 'updated', 'moved', 'deleted', 
 export const LINK_PREVIEW_KINDS = ['unfurl', 'youtube-latest'] as const
 
 /** wiki_events.event_type */
-export const WIKI_EVENT_TYPES = ['page:changed'] as const
+export const WIKI_EVENT_TYPES = ['page:changed', 'base:changed'] as const
 
 /** wiki_events.action */
 export const WIKI_EVENT_ACTIONS = ['created', 'updated', 'moved', 'deleted'] as const
@@ -52,6 +52,12 @@ export const AUTOMATION_RULE_TYPES = ['event-rule', 'page-updated-metadata'] as 
 
 /** search_outbox.operation */
 export const SEARCH_OUTBOX_OPERATIONS = ['index', 'delete'] as const
+
+/** bases.kind */
+export const BASE_KINDS = ['page', 'inline'] as const
+
+/** bases.lifecycle */
+export const BASE_LIFECYCLES = ['active', 'archived'] as const
 
 /** page_reviews.step */
 export const REVIEW_STEPS = ['in-review', 'approved', 'changes-requested', 'withdrawn', 'revoked'] as const

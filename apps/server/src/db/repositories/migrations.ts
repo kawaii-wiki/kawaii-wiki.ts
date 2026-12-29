@@ -1,6 +1,8 @@
 import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, lt, lte, ne, sql, type SQL } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
+  baseRows,
+  bases,
   contentOrigins,
   migrationItems,
   migrationJobs,
@@ -192,6 +194,8 @@ export const createSqliteMigrationRepository = (db: DB): MigrationRepository => 
       if (db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).limit(1).get()) uses.push('review')
       if (db.select({ path: pageShares.path }).from(pageShares).where(eq(pageShares.path, path)).limit(1).get()) uses.push('share')
       if (db.select({ path: pageRedirects.toPath }).from(pageRedirects).where(eq(pageRedirects.toPath, path)).limit(1).get()) uses.push('redirect')
+      if (db.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId)).limit(1).get()
+        || db.select({ id: baseRows.pageId }).from(baseRows).where(eq(baseRows.pageId, pageId)).limit(1).get()) uses.push('base')
       return uses
     },
   }

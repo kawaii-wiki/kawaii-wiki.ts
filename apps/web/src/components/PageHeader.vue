@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
+import { starterProperties } from '@/lib/bases'
 import { Api, type Page, type PageExportFormat, type ReviewSummary, type PageInsight, type PageShareView } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
@@ -24,7 +25,7 @@ const props = defineProps<{
   /** The page can be submitted for its first review. */
   canSubmitReview?: boolean
 }>()
-const emit = defineEmits<{ submitReview: [] }>()
+const emit = defineEmits<{ submitReview: []; baseAdded: [] }>()
 const auth = useAuth()
 const dialogs = useDialogs()
 const router = useRouter()
@@ -135,6 +136,19 @@ async function toggleWatch(): Promise<void> {
     toast.error(friendlyError(e))
   } finally {
     watchBusy.value = false
+  }
+}
+
+async function addBase(): Promise<void> {
+  const name = await dialogs.prompt({
+    title: t('baseAdd'), message: t('baseAddMessage'), inputLabel: t('name'), defaultValue: props.page.title, required: true, confirmLabel: t('baseAdd'),
+  })
+  if (!name?.trim()) return
+  try {
+    await Api.bases.create({ page: props.page.path, name: name.trim(), kind: 'page', viewName: t('baseTable'), properties: starterProperties() })
+    emit('baseAdded')
+  } catch (e) {
+    toast.error(friendlyError(e))
   }
 }
 
@@ -307,6 +321,7 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
               <template v-if="canEdit">
                 <hr class="my-1 border-[var(--c-border)]" />
                 <RouterLink :to="{ name: 'new', query: { path: childPath } }" class="menu-item">{{ t('newChild') }}</RouterLink>
+                <button class="menu-item" type="button" @click="addBase">{{ t('baseAdd') }}</button>
                 <button class="menu-item" type="button" @click="duplicatePage">{{ t('duplicate') }}</button>
                 <button class="menu-item" type="button" @click="movePath = page.path">{{ t('move') }}</button>
               </template>

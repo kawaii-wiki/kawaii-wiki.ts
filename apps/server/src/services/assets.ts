@@ -206,6 +206,8 @@ export interface AssetService {
   usage(principal: Principal | null, path?: string): Promise<Result<AssetUsageView[], AppError>>
   orphans(principal: Principal | null): Promise<Result<AssetView[], AppError>>
   findById(id: string, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
+  /** Those of these assets that the principal would see in a listing: not one that only hidden pages use. */
+  findVisible(ids: readonly string[], principal: Principal | null): Promise<AssetView[]>
   findDeletedById(id: string, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
   accessPaths(storageName: string): Promise<string[]>
   update(id: string, input: UpdateAssetInput, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
@@ -366,6 +368,19 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       if (!allowed.ok) return allowed
       const asset = await findActive(id)
       return ok(asset ? toView(asset, urlForStorageName) : null)
+    },
+    async findVisible(ids, principal) {
+      if (!ids.length || !can(principal, 'asset:read')) return []
+      const wanted = new Set(ids)
+      const records = (await repository.listActive()).filter((asset) => wanted.has(asset.id))
+      const uses = await repository.listPagesOfAssets(records.map((asset) => asset.id))
+      const pages = new Map(uses.map(({ page }) => [page.id, page]))
+      const seen = new Set((await Promise.all([...pages.values()].map(async (page) => await canSeePage(principal, page) ? page.id : null))))
+      const managesAssets = can(principal, 'asset:write')
+      return records.filter((asset) => {
+        const own = uses.filter((use) => use.assetId === asset.id)
+        return own.length ? own.some((use) => seen.has(use.page.id)) : managesAssets
+      }).map((asset) => toView(asset, urlForStorageName))
     },
     async findDeletedById(id, principal) {
       const allowed = requireAssetPermission(principal, 'admin:access')

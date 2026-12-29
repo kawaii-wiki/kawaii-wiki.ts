@@ -352,6 +352,67 @@ test('on a phone the text is on the first screen, and the settings are a step aw
   await expect(page.getByRole('heading', { name: 'E2E Release Page', level: 1 })).toBeFocused()
 })
 
+test('a Base is made in the text of a page and filled in with the keyboard', async ({ page }) => {
+  await page.goto('/_login')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+  const headers = { authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('token'))}` }
+  const created = await page.request.post('/api/pages', { headers, data: { path: 'year-plan', title: 'Year plan', content: 'What we do.\n', status: 'verified' } })
+  expect(created.ok()).toBe(true)
+
+  await page.goto('/_edit/year-plan')
+  await page.locator('[contenteditable=true]').click()
+  await page.keyboard.press('Control+End')
+  await page.getByRole('button', { name: 'Base', exact: true }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Tasks')
+  await page.getByRole('button', { name: 'Insert', exact: true }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL(/\/year-plan$/)
+
+  const tasks = page.getByRole('region', { name: 'Tasks' })
+  const newRow = tasks.getByRole('textbox', { name: 'New row' })
+  for (const title of ['Paint the fence', 'Buy paint']) {
+    await newRow.fill(title)
+    await page.keyboard.press('Enter')
+    await expect(tasks.getByRole('link', { name: title })).toBeVisible()
+    await expect(newRow).toBeFocused()
+  }
+
+  // From the title to the status, choose the second one, and come back to the cell.
+  await tasks.getByRole('link', { name: 'Paint the fence' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Status' }).getByRole('searchbox')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  const status = tasks.getByRole('button', { name: /Status.*Paint the fence.*In progress/ })
+  await expect(status).toBeFocused()
+  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main')).toEqual([])
+
+  // The same rows as a board, where a card is dragged into another column.
+  await tasks.getByRole('button', { name: 'Add a view' }).click()
+  await page.getByLabel('Layout').selectOption('board')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add a view' }).click()
+  const column = (name: string) => tasks.getByRole('region', { name, exact: true })
+  await expect(column('In progress').getByRole('listitem')).toHaveCount(1)
+  await column('To do').getByRole('listitem').dragTo(column('Done'))
+  await expect(column('Done').getByRole('listitem')).toContainText('Buy paint')
+  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main')).toEqual([])
+
+  // A row is a page with its values, and the narrow screen loses nothing.
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto('/year-plan/paint-the-fence')
+  await expect(page.getByRole('heading', { name: 'Paint the fence', level: 1 })).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('In progress')
+  await page.goto('/year-plan')
+  await expect(tasks).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main')).toEqual([])
+})
+
 test('a page is submitted, approved by someone else, and no longer verified after an edit', async ({ page, request }) => {
   const send = async (method: string, path: string, token: string | null, data?: unknown) => {
     const response = await request.fetch(path, { method, data, headers: token ? { authorization: `Bearer ${token}` } : {} })

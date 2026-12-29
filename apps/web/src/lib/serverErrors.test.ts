@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
+import { EXPECTATIONS, FILTER_EXPECTATIONS } from '@kawaii-wiki/core'
 import { locales, type Locale } from '@/locales'
 import { en as templates } from '@/locales/serverErrors/en'
 import { friendlyErrorMessage } from './friendlyErrors'
@@ -23,7 +24,7 @@ const covered = new Set([
   'Page "{}" changed since you opened it; reload the latest version before saving.',
 ])
 /** Passed on from another call, so the pattern below does not find them. */
-const indirect = ['Could not fetch URL', 'Request body could not be read']
+const indirect = ['Could not fetch URL', 'Request body could not be read', 'The row has no title']
 
 afterEach(() => setLocale('en'))
 
@@ -36,7 +37,13 @@ describe('server errors', () => {
     ].filter((text) => !covered.has(text)))
     for (const text of indirect) expect(serverSources.some((source) => source.includes(text))).toBe(true)
 
-    expect([...used].sort()).toEqual([...new Set(templates.map(shape))].sort())
+    // What the types and the filters of a Base expect is a list of its own, so that each can be a whole sentence.
+    const spelledOut = [...used].flatMap((text) => {
+      if (text === '"{}" needs {}') return EXPECTATIONS.map((expected) => `"{}" needs ${expected}`)
+      if (text === 'The filter on "{}" needs {}') return FILTER_EXPECTATIONS.map((expected) => `The filter on "{}" needs ${expected}`)
+      return [text]
+    })
+    expect(spelledOut.sort()).toEqual([...new Set(templates.map(shape))].sort())
   })
 
   test.each(Object.keys(locales) as Locale[])('%s keeps the values of every message', (locale) => {

@@ -12,7 +12,7 @@ import { useAuth } from '@/stores/auth'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
-import { blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
+import { baseActions, blockActions, markdownTextActions, mediaActions, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
@@ -110,6 +110,7 @@ function chooseImage(): void {
 const editorActions: readonly EditorAction[] = [
   ...markdownTextActions({ insertSnippet, surround, insertLinePrefix }),
   ...blockActions(insertSnippet),
+  ...baseActions(insertSnippet),
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
 ]
 

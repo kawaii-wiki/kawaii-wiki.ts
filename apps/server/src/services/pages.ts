@@ -46,6 +46,7 @@ import {
   type PageWriteRepository,
   type RewrittenPageWrite,
 } from '../repositories/pages.ts'
+import type { BaseRowWrite } from '../repositories/bases.ts'
 import { isPublished } from './page-access.ts'
 
 export interface PageSummary {
@@ -184,6 +185,8 @@ export interface UpsertPageFileOptions {
   readonly coverPosition?: string
   readonly labels?: readonly string[]
   readonly status?: PageStatus
+  readonly ownerId?: string | null
+  readonly reviewAt?: number | null
   readonly publishAt?: number | null
   readonly locale?: string | null
   readonly navOrder?: number | null
@@ -223,8 +226,11 @@ export interface PageService {
   /** The page with this id in any lifecycle state. */
   findById(id: string): Promise<PageRecord | undefined>
   resolveByPath(path: string): Promise<Result<ResolvedPage, AppError>>
-  /** With an `id` of the caller's choice, a caller that was interrupted can tell whether the page exists already. */
-  create(input: PageInput, principal: Principal | null, id?: string): Promise<Result<PageRecord, AppError>>
+  /**
+   * `asRow` makes the page a row of a Base. The page and the row appear together or not at all.
+   * With an `id` of the caller's choice, a caller that was interrupted can tell whether the page exists already.
+   */
+  create(input: PageInput, principal: Principal | null, asRow?: (page: PageRecord) => BaseRowWrite, id?: string): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
   update(path: string, patch: UpdatePagePatch, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   upsertFromFile(
@@ -375,6 +381,7 @@ export const createPageService = (
 
     const page = await pageWrites.writeExisting({
       pageId: current.id,
+      editorId: principal?.id ?? null,
       ...(onlyIfUnchanged ? { expectedUpdatedAt: current.updatedAt } : {}),
       revision: revisionAction ? revisionFor(current, principal, revisionAction, now) : null,
       keepsText: next.title === current.title && next.description === current.description && next.content === current.content,
@@ -605,7 +612,7 @@ export const createPageService = (
       return await resolvePath(path)
     },
 
-    async create(input, principal, id = crypto.randomUUID()) {
+    async create(input, principal, asRow, id = crypto.randomUUID()) {
       const validated = validatePageInput({ ...input, locale: input.locale ?? defaultLocale() })
       if (!validated.ok) return validated
       const v = validated.value
@@ -646,7 +653,7 @@ export const createPageService = (
       }
       let page: PageRecord | undefined
       try {
-        page = await pageWrites.create(candidate, revisionFor(candidate, principal, 'created', now))
+        page = await pageWrites.create(candidate, revisionFor(candidate, principal, 'created', now), asRow?.(candidate))
       } catch (error) {
         if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${v.path}"`))
         throw error
@@ -734,6 +741,8 @@ export const createPageService = (
           coverPosition: options.coverPosition ?? file.coverPosition,
           labels: options.labels,
           status: options.status ?? file.status,
+          ownerId: options.ownerId,
+          reviewAt: options.reviewAt,
           publishAt: options.publishAt === undefined ? file.publishAt : options.publishAt,
           locale: options.locale,
           navOrder: options.navOrder,
@@ -753,6 +762,8 @@ export const createPageService = (
         coverPosition: options.coverPosition ?? file.coverPosition,
         labels: options.labels,
         status: options.status ?? file.status,
+        ownerId: options.ownerId,
+        reviewAt: options.reviewAt,
         publishAt: options.publishAt === undefined ? file.publishAt : options.publishAt,
         locale: options.locale,
         navOrder: options.navOrder,

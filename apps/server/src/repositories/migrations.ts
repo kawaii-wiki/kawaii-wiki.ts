@@ -182,7 +182,7 @@ export interface MigrationItemCount {
 }
 
 /** What people have added to a page without changing its text. */
-export type PageUse = 'comment' | 'review' | 'share' | 'redirect'
+export type PageUse = 'comment' | 'review' | 'share' | 'redirect' | 'base'
 
 /**
  * Migration jobs. Several server processes share the work, so a process claims

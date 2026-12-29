@@ -16,7 +16,8 @@ const pageOf = (items: readonly MigrationItem[], name: string): SourcePage => {
 /** Links as `kind:id`, so that a test can read them. */
 const linksOf = ({ content }: SourcePage): string => replaceReferences(content, ({ externalId, suffix }) => `{${externalId}${suffix}}`)
 
-const manifestOf = (pages: object[], assets: object[] = []): string => JSON.stringify({ manifestVersion: 1, exportedAt: 'x', pages, assets })
+const manifestOf = (pages: object[], assets: object[] = [], bases: object[] = []): string =>
+  JSON.stringify({ manifestVersion: 1, exportedAt: 'x', pages, assets, bases })
 
 describe('Markdown archives', () => {
   test('give their pages, files, and what cannot be stored', async () => {
@@ -68,6 +69,12 @@ describe('Markdown archives', () => {
     expect(read_.issues?.map(({ code }) => code)).toEqual(['owner-dropped', 'origin-dropped'])
     expect(replaceReferences(read_.coverUrl ?? '', ({ externalId }) => externalId)).toBe('file:assets/abc.png')
     expect(items.find(({ kind }) => kind === 'asset')).toMatchObject({ filename: 'Plan 1.png', folder: 'plans' })
+  })
+
+  test('name the Bases of an export, which stay behind', async () => {
+    const { inventory, items } = await read({ 'manifest.json': manifestOf([], [], [{ id: 'b1', name: 'Tasks' }]), 'a.md': 'A' })
+    expect(inventory).toMatchObject({ pages: 1, unsupported: 1 })
+    expect(items.find(({ kind }) => kind === 'unsupported')).toMatchObject({ externalId: 'base:b1', title: 'Tasks', code: 'base' })
   })
 
   test('say when the details of the pages cannot be used', async () => {

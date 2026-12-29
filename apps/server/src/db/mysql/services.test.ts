@@ -14,6 +14,7 @@ import { can, parsePageFile, serializePageFile, type Principal } from '@kawaii-w
 import { createMysqlContractDb, testMysqlUrl, type MysqlContractDb } from './test-support.ts'
 import { createMysqlServices } from './services.ts'
 import type { Services } from '../../services/index.ts'
+import { checkBases } from '../base-service-contract.ts'
 
 describe.skipIf(!testMysqlUrl)('mysql composed services', () => {
   let harness: MysqlContractDb
@@ -74,6 +75,10 @@ describe.skipIf(!testMysqlUrl)('mysql composed services', () => {
     expect(history.ok).toBe(true)
     if (history.ok) expect(history.value.length).toBeGreaterThanOrEqual(2)
   })
+
+  test('a Base answers the same as on every other database', async () => {
+    await checkBases(services)
+  }, 30_000)
 
   test('auth: user persistence, duplicate rejection, and password change', async () => {
     const email = 'mysql-auth@example.com'

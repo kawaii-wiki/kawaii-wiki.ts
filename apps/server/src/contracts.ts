@@ -67,6 +67,17 @@ export type { ExternalReviewView } from './services/review-transfer.ts'
 export type { NotificationView, NotificationList } from './services/notifications.ts'
 export type { GitStatus } from './storage/git.ts'
 export type {
+  BaseDetail,
+  BaseOfPage,
+  BaseQueryAnswer,
+  BaseReferences,
+  BaseRowGroup,
+  BaseRowView,
+  BaseSummary,
+  BaseView,
+  PropertyChange,
+} from './services/bases.ts'
+export type {
   MigrationAdapterView,
   MigrationItemView,
   MigrationJobAction,

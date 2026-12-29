@@ -50,6 +50,7 @@ interface Manifest {
   readonly pages: ReadonlyMap<string, Fields>
   /** By name in the archive. */
   readonly assets: ReadonlyMap<string, Fields>
+  readonly bases: ReadonlyArray<{ readonly id: string; readonly name: string }>
 }
 
 interface Loaded {
@@ -71,6 +72,7 @@ const parseManifest = (text: string): Manifest | null => {
     return {
       pages: new Map(listOf(value.pages).map((page) => [normalizePath(stringOf(page.path) ?? ''), withoutText(page)])),
       assets: new Map(listOf(value.assets).map((asset) => [stringOf(asset.archivePath) ?? '', asset])),
+      bases: listOf(value.bases).flatMap(({ id, name }) => (stringOf(id) ? [{ id: String(id), name: stringOf(name) ?? '' }] : [])),
     }
   } catch {
     return null
@@ -233,16 +235,24 @@ async function* read(context: ArchiveContext<unknown>, cursor: string | null): A
     }
   }
 
+  const bases = manifest?.bases ?? []
+  const count = archive.entries.length + bases.length
   let items: MigrationItem[] = []
   let bytes = 0
-  for (let at = Number(cursor ?? 0); at < archive.entries.length; at += 1) {
+  for (let at = Number(cursor ?? 0); at < count; at += 1) {
     signal.throwIfAborted()
     const { name = '', size = 0 } = archive.entries[at] ?? {}
-    if (name !== MANIFEST) {
+    const base = bases[at - archive.entries.length]
+    if (base) {
+      items.push({
+        kind: 'unsupported', externalId: `base:${base.id}`, title: base.name,
+        code: 'base', message: 'The archive contains the pages of the Base, but not the table itself. A JSON backup brings both.',
+      })
+    } else if (name !== MANIFEST) {
       items.push(await readItem(name))
       bytes += isPage(name) ? size : 0
     }
-    if (items.length < BATCH_ITEMS && bytes < BATCH_BYTES && at < archive.entries.length - 1) continue
+    if (items.length < BATCH_ITEMS && bytes < BATCH_BYTES && at < count - 1) continue
     yield { items, cursor: String(at + 1) }
     items = []
     bytes = 0
@@ -254,7 +264,7 @@ const preflight = async (context: ArchiveContext<unknown>): Promise<MigrationInv
   const files = context.archive.entries.filter(({ name }) => name !== MANIFEST)
   const pages = files.filter(({ name }) => isPage(name))
   const assets = files.filter(({ name }) => !isPage(name) && (manifest?.assets.has(name) || mimeOfFilename(name)))
-  const unsupported = files.length - pages.length - assets.length
+  const unsupported = files.length - pages.length - assets.length + (manifest?.bases.length ?? 0)
   const tooLarge = [
     ...pages.filter(({ size }) => size > context.limits.pageBytes),
     ...assets.filter(({ size }) => size > context.limits.assetBytes),
@@ -286,6 +296,7 @@ export const markdownZipAdapter: ArchiveAdapter<null> = {
     { feature: 'files', support: 'full' },
     { feature: 'labels', support: 'full' },
     { feature: 'reviews', support: 'partial' },
+    { feature: 'bases', support: 'none' },
     { feature: 'authors', support: 'none' },
     { feature: 'history', support: 'none' },
     { feature: 'comments', support: 'none' },

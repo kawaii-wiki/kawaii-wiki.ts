@@ -3,6 +3,30 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [Unreleased]
+
+## [1.2.0] - 2026-12-30
+
+### Added
+
+- Bases: tables whose rows are pages, with typed properties, table and board
+  views, filters, sort orders, groups and totals, and a block that shows a view
+  in the text of any page. `docs/BASES.md` describes them.
+- The rows of a view can be saved as CSV, and a CSV file can be imported after
+  its columns are matched and checked.
+- Webhooks are told of changes to a Base (`base.*`), and automation rules can
+  start on `base.row.create` and `base.row.update`.
+
+### Changed
+
+- `GET /api/pages` still lists the pages that are rows; the web app leaves them
+  out of its navigation with `rows=exclude`.
+
+### Fixed
+
+- A request that is cut off while the page loads, or while the server restarts,
+  no longer signs the reader out. Only a refusal by the server does.
+
 ## [1.1.0] - 2026-12-30
 
 ### Added

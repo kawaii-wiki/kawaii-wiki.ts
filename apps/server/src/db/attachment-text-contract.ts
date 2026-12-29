@@ -83,6 +83,8 @@ export const checkAttachmentTexts = async (
   // More different words than a tsvector can hold.
   const large = Array.from({ length: 80_000 }, (_, index) => `item${index}xyz`).join(' ')
   await store('docx', done(large, { truncated: true, hash: 'b'.repeat(64), finishedAt: NOW + 1 }))
+  // MySQL moves a large text into its index in the background, and does not find it for a moment.
+  for (let round = 0; round < 50 && !(await found('item79999')).length; round += 1) await Bun.sleep(100)
   expect(await found('item79999')).toEqual(['docx'])
   expect(await found('item79998xyz item79999')).toEqual(['docx'])
   expect(await found('書面')).toEqual([])

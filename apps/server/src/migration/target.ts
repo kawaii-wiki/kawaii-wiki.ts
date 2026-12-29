@@ -88,7 +88,7 @@ export const createMigrationTarget = ({
     },
     pageById: (id) => services.pages.findById(id),
     pageByPath: (path) => services.pages.findAny(path),
-    createPage: (id, input, principal) => services.pages.create(input, principal, id),
+    createPage: (id, input, principal) => services.pages.create(input, principal, undefined, id),
     updatePage: (page, patch, principal) => services.pages.update(page.path, { ...patch, expectedUpdatedAt: page.updatedAt }, principal),
     deletePage: (page, principal) => services.pages.purge(page.path, principal, page.updatedAt),
 
