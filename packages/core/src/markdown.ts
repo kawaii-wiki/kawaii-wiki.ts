@@ -39,7 +39,8 @@ import { slugifyHeading } from './slug.ts'
 import { parseMarkdownFrontmatter } from './frontmatter.ts'
 import { renderEventCard, type MarkdownDateTimeOptions } from './calendar.ts'
 import { extractPageLinksWith, installWikiLinkRule, type PageLink } from './links.ts'
-import { renderBuiltInBlock } from './blocks.ts'
+import { explicitFenceId, renderBuiltInBlock } from './blocks.ts'
+import { BLOCK_ID_ATTRIBUTE, blockIdFrom, SOURCE_LINE_ATTRIBUTE } from './anchors/blocks.ts'
 
 export {
   calendarEventToFence,
@@ -83,6 +84,8 @@ export interface MarkdownRendererOptions {
   readonly dateTime?: MarkdownDateTimeOptions
   readonly plugins?: readonly MarkdownPlugin[]
   readonly fences?: Record<string, FenceRenderer>
+  /** Mark each block with its line in the source, for an editor that shows both. */
+  readonly sourceLines?: boolean
 }
 
 const escapeHtml = (s: string): string =>
@@ -124,6 +127,9 @@ export const registerFenceRenderer = (info: string, render: FenceRenderer): void
   if (key) registeredFenceRenderers.set(key, render)
 }
 
+const withAttribute = (html: string, name: string, value: string): string =>
+  html.replace(/^(\s*<[a-z][\w-]*)/i, (start) => `${start} ${name}="${escapeHtml(value)}"`)
+
 const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): MarkdownIt => {
   const renderer = new MarkdownItFactory({
     html: false, // never trust raw HTML in wiki content
@@ -164,14 +170,19 @@ const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): Markdo
     const token = tokens[idx]
     if (!token) return ''
     const info = token.info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+    const line = token.attrGet(SOURCE_LINE_ATTRIBUTE)
+    const marked = (html: string): string => line === null ? html : withAttribute(html, SOURCE_LINE_ATTRIBUTE, String(line))
     const customRender = optionFences.get(info) ?? registeredFenceRenderers.get(info)
     const rendered = customRender
       ? customRender(token.content, info, renderer)
       : info === 'event'
         ? renderEventCard(token.content, rendererOptions.dateTime)
         : renderBuiltInBlock(info, token.content, renderer)
-    if (rendered) return rendered
-    return defaultFence ? defaultFence(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
+    if (rendered) {
+      const id = blockIdFrom(explicitFenceId(info, token.content))
+      return marked(id ? withAttribute(rendered, BLOCK_ID_ATTRIBUTE, id) : rendered)
+    }
+    return marked(defaultFence ? defaultFence(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options))
   }
 
   installWikiLinkRule(renderer)
@@ -180,14 +191,23 @@ const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): Markdo
 
 const md: MarkdownIt = createMarkdownIt()
 
+const lineCount = (text: string): number => text.split('\n').length
+
+const markSourceLines = (tokens: ReadonlyArray<ReturnType<MarkdownIt['parse']>[number]>, offset: number): void => {
+  for (const token of tokens) {
+    if (token.map && token.nesting >= 0) token.attrSet(SOURCE_LINE_ATTRIBUTE, String(token.map[0] + offset))
+  }
+}
+
 /**
  * Render Markdown to sanitized HTML and extract a configurable table of
  * contents in a single parse pass.
  */
-const renderMarkdownWith = (renderer: MarkdownIt, content: string): RenderResult => {
+const renderMarkdownWith = (renderer: MarkdownIt, content: string, sourceLines = false): RenderResult => {
   const frontmatter = parseMarkdownFrontmatter(content ?? '')
   const env: Record<string, unknown> = {}
   const tokens = renderer.parse(frontmatter.content, env)
+  if (sourceLines) markSourceLines(tokens, lineCount(content) - lineCount(frontmatter.content))
   const toc: TocEntry[] = []
   const tocEnabled = frontmatter.toc !== false
   const tocDepth = frontmatter.tocDepth ?? 3
@@ -227,7 +247,7 @@ export const toPlainText = (content: string): string =>
 
 export const createRenderer = (options: MarkdownRendererOptions = {}): MarkdownRenderer => {
   const renderer = createMarkdownIt(options)
-  const render = (content: string): RenderResult => renderMarkdownWith(renderer, content)
+  const render = (content: string): RenderResult => renderMarkdownWith(renderer, content, options.sourceLines)
   return {
     markdown: renderer,
     renderMarkdown: render,

@@ -6,15 +6,29 @@ const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const escapeAttr = (value: string): string => escapeHtml(value).replace(/'/g, '&#39;')
 
-const CALLOUT_KEYS = new Set(['type', 'title'])
-const EMBED_KEYS = new Set(['url', 'title', 'description', 'image', 'site', 'author', 'provider'])
+const CALLOUT_KEYS = new Set(['id', 'type', 'title'])
+const EMBED_KEYS = new Set(['id', 'url', 'title', 'description', 'image', 'site', 'author', 'provider'])
 const YOUTUBE_KEYS = new Set(['url', 'id', 'title'])
-const TWITCH_KEYS = new Set(['url', 'channel', 'video', 'clip', 'title'])
-const YOUTUBE_LATEST_KEYS = new Set(['channel', 'channelid', 'limit', 'title'])
-const HERO_KEYS = new Set(['title', 'subtitle', 'eyebrow', 'image', 'align'])
-const PAGES_KEYS = new Set(['title', 'paths', 'limit'])
-const RECENT_KEYS = new Set(['title', 'limit'])
-const POPULAR_KEYS = new Set(['title', 'limit', 'days'])
+const TWITCH_KEYS = new Set(['id', 'url', 'channel', 'video', 'clip', 'title'])
+const YOUTUBE_LATEST_KEYS = new Set(['id', 'channel', 'channelid', 'limit', 'title'])
+const HERO_KEYS = new Set(['id', 'title', 'subtitle', 'eyebrow', 'image', 'align'])
+const PAGES_KEYS = new Set(['id', 'title', 'paths', 'limit'])
+const RECENT_KEYS = new Set(['id', 'title', 'limit'])
+const POPULAR_KEYS = new Set(['id', 'title', 'limit', 'days'])
+
+const KEYED_FENCES: Readonly<Record<string, ReadonlySet<string>>> = {
+  callout: CALLOUT_KEYS,
+  embed: EMBED_KEYS,
+  youtube: YOUTUBE_KEYS,
+  'youtube-latest': YOUTUBE_LATEST_KEYS,
+  twitch: TWITCH_KEYS,
+  hero: HERO_KEYS,
+  pages: PAGES_KEYS,
+  recent: RECENT_KEYS,
+  popular: POPULAR_KEYS,
+}
+/** They show an `id:` as one of their own fields. */
+const FENCES_WITH_FIELDS = new Set(['infobox', 'profile', 'event'])
 
 const parseKeyedBlock = (
   content: string,
@@ -36,6 +50,13 @@ const parseKeyedBlock = (
   }
 
   return { fields, body: body.join('\n').trim() }
+}
+
+/** The `id:` that an author gave to a typed fence, or ''. Comments find the block by it. */
+export const explicitFenceId = (info: string, content: string): string => {
+  const keys = KEYED_FENCES[info]
+  if (keys) return parseKeyedBlock(content, keys).fields.get('id') ?? ''
+  return FENCES_WITH_FIELDS.has(info) ? content.match(/^id:[ \t]*(\S.*)$/im)?.[1] ?? '' : ''
 }
 
 /** Slugify a callout type to a safe CSS-class suffix (`info`, `note`, `my-tip`). */
