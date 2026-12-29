@@ -286,9 +286,9 @@ test('on a phone the text is on the first screen, and the settings are a step aw
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/_edit/e2e-release-page')
 
-  const text = page.locator('.cm-content')
+  const text = page.getByRole('textbox', { name: 'Content editor' })
   await expect(text).toBeInViewport()
-  await text.click()
+  await text.focus()
   await page.keyboard.type('Draft from the phone. ')
 
   // The settings open as a step of their own. Going back returns to the draft.
