@@ -22,6 +22,7 @@ import {
   pageFilePath,
   filePathToPagePath,
   type PageFileData,
+  type PageStatus,
 } from '@kawaii-wiki/core'
 
 export interface GitConfig {
@@ -48,12 +49,27 @@ export interface PageForGit {
   readonly coverUrl?: string
   readonly coverPosition?: string
   readonly content: string
+  readonly status?: PageStatus
+  readonly publishAt?: number | null
 }
+
+/** Database rows carry more than this, and their `toc` is the rendered outline, not the setting. */
+export const pageFileData = (page: PageForGit): PageFileData => ({
+  title: page.title,
+  description: page.description,
+  icon: page.icon,
+  coverUrl: page.coverUrl,
+  coverPosition: page.coverPosition,
+  content: page.content,
+  status: page.status,
+  publishAt: page.publishAt,
+})
 
 export type GitAuthor = { name: string; email: string } | null
 
 export interface GitSyncHandlers {
-  upsert(path: string, file: PageFileData): unknown | Promise<unknown>
+  /** `changed` is false when a restart reads a file that is the same as at the last sync. */
+  upsert(path: string, file: PageFileData, changed: boolean): unknown | Promise<unknown>
   remove(path: string): unknown | Promise<unknown>
   /** Reconcile an existing DB against all paths tracked by Git on initial sync. */
   reconcile?(trackedPaths: readonly string[]): unknown | Promise<unknown>
@@ -91,6 +107,8 @@ export interface GitStorage {
   sync(handlers: GitSyncHandlers): Promise<SyncResult>
   status(): Promise<GitStatus>
 }
+
+const UNFINISHED_MERGE = 'The repository directory has an unfinished merge. Fix the files and commit, or run "git merge --abort", then sync again.'
 
 export const createGitStorage = (config: GitConfig): GitStorage => {
   const contentDir = join(config.dir, 'content')
@@ -149,7 +167,33 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
     writeFileSync(config.markerFile, JSON.stringify({ commit }))
   }
 
+  /** `-z` keeps names as they are; Git quotes and escapes non-ASCII ones otherwise. */
+  const names = (output: string): string[] => output.split('\0').filter(Boolean)
+
+  const mergeInProgress = (): boolean => existsSync(join(config.dir, '.git', 'MERGE_HEAD'))
+
+  /** Pull, or return why it failed. A merge that conflicts is undone, so that its markers never reach a commit. */
+  const pull = async (): Promise<{ readonly message: string; readonly blocked: boolean } | null> => {
+    if (mergeInProgress()) return { message: UNFINISHED_MERGE, blocked: true }
+    const r = await git('pull', '--no-edit', '--no-rebase', remoteName ?? '', config.branch)
+    if (r.exitCode === 0) return null
+    if (!mergeInProgress()) return { message: r.stderr.toString().trim(), blocked: false }
+    const files = names((await git('diff', '--name-only', '--diff-filter=U', '-z')).text())
+    await git('merge', '--abort')
+    return {
+      message: `The wiki and the remote changed the same text in ${files.join(', ')}. Nothing was imported or pushed. `
+        + `In the repository directory, run "git pull --no-rebase ${remoteName} ${config.branch}", fix the files, commit, and sync again.`,
+      blocked: true,
+    }
+  }
+
   const commit = async (message: string, author: GitAuthor): Promise<void> => {
+    if (mergeInProgress()) {
+      // Someone is resolving a conflict by hand. A commit now would record the unresolved files.
+      failure('commit', UNFINISHED_MERGE)
+      return
+    }
+    const before = await headSha()
     await git('add', '-A', 'content')
     const staged = await git('diff', '--cached', '--quiet')
     if (staged.exitCode === 0) return // nothing changed
@@ -159,7 +203,8 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
       failure('commit', r.stderr.toString().trim())
       return
     }
-    writeMarker(await headSha()) // our own commit must not be re-imported
+    // Our own commit must not be re-imported, but commits made by others before it still have to be.
+    if (readMarker() === before) writeMarker(await headSha())
     success()
   }
 
@@ -215,7 +260,7 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
         if (!config.enabled) return
         const abs = join(contentDir, pageFilePath(page.path))
         mkdirSync(dirname(abs), { recursive: true })
-        writeFileSync(abs, serializePageFile(page))
+        writeFileSync(abs, serializePageFile(pageFileData(page)))
         await commit(`docs: update ${page.path}`, author)
       }),
 
@@ -225,7 +270,7 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
         rmSync(join(contentDir, pageFilePath(fromPath)), { force: true })
         const abs = join(contentDir, pageFilePath(page.path))
         mkdirSync(dirname(abs), { recursive: true })
-        writeFileSync(abs, serializePageFile(page))
+        writeFileSync(abs, serializePageFile(pageFileData(page)))
         await commit(`docs: move ${fromPath} -> ${page.path}`, author)
       }),
 
@@ -240,15 +285,12 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
       serialize(async () => {
         if (!config.enabled) return { enabled: false, pulled: false, pushed: false, upserted: [], deleted: [] }
 
-        let pulled = false
-        if (remoteName) {
-          const r = await git('pull', '--no-edit', '--no-rebase', remoteName, config.branch)
-          pulled = r.exitCode === 0
-          if (!pulled && config.sourceOfTruth) {
-            const message = r.stderr.toString().trim()
-            failure('pull', message)
-            throw new Error(`Git source-of-truth pull failed: ${message}`)
-          }
+        const pullError = remoteName ? await pull() : null
+        const pulled = Boolean(remoteName) && !pullError
+        if (pullError && (pullError.blocked || config.sourceOfTruth)) {
+          failure('pull', pullError.message)
+          if (config.sourceOfTruth) throw new Error(`Git source-of-truth pull failed: ${pullError.message}`)
+          return { enabled: true, pulled: false, pushed: false, upserted: [], deleted: [] }
         }
 
         const head = await headSha()
@@ -256,7 +298,7 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
         const upserted: string[] = []
         const deleted: string[] = []
 
-        const apply = async (status: string, file: string, renamedFrom?: string): Promise<void> => {
+        const apply = async (status: string, file: string, renamedFrom?: string, changed = true): Promise<void> => {
           if (status.startsWith('R')) {
             if (renamedFrom) {
               const oldPath = filePathToPagePath(renamedFrom)
@@ -268,7 +310,7 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
             const newPath = filePathToPagePath(file)
             const data = readFile(file)
             if (newPath && data) {
-              await handlers.upsert(newPath, data)
+              await handlers.upsert(newPath, data, changed)
               upserted.push(newPath)
             }
           } else if (status === 'D') {
@@ -282,7 +324,7 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
             const path = filePathToPagePath(file)
             const data = readFile(file)
             if (path && data) {
-              await handlers.upsert(path, data)
+              await handlers.upsert(path, data, changed)
               upserted.push(path)
             }
           }
@@ -290,34 +332,44 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
 
         const initialAuthoritativeSync = Boolean(config.sourceOfTruth && !synchronized)
 
+        /** Files that differ between the last sync and HEAD, or null when that is unknown. */
+        const changes = async (): Promise<Array<{ status: string; file: string; from?: string }> | null> => {
+          if (!marker) return null
+          if (marker === head) return []
+          const diff = await git('diff', '--name-status', '-M', '-z', `${marker}..HEAD`, '--', 'content')
+          if (diff.exitCode !== 0) return null // the marker is not in this repository
+          const fields = names(diff.text())
+          const found: Array<{ status: string; file: string; from?: string }> = []
+          for (let i = 0; i < fields.length;) {
+            const status = fields[i++] ?? ''
+            if (/^[RC]/.test(status)) {
+              const from = fields[i++]
+              found.push({ status, file: fields[i++] ?? '', from })
+            } else found.push({ status, file: fields[i++] ?? '' })
+          }
+          return found
+        }
+        const trackedFiles = async (): Promise<string[]> => names((await git('ls-files', '-z', 'content')).text())
+        const changedFiles = await changes()
+
         if (initialAuthoritativeSync) {
           // A process restart must rebuild the database from the complete Git
           // tree even when the persisted marker already equals HEAD. This also
           // recovers pages that were archived during an earlier incomplete sync.
-          const files = await git('ls-files', 'content')
+          const changed = changedFiles && new Set(changedFiles.map((change) => change.file))
           const trackedPaths: string[] = []
-          for (const file of files.text().split('\n')) {
-            if (!file.trim()) continue
-            const path = filePathToPagePath(file.trim())
+          for (const file of await trackedFiles()) {
+            const path = filePathToPagePath(file)
             if (path) trackedPaths.push(path)
-            await apply('A', file)
+            await apply('A', file, undefined, !changed || changed.has(file))
           }
           // An empty/misconfigured remote must never erase the entire wiki.
           if (trackedPaths.length) await handlers.reconcile?.(trackedPaths)
-        } else if (marker && marker !== head) {
-          const diff = await git('diff', '--name-status', '-M', `${marker}..HEAD`, '--', 'content')
-          for (const line of diff.text().split('\n')) {
-            if (!line.trim()) continue
-            const parts = line.split('\t')
-            if (parts[0]?.startsWith('R')) await apply(parts[0], parts[2] ?? '', parts[1])
-            else await apply(parts[0] ?? '', parts[1] ?? '')
-          }
-        } else if (!marker) {
-          // No marker yet: import every tracked content file.
-          const files = await git('ls-files', 'content')
-          for (const file of files.text().split('\n')) {
-            if (file.trim()) await apply('A', file)
-          }
+        } else if (changedFiles) {
+          for (const change of changedFiles) await apply(change.status, change.file, change.from)
+        } else {
+          // No usable marker: import every tracked content file.
+          for (const file of await trackedFiles()) await apply('A', file)
         }
 
         writeMarker(head)
@@ -329,7 +381,8 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
         if (remoteName && head) {
           const r = await git('push', remoteName, `HEAD:${config.branch}`)
           pushed = r.exitCode === 0
-          if (!pushed) failure('push', r.stderr.toString().trim())
+          // Without a pull first, the push fails as well, and its message says less.
+          if (!pushed) failure(pullError ? 'pull' : 'push', pullError?.message || r.stderr.toString().trim())
           if (!pushed && config.sourceOfTruth) {
             throw new Error(`Git source-of-truth push failed: ${r.stderr.toString().trim()}`)
           }

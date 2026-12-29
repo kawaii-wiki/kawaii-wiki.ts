@@ -200,4 +200,111 @@ describe('git storage', () => {
     expect(res.upserted).toHaveLength(0) // marker advanced on our commit
     rmSync(cfg.root, { recursive: true, force: true })
   }, GIT_TEST_TIMEOUT_MS)
+
+  test('pages with non-ASCII names are imported, renamed, and kept', async () => {
+    const cfg = mkConfig()
+    const remote = join(cfg.root, 'remote.git')
+    await $`git init --bare -b main ${remote}`.quiet()
+    const first = createGitStorage({ ...cfg, remoteUrl: remote })
+    await first.init()
+    await first.savePage({ path: 'チーム/連絡先', title: '連絡先', description: '', content: 'x\n'.repeat(20) })
+    await first.sync({ upsert: () => {}, remove: () => {} })
+
+    // A second wiki that treats Git as the source of truth keeps every page it does not remove here.
+    const upserted: string[] = []
+    const removed: string[] = []
+    let kept: readonly string[] = []
+    const second = createGitStorage({
+      ...cfg, dir: join(cfg.root, 'second'), markerFile: join(cfg.root, 'second.json'), remoteUrl: remote, sourceOfTruth: true,
+    })
+    const handlers = {
+      upsert: (path: string) => upserted.push(path),
+      remove: (path: string) => removed.push(path),
+      reconcile: (paths: readonly string[]) => { kept = paths },
+    }
+    await second.init()
+    await second.sync(handlers)
+    expect(upserted).toEqual(['チーム/連絡先'])
+    expect(kept).toEqual(['チーム/連絡先'])
+
+    await first.movePage('チーム/連絡先', { path: 'チーム/名簿', title: '連絡先', description: '', content: 'x\n'.repeat(20) })
+    await first.sync({ upsert: () => {}, remove: () => {} })
+    await second.sync(handlers)
+    expect(upserted).toEqual(['チーム/連絡先', 'チーム/名簿'])
+    expect(removed).toEqual(['チーム/連絡先'])
+    rmSync(cfg.root, { recursive: true, force: true })
+  }, GIT_TEST_TIMEOUT_MS)
+
+  test('a conflict is reported and undone, and its markers are never committed or pushed', async () => {
+    const cfg = mkConfig()
+    const remote = join(cfg.root, 'remote.git')
+    const other = join(cfg.root, 'other')
+    const file = 'content/docs/plan.md'
+    await $`git init --bare -b main ${remote}`.quiet()
+    const errors: string[] = []
+    const git = createGitStorage({ ...cfg, remoteUrl: remote, onError: (event) => errors.push(event.operation) })
+    await git.init()
+    await git.savePage({ path: 'docs/plan', title: 'Plan', description: '', content: 'first' })
+    const imported: string[] = []
+    const handlers = { upsert: (path: string) => imported.push(path), remove: () => {} }
+    await git.sync(handlers)
+    errors.length = 0
+
+    await $`git clone ${remote} ${other}`.quiet()
+    const theirs = readFileSync(join(other, file), 'utf8').replace('first', 'theirs')
+    writeFileSync(join(other, file), theirs)
+    await $`git -C ${other} -c user.name=O -c user.email=o@x commit -am theirs`.quiet()
+    await $`git -C ${other} push origin main`.quiet()
+    await git.savePage({ path: 'docs/plan', title: 'Plan', description: '', content: 'ours' })
+
+    expect(await git.sync(handlers)).toMatchObject({ pulled: false, pushed: false, upserted: [] })
+    const status = await git.status()
+    expect(status.clean).toBe(true)
+    expect(status.lastError).toContain(file)
+    expect(errors).toEqual(['pull'])
+    expect(readFileSync(join(cfg.dir, file), 'utf8')).toContain('ours')
+
+    // Later saves go on, and the remote keeps its text until someone has decided.
+    await git.savePage({ path: 'docs/more', title: 'More', description: '', content: 'x' })
+    expect((await git.sync(handlers)).pushed).toBe(false)
+    expect(await $`git -C ${remote} show main:${file}`.text()).toBe(theirs)
+
+    // While someone resolves it by hand, a save must not commit the unresolved files.
+    const pulled = await $`git -C ${cfg.dir} pull --no-rebase origin main`.quiet().nothrow()
+    expect(pulled.exitCode).not.toBe(0)
+    await git.savePage({ path: 'docs/later', title: 'Later', description: '', content: 'x' })
+    expect((await git.status()).lastError).toContain('unfinished merge')
+    writeFileSync(join(cfg.dir, file), theirs.replace('theirs', 'both'))
+    await $`git -C ${cfg.dir} add -A content`.quiet()
+    await $`git -C ${cfg.dir} commit --no-edit`.quiet()
+
+    // A save right after it must not hide the resolved page from the next import.
+    await git.savePage({ path: 'docs/last', title: 'Last', description: '', content: 'x' })
+    const resolved = await git.sync(handlers)
+    expect(resolved.pushed).toBe(true)
+    expect(imported).toContain('docs/plan')
+    expect(await $`git -C ${remote} show main:${file}`.text()).toContain('both')
+    expect((await git.status()).lastError).toBeNull()
+    rmSync(cfg.root, { recursive: true, force: true })
+  }, GIT_TEST_TIMEOUT_MS)
+
+  test('a page saved before the first sync does not hide the content of a cloned repository', async () => {
+    const cfg = mkConfig()
+    const remote = join(cfg.root, 'remote.git')
+    const seed = join(cfg.root, 'seed')
+    await $`git init -b main ${seed}`.quiet()
+    mkdirSync(join(seed, 'content'), { recursive: true })
+    writeFileSync(join(seed, 'content', 'welcome.md'), '---\ntitle: Welcome\n---\n\nhi\n')
+    await $`git -C ${seed} add -A`.quiet()
+    await $`git -C ${seed} -c user.name=S -c user.email=s@x commit -m seed`.quiet()
+    await $`git clone --bare ${seed} ${remote}`.quiet()
+
+    const git = createGitStorage({ ...cfg, remoteUrl: remote })
+    await git.init()
+    await git.savePage({ path: 'mine', title: 'Mine', description: '', content: 'x' })
+    const imported: string[] = []
+    await git.sync({ upsert: (path) => imported.push(path), remove: () => {} })
+    expect(imported).toContain('welcome')
+    rmSync(cfg.root, { recursive: true, force: true })
+  }, GIT_TEST_TIMEOUT_MS)
 })
