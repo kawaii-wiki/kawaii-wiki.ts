@@ -137,6 +137,7 @@ const parseStringArray = (value: unknown): string[] => {
   }
 }
 
+export type PageExportFormat = 'markdown' | 'html' | 'print'
 export interface TocItem {
   id: string
   text: string
@@ -877,6 +878,13 @@ export const Api = {
 
   // Pages
   listPages: allPages,
+  /** The browser opens this address itself and cannot send our sign-in, so a one-time ticket goes along. */
+  pageExportUrl: async (path: string, format: PageExportFormat): Promise<string> => {
+    const url = new URL('/api/export/page', API_BASE_URL)
+    url.search = new URLSearchParams({ path, format }).toString()
+    if (getToken()) url.searchParams.set('ticket', (await Api.realtimeTicket()).ticket)
+    return url.href
+  },
   trashPages: () => call<{ pages: RawPageSummary[] }>(client().api.pages.trash.get({ query: { limit: 1_000 } })).then((d) => d.pages.map(pageSummaryOf)),
   getPageResult: (path: string) =>
     call<{ page: RawPage; redirectedFrom: string[] }>(client().api.page.get({ query: { path } }), isPageLookupEnvelope)

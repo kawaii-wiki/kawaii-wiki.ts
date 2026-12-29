@@ -87,6 +87,19 @@ describe('Api client', () => {
     expect(pages[0]!.labels).toEqual(['a'])
   })
 
+  test('gives export links a one-time ticket, because the browser opens them without the sign-in', async () => {
+    const post = vi.fn(() => ok({ ticket: 'once', expiresAt: 1 }))
+    eden.setRoot({ api: { realtime: { ticket: { post } } } })
+
+    expect(new URL(await Api.pageExportUrl('ガイド/a b', 'html')).searchParams.has('ticket')).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+
+    setToken('jwt-token')
+    const url = new URL(await Api.pageExportUrl('ガイド/a b', 'print'))
+    expect(url.pathname).toBe('/api/export/page')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ path: 'ガイド/a b', format: 'print', ticket: 'once' })
+  })
+
   test('maps Eden error envelopes to ApiClientError', async () => {
     const deletePage = vi.fn(() => Promise.resolve({
       data: null,

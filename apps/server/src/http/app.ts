@@ -614,6 +614,7 @@ export const createApp = ({
     .use(createExportImportRoutes({
       pageWriteEffects,
       assetStorage,
+      consumeRealtimeTicket,
     }))
     .use(createSearchRoutes({ requireSearchRead }))
     .use(createRealtimeRoutes({
