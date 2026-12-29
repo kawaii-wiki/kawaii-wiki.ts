@@ -11,7 +11,7 @@ import { unrefTimer } from '../utils/timers.ts'
 import type { MigrationAdapter, MigrationLimits } from './adapter.ts'
 import { applyJob } from './apply.ts'
 import { createRedactor, type CredentialBox, type MigrationSecrets } from './credentials.ts'
-import { MigrationSourceError } from './errors.ts'
+import { errorText, MigrationSourceError } from './errors.ts'
 import { hashSource, sha256Hex, type MigrationFiles } from './files.ts'
 import { createPlanner } from './plan.ts'
 import { rollBackJob } from './rollback.ts'
@@ -57,12 +57,6 @@ export interface MigrationRunner {
   discard(job: MigrationJobRecord): Promise<void>
   start(): void
   stop(): void
-}
-
-/** Messages of the database layer contain the whole statement, and with it the imported text. Its cause does not. */
-const errorMessage = (error: unknown): string => {
-  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
-  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 300)
 }
 
 export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunner => {
@@ -157,7 +151,7 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
 
   const fail = async (run: JobRun, error: unknown): Promise<void> => {
     const known = error instanceof MigrationSourceError ? error : null
-    const message = run.redact(known ? known.message : `Unexpected error: ${errorMessage(error)}`)
+    const message = run.redact(known ? known.message : `Unexpected error: ${errorText(error)}`)
     const reason = known?.code ?? 'unexpected'
     const attempts = run.attempts()
     if ((known && !known.retryable) || attempts >= MAX_ATTEMPTS) return await release(run, { status: 'failed', reason, message })
@@ -262,7 +256,7 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
         await cleanUp()
       }
     } catch (error) {
-      if (!stopping.signal.aborted) logger.warn({ type: 'migration', state: 'error', error: errorMessage(error) })
+      if (!stopping.signal.aborted) logger.warn({ type: 'migration', state: 'error', error: errorText(error) })
     } finally {
       isWorking = false
     }

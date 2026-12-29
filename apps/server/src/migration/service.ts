@@ -109,7 +109,7 @@ export interface MigrationServiceDeps {
   readonly logger: StructuredLogger
 }
 
-const NOT_NOW = 'The import job is not in a state that allows this. Reload it and try again.'
+const notNow = (): AppError => conflict('The import job is not in a state that allows this. Reload it and try again.')
 
 const checkField = (field: MigrationField, value: unknown): AppError | null => {
   const isEmpty = value === undefined || value === ''
@@ -167,7 +167,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
   const allowed = async (id: string, action: MigrationJobAction): Answer<MigrationJobRecord> => {
     const job = await find(id)
     if (!job.ok) return job
-    return actionsOf(job.value, isArchive(job.value), retryableIn(await jobs.countItems(id))).includes(action) ? job : err(conflict(NOT_NOW))
+    return actionsOf(job.value, isArchive(job.value), retryableIn(await jobs.countItems(id))).includes(action) ? job : err(notNow())
   }
 
   const guardOf = ({ phase, status, claimId }: MigrationJobRecord): MigrationJobGuard => ({ phase, status, claimId })
@@ -180,7 +180,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       status: 'active', outcome: null, reason: null, message: null, cancelRequested: false, attempts: 0, nextAttemptAt: now,
       actorId: principal.id, updatedAt: now, finishedAt: null, ...changes,
     })
-    if (!changed) return err(conflict(NOT_NOW))
+    if (!changed) return err(notNow())
     record(action === 'roll-back' ? 'roll_back' : action, job, principal)
     runner.wake()
     return await get(job.id)
@@ -293,7 +293,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const changed = await jobs.changeJob(id, { ...guardOf(job), sourceSize: offset }, {
         sourceSize: offset + bytes.byteLength, sourceParts: JSON.stringify([...hashes, hash]), updatedAt: Date.now(),
       })
-      return changed ? await get(id) : err(conflict(NOT_NOW))
+      return changed ? await get(id) : err(notNow())
     },
 
     async check(id, principal) {
@@ -322,7 +322,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const now = Date.now()
       const isIdle = job.value.claimId === null
       const changed = await jobs.changeJob(id, guardOf(job.value), isIdle ? { status: 'cancelled', updatedAt: now } : { cancelRequested: true, updatedAt: now })
-      if (!changed) return err(conflict(NOT_NOW))
+      if (!changed) return err(notNow())
       record('cancel', job.value, principal, { phase: job.value.phase })
       if (!isIdle) {
         runner.interrupt(id)
@@ -349,7 +349,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       // From here on nobody can start it any more.
       const now = Date.now()
       const isTaken = await jobs.changeJob(id, guardOf(job.value), { status: 'cancelled', credentials: null, cleanedAt: now, updatedAt: now })
-      if (!isTaken) return err(conflict(NOT_NOW))
+      if (!isTaken) return err(notNow())
       if (job.value.cleanedAt === null) await runner.discard(job.value)
       await jobs.removeJob(id)
       record('delete', job.value, principal)
@@ -376,7 +376,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const planner = createPlanner({ jobs, origins: deps.origins, target: deps.target }, job.value)
       const plan = item.kind === 'page' ? (await planner.decidePage(changed)).changes : await planner.decideAsset(changed)
       const next = { included: changed.included, targetPath: changed.targetPath, ...plan, updatedAt: Date.now() }
-      if (!await jobs.decideItem(id, itemId, next)) return err(conflict(NOT_NOW))
+      if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
       record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })
       return ok(itemView({ ...item, ...next }))
     },

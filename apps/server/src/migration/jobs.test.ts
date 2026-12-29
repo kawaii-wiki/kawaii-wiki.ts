@@ -568,6 +568,6 @@ test('the report names every item in three formats', async () => {
   expect(csv).toContain('"\'=HYPERLINK(1)"')
   const html = await read('html', 'ja')
   expect(html).toContain('<html lang="ja">')
-  expect(html).toContain('取り込みの報告')
+  expect(html).toContain('インポートの報告')
   expect(html).toContain('=HYPERLINK(1)')
 }, TIMEOUT_MS)

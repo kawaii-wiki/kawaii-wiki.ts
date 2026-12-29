@@ -15,7 +15,7 @@ import type {
 import type { MigrationAdapter, MigrationCapability, MigrationField, MigrationInventory, MigrationIssue } from './adapter.ts'
 import { SOURCE_PART_BYTES } from './files.ts'
 import { parseJson, type JobOptions, type TargetOptions } from './staged.ts'
-import { remainingIn, summarize, type MigrationSummary } from './summary.ts'
+import { remainingIn, resultOf, summarize, type MigrationResult, type MigrationSummary } from './summary.ts'
 
 export interface MigrationAdapterView {
   readonly id: string
@@ -79,6 +79,8 @@ export interface MigrationItemView {
   readonly included: boolean
   readonly action: MigrationItemAction
   readonly state: MigrationItemState
+  /** `action`, `state` and `reason` in one word, as in the numbers of the job. */
+  readonly result: MigrationResult | 'unsupported'
   readonly fidelity: MigrationFidelity
   readonly reason: string | null
   readonly message: string | null
@@ -175,6 +177,7 @@ export const itemView = (item: MigrationItemSummary): MigrationItemView => ({
   included: item.included,
   action: item.action,
   state: item.state,
+  result: item.kind === 'other' ? 'unsupported' : resultOf(item),
   fidelity: item.fidelity,
   reason: item.reason,
   message: item.message,

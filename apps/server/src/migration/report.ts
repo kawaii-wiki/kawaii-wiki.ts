@@ -1,6 +1,6 @@
 /** The report of a job, item by item, for people (HTML), spreadsheets (CSV) and programs (JSON). */
 import type { MigrationItemSummary, MigrationRepository } from '../repositories/migrations.ts'
-import { resultOf, type MigrationResult, type MigrationTotals } from './summary.ts'
+import type { MigrationResult, MigrationTotals } from './summary.ts'
 import { itemView, type MigrationItemView, type MigrationJobDetails } from './views.ts'
 
 export type ReportFormat = 'json' | 'csv' | 'html'
@@ -21,7 +21,6 @@ async function* itemsOf(jobs: Rows, jobId: string): AsyncGenerator<MigrationItem
   }
 }
 
-const nameOf = (item: MigrationItemSummary): MigrationResult | 'unsupported' => (item.kind === 'other' ? 'unsupported' : resultOf(item))
 const remarksOf = ({ message, reason, issues }: MigrationItemView): string[] => [
   ...(message ?? reason ? [message ?? reason ?? ''] : []),
   ...issues.map(({ message: text, position }) => (position && !text.includes(position) ? `${text} (${position})` : text)),
@@ -32,7 +31,7 @@ async function* jsonParts(jobs: Rows, job: MigrationJobDetails): AsyncGenerator<
   yield `{"reportVersion":${REPORT_VERSION},"job":${JSON.stringify(details)},"items":[`
   let separator = ''
   for await (const item of itemsOf(jobs, job.id)) {
-    yield `${separator}\n${JSON.stringify({ ...itemView(item), result: nameOf(item), targetId: item.targetId, sourceHash: item.sourceHash })}`
+    yield `${separator}\n${JSON.stringify({ ...itemView(item), targetId: item.targetId, sourceHash: item.sourceHash })}`
     separator = ','
   }
   yield '\n]}\n'
@@ -49,7 +48,7 @@ async function* csvParts(jobs: Rows, job: MigrationJobDetails): AsyncGenerator<s
   for await (const item of itemsOf(jobs, job.id)) {
     const view = itemView(item)
     yield `${[
-      view.kind, view.title, view.path ?? '', view.externalId, view.url ?? '', nameOf(item), view.reason ?? '', view.fidelity, view.size,
+      view.kind, view.title, view.path ?? '', view.externalId, view.url ?? '', view.result, view.reason ?? '', view.fidelity, view.size,
       remarksOf(view).join('\n'),
     ].map(cell).join(',')}\r\n`
   }
@@ -68,12 +67,12 @@ const LABELS: Record<ReportLanguage, Record<Label, string>> = {
     partial: 'Some of it was not imported or not taken back.',
   },
   ja: {
-    report: '取り込みの報告', plan: '取り込みの計画です。まだ何も書き込んでいません。', source: '取り込み元', hash: '取り込み元の SHA-256', finished: '終了',
-    summary: '集計', items: '項目', pages: 'ページ', files: 'ファイル', total: '取り込み元の件数', title: 'タイトル', path: 'パス', result: '結果', remarks: '備考',
-    created: '新規', updated: '更新', unchanged: '変更なし', conflicts: '競合のため未変更', leftOut: '対象外', failed: '失敗',
-    open: '未処理', withdrawn: '取り消し済み', kept: '取り消さずに残した', lossy: 'うち簡略化あり', unsupported: '未対応',
-    complete: 'すべて取り込みました。', onlyLossy: 'すべて取り込みましたが、簡略化した内容や未対応の内容があります。',
-    partial: '取り込めなかったもの、または取り消せなかったものがあります。',
+    report: 'インポートの報告', plan: 'インポートの計画です。まだ何も書き込んでいません。', source: 'インポート元', hash: 'インポート元のSHA-256', finished: '終了',
+    summary: '集計', items: '項目', pages: 'ページ', files: 'ファイル', total: 'インポート元の件数', title: 'タイトル', path: 'パス', result: '結果', remarks: '備考',
+    created: '新規', updated: '更新', unchanged: '変更なし', conflicts: '競合のため変更しない', leftOut: '対象外', failed: '失敗',
+    open: '未処理', withdrawn: '取り消し済み', kept: '取り消さずに残した', lossy: '一部を簡略化', unsupported: '未対応',
+    complete: 'すべてインポートしました。', onlyLossy: 'すべてインポートしましたが、簡略化した内容や未対応の内容があります。',
+    partial: 'インポートできなかったもの、または取り消せなかったものがあります。',
   },
 }
 
@@ -107,7 +106,7 @@ async function* htmlParts(jobs: Rows, job: MigrationJobDetails, language: Report
   for await (const item of itemsOf(jobs, job.id)) {
     const view = itemView(item)
     const remarks = remarksOf(view).map((remark) => `<li>${Bun.escapeHTML(remark)}</li>`).join('')
-    yield `<tr><td>${Bun.escapeHTML(view.title)}</td><td>${Bun.escapeHTML(view.path ?? '')}</td><td>${text[nameOf(item)]}</td>`
+    yield `<tr><td>${Bun.escapeHTML(view.title)}</td><td>${Bun.escapeHTML(view.path ?? '')}</td><td>${text[view.result]}</td>`
       + `<td>${remarks ? `<ul>${remarks}</ul>` : ''}</td></tr>\n`
   }
   yield '</tbody></table></body></html>\n'

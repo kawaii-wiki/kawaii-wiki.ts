@@ -18,3 +18,9 @@ export class MigrationSourceError extends Error {
     this.retryAfterMs = retryAfterMs ?? null
   }
 }
+
+/** Messages of the database layer contain the whole statement, and with it the imported text. Its cause does not. */
+export const errorText = (error: unknown): string => {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
+  return (cause instanceof Error ? cause.message : String(cause)).slice(0, 300)
+}

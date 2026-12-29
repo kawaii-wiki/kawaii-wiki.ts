@@ -55,7 +55,7 @@ export const createItemWork = (run: JobRun, { jobs, origins }: ItemDeps): ItemWo
       await work()
     } catch (error) {
       if (run.signal.aborted || run.attempts() < ITEM_ATTEMPTS) throw error
-      await run.log('error', 'item-failed', `${item.externalId}: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown error'}`)
+      await run.log('error', 'item-failed', `${item.externalId}: ${errorText(error)}`)
       await change(item, giveUp())
     }
     if (run.attempts() > 0) await run.advance({})

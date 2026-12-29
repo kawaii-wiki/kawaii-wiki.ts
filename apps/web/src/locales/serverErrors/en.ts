@@ -164,6 +164,23 @@ export const en = [
   'You approved this version already',
   'You wrote or submitted this change, so someone else has to review it',
 
+  'A part of the file has the wrong size',
+  'A required value is missing',
+  'Another page of this import already goes to this path',
+  'Confirm that there is a backup of this wiki',
+  'Credentials cannot be stored safely. An operator has to set KAWAII_WIKI_MIGRATION_SECRET or JWT_SECRET.',
+  'Page "{path}" has changed, so it was not deleted.',
+  'The address must start with http:// or https://',
+  'The credential is too short',
+  'The file is larger than this wiki accepts for an import',
+  'The folder for the imported pages is too long',
+  'The import job is not in a state that allows this. Reload it and try again.',
+  'The upload does not continue where it stopped. Reload it and try again.',
+  'The value is not valid',
+  'There are too many open import jobs. Finish or delete some first.',
+  'This value contains a credential. Enter it in the field for credentials.',
+  'Unknown kind of source',
+
   'Request body could not be read',
 ] as const
 
