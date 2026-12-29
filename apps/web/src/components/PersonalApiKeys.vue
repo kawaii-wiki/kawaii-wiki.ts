@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { API_KEY_SCOPES, type ApiKeyScope } from '@kawaii-wiki/core'
 import { Api, type PersonalApiKeyView } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
@@ -55,8 +55,10 @@ async function create(): Promise<void> {
       expiresAt: lifetime.value === null ? null : Date.now() + lifetime.value * DAY_MS,
     })
     apiKeys.value = [...apiKeys.value, apiKey]
-    issued.value = { name: apiKey.name, secret }
     creating.value = false
+    // The dialog gives the focus back first; the secret takes it from there.
+    await nextTick()
+    issued.value = { name: apiKey.name, secret }
   } catch (e) {
     createError.value = friendlyError(e)
   } finally {
@@ -105,7 +107,8 @@ async function revoke({ id, name: keyName }: PersonalApiKeyView): Promise<void> 
         </div>
       </FormField>
 
-      <ApiKeySecret v-if="issued" :name="issued.name" :secret="issued.secret" />
+      <button class="btn-primary justify-self-start" type="button" @click="openForm">{{ t('createKey') }}</button>
+      <ApiKeySecret v-if="issued" :key="issued.secret" :name="issued.name" :secret="issued.secret" />
       <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
       <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
       <PersonalApiKeyList v-else-if="apiKeys.length" :api-keys="apiKeys">
@@ -115,8 +118,6 @@ async function revoke({ id, name: keyName }: PersonalApiKeyView): Promise<void> 
         </template>
       </PersonalApiKeyList>
       <p v-else-if="!error" class="text-sm text-[var(--c-text-muted)]">{{ t('noApiKeysYet') }}</p>
-
-      <button class="btn-primary justify-self-start" type="button" @click="openForm">{{ t('createKey') }}</button>
     </div>
 
     <ModalDialog :open="creating" :title="t('createKey')" panel-class="card max-h-full w-full max-w-lg overflow-y-auto p-4" @close="closeForm">
@@ -129,7 +130,7 @@ async function revoke({ id, name: keyName }: PersonalApiKeyView): Promise<void> 
           <legend class="mb-2 text-sm font-medium">{{ t('apiKeyScopes') }}</legend>
           <label v-for="scope in API_KEY_SCOPES" :key="scope" class="flex items-start gap-2 text-sm">
             <input v-model="scopes" class="mt-1" type="checkbox" :value="scope" :disabled="scope === 'page:read'" />
-            <span>{{ apiKeyScopeLabel(scope) }}</span>
+            <span>{{ scope === 'page:read' ? t('scopeAlwaysAllowed', { scope: apiKeyScopeLabel(scope) }) : apiKeyScopeLabel(scope) }}</span>
           </label>
           <p class="text-xs text-[var(--c-text-muted)]">{{ t('apiKeyScopesHint') }}</p>
         </fieldset>

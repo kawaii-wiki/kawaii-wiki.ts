@@ -88,7 +88,7 @@ async function revokeApiKey(apiKey: ApiKeyView): Promise<void> {
     <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingApiKeys')" :lines="2" />
 
-    <ApiKeySecret v-if="issuedSecret" :name="issuedName" :secret="issuedSecret" />
+    <ApiKeySecret v-if="issuedSecret" :key="issuedSecret" :name="issuedName" :secret="issuedSecret" />
 
     <form class="grid md:grid-cols-[minmax(0,1fr)_9rem_minmax(12rem,14rem)_auto] gap-2" @submit.prevent="createApiKey">
       <input v-model="name" class="input" :placeholder="t('keyName')" :aria-label="t('keyName')" />

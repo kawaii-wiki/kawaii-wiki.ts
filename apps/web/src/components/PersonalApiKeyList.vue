@@ -16,7 +16,7 @@ const usageOf = (apiKey: Key): string => t('apiKeyUsage', {
 
 <template>
   <ul class="divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]">
-    <li v-for="apiKey in apiKeys" :key="apiKey.id" class="flex flex-wrap items-center justify-between gap-3 py-3">
+    <li v-for="apiKey in apiKeys" :key="apiKey.id" class="grid items-center gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto]">
       <div class="min-w-0">
         <p class="break-words">
           <span class="font-medium">{{ apiKey.name }}</span>

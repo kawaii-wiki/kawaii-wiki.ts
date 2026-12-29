@@ -1,6 +1,6 @@
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { OwnedPersonalApiKeyView, PersonalApiKeyView } from '@/lib/api'
 import { useDialogs } from '@/composables/useDialogs'
 import AdminPersonalApiKeysPanel from './admin/AdminPersonalApiKeysPanel.vue'
@@ -21,7 +21,7 @@ const apiKey = (change: Partial<PersonalApiKeyView> = {}): PersonalApiKeyView =>
   expiresAt: null, lastUsedAt: null, revokedAt: null, issuedAt: 1, createdAt: 1, ...change,
 })
 const mounted = async (component: typeof PersonalApiKeys | typeof AdminPersonalApiKeysPanel): Promise<VueWrapper> => {
-  const wrapper = mount(component, { global: { plugins: [createPinia()], stubs: { teleport: true } } })
+  const wrapper = mount(component, { attachTo: document.body, global: { plugins: [createPinia()], stubs: { teleport: true } } })
   await flushPromises()
   return wrapper
 }
@@ -34,6 +34,8 @@ const answer = async (value: boolean): Promise<void> => {
   await flushPromises()
 }
 
+enableAutoUnmount(afterEach)
+
 describe('PersonalApiKeys', () => {
   beforeEach(() => {
     vi.resetAllMocks()
@@ -44,7 +46,7 @@ describe('PersonalApiKeys', () => {
     const wrapper = await mounted(PersonalApiKeys)
     expect(wrapper.get<HTMLInputElement>('#mcp-address').element.value).toBe(`${window.location.origin}/api/mcp`)
     expect(wrapper.get('li').text()).toContain('Active')
-    expect(wrapper.get('li').text()).toContain('Read pages (always allowed) · Write comments')
+    expect(wrapper.get('li').text()).toContain('Read pages · Write comments')
   })
 
   test('offers reading only until more is chosen, and shows the secret once', async () => {
@@ -66,6 +68,7 @@ describe('PersonalApiKeys', () => {
     expect(Math.round((request.expiresAt - before) / (24 * 60 * 60 * 1000))).toBe(90)
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.get<HTMLInputElement>('input[aria-label="Issued API key secret"]').element.value).toBe('tswp_secret')
+    expect(document.activeElement).toBe(wrapper.get('input[aria-label="Issued API key secret"]').element)
     expect(wrapper.findAll('li')).toHaveLength(2)
   })
 
