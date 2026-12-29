@@ -16,6 +16,7 @@ const panels = [
   { id: 'redirects', label: 'redirects', category: 'content', keywords: 'adminKeywordsRedirects', component: defineAsyncComponent(() => import('@/components/admin/AdminRedirectsPanel.vue')) },
   { id: 'page-rules', label: 'adminPageRules', category: 'content', keywords: 'adminKeywordsPageRules', component: defineAsyncComponent(() => import('@/components/admin/AdminPageRulesPanel.vue')) },
   { id: 'assets', label: 'assets', category: 'content', keywords: 'adminKeywordsAssets', component: defineAsyncComponent(() => import('@/components/admin/AdminAssetsPanel.vue')) },
+  { id: 'attachment-text', label: 'adminAttachmentText', category: 'content', keywords: 'adminKeywordsAttachmentText', component: defineAsyncComponent(() => import('@/components/admin/AdminAttachmentTextPanel.vue')) },
   { id: 'import', label: 'adminImport', category: 'content', keywords: 'adminKeywordsImport', component: defineAsyncComponent(() => import('@/components/admin/AdminImportPanel.vue')) },
   { id: 'trash', label: 'adminTrash', category: 'content', keywords: 'adminKeywordsTrash', component: defineAsyncComponent(() => import('@/components/admin/AdminTrashPanel.vue')) },
   { id: 'users', label: 'adminUsers', category: 'access', keywords: 'adminKeywordsUsers', component: defineAsyncComponent(() => import('@/components/admin/AdminUsersPanel.vue')) },

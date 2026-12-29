@@ -1,5 +1,5 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import { Api, type SearchHit, type SearchResponse, type SearchScope, type SearchShortQueryHint, type SearchSort, type SearchTokenizerHint } from '@/lib/api'
+import { Api, type SearchFileType, type SearchHit, type SearchResponse, type SearchResultType, type SearchScope, type SearchShortQueryHint, type SearchSort, type SearchTokenizerHint } from '@/lib/api'
 import { readMigratedStorage, writeStorage } from '@/lib/storage'
 import { friendlyError } from '@/lib/friendlyErrors'
 
@@ -12,6 +12,8 @@ export interface SearchFilters {
   author?: string
   updatedAfter?: number
   updatedBefore?: number
+  type?: SearchResultType
+  fileType?: SearchFileType
 }
 
 export interface UseSearchOptions {

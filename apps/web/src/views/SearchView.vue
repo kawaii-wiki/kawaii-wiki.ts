@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Api, type LabelCount, type PageSpace, type SearchHit } from '@/lib/api'
+import { Api, type LabelCount, type PageSpace, type SearchFileType, type SearchHit, type SearchResultType } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
 import { useListNavigation, useSearch, type SearchFilters } from '@/composables/useSearch'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
 
 const route = useRoute()
@@ -13,6 +14,8 @@ const { t } = useI18n()
 
 const search = useSearch({ limit: 20, debounceMs: 180 })
 const filtersOpen = ref(false)
+const type = ref<SearchResultType | ''>('')
+const fileType = ref<SearchFileType | ''>('')
 const pathPrefix = ref('')
 const label = ref('')
 const status = ref('')
@@ -24,6 +27,13 @@ const updatedBefore = ref('')
 const labels = ref<LabelCount[]>([])
 const spaces = ref<PageSpace[]>([])
 
+const resultTypes = computed(() => [
+  { value: '', label: t('all') },
+  { value: 'page', label: t('pages') },
+  { value: 'attachment', label: t('attachments') },
+])
+const asResultType = (value: unknown): SearchResultType | '' => value === 'page' || value === 'attachment' ? value : ''
+const asFileType = (value: unknown): SearchFileType | '' => value === 'pdf' || value === 'docx' ? value : ''
 
 const dateStart = (value: string): number | undefined => {
   if (!value) return undefined
@@ -54,6 +64,8 @@ function currentFilters(): SearchFilters {
     author: author.value || undefined,
     updatedAfter: dateStart(updatedAfter.value),
     updatedBefore: dateEnd(updatedBefore.value),
+    type: type.value || undefined,
+    fileType: fileType.value || undefined,
   }
 }
 
@@ -66,6 +78,8 @@ function queryForRoute(): Record<string, string | undefined> {
     q: search.q.value || undefined,
     scope: search.scope.value === 'title' ? 'title' : undefined,
     sort: search.sort.value === 'recent' ? 'recent' : undefined,
+    type: type.value || undefined,
+    fileType: fileType.value || undefined,
     pathPrefix: pathPrefix.value || undefined,
     label: label.value || undefined,
     status: status.value || undefined,
@@ -81,6 +95,8 @@ function applyRoute(): void {
   search.q.value = cleanString(route.query.q)
   search.scope.value = route.query.scope === 'title' ? 'title' : 'all'
   search.sort.value = route.query.sort === 'recent' ? 'recent' : 'relevance'
+  type.value = asResultType(route.query.type)
+  fileType.value = type.value === 'attachment' ? asFileType(route.query.fileType) : ''
   pathPrefix.value = cleanString(route.query.pathPrefix)
   label.value = cleanString(route.query.label)
   status.value = cleanString(route.query.status)
@@ -105,6 +121,12 @@ function runNow(): void {
   navigation.reset()
   void router.replace({ query: queryForRoute() })
   void search.run()
+}
+
+function chooseType(next: string): void {
+  type.value = asResultType(next)
+  if (type.value !== 'attachment') fileType.value = ''
+  runNow()
 }
 
 function chooseLabel(next: string): void {
@@ -195,6 +217,15 @@ onMounted(async () => {
         </div>
       </div>
 
+      <div class="flex flex-wrap items-center gap-2">
+        <SegmentedControl :model-value="type" :options="resultTypes" :label="t('searchResultType')" @update:model-value="chooseType" />
+        <select v-if="type === 'attachment'" v-model="fileType" class="input w-auto text-sm" :aria-label="t('fileType')" @change="runNow">
+          <option value="">{{ t('anyFileType') }}</option>
+          <option value="pdf">{{ t('fileTypePdf') }}</option>
+          <option value="docx">{{ t('fileTypeDocx') }}</option>
+        </select>
+      </div>
+
       <div v-if="!search.q.value.trim() && search.recentSearches.value.length" class="flex flex-wrap items-center gap-2 text-sm">
         <span class="text-[var(--c-text-muted)]">{{ t('recent') }}</span>
         <button
@@ -264,7 +295,7 @@ onMounted(async () => {
       <li
         v-for="(h, index) in search.hits.value"
         :id="`search-result-${index}`"
-        :key="`${h.path}:${h.anchor ?? ''}`"
+        :key="`${h.path}:${h.anchor ?? ''}:${h.attachment?.id ?? ''}`"
         role="option"
         :aria-selected="index === navigation.selected.value"
         class="rounded-md border p-4 transition"
@@ -281,8 +312,9 @@ onMounted(async () => {
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <span v-if="h.icon && h.coverUrl" aria-hidden="true">{{ h.icon }}</span>
-              <span class="accent-text font-semibold">{{ h.title }}</span>
-              <span v-if="h.kind !== 'page'" class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:bg-gray-800 dark:text-gray-300">
+              <span class="accent-text min-w-0 break-words font-semibold">{{ h.attachment?.filename ?? h.title }}</span>
+              <span v-if="h.attachment" class="text-sm text-[var(--c-text-muted)]">{{ t('attachmentOfPage', { title: h.title }) }}</span>
+              <span v-else-if="h.kind !== 'page'" class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-[var(--c-text-muted)] dark:bg-gray-800 dark:text-gray-300">
                 {{ h.kind === 'comment' ? t('inComments') : t('inAssets') }}
               </span>
             </div>
