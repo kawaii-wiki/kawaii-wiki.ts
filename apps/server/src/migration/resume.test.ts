@@ -1,0 +1,205 @@
+/** A job that is stopped at any moment goes on without doing anything twice. */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDb, type DB } from '../db/client.ts'
+import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
+import {
+  createTestProcess, createTestWiki, PNG, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess, type TestWiki,
+} from './test-support.ts'
+
+const TIMEOUT_MS = 120_000
+const open: Array<{ db: DB; dir: string }> = []
+
+const createWiki = async (): Promise<TestWiki & { readonly db: DB }> => {
+  const dir = mkdtempSync(join(tmpdir(), 'migration-resume-'))
+  const db = createDb(':memory:')
+  open.push({ db, dir })
+  return { ...await createTestWiki(createSqliteDatabaseAdapter(db), dir), db }
+}
+type Wiki = Awaited<ReturnType<typeof createWiki>>
+
+afterEach(() => {
+  for (const { db, dir } of open.splice(0)) {
+    db.$client.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+class Killed extends Error {}
+
+/** Ends the process at one of its calls to the database or the wiki. Nothing it does after that has an effect. */
+const killAt = (call: number, when: 'before' | 'after'): { wrap: NonNullable<ProcessOptions['wrap']>; isDead: () => boolean } => {
+  let calls = 0
+  let isDead = false
+  const kill = (): never => {
+    isDead = true
+    throw new Killed()
+  }
+  const wrap = <T extends object>(part: T): T => new Proxy(part, {
+    get(object, name) {
+      const value: unknown = Reflect.get(object, name)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        if (isDead) throw new Killed()
+        calls += 1
+        const isLast = calls === call
+        if (isLast && when === 'before') kill()
+        const result: unknown = value.apply(object, args)
+        if (!isLast) return result
+        return result instanceof Promise ? result.then(kill) : kill()
+      }
+    },
+  })
+  return { wrap, isDead: () => isDead }
+}
+
+const leaseRunsOut = ({ db }: Wiki): void => { db.$client.exec("UPDATE migration_jobs SET next_attempt_at = 0 WHERE status = 'active'") }
+const rows = ({ db }: Wiki, sql: string): unknown[] => db.$client.prepare(sql).all()
+const pagesOf = (wiki: Wiki): unknown[] => rows(wiki, 'SELECT path, title, content, labels, status, lifecycle FROM pages ORDER BY path')
+
+/** Works until the process dies. Returns false when it was not killed. */
+const workUntilKilled = async (wiki: Wiki, id: string, call: number, when: 'before' | 'after'): Promise<boolean> => {
+  const { wrap, isDead } = killAt(call, when)
+  const mortal = createTestProcess(wiki, { wrap })
+  await workOff(mortal).catch((error: unknown) => { if (!(error instanceof Killed)) throw error })
+  if (!isDead()) return false
+  leaseRunsOut(wiki)
+  await workOff(createTestProcess(wiki))
+  expect(valueOf(await createTestProcess(wiki).service.get(id)).status).not.toBe('active')
+  return true
+}
+
+const NOTES = zipOf({
+  'home.md': '# Home\n\n[Guide](guide.md) ![Logo](logo.png) [Old](old.md)\n',
+  'guide.md': '# Guide\n\nBack [home](home.md).\n',
+  'old.md': '# Old, but newer\n',
+  'logo.png': PNG,
+})
+
+/** `old` is there already and gets updated, the other pages and the file are new. */
+const prepare = async (wiki: Wiki): Promise<{ process: TestProcess; id: string }> => {
+  valueOf(await wiki.services.pages.create({ path: 'old', title: 'Old', content: 'As it was', labels: ['mine'] }, wiki.admin))
+  const process = createTestProcess(wiki)
+  const { id } = await stageArchive(process, NOTES, { target: { conflicts: 'replace' } })
+  return { process, id }
+}
+
+/** One event per item, however often it was sent: a webhook gets each id once. People are told at most once. */
+const expectOneEventEach = ({ announcements }: Wiki, ids: number): void => {
+  expect(new Set(announcements.map(({ eventId }) => eventId)).size).toBe(ids)
+  const told = announcements.filter(({ repeated, path }) => !repeated && path).map(({ eventId }) => eventId)
+  expect(told).toEqual([...new Set(told)])
+}
+
+describe.each(['before', 'after'] as const)('a process that dies %s any of its calls', (when) => {
+  test('while it applies a job leaves nothing double and nothing out', async () => {
+    let expected: unknown[] | null = null
+    for (let call = 1; ; call += 1) {
+      const wiki = await createWiki()
+      const { process, id } = await prepare(wiki)
+      valueOf(await process.service.apply(id, true, wiki.admin))
+      const wasKilled = await workUntilKilled(wiki, id, call, when)
+
+      const job = valueOf(await process.service.get(id))
+      expect(job).toMatchObject({ phase: 'apply', status: 'done', outcome: 'complete', summary: { pages: { created: 2, updated: 1 }, assets: { created: 1 } } })
+      const pages = pagesOf(wiki).map((page) => JSON.stringify(page).replaceAll(/\/assets\/[\w-]+/g, '/assets/x'))
+      expected ??= pages
+      expect(pages).toEqual(expected as string[])
+      // One from before, and one from the import.
+      expect(rows(wiki, "SELECT count(*) AS n FROM page_revisions r JOIN pages p ON p.id = r.page_id WHERE p.path = 'old'")).toEqual([{ n: 2 }])
+      expect(rows(wiki, 'SELECT count(*) AS n FROM assets')).toEqual([{ n: 1 }])
+      expect(rows(wiki, 'SELECT count(*) AS n FROM content_origins')).toEqual([{ n: 4 }])
+      expectOneEventEach(wiki, 4)
+
+      // Every page counts as imported, so another run changes nothing.
+      const again = await stageArchive(process, NOTES, { target: { conflicts: 'replace' } })
+      expect(again.summary).toMatchObject({ pages: { unchanged: 3 }, assets: { unchanged: 1 } })
+      if (!wasKilled) return
+    }
+  }, TIMEOUT_MS)
+
+  test('while it rolls a job back takes back everything once', async () => {
+    for (let call = 1; ; call += 1) {
+      const wiki = await createWiki()
+      const before = pagesOf(wiki)
+      const { process, id } = await prepare(wiki)
+      const old = pagesOf(wiki)
+      await run(process, id, 'apply')
+      wiki.announcements.length = 0
+      valueOf(await process.service.rollBack(id, wiki.admin))
+      const wasKilled = await workUntilKilled(wiki, id, call, when)
+
+      expect(valueOf(await process.service.get(id))).toMatchObject({
+        phase: 'rollback', status: 'done', outcome: 'complete', summary: { pages: { withdrawn: 3, kept: 0 }, assets: { withdrawn: 1, kept: 0 } },
+      })
+      expect(before).toEqual([])
+      expect(pagesOf(wiki)).toEqual(old)
+      expect(rows(wiki, 'SELECT count(*) AS n FROM assets WHERE deleted_at IS NULL')).toEqual([{ n: 0 }])
+      expect(rows(wiki, 'SELECT count(*) AS n FROM content_origins')).toEqual([{ n: 0 }])
+      expectOneEventEach(wiki, 4)
+      if (!wasKilled) return
+    }
+  }, TIMEOUT_MS)
+
+  test('while it reads the source stages everything once', async () => {
+    for (let call = 1; ; call += 1) {
+      const wiki = await createWiki()
+      const process = createTestProcess(wiki)
+      const { id } = valueOf(await process.service.create({ adapter: 'markdown-zip' }, wiki.admin))
+      valueOf(await process.service.upload(id, 0, NOTES))
+      await run(process, id, 'check')
+      valueOf(await process.service.prepare(id, wiki.admin))
+      const wasKilled = await workUntilKilled(wiki, id, call, when)
+      const staged = valueOf(await process.service.get(id))
+      expect(staged).toMatchObject({ phase: 'stage', status: 'waiting', summary: { pages: { total: 3, created: 3 }, assets: { total: 1, created: 1 } } })
+      expect(pagesOf(wiki)).toEqual([])
+      expect(wiki.announcements).toEqual([])
+      if (!wasKilled) return
+    }
+  }, TIMEOUT_MS)
+})
+
+describe('several processes', () => {
+  test('share the jobs and never work on the same one', async () => {
+    const wiki = await createWiki()
+    const { id } = await prepare(wiki)
+    const processes = [createTestProcess(wiki), createTestProcess(wiki), createTestProcess(wiki)]
+    valueOf(await processes[0]!.service.apply(id, true, wiki.admin))
+    await Promise.all(processes.map(workOff))
+    expect(valueOf(await processes[1]!.service.get(id))).toMatchObject({ status: 'done', outcome: 'complete' })
+    expect(rows(wiki, 'SELECT count(*) AS n FROM pages')).toEqual([{ n: 3 }])
+    expect(wiki.announcements).toHaveLength(4)
+    expect(wiki.announcements.every(({ repeated }) => !repeated)).toBe(true)
+  }, TIMEOUT_MS)
+
+  test('a process that was thought dead stops as soon as another has taken over', async () => {
+    const wiki = await createWiki()
+    const { id } = await prepare(wiki)
+    let takeOver: (() => Promise<void>) | null = null
+    const slow = createTestProcess(wiki, {
+      wrap: (part, name) => (name !== 'target' ? part : new Proxy(part, {
+        get(object, key) {
+          const value: unknown = Reflect.get(object, key)
+          if (key !== 'announcePage' || typeof value !== 'function') return value
+          return async (...args: unknown[]) => {
+            const action = takeOver
+            takeOver = null
+            await action?.()
+            return await (value.apply(object, args) as Promise<unknown>)
+          }
+        },
+      })),
+    })
+    valueOf(await slow.service.apply(id, true, wiki.admin))
+    takeOver = async () => {
+      leaseRunsOut(wiki)
+      await workOff(createTestProcess(wiki))
+    }
+    await workOff(slow)
+    expect(valueOf(await slow.service.get(id))).toMatchObject({ status: 'done', outcome: 'complete', summary: { pages: { created: 2, updated: 1 } } })
+    expect(rows(wiki, 'SELECT count(*) AS n FROM pages')).toEqual([{ n: 3 }])
+    expect(new Set(wiki.announcements.map(({ eventId }) => eventId)).size).toBe(4)
+  }, TIMEOUT_MS)
+})

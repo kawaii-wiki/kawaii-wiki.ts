@@ -34,7 +34,7 @@ const leaveOut = (changes: MigrationItemChanges): MigrationItemChanges =>
 
 const giveUp = (item: MigrationItemRecord): MigrationItemChanges =>
   item.state === 'written'
-    ? { state: 'applied', reason: 'follow-up-failed', message: 'It was written, but the audit entry, a webhook or the Git mirror may be missing.' }
+    ? { state: 'applied', reason: 'follow-up-failed', message: 'It was written, but a notification, a webhook or the Git mirror may be missing.' }
     : { state: 'failed', reason: 'write-failed', message: 'The wiki could not store it.', retryable: true }
 
 const previousOf = (page: PageRecord, origin: ContentOriginRecord | null): PreviousPage => ({
@@ -155,7 +155,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (item.state === 'writing') item = await work.change(item, { state: 'written' })
     if (item.state !== 'written') return
     await work.saveOrigin(item, 'asset', asset?.createdAt ?? UNKNOWN_VERSION, item.sourceHash)
-    if (asset) await target.announceAsset('uploaded', asset, run.job.id, work.eventId(item, 'apply'), start.state === 'written', principal)
+    if (asset) await target.announceAsset('uploaded', asset, run.job.id, work.eventId(item, 'apply'), principal)
     await work.change(item, { state: 'applied' })
     await deps.files.removeFile(run.job.sourceKey, item.id)
   }

@@ -47,7 +47,7 @@ export interface MigrationRunnerDeps extends SourceDeps {
 export interface MigrationRunner {
   /** Work on one job as far as it goes. Returns false when there is nothing to do. */
   runNext(): Promise<boolean>
-  /** Look for work now instead of at the next poll. */
+  /** Look for work now instead of at the next poll. Does nothing before `start`. */
   wake(): void
   /** Stop working on a job that this process has claimed. */
   interrupt(jobId: string): void
@@ -148,8 +148,10 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
     await run.log(status === 'failed' ? 'error' : 'info', `${run.job.phase}-${status}`, changes.message ?? '')
     if (run.job.phase !== 'apply' && run.job.phase !== 'rollback') return
     if (status === 'active') return
+    const { pages, assets } = summarize(await jobs.countItems(run.job.id))
     audit(logger, 'migration.finish', {
-      userId: run.job.actorId, migrationId: run.job.id, phase: run.job.phase, status, outcome: changes.outcome ?? null, reason: changes.reason ?? null,
+      userId: run.job.actorId, migrationId: run.job.id, phase: run.job.phase, status,
+      outcome: changes.outcome ?? null, reason: changes.reason ?? null, pages, assets,
     })
   }
 
@@ -268,7 +270,7 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
 
   return {
     runNext,
-    wake: () => void loop(),
+    wake: () => { if (timer) void loop() },
     interrupt: (jobId) => running.get(jobId)?.abort(new RunStopped('cancelled')),
     cleanUp,
     discard,

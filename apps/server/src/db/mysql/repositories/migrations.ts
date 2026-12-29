@@ -23,20 +23,20 @@ const { data: _data, previous: _previous, ...itemSummary } = getTableColumns(mig
 const stillLooksLike = (id: string, guard: MigrationJobGuard): SQL | undefined =>
   and(
     eq(migrationJobs.id, id),
-    guard.phase && eq(migrationJobs.phase, guard.phase),
-    guard.status && eq(migrationJobs.status, guard.status),
-    guard.claimId === null ? isNull(migrationJobs.claimId) : guard.claimId && eq(migrationJobs.claimId, guard.claimId),
+    guard.phase ? eq(migrationJobs.phase, guard.phase) : undefined,
+    guard.status ? eq(migrationJobs.status, guard.status) : undefined,
+    guard.claimId === null ? isNull(migrationJobs.claimId) : guard.claimId ? eq(migrationJobs.claimId, guard.claimId) : undefined,
     guard.sourceSize === undefined ? undefined : eq(migrationJobs.sourceSize, guard.sourceSize),
   )
 
 const matching = (jobId: string, filter: MigrationItemFilter): SQL | undefined =>
   and(
     eq(migrationItems.jobId, jobId),
-    filter.states && inArray(migrationItems.state, [...filter.states]),
-    filter.kind && eq(migrationItems.kind, filter.kind),
-    filter.action && eq(migrationItems.action, filter.action),
-    filter.reason && eq(migrationItems.reason, filter.reason),
-    filter.targetPath && eq(migrationItems.targetPath, filter.targetPath),
+    filter.states ? inArray(migrationItems.state, [...filter.states]) : undefined,
+    filter.kind ? eq(migrationItems.kind, filter.kind) : undefined,
+    filter.action ? eq(migrationItems.action, filter.action) : undefined,
+    filter.reason ? eq(migrationItems.reason, filter.reason) : undefined,
+    filter.targetPath ? eq(migrationItems.targetPath, filter.targetPath) : undefined,
     filter.withIssues ? gt(migrationItems.issueCount, 0) : undefined,
   )
 

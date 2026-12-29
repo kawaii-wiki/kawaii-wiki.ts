@@ -8,7 +8,6 @@ import { can } from '@kawaii-wiki/core'
 import type { PageWriteEffects } from '../http/page-write.ts'
 import { pageAutomation, removedPagePayload } from '../http/page-write.ts'
 import { assetSnapshot } from '../http/representations.ts'
-import { audit, type StructuredLogger } from '../observability/logging.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { thumbnailStorageName, type AssetView } from '../services/assets.ts'
 import type { Services } from '../services/index.ts'
@@ -48,7 +47,7 @@ export interface MigrationTarget {
   updatePage(page: PageRecord, patch: UpdatePagePatch, principal: Principal): Promise<Result<PageRecord, AppError>>
   /** Deletes the page for good, only while it is as it was passed in. */
   deletePage(page: PageRecord, principal: Principal): Promise<Result<unknown, AppError>>
-  /** Audit entry, notifications, git mirror and webhooks. */
+  /** Notifications, realtime events, git mirror and webhooks. */
   announcePage(announcement: PageAnnouncement, principal: Principal): Promise<void>
   addReviews(page: PageRecord, reviews: readonly unknown[], principal: Principal): Promise<void>
 
@@ -61,13 +60,12 @@ export interface MigrationTarget {
   createAsset(asset: NewAsset, principal: Principal): Promise<Result<AssetView, AppError>>
   /** Moves the file to the trash. */
   trashAsset(id: string, principal: Principal): Promise<Result<AssetView | null, AppError>>
-  announceAsset(action: 'uploaded' | 'deleted', asset: AssetView, jobId: string, eventId: string, repeated: boolean, principal: Principal): Promise<void>
+  announceAsset(action: 'uploaded' | 'deleted', asset: AssetView, jobId: string, eventId: string, principal: Principal): Promise<void>
 }
 
 export interface MigrationTargetDeps {
   readonly services: Services
   readonly assetStorage: AssetStorage
-  readonly logger: StructuredLogger
   readonly pageWriteEffects: PageWriteEffects
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
   readonly principalForActor: (actorId: string) => Promise<Principal | null>
@@ -75,11 +73,10 @@ export interface MigrationTargetDeps {
 
 /** Only used to look things up. Changes are made with the permissions of the person who started the job. */
 const READER: Principal = { id: 'migration', role: 'admin' }
-const AUDIT_ACTIONS = { created: 'page.import_migration', updated: 'page.import_migration', deleted: 'page.withdraw_migration' } as const
 const DETAILS = { source: 'migration' } as const
 
 export const createMigrationTarget = ({
-  services, assetStorage, logger, pageWriteEffects, publishAutomation, principalForActor,
+  services, assetStorage, pageWriteEffects, publishAutomation, principalForActor,
 }: MigrationTargetDeps): MigrationTarget => {
   const fileOf = ({ bytes, filename, mime }: Pick<NewAsset, 'bytes' | 'filename' | 'mime'>): File =>
     new File([Uint8Array.from(bytes)], filename, { type: mime })
@@ -105,8 +102,8 @@ export const createMigrationTarget = ({
         path,
         ...(action !== 'deleted' && page ? { page } : {}),
         principal,
-        auditAction: AUDIT_ACTIONS[action],
-        auditData: { migrationId: jobId, action },
+        // One entry for each of many thousand pages would push everything else out of the audit log.
+        auditAction: null,
         automation: { ...automation, id: eventId },
         repeated,
       })
@@ -135,12 +132,7 @@ export const createMigrationTarget = ({
       }, principal)
     },
     trashAsset: (id, principal) => services.assets.remove(id, principal),
-    async announceAsset(action, asset, jobId, eventId, repeated, principal) {
-      if (!repeated) {
-        audit(logger, action === 'uploaded' ? 'asset.import_migration' : 'asset.withdraw_migration', {
-          userId: principal.id, assetId: asset.id, filename: asset.filename, migrationId: jobId,
-        })
-      }
+    async announceAsset(action, asset, jobId, eventId, principal) {
       await publishAutomation({
         id: eventId,
         type: `asset.${action}`,

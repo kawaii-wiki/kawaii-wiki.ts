@@ -505,7 +505,7 @@ export const createApp = ({
         })
       }
     }
-    if (!repeated) audit(logger, auditAction, { userId: principal?.id ?? null, path: targetPath, ...auditData })
+    if (auditAction) audit(logger, auditAction, { userId: principal?.id ?? null, path: targetPath, ...auditData })
     if (automation) await publishAutomation(automation)
   }
 
@@ -597,7 +597,7 @@ export const createApp = ({
     adapters: migrationAdapters,
     fetcher: webhookFetcher,
     resolver: webhookResolver,
-    target: createMigrationTarget({ services, assetStorage, logger, pageWriteEffects, publishAutomation, principalForActor }),
+    target: createMigrationTarget({ services, assetStorage, pageWriteEffects, publishAutomation, principalForActor }),
   })
   migrations.runner.start()
   stopping?.addEventListener('abort', () => migrations.runner.stop(), { once: true })

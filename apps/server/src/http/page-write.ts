@@ -11,14 +11,15 @@ export interface PageWriteEffectsInput {
   readonly path?: string
   readonly from?: string
   readonly principal: Principal | null
-  readonly auditAction: string
+  /** Null when the change is part of a larger one that has an entry of its own. */
+  readonly auditAction: string | null
   readonly auditData?: Record<string, unknown>
   readonly automation?: AutomationEvent
   readonly mirror?: 'save' | 'delete' | 'move' | 'none'
   /**
-   * The effects may have happened already, before the server stopped. Only those
-   * run again that do nothing the second time: the git mirror, and the webhook
-   * of an automation event with an id.
+   * The effects may have happened already, before the server stopped. People are
+   * not notified again. The git mirror and an automation event with an id do
+   * nothing the second time.
    */
   readonly repeated?: boolean
 }

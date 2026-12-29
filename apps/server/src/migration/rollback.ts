@@ -120,7 +120,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     }
     await work.removeOrigin(item)
     const gone = asset ?? await target.trashedAssetById(item.targetId)
-    if (gone) await target.announceAsset('deleted', gone, run.job.id, work.eventId(item, 'rollback'), !asset, principal)
+    if (gone) await target.announceAsset('deleted', gone, run.job.id, work.eventId(item, 'rollback'), principal)
     await work.change(item, WITHDRAWN)
   }
 
