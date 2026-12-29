@@ -1,5 +1,6 @@
 /** Finds the place that a comment is about on a page as it is now. */
 import type { BlockKind, ContentBlock } from './blocks.ts'
+import { plainTextOf } from './markup.ts'
 import { COMPARED_LENGTH, createSimilarity, type Similarity } from './similarity.ts'
 
 /** What is remembered of a place: enough to find it again after the page changed. */
@@ -187,6 +188,30 @@ export const findWordsIn = (
   const best = Math.max(...found.map(({ words }) => words.context))
   const match = nearest(found.filter(({ words }) => words.context === best), ({ block }) => block.position, anchor.position)
   return match ? { block: match.block, range: match.words.range } : null
+}
+
+/** A place as somebody names it who reads the page. */
+export interface NamedPlace {
+  readonly blockId: string
+  /** The selected words, or nothing for the whole block. */
+  readonly exact?: string
+  readonly prefix?: string
+  readonly suffix?: string
+}
+
+export const findPlace = (blocks: readonly ContentBlock[], named: NamedPlace): AnchorPlace | null => {
+  const block = blocks.find(({ id }) => id === named.blockId)
+  const words = {
+    exact: plainTextOf(named.exact ?? '').text.slice(0, MAX_ANCHOR_TEXT),
+    prefix: named.prefix ?? '',
+    suffix: named.suffix ?? '',
+  }
+  if (!words.exact) return block ? { block, range: null } : null
+  const range = block && findWords(block.text, words)?.range
+  // Somebody may have edited the block since the page was read, and with it the id. Then what
+  // stands around the words has to agree, if it is known what that was.
+  const needed = words.prefix || words.suffix ? undefined : 0
+  return range ? { block, range } : findWordsIn(blocks, { ...words, position: block?.position ?? 0 }, needed)
 }
 
 const similarBlock = (anchor: CommentAnchor, blocks: readonly ContentBlock[], alike: Similarity): ContentBlock | undefined => {

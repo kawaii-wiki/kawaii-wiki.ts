@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { anchorAt, listBlocks, type ContentBlock, type MarkdownRenderer } from '@kawaii-wiki/core'
-import type { CommentAnchorView, PageComment } from '@/lib/api'
+import type { CommentAnchorView, CommentPlace, PageComment } from '@/lib/api'
 import { threadsOf } from '@/lib/commentThreads'
 import { defaultMarkdownFeatureSettings, rendererForMarkdownFeatures } from '@/lib/markdownEnhance'
 import type { PageComments } from '@/composables/usePageComments'
@@ -37,6 +37,7 @@ export const anchorOn = (markdown: string, words: string, whole = false): Commen
 
 export const pageComments = (initial: PageComment[], patch: Partial<PageComments> = {}): PageComments => {
   const comments = ref(initial)
+  let begunAt: CommentPlace | null = null
   return {
     comments,
     policy: ref({ mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: true }),
@@ -44,6 +45,9 @@ export const pageComments = (initial: PageComment[], patch: Partial<PageComments
     loadedPath: ref('docs/deploy'),
     error: ref(null),
     drafts: new Map(),
+    begunAt: () => begunAt,
+    beginAt: (place) => { begunAt = place },
+    moveDrafts: () => undefined,
     load: async () => undefined,
     threads: computed(() => threadsOf(comments.value)),
     canChange: () => true,

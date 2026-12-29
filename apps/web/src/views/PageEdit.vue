@@ -603,6 +603,7 @@ async function save(): Promise<void> {
       if (path.value !== originalPath.value) {
         const moved = await Api.movePage(originalPath.value, path.value)
         path.value = moved.path
+        comments.moveDrafts(moved.path)
         originalPath.value = moved.path
         originalUpdatedAt.value = moved.updatedAt
       }

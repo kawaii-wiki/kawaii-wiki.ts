@@ -14,6 +14,7 @@ export {
   ANCHOR_STATES,
   anchorAt,
   findAnchor,
+  findPlace,
   findWords,
   findWordsIn,
   locateAnchor,
@@ -23,5 +24,6 @@ export {
   type AnchorState,
   type CommentAnchor,
   type LocatedAnchor,
+  type NamedPlace,
   type TextRange,
 } from './resolve.ts'

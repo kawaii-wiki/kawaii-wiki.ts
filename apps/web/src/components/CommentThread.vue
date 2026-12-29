@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, ref } from 'vue'
 import CommentComposer from '@/components/CommentComposer.vue'
 import CommentItem from '@/components/CommentItem.vue'
+import { useComposerButton } from '@/composables/useComposerButton'
 import type { PageComments } from '@/composables/usePageComments'
 import { isPlaced, type Thread } from '@/lib/commentThreads'
 import { friendlyError } from '@/lib/friendlyErrors'
@@ -17,7 +18,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ show: [thread: Thread]; attach: [thread: Thread] }>()
 
 const { t, formatDateTime } = useI18n()
-const replying = ref(false)
+const replyDraft = `reply:${props.thread.root.id}`
+const { isOpen: replying, takesFocus, button: replyButton, open: reply, close: endReply } = useComposerButton(() => props.comments.drafts, replyDraft)
 const busy = ref(false)
 const error = ref<string | null>(null)
 
@@ -25,13 +27,6 @@ const anchor = computed(() => props.thread.root.anchor)
 const placed = computed(() => isPlaced(props.thread))
 const showsQuote = computed(() => Boolean(anchor.value?.quote) && (!props.beside || anchor.value?.state !== 'attached' || Boolean(anchor.value.exact)))
 const manageable = computed(() => props.comments.canManage(props.thread))
-
-const replyButton = ref<HTMLButtonElement | null>(null)
-const endReply = async (): Promise<void> => {
-  replying.value = false
-  await nextTick()
-  replyButton.value?.focus()
-}
 
 const setResolved = async (resolved: boolean): Promise<void> => {
   busy.value = true
@@ -63,20 +58,20 @@ const setResolved = async (resolved: boolean): Promise<void> => {
     <p v-if="thread.root.resolvedAt" class="text-xs text-[var(--c-text-muted)]">{{ t('resolved', { date: formatDateTime(thread.root.resolvedAt) }) }}</p>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <CommentComposer
-      v-if="replying"
+      v-if="replying && comments.policy.value.writable"
       :path="path"
       :label="t('reply')"
       :submit-label="t('reply')"
       :drafts="comments.drafts"
-      :draft-key="`reply:${thread.root.id}`"
+      :draft-key="replyDraft"
       :send="(body) => comments.add(body, { threadId: thread.root.id })"
       cancellable
-      autofocus
+      :autofocus="takesFocus"
       @sent="endReply"
       @cancel="endReply"
     />
     <div v-else class="flex flex-wrap gap-1">
-      <button v-if="comments.policy.value.writable" ref="replyButton" class="btn-ghost px-2 py-1" type="button" @click="replying = true">{{ t('reply') }}</button>
+      <button v-if="comments.policy.value.writable" ref="replyButton" class="btn-ghost px-2 py-1" type="button" @click="reply">{{ t('reply') }}</button>
       <button v-if="manageable" class="btn-ghost px-2 py-1" type="button" :disabled="busy" @click="setResolved(!thread.root.resolvedAt)">
         {{ thread.root.resolvedAt ? t('reopen') : t('resolve') }}
       </button>

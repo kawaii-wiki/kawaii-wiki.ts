@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** The text of a page with the comments beside it. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { anchorAt, findAnchor, type ContentBlock } from '@kawaii-wiki/core'
+import { anchorAt, findAnchor, findPlace, type ContentBlock } from '@kawaii-wiki/core'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
 import CommentComposer from '@/components/CommentComposer.vue'
 import CommentRail from '@/components/CommentRail.vue'
@@ -11,10 +11,12 @@ import { useQuoteHighlight } from '@/composables/useQuoteHighlight'
 import type { PageComments } from '@/composables/usePageComments'
 import type { CommentPlace } from '@/lib/api'
 import { blockElement, selectedPlace } from '@/lib/blockDom'
+import { newThreadDraft } from '@/lib/commentDrafts'
 import type { Thread } from '@/lib/commentThreads'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { vMarkdownEnhance, type MarkdownFeatureSettings } from '@/lib/markdownEnhance'
+import type { MentionDraft } from '@/lib/mentionDraft'
 
 const props = defineProps<{
   path: string
@@ -165,7 +167,20 @@ const reveal = async (thread: Thread): Promise<boolean> => {
   composing.value = false
   return true
 }
-defineExpose({ reveal, content })
+/** Go on with a comment that was begun in the editor. Returns false when what it is about is not on the screen. */
+const compose = async (begunAt: CommentPlace, draft: MentionDraft): Promise<boolean> => {
+  await nextTick()
+  const found = findPlace(props.blocks, begunAt)
+  const button = found && rail.value?.buttonOf(found.block.id)
+  if (!found || !button || !content.value) return false
+  const { blockId, exact, prefix, suffix } = anchorAt(found)
+  const place = { blockId, ...(found.range ? { exact, prefix, suffix } : {}) }
+  props.comments.drafts.set(newThreadDraft(place), draft)
+  blockElement(content.value, blockId)?.scrollIntoView({ block: 'center' })
+  openAt(blockId, button, place)
+  return true
+}
+defineExpose({ reveal, compose, content })
 
 const newThreadButton = ref<HTMLButtonElement | null>(null)
 const endComposing = async (): Promise<void> => {
@@ -290,7 +305,7 @@ watch([content, () => props.html, byBlock, open], () => {
             :label="t('commentBody')"
             :submit-label="t('postComment')"
             :drafts="comments.drafts"
-            :draft-key="`new:${newPlace.blockId}:${newPlace.exact ?? ''}`"
+            :draft-key="newThreadDraft(newPlace)"
             :send="(body) => comments.add(body, { anchor: newPlace ?? undefined })"
             autofocus
             @sent="endComposing"

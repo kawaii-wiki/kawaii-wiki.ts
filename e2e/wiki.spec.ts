@@ -604,6 +604,21 @@ test('comments stay with their text, are answered on a phone, and are attached a
   await page.keyboard.press('Delete')
   await expect(editorList.getByRole('heading', { name: 'Text no longer on the page' })).toBeVisible()
 
+  // A comment on words that are not saved yet waits for them, and goes on where they are after Save.
+  await page.keyboard.type('Read the handbook, then the handbook of the proxy.')
+  for (let step = 0; step < ' of the proxy.'.length; step += 1) await page.keyboard.press('ArrowLeft')
+  for (let step = 0; step < 'the handbook'.length; step += 1) await page.keyboard.press('Shift+ArrowLeft')
+  await editorList.getByRole('button', { name: 'Comment at the cursor' }).click()
+  await editorList.getByRole('textbox', { name: 'Comment body' }).fill('Which edition?')
+  await editorList.getByRole('button', { name: 'Post comment' }).click()
+  await expect(editorList.getByRole('alert')).toContainText('Save')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(beside.getByRole('textbox', { name: 'Comment body' })).toHaveValue('Which edition?')
+  await beside.getByRole('button', { name: 'Post comment' }).click()
+  await expect(beside.getByText('Which edition?')).toBeVisible()
+  const { comments } = await send('GET', '/api/page/comments?path=commented', owner.token)
+  expect(comments.at(-1)).toMatchObject({ body: 'Which edition?', anchor: { exact: 'the handbook', prefix: 'Read the handbook, then ' } })
+
   await page.goto('/commented')
   await list.getByRole('button', { name: 'Resolve' }).first().click()
   await expect(list.getByRole('button', { name: 'Resolved (1)' })).toBeVisible()

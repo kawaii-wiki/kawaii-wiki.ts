@@ -5,6 +5,7 @@ import CommentComposer from '@/components/CommentComposer.vue'
 import CommentGroups from '@/components/CommentGroups.vue'
 import type { PageComments } from '@/composables/usePageComments'
 import type { CommentPlace } from '@/lib/api'
+import { EDITOR_DRAFT } from '@/lib/commentDrafts'
 import type { Thread } from '@/lib/commentThreads'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
@@ -23,7 +24,11 @@ const emit = defineEmits<{ show: [thread: Thread] }>()
 const { t } = useI18n()
 const { policy } = props.comments
 const heading = ref<HTMLElement | null>(null)
-const place = ref<CommentPlace | null>(null)
+const place = ref<CommentPlace | null>(props.comments.begunAt())
+const setPlace = (next: CommentPlace | null): void => {
+  place.value = next
+  props.comments.beginAt(next)
+}
 const error = ref<string | null>(null)
 const open = computed(() => props.threads.filter(({ root }) => !root.resolvedAt))
 
@@ -40,7 +45,7 @@ const withPlace = async (use: (chosen: CommentPlace) => unknown): Promise<void> 
     error.value = friendlyError(reason)
   }
 }
-const begin = (): Promise<void> => withPlace((chosen) => { place.value = chosen })
+const begin = (): Promise<void> => withPlace(setPlace)
 const attach = (thread: Thread): Promise<void> => withPlace((chosen) => props.comments.attach(thread, chosen))
 
 const reveal = async (threadId: string): Promise<void> => {
@@ -64,12 +69,12 @@ defineExpose({ reveal, focus: () => heading.value?.focus() })
           :label="t('commentBody')"
           :submit-label="t('postComment')"
           :drafts="comments.drafts"
-          draft-key="editor"
+          :draft-key="EDITOR_DRAFT"
           :send="(body) => comments.add(body, { anchor: place ?? undefined })"
           cancellable
           autofocus
-          @sent="place = null"
-          @cancel="place = null"
+          @sent="setPlace(null)"
+          @cancel="setPlace(null)"
         />
       </div>
       <!-- The press must not take the selection out of the editor. -->

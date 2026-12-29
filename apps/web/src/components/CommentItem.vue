@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 import CommentComposer from '@/components/CommentComposer.vue'
+import { useComposerButton } from '@/composables/useComposerButton'
 import { useDialogs } from '@/composables/useDialogs'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import type { PageComments } from '@/composables/usePageComments'
@@ -14,18 +15,12 @@ const props = defineProps<{ comment: PageComment; comments: PageComments; path: 
 const { t, formatDateTime } = useI18n()
 const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
 const dialogs = useDialogs()
-const editing = ref(false)
+const editDraft = `edit:${props.comment.id}`
+const { isOpen: editing, takesFocus, button: editButton, open: edit, close: endEdit } = useComposerButton(() => props.comments.drafts, editDraft, props.comment.body)
 const error = ref<string | null>(null)
 
 // The same Markdown as on pages, which allows no HTML.
 const html = (body: string): string => markdownRenderer.value.renderMarkdown(body).html
-
-const editButton = ref<HTMLButtonElement | null>(null)
-const endEdit = async (): Promise<void> => {
-  editing.value = false
-  await nextTick()
-  editButton.value?.focus()
-}
 
 const remove = async (): Promise<void> => {
   if (!await dialogs.confirm({ message: t('deleteCommentConfirm'), danger: true, confirmLabel: t('delete') })) return
@@ -45,22 +40,22 @@ const remove = async (): Promise<void> => {
       <time :datetime="new Date(comment.createdAt).toISOString()">{{ formatDateTime(comment.createdAt) }}</time>
       <span v-if="comment.importedAt">{{ t('commentImported') }}</span>
       <span v-if="!editing && comments.canChange(comment)" class="ml-auto flex">
-        <button ref="editButton" class="btn-ghost px-2 py-1 text-xs" type="button" @click="editing = true">{{ t('edit') }}</button>
+        <button ref="editButton" class="btn-ghost px-2 py-1 text-xs" type="button" @click="edit">{{ t('edit') }}</button>
         <button class="btn-danger px-2 py-1 text-xs" type="button" @click="remove">{{ t('delete') }}</button>
       </span>
     </div>
     <CommentComposer
-      v-if="editing"
+      v-if="editing && comments.canChange(comment)"
       class="mt-2"
       :path="path"
       :label="t('editComment')"
       :submit-label="t('save')"
       :initial="comment.body"
       :drafts="comments.drafts"
-      :draft-key="`edit:${comment.id}`"
+      :draft-key="editDraft"
       :send="(body) => comments.edit(comment.id, body)"
       cancellable
-      autofocus
+      :autofocus="takesFocus"
       @sent="endEdit"
       @cancel="endEdit"
     />

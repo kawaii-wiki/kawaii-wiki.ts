@@ -1,8 +1,8 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { Api, type CommentPlace, type CommentPolicyView, type PageComment } from '@/lib/api'
+import { draftsOf, moveDrafts } from '@/lib/commentDrafts'
 import { threadsOf, type Thread } from '@/lib/commentThreads'
 import { friendlyError } from '@/lib/friendlyErrors'
-import type { MentionDraft } from '@/lib/mentionDraft'
 import { useAuth } from '@/stores/auth'
 
 const NO_POLICY: CommentPolicyView = { mode: 'authenticated', visible: false, writable: false, groupKey: null, manageable: false }
@@ -16,8 +16,7 @@ export const usePageComments = (path: Readonly<Ref<string>>) => {
   /** The page whose comments are here. */
   const loadedPath = ref<string | null>(null)
   const error = ref<string | null>(null)
-  /** Unsent texts by the place they are written at. They survive closing a panel. */
-  const drafts = new Map<string, MentionDraft>()
+  const kept = () => draftsOf(auth.user?.id ?? null, path.value)
   let latest = 0
 
   const load = async (): Promise<void> => {
@@ -43,7 +42,6 @@ export const usePageComments = (path: Readonly<Ref<string>>) => {
     comments.value = []
     policy.value = NO_POLICY
     loadedPath.value = null
-    drafts.clear()
     void load()
   }, { immediate: true })
 
@@ -61,7 +59,13 @@ export const usePageComments = (path: Readonly<Ref<string>>) => {
     loading,
     loadedPath,
     error,
-    drafts,
+    /** Unsent texts by the field they are written in. They survive closing a panel and leaving the view. */
+    get drafts() { return kept().texts },
+    /** What the comment that was begun in the editor is about. */
+    begunAt: () => kept().place,
+    beginAt: (place: CommentPlace | null): void => { kept().place = place },
+    /** Before `path` changes because the page was moved. */
+    moveDrafts: (to: string): void => moveDrafts(auth.user?.id ?? null, path.value, to),
     load,
     threads: computed(() => threadsOf(comments.value)),
     canChange: (comment: PageComment): boolean => !comment.deleted && (auth.isAdmin || isAuthor(comment)),

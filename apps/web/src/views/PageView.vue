@@ -13,6 +13,7 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { attachmentsForPage } from '@/lib/assets'
 import { settingsFromLink } from '@/lib/bases'
+import { EDITOR_DRAFT, hasText } from '@/lib/commentDrafts'
 import { commentIdFromHash, isPlaced, threadWith, type Thread } from '@/lib/commentThreads'
 import { usePageComments } from '@/composables/usePageComments'
 import { setPageMeta } from '@/lib/meta'
@@ -132,6 +133,16 @@ watch([() => route.hash, comments.loadedPath, body], async ([hash, loaded, eleme
     await comments.load()
     await showComment(id)
   }
+}, { flush: 'post' })
+
+/** A comment on words that were not saved yet, begun in the editor, goes on here after the page was saved. */
+watch([comments.loadedPath, body], async ([loaded, element]) => {
+  const place = comments.begunAt()
+  const draft = comments.drafts.get(EDITOR_DRAFT)
+  if (!loaded || !element || !place || !hasText(draft) || !comments.policy.value.writable || commentIdFromHash(route.hash)) return
+  if (!await element.compose(place, draft) && !commentSection.value?.compose(draft)) return
+  comments.drafts.delete(EDITOR_DRAFT)
+  comments.beginAt(null)
 }, { flush: 'post' })
 
 async function setGraphVisible(next: boolean): Promise<void> {

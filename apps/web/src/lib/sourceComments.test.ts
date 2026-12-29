@@ -65,7 +65,7 @@ describe('comments in Markdown source', () => {
     const [text] = blocks
     const place = (from: number, to: number) =>
       placeAtCursor(EditorState.create({ doc: page, selection: { anchor: from, head: to } }), { blocks, marks: [] })!
-    for (let index = 0, from = page.indexOf('the cache'), onPage = -1; from >= 0; index += 1, from = page.indexOf('the cache', from + 1)) {
+    for (let from = page.indexOf('the cache'), onPage = -1; from >= 0; from = page.indexOf('the cache', from + 1)) {
       onPage = text!.text.indexOf('the cache', onPage + 1)
       // Also with a space beside the words, and with the markup around them.
       for (const [start, end] of [[from, from + 9], [from - 1, from + 9], [from, from + 10]] as const) {

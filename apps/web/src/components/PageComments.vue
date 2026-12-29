@@ -6,8 +6,10 @@ import CommentGroups from '@/components/CommentGroups.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import type { PageComments } from '@/composables/usePageComments'
+import { hasText, PAGE_DRAFT } from '@/lib/commentDrafts'
 import { threadWith, type Thread } from '@/lib/commentThreads'
 import { useI18n } from '@/lib/i18n'
+import type { MentionDraft } from '@/lib/mentionDraft'
 import { useAuth } from '@/stores/auth'
 
 const props = defineProps<{ path: string; comments: PageComments }>()
@@ -39,7 +41,16 @@ const reveal = async (commentId: string): Promise<void> => {
   element?.scrollIntoView({ block: 'center' })
   element?.focus({ preventScroll: true })
 }
-defineExpose({ reveal })
+
+const continued = ref(0)
+/** Go on with a text that was begun elsewhere. Returns false when another one is in the field. */
+const compose = (draft: MentionDraft): boolean => {
+  if (hasText(props.comments.drafts.get(PAGE_DRAFT))) return false
+  props.comments.drafts.set(PAGE_DRAFT, draft)
+  continued.value += 1
+  return true
+}
+defineExpose({ reveal, compose })
 </script>
 
 <template>
@@ -72,13 +83,14 @@ defineExpose({ reveal })
 
     <CommentComposer
       v-if="policy.writable"
-      :key="path"
+      :key="`${continued}:${path}`"
       class="comments-form mt-4"
       :path="path"
       :label="t('commentBody')"
       :submit-label="t('postComment')"
       :drafts="comments.drafts"
-      draft-key="page"
+      :draft-key="PAGE_DRAFT"
+      :autofocus="continued > 0"
       :send="(body) => comments.add(body)"
       @sent="shown = 'open'"
     />

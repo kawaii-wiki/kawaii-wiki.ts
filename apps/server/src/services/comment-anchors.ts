@@ -7,27 +7,19 @@ import {
   conflict,
   type ContentBlock,
   err,
-  findWords,
-  findWordsIn,
+  findPlace,
   followAnchors,
   listBlocks,
   locateAnchor,
-  MAX_ANCHOR_TEXT,
+  type NamedPlace,
   ok,
-  plainTextOf,
   type Result,
   sameAnchor,
 } from '@kawaii-wiki/core'
 import type { CommentAnchorRecord, CommentRepository } from '../repositories/comments.ts'
 
 /** What a client says about the place. The words are then taken from the page, not from the client. */
-export interface CommentPlaceInput {
-  readonly blockId: string
-  /** The selected words, or nothing for the whole block. */
-  readonly exact?: string
-  readonly prefix?: string
-  readonly suffix?: string
-}
+export type CommentPlaceInput = NamedPlace
 
 /** Where the comment is on the page as it is now. */
 export interface CommentAnchorView extends CommentAnchor {
@@ -43,19 +35,7 @@ export const anchorView = (record: CommentAnchorRecord, blocks: readonly Content
 }
 
 export const placeComment = (renderedHtml: string, input: CommentPlaceInput): Result<CommentAnchor, AppError> => {
-  const blocks = listBlocks(renderedHtml)
-  const block = blocks.find(({ id }) => id === input.blockId)
-  const words = {
-    exact: plainTextOf(input.exact ?? '').text.slice(0, MAX_ANCHOR_TEXT),
-    prefix: input.prefix ?? '',
-    suffix: input.suffix ?? '',
-  }
-  if (!words.exact) return block ? ok(anchorAt({ block, range: null })) : err(placeGone())
-  const range = block && findWords(block.text, words)?.range
-  // Somebody may have edited the block since the page was read, and with it the id. Then what
-  // stands around the words has to agree, if the client says what that was.
-  const needed = words.prefix || words.suffix ? undefined : 0
-  const place = range ? { block, range } : findWordsIn(blocks, { ...words, position: block?.position ?? 0 }, needed)
+  const place = findPlace(listBlocks(renderedHtml), input)
   return place ? ok(anchorAt(place)) : err(placeGone())
 }
 

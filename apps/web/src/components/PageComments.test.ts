@@ -38,6 +38,28 @@ describe('PageComments', () => {
     expect(wrapper.text()).toContain('The text has changed since.')
   })
 
+  test('shows unsent answers and changes again, without taking the focus', async () => {
+    const drafts = new Map([
+      ['reply:c1', { text: 'Yes, since', people: new Map() }],
+      ['edit:c2', { text: 'Changed, but not', people: new Map() }],
+      ['edit:c3', { text: 'As before', people: new Map() }],
+    ])
+    const wrapper = show([comment(), comment({ id: 'c2' }), comment({ id: 'c3', body: 'As before' })], { drafts })
+    await flushPromises()
+    expect(wrapper.findAll('.comment-thread textarea').map(({ element }) => (element as HTMLTextAreaElement).value)).toEqual(['Yes, since', 'Changed, but not'])
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  test('goes on with a text that has no other place, but not over another one', async () => {
+    const wrapper = show([])
+    const field = () => wrapper.get<HTMLTextAreaElement>('.comments-form textarea').element
+    expect(wrapper.vm.compose({ text: 'Begun in the editor', people: new Map() })).toBe(true)
+    await flushPromises()
+    expect(field().value).toBe('Begun in the editor')
+    expect(document.activeElement).toBe(field())
+    expect(wrapper.vm.compose({ text: 'Another', people: new Map() })).toBe(false)
+  })
+
   test('replies in the thread', async () => {
     const add = vi.fn().mockResolvedValue(comment({ id: 'c2', threadId: 'c1' }))
     const wrapper = show([comment()], { add })
