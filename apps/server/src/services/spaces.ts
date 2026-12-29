@@ -57,6 +57,8 @@ export interface SpaceView {
   readonly role: SpaceRole | null
   readonly publicSharing: boolean
   readonly aiPolicy: SpaceAiPolicy
+  /** Place in the order that administrators gave the spaces, 0 without one. */
+  readonly position: number
   /** Pages that the reader can see. */
   readonly pages: number
   readonly createdAt: number | null
@@ -141,6 +143,7 @@ export interface SpaceService {
   requirePurge(principal: Principal | null, key: string): Promise<Result<SpaceRecord, AppError>>
   /** Forget a space whose pages are gone. */
   forget(key: string): Promise<void>
+  /** Set-up spaces that are not named come after the others. */
   setOrder(principal: Principal | null, keys: readonly string[]): Promise<Result<SpaceView[], AppError>>
   members(principal: Principal | null, key: string): Promise<Result<SpaceMemberView[], AppError>>
   /** People and groups that can be added. */
@@ -235,6 +238,10 @@ const settingsOf = (space: SpaceRecord | undefined): SpaceSettings => {
   }
 }
 
+/** One's own space comes first, and what has no place in the order comes last. */
+const rank = ({ type, position }: Pick<SpaceView, 'type' | 'position'>): number =>
+  type === 'personal' ? 0 : position || Number.MAX_SAFE_INTEGER
+
 const missingSpace = (key: string): AppError => notFound(`No space "${key}"`)
 const changedMeanwhile = conflict('This space was changed at the same time; try again')
 
@@ -273,28 +280,24 @@ export const createSpaceService = ({
       if (!includes(space, role, inSpace.length)) return null
       const { publicSharing, aiPolicy } = settingsOf(space)
       return {
+        key,
+        name: space.name,
+        description: space.description,
+        icon: space.icon,
+        type: space.type === 'team' && isDefault(key) ? 'default' as const : space.type,
+        access: space.type === 'personal' ? 'members' as const : space.access,
+        state: space.state,
+        owner: now && space.ownerId ? { id: space.ownerId, name: names.get(space.ownerId) ?? null } : null,
+        role,
+        publicSharing,
+        aiPolicy,
         position: space.position,
-        view: {
-          key,
-          name: space.name,
-          description: space.description,
-          icon: space.icon,
-          type: space.type === 'team' && isDefault(key) ? 'default' as const : space.type,
-          access: space.type === 'personal' ? 'members' as const : space.access,
-          state: space.state,
-          owner: now && space.ownerId ? { id: space.ownerId, name: names.get(space.ownerId) ?? null } : null,
-          role,
-          publicSharing,
-          aiPolicy,
-          pages: inSpace.length,
-          createdAt: spaces.has(key) ? space.createdAt : null,
-          updatedAt: inSpace.reduce((latest, { updatedAt }) => Math.max(latest, updatedAt), space.updatedAt),
-        },
+        pages: inSpace.length,
+        createdAt: spaces.has(key) ? space.createdAt : null,
+        updatedAt: inSpace.reduce((latest, { updatedAt }) => Math.max(latest, updatedAt), space.updatedAt),
       }
     }))
-    return views.flatMap((entry) => entry ?? [])
-      .sort((a, b) => a.position - b.position || a.view.key.localeCompare(b.view.key))
-      .map(({ view }) => view)
+    return views.flatMap((view) => view ?? []).sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key))
   }
 
   const viewOf = async (principal: Principal | null, key: string): Promise<SpaceView | undefined> =>
@@ -574,11 +577,12 @@ export const createSpaceService = ({
     async setOrder(principal, keys) {
       const allowed = requirePermission(principal, 'admin:access')
       if (!allowed.ok) return allowed
-      const known = new Set((await this.list(principal)).filter(({ type }) => type !== 'personal').map(({ key }) => key))
+      const known = (await this.list(principal)).filter(({ type }) => type !== 'personal')
       const wanted = [...new Set(keys)]
-      const unknown = wanted.find((key) => !known.has(key))
+      const unknown = wanted.find((key) => !known.some((space) => space.key === key))
       if (unknown !== undefined) return err(missingSpace(unknown))
-      const ordered = [...wanted, ...[...known].filter((key) => !wanted.includes(key))]
+      const others = known.filter(({ key, createdAt }) => createdAt !== null && !wanted.includes(key)).map(({ key }) => key)
+      const ordered = [...wanted, ...others]
       for (const [index, key] of ordered.entries()) {
         const changed = await change(key, async () => ok({ changes: { position: index + 1 } }))
         if (!changed.ok) return changed
