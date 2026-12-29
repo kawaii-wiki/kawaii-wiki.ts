@@ -111,7 +111,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     if (asset) {
       const { filename, folder } = parseJson<StagedAsset>(start.data)
       if (asset.filename !== filename || asset.folder !== normalizeAssetFolder(folder)) return void await work.change(start, keep('changed-here'))
-      if (await target.isAssetUsed(asset.storageName)) return void await work.change(start, keep('in-use'))
+      if (await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)) return void await work.change(start, keep('in-use'))
     }
     const item = await work.change(start, { state: 'withdrawing' })
     if (asset) {

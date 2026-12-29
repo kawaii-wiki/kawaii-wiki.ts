@@ -157,6 +157,30 @@ describe('a rollback', () => {
     expect(await contentOf(server, 'mine')).toStartWith('Mine')
   }, TIMEOUT_MS)
 
+  test('keeps the files that something in the wiki still shows', async () => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    const names = ['cover', 'comment', 'trash', 'template', 'logo', 'unused']
+    const files = Object.fromEntries(names.map((name) => [`${name}.png`, PNG]))
+    const job = await importArchive(server, { 'a.md': '---\ncoverUrl: cover.png\n---\nText', ...files })
+    const urls = Object.fromEntries(rows(server, 'SELECT filename, storage_name FROM assets')
+      .map(({ filename, storage_name: name }) => [String(filename).replace('.png', ''), `/assets/${name}`]))
+    expect(valueOf(await services.pages.getByPath('a')).coverUrl).toBe(urls.cover!)
+    await edit(server, 'a', 'By a person, with the same cover')
+    await create(server, 'mine', 'Mine')
+    valueOf(await services.comments.create('mine', `See ![](${urls.comment})`, admin))
+    await create(server, 'old', `Old ![](${urls.trash})`)
+    valueOf(await services.pages.archive('old', admin))
+    valueOf(await services.templates.create(admin, { name: 'Template', content: `![](${urls.template})` }))
+    valueOf(await services.settings.update(admin, { logoUrl: urls.logo }))
+
+    const back = await run(server, job.id, 'rollBack')
+    expect(await results(server, back.id)).toEqual({
+      a: 'kept: changed-here', ...Object.fromEntries(names.map((name) => [`${name}.png`, 'kept: in-use'])), 'unused.png': 'withdrawn',
+    })
+    expect(rows(server, 'SELECT filename FROM assets WHERE deleted_at IS NOT NULL')).toEqual([{ filename: 'unused.png' }])
+  }, TIMEOUT_MS)
+
   test('of a later job makes the earlier one current again', async () => {
     const server = await setup()
     const first = await importArchive(server, { 'a.md': 'One' })

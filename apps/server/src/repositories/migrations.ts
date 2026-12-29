@@ -233,6 +233,11 @@ export interface MigrationRepository {
 
   /** What people have added to a page, also when its text is as it was imported. */
   usesOfPage(pageId: string, path: string): Promise<PageUse[]>
+  /**
+   * Whether something names a file by its id that does not count as using it:
+   * the cover of a page, a comment, a template, or a page in the trash.
+   */
+  isFileMentioned(assetId: string): Promise<boolean>
 }
 
 export interface ContentOriginRepository {

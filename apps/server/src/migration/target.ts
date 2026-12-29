@@ -54,7 +54,8 @@ export interface MigrationTarget {
   assetMaxBytes(): number
   assetById(id: string): Promise<AssetView | null>
   trashedAssetById(id: string): Promise<AssetView | null>
-  isAssetUsed(storageName: string): Promise<boolean>
+  /** By a page, a Base or as the logo of the wiki. */
+  isAssetUsed(asset: AssetView): Promise<boolean>
   storageNameFor(id: string, filename: string, mime: string): string
   assetUrl(storageName: string): string
   createAsset(asset: NewAsset, principal: Principal): Promise<Result<AssetView, AppError>>
@@ -119,7 +120,8 @@ export const createMigrationTarget = ({
       const asset = await services.assets.findDeletedById(id, READER)
       return asset.ok ? asset.value : null
     },
-    isAssetUsed: async (storageName) => (await services.assets.accessPaths(storageName)).length > 0,
+    isAssetUsed: async ({ id, storageName }) =>
+      services.settings.public().logoUrl.includes(id) || (await services.assets.accessPaths(storageName)).length > 0,
     storageNameFor: (id, filename, mime) => assetStorage.storageNameForUpload(id, fileOf({ bytes: new Uint8Array(), filename, mime }), mime),
     assetUrl: (storageName) => assetStorage.url(storageName),
     async createAsset({ id, filename, storageName, folder, mime, bytes }, principal) {

@@ -1,6 +1,7 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, lt, lte, ne, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
+  baseCells,
   baseRows,
   bases,
   contentOrigins,
@@ -10,7 +11,9 @@ import {
   pageComments,
   pageRedirects,
   pageReviews,
+  pages,
   pageShares,
+  pageTemplates,
 } from '../schema.ts'
 import type {
   ContentOriginRepository,
@@ -197,6 +200,14 @@ export const createSqliteMigrationRepository = (db: DB): MigrationRepository => 
       if (db.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId)).limit(1).get()
         || db.select({ id: baseRows.pageId }).from(baseRows).where(eq(baseRows.pageId, pageId)).limit(1).get()) uses.push('base')
       return uses
+    },
+    async isFileMentioned(assetId) {
+      const names = (column: Column): SQL => like(column, `%${assetId}%`)
+      return db.select({ id: pages.id }).from(pages)
+        .where(or(names(pages.coverUrl), and(ne(pages.lifecycle, 'active'), names(pages.content)))).limit(1).get() !== undefined
+        || db.select({ id: pageComments.id }).from(pageComments).where(names(pageComments.body)).limit(1).get() !== undefined
+        || db.select({ id: pageTemplates.id }).from(pageTemplates).where(names(pageTemplates.content)).limit(1).get() !== undefined
+        || db.select({ id: baseCells.rowId }).from(baseCells).where(names(baseCells.value)).limit(1).get() !== undefined
     },
   }
 }
