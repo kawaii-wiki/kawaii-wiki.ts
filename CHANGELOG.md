@@ -3,6 +3,35 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [1.0.38] - 2026-12-29
+
+### Added
+
+- People connected to different server instances can edit the same page
+  together, on SQLite, PostgreSQL, and MySQL. The instances share the editing
+  session through the database, which gains two tables at startup. On libSQL a
+  session stays within one instance.
+- Shared editing continues after a server restart, including edits that were
+  not saved yet.
+- `fields=summary` on the page list, popular pages, and profile routes leaves
+  out the text of the pages.
+
+### Changed
+
+- The web app lists pages without loading their text, and shows wikis of more
+  than 1,000 pages completely.
+- What the server refuses is explained in the interface language, in English
+  and Japanese. A wrong password says so instead of asking you to sign in.
+
+### Fixed
+
+- Pages with a non-ASCII path can be downloaded and printed.
+- Drafts, restricted pages, and pages of a private wiki can be downloaded and
+  printed by the people who may read them.
+- Exported HTML names its language.
+- A shared editing session no longer ends when a manual save and an autosave
+  happen at the same moment.
+
 ## [1.0.37] - 2026-12-29
 
 ### Security
