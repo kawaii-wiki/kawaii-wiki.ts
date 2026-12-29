@@ -657,7 +657,7 @@ export const createApp = ({
       publishAutomation,
       enforceCommentLimit,
     }))
-    .use(createBaseRoutes({ pageWriteEffects, enforceBaseLimit }))
+    .use(createBaseRoutes({ logger, pageWriteEffects, enforceBaseLimit }))
     .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
     .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))

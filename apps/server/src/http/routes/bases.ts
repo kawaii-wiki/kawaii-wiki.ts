@@ -6,8 +6,13 @@ import { contentDisposition } from '../content-disposition.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import type { BaseApp } from '../base.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
+import type { StructuredLogger } from '../../observability/logging.ts'
+
+/** A query that takes longer is logged, so that a Base that has grown too large is noticed. */
+const SLOW_QUERY_MS = 1_000
 
 export interface BaseRoutesContext {
+  readonly logger: StructuredLogger
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly enforceBaseLimit: (kind: 'query' | 'export' | 'import', request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
 }
@@ -33,7 +38,7 @@ const selection = {
 
 const withoutHtml = ({ renderedHtml: _html, toc: _toc, ...page }: PageRecord) => page
 
-export const createBaseRoutes = ({ pageWriteEffects, enforceBaseLimit }: BaseRoutesContext) => (app: BaseApp) =>
+export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }: BaseRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/bases', async ({ services, principal }) => ({ bases: unwrap(await services.bases.list(principal)) }))
     .post('/api/bases', async ({ body, services, principal }) => ({ base: unwrap(await services.bases.create(principal, body)) }), {
@@ -101,7 +106,18 @@ export const createBaseRoutes = ({ pageWriteEffects, enforceBaseLimit }: BaseRou
     // A query can be long, so it is sent like a form although it changes nothing.
     .post('/api/bases/:id/query', async ({ params, body, services, principal, request, server }) => {
       enforceBaseLimit('query', request, server, principal)
-      return unwrap(await services.bases.query(principal, params.id, body))
+      const started = performance.now()
+      const result = await services.bases.query(principal, params.id, body)
+      const milliseconds = Math.round(performance.now() - started)
+      if (milliseconds >= SLOW_QUERY_MS) {
+        // No values or filter texts: a log is read by others than the person who asked.
+        logger.warn({
+          type: 'bases', action: 'slow_query', baseId: params.id, milliseconds, refused: !result.ok,
+          sorted: body.sorts !== undefined, grouped: body.groupBy !== undefined, totals: body.aggregates !== undefined, filtered: body.filter !== undefined,
+          view: body.view,
+        })
+      }
+      return unwrap(result)
     }, {
       params: baseId,
       body: t.Object({

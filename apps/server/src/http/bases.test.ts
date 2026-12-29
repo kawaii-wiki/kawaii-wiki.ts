@@ -301,3 +301,44 @@ test('webhooks hear of changes to a Base, and nothing of a file that is saved fr
   expect(sent.map(({ type }) => type)).toEqual(expect.arrayContaining(['base.create', 'base.row.create', 'page.created']))
   expect(sent.some(({ type }) => type === 'base.export')).toBe(false)
 }, TIMEOUT_MS)
+
+test('no route tells a reader anything of a row that is hidden from them', async () => {
+  const context = await start()
+  const { admin, register, hide, must } = context
+  const reader = await register('reader')
+  const { base, pages, tag, secret } = await library(context)
+  await hide(reader, 'books/secret')
+
+  const query = `/api/bases/${base.id}/query`
+  const answers: Array<[string, Answer]> = []
+  const ask = async (method: string, path: string, body?: unknown): Promise<any> => {
+    const answer = await reader.send(method, path, body)
+    answers.push([`${method} ${path} ${JSON.stringify(body ?? '')}`, answer])
+    return answer.body
+  }
+  await ask('GET', `/api/bases/${base.id}`)
+  expect(await ask('POST', query, { count: true, sorts: [{ property: pages, direction: 'asc' }], aggregates: [{ property: pages, function: 'sum' }] }))
+    .toMatchObject({ total: 2, aggregates: [{ value: 300 }] })
+  await ask('POST', query, { groupBy: [tag] })
+  expect(await ask('POST', query, { count: true, filter: { property: pages, operator: 'is', value: 7 } })).toMatchObject({ total: 0, rows: [] })
+  expect(await ask('POST', query, { count: true, search: 'Secret' })).toMatchObject({ total: 0, rows: [] })
+  expect((await reader.send('GET', `/api/bases/${base.id}/rows/${secret.id}`)).status).toBe(404)
+  expect((await reader.send('PATCH', `/api/bases/${base.id}/rows/${secret.id}`, { values: { [pages]: 1 } })).status).toBe(404)
+  await ask('GET', '/api/page/bases?path=books')
+  await ask('GET', '/api/pages?rows=exclude')
+  await ask('GET', `/api/bases/${base.id}/pages?q=secret`)
+  await ask('GET', '/api/search?q=Secret')
+  for (const [request, answer] of answers) {
+    // A search says back what was searched for; that is the reader's own word, not the row's.
+    const { query: _asked, ...body } = answer.body
+    const text = JSON.stringify(body)
+    expect([request, answer.status]).toEqual([request, 200])
+    expect([request, text.includes('books/secret') || text.includes('"Secret"') ? text : '']).toEqual([request, ''])
+  }
+  const csv = await context.request(reader.token, 'POST', `/api/bases/${base.id}/export`, {})
+  expect(await csv.text()).not.toMatch(/Secret|books\/secret|,7,/)
+
+  // The routes are part of the description of the API.
+  const described = await must(admin.send('GET', '/api/openapi.json'))
+  expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(['/api/bases/{id}/query', '/api/bases/{id}/export', '/api/bases/{id}/rows/{rowId}']))
+}, TIMEOUT_MS)
