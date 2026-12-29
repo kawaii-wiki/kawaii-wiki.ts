@@ -16,7 +16,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -89,7 +89,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -123,7 +123,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -160,7 +160,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -168,7 +168,9 @@ jobs:
       - name: Run MySQL contract
         env:
           # Root: the contract harness creates/drops a database per test file.
-          KAWAII_WIKI_TEST_MYSQL_URL: mysql://root:wiki@127.0.0.1:3306/wiki
+          # TLS (the image's self-signed certificate): mysql2 no longer fetches the
+          # server's RSA key over plaintext, so a cold login needs it.
+          KAWAII_WIKI_TEST_MYSQL_URL: mysql://root:wiki@127.0.0.1:3306/wiki?ssl=%7B%22rejectUnauthorized%22%3Afalse%7D
         # One file at a time: each provisions its own 35-table database, so
         # running them together serialises MySQL DDL and starves per-file setup.
         run: |
@@ -203,7 +205,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

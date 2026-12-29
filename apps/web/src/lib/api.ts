@@ -9,7 +9,7 @@
  * type. Rather than narrow that union at every call site, we state the expected
  * success shape once per method via `call<T>()` and unwrap Eden's envelope here.
  */
-import { treaty } from '@elysiajs/eden'
+import { treaty } from '@elysia/eden'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { App } from '@kawaii-wiki/server/app'
 import type {

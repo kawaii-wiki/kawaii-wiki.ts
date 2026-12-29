@@ -1,6 +1,6 @@
 import { Elysia } from 'elysia'
-import { cors } from '@elysiajs/cors'
-import { jwt } from '@elysiajs/jwt'
+import { cors } from '@elysia/cors'
+import { jwt } from '@elysia/jwt'
 import type { Principal } from '@kawaii-wiki/core'
 import type { Env } from '../env.ts'
 import type { Services } from '../services/index.ts'

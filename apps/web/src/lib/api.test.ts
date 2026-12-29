@@ -11,7 +11,7 @@ const eden = vi.hoisted(() => {
   }
 })
 
-vi.mock('@elysiajs/eden', () => ({
+vi.mock('@elysia/eden', () => ({
   treaty: eden.treaty,
 }))
 

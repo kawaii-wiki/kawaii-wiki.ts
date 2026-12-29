@@ -48,6 +48,28 @@ title: Demo
     expect(frame?.src).toContain('autoplay=1')
   })
 
+  test('renders Mermaid fences as inert SVG and flags invalid ones', async () => {
+    const settings = { enableMath: false, enableEmoji: true, enableMermaid: true, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' } as const
+    const root = document.createElement('div')
+    root.innerHTML = rendererForMarkdownFeatures(settings).renderMarkdown(`\`\`\`mermaid
+flowchart LR
+  A["開始<script>alert(1)</script>"] --> B[終了]
+  click B "javascript:alert(1)"
+\`\`\`
+
+\`\`\`mermaid
+flowchart LR
+  A -->
+\`\`\``).html
+
+    enhanceRenderedMarkdown(root, settings)
+    await vi.waitFor(() => expect(root.querySelector('[data-mermaid-error]')).not.toBeNull(), { timeout: 10_000 })
+    const svg = root.querySelector('.wiki-mermaid-rendered svg')
+    expect(svg?.textContent).toContain('終了')
+    expect(root.querySelector('script')).toBeNull()
+    expect(root.innerHTML).not.toContain('href="javascript:')
+  }, 15_000)
+
   test('hydrates YouTube latest placeholders from the API', async () => {
     vi.spyOn(Api, 'youtubeLatest').mockResolvedValue({
       channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa',

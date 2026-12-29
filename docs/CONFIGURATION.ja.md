@@ -25,6 +25,8 @@
 | `DATABASE_POOL_MAX` | ドライバ既定 | Postgres または MySQL のプール接続数の上限 |
 | `KAWAII_WIKI_FTS_TOKENIZER` | `unicode61` | `unicode61` または `trigram`。既存のインデックスを変更する前にバックアップ推奨 |
 
+TLSなしのMySQLでは、サーバーの再起動後などに `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` でログインに失敗することがあります。暗号化していない接続ではサーバーのRSA公開鍵を取得しなくなったためです。`DATABASE_SSL` を `true` または `require` にしてください。TLSを使えない場合は、`DATABASE_URL` に `?serverPublicKey=<URLエンコードしたPEM>` を付けてサーバーの鍵を固定します。代わりに `?allowPublicKeyRetrieval=true` を付けると以前の動作に戻りますが、通信経路上の第三者がデータベースのパスワードを復元できるようになります。
+
 ## 検索
 
 | 変数 | デフォルト | 用途 |

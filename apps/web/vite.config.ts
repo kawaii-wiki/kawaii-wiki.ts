@@ -2,7 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
-import unoConfig from './uno.config'
+import unoConfig from './uno.config.ts'
 
 export default defineConfig({
   base: '/ui/',
@@ -28,34 +28,42 @@ export default defineConfig({
     strictPort: false,
   },
   build: {
-    chunkSizeWarningLimit: 3500,
-    rollupOptions: {
+    chunkSizeWarningLimit: 750,
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes('/node_modules/')) return undefined
-          if (
-            id.includes('/@codemirror/')
-            || id.includes('/codemirror/')
-            || id.includes('/y-codemirror.next/')
-          ) return 'vendor-editor'
-          if (
-            id.includes('/yjs/')
-            || id.includes('/y-protocols/')
-            || id.includes('/y-websocket/')
-            || id.includes('/lib0/')
-          ) return 'vendor-collab'
-          if (id.includes('/mermaid/')) return 'vendor-mermaid'
-          if (id.includes('/katex/') || id.includes('/markdown-it-katex/')) return 'vendor-katex'
-          if (id.includes('/highlight.js/')) return 'vendor-highlight'
-          if (id.includes('/markdown-it')) return 'vendor-markdown'
-          if (id.includes('/@simplewebauthn/')) return 'vendor-auth'
-          if (
-            id.includes('/@vue/')
-            || id.includes('/vue/')
-            || id.includes('/vue-router/')
-            || id.includes('/pinia/')
-          ) return 'vendor-vue'
-          return undefined
+        codeSplitting: {
+          groups: [
+            {
+              // Mermaid is absent on purpose: it already splits itself per
+              // diagram type, and one merged chunk would also capture Vite's
+              // preload helper, making every page download it up front.
+              name(id) {
+                if (!id.includes('/node_modules/')) return null
+                if (
+                  id.includes('/@codemirror/')
+                  || id.includes('/codemirror/')
+                  || id.includes('/y-codemirror.next/')
+                ) return 'vendor-editor'
+                if (
+                  id.includes('/yjs/')
+                  || id.includes('/y-protocols/')
+                  || id.includes('/y-websocket/')
+                  || id.includes('/lib0/')
+                ) return 'vendor-collab'
+                if (id.includes('/katex/')) return 'vendor-katex'
+                if (id.includes('/highlight.js/')) return 'vendor-highlight'
+                if (id.includes('/markdown-it')) return 'vendor-markdown'
+                if (id.includes('/@simplewebauthn/')) return 'vendor-auth'
+                if (
+                  id.includes('/@vue/')
+                  || id.includes('/vue/')
+                  || id.includes('/vue-router/')
+                  || id.includes('/pinia/')
+                ) return 'vendor-vue'
+                return null
+              },
+            },
+          ],
         },
       },
     },
