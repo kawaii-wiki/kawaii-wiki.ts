@@ -17,6 +17,7 @@ export type Action =
   | 'page:write'
   | 'page:delete'
   | 'page:move'
+  | 'page:review'
   | 'asset:read'
   | 'asset:write'
   | 'asset:delete'
@@ -73,6 +74,7 @@ const MATRIX: Record<Role, ReadonlySet<Action>> = {
     'page:write',
     'page:delete',
     'page:move',
+    'page:review',
     'asset:read',
     'asset:write',
     'asset:delete',
@@ -87,6 +89,7 @@ const MATRIX: Record<Role, ReadonlySet<Action>> = {
     'page:write',
     'page:delete',
     'page:move',
+    'page:review',
     'asset:read',
     'asset:write',
     'asset:delete',

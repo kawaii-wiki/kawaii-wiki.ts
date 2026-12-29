@@ -336,6 +336,7 @@ export const createAdminRoutes = ({
             t.Literal('page:write'),
             t.Literal('page:delete'),
             t.Literal('page:move'),
+            t.Literal('page:review'),
             t.Literal('asset:read'),
             t.Literal('asset:write'),
             t.Literal('asset:delete'),
