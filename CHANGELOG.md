@@ -3,6 +3,27 @@
 All notable changes are documented here. This project follows Semantic
 Versioning; API compatibility details are in `docs/API.md`.
 
+## [1.0.39] - 2026-12-29
+
+### Changed
+
+- Editing a page opens with the text on the first screen. Attachments follow
+  below it, and the page settings are a step of their own that the browser's
+  back button leaves without losing the draft.
+- The title of a page has the whole width, with the actions below it. Headings
+  in the text are not larger than the title.
+- Inline code and quotations appear without added marks, and quotations are no
+  longer slanted.
+
+### Fixed
+
+- Text, code, controls, and focus rings reach the WCAG AA contrast in every
+  theme preset, light and dark, with any accent colour. A chosen accent is
+  lightened or darkened where it is used for text.
+- The search page has a heading, and its results are plain options for screen
+  readers. The comparison in the page history scrolls by keyboard.
+- The links to the documentation open the documentation again.
+
 ## [1.0.38] - 2026-12-29
 
 ### Added

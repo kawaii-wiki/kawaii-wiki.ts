@@ -99,7 +99,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', syncPanelFromHash
                 :key="panel.id"
                 :href="`#${panel.id}`"
                 class="block rounded-md px-3 py-2.5 text-sm font-medium"
-                :class="activePanelId === panel.id ? 'bg-[var(--c-accent)] text-white' : 'text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)] hover:text-[var(--c-text)]'"
+                :class="activePanelId === panel.id ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : 'text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)] hover:text-[var(--c-text)]'"
                 :aria-current="activePanelId === panel.id ? 'page' : undefined"
                 @click.prevent="activatePanel(panel.id)"
               >

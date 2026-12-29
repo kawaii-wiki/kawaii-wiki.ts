@@ -51,7 +51,7 @@ async function rebuildSearchIndex(): Promise<void> {
 <template>
   <section class="space-y-6">
     <h2 class="text-xl font-semibold">{{ t('adminStats') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingStats')" title :lines="4" />
     <div v-if="stats" class="grid grid-cols-3 gap-4 max-w-xl">
       <div class="card p-4">
@@ -110,7 +110,7 @@ async function rebuildSearchIndex(): Promise<void> {
             v-for="page in analytics.topPages"
             :key="page.path"
             :to="'/' + page.path"
-            class="flex items-center justify-between gap-3 rounded-md px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-800"
+            class="flex items-center justify-between gap-3 rounded-md px-2 py-1 hover:bg-[var(--c-surface-muted)]"
           >
             <span class="truncate font-mono text-sm">/{{ page.path }}</span>
             <span class="text-sm text-[var(--c-text-muted)]">{{ page.views }}</span>

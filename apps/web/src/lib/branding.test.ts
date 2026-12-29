@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 import { defaultPublicSettings } from '@kawaii-wiki/core'
 import type { PublicSettings } from './api'
+import { initTheme } from '@/composables/useTheme'
 import { applyBranding } from './branding'
 
 const makeSettings = (overrides: Partial<PublicSettings> = {}): PublicSettings => ({
@@ -48,5 +49,18 @@ describe('applyBranding', () => {
     applyBranding(makeSettings({ siteTitle: 'Other Wiki' }))
 
     expect(document.title).toBe('Page · Docs Wiki')
+  })
+
+  test('keeps a pale accent readable, and the gamer preset dark in light mode', () => {
+    initTheme()
+    applyBranding(makeSettings({ accentColor: '#ffd166', themePreset: 'gamer' }))
+    const root = document.documentElement
+    expect(root.style.getPropertyValue('--c-on-accent')).toBe('#000000')
+    expect(root.style.getPropertyValue('--accent-on-light')).not.toBe('#ffd166')
+    expect(root.classList.contains('dark')).toBe(true)
+    expect(root.dataset.themeMode).toBe('light')
+
+    applyBranding(makeSettings({ themePreset: 'classic' }))
+    expect(root.classList.contains('dark')).toBe(false)
   })
 })

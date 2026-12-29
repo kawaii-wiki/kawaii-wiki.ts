@@ -196,6 +196,15 @@ const selectedTemplatePreview = computed(() =>
     : '',
 )
 
+let openedFromEditor = false
+const viewHeading = ref<HTMLElement | null>(null)
+
+/** The controls of the other view are gone, so the keyboard continues from the new heading. */
+watch(editorView, async () => {
+  await nextTick()
+  viewHeading.value?.focus()
+})
+
 function switchEditorView(view: EditorView): void {
   if (view === 'content' && !title.value.trim()) return
   if (view === 'content' && !isEdit.value && selectedTemplate.value === 'builtin:blank') {
@@ -204,7 +213,10 @@ function switchEditorView(view: EditorView): void {
       content.value = blank.content.replace(/^# .*$/m, `# ${title.value.trim()}`)
     }
   }
-  void router.replace({ query: { ...route.query, view } })
+  // Coming back is going back, so that the browser's Back button never leads through old visits.
+  if (isEdit.value && view === 'content' && openedFromEditor) router.back()
+  else void router.push({ query: { ...route.query, view } })
+  openedFromEditor = view === 'settings'
 }
 const attachmentUploading = ref(false)
 
@@ -633,7 +645,7 @@ async function archive(): Promise<void> {
     <Skeleton v-if="initializing" :label="t('loadingEditor')" title :lines="8" />
     <section v-else-if="editorView === 'settings'">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] pb-3">
-      <h1 class="page-title">{{ isEdit ? t('pageSettings') : t('newPage') }}</h1>
+      <h1 ref="viewHeading" class="page-title" tabindex="-1">{{ isEdit ? t('pageSettings') : t('newPage') }}</h1>
       <button :class="isEdit ? 'btn-ghost' : 'btn-primary'" type="button" :disabled="!title.trim()" @click="switchEditorView('content')">
         {{ isEdit ? t('backToEditor') : t('startWriting') }}
       </button>
@@ -712,7 +724,7 @@ async function archive(): Promise<void> {
             v-for="template in filteredTemplateOptions"
             :key="template.key"
             class="rounded-md border p-3 text-left transition-colors"
-            :class="selectedTemplate === template.key ? 'border-[var(--c-accent)] bg-[var(--c-surface-muted)]' : 'border-[var(--c-border)] bg-[var(--c-surface)] hover:bg-[var(--c-surface-muted)]'"
+            :class="selectedTemplate === template.key ? 'border-[var(--c-accent-text)] bg-[var(--c-surface-muted)]' : 'border-[var(--c-border)] bg-[var(--c-surface)] hover:bg-[var(--c-surface-muted)]'"
             type="button"
             @click="selectTemplate(template.key)"
           >
@@ -721,7 +733,7 @@ async function archive(): Promise<void> {
                 <span class="block text-sm font-semibold">{{ template.icon ? `${template.icon} ` : '' }}{{ templateDisplayLabel(template) }}</span>
                 <span class="block text-xs text-[var(--c-text-muted)]">{{ template.description || (template.builtIn ? t('builtInStarter') : t('customTemplate')) }}</span>
               </span>
-              <span v-if="selectedTemplate === template.key" class="text-xs font-semibold text-[var(--c-accent)]">{{ t('selected') }}</span>
+              <span v-if="selectedTemplate === template.key" class="text-xs font-semibold text-[var(--c-accent-text)]">{{ t('selected') }}</span>
             </span>
           </button>
         </div>
@@ -801,7 +813,7 @@ async function archive(): Promise<void> {
     <section v-else>
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--c-border)] pb-3">
       <div class="min-w-0">
-        <h1 class="page-title truncate">{{ title }}</h1>
+        <h1 ref="viewHeading" class="page-title truncate" tabindex="-1">{{ title }}</h1>
         <p class="truncate font-mono text-xs text-[var(--c-text-muted)]">/{{ path || createPathPreview }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -815,7 +827,7 @@ async function archive(): Promise<void> {
     <div class="mb-3 flex flex-wrap items-center gap-3 text-sm">
       <span
         class="font-medium"
-        :class="error ? 'text-red-600 dark:text-red-400' : dirty ? 'text-amber-700 dark:text-amber-400' : 'text-green-700 dark:text-green-400'"
+        :class="error ? 'text-red-700 dark:text-red-400' : dirty ? 'text-amber-700 dark:text-amber-400' : 'text-green-700 dark:text-green-400'"
       >
         {{ saveStatus }}
       </span>
@@ -825,7 +837,7 @@ async function archive(): Promise<void> {
       <Skeleton v-if="templatesLoading" class="w-40" :label="t('loadingTemplates')" :lines="1" />
       <SegmentedControl :model-value="editorMode" :options="editorModeOptions" :label="t('editorMode')" @update:model-value="onEditorModeInput" />
     </div>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <p v-if="collabLeft" role="status" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ t('collabLeft') }}</p>
     <section v-if="conflictDraft" class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -842,7 +854,22 @@ async function archive(): Promise<void> {
         readonly
       ></textarea>
     </section>
-    <section class="mb-4 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-4">
+    <VisualEditor v-if="editorMode === 'visual'" v-model="content" :asset-folder="assetFolder" />
+    <template v-else-if="isEdit">
+      <CollabEditor
+        v-if="useCollaborativeMarkdown"
+        v-model="content"
+        :room="originalPath"
+        :asset-folder="assetFolder"
+        @version="originalUpdatedAt = $event"
+        @session="collabSession = $event"
+        @detached="leaveSharedEditing"
+      />
+      <MarkdownEditor v-else-if="originalPath" v-model="content" :asset-folder="assetFolder" />
+      <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
+    </template>
+    <MarkdownEditor v-else v-model="content" :asset-folder="assetFolder" />
+    <section class="mt-6 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-4">
       <h2 class="font-semibold">{{ t('attachments') }}</h2>
       <p class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('attachmentUploadHint') }}</p>
       <FileInput
@@ -861,21 +888,6 @@ async function archive(): Promise<void> {
       :loading="attachmentsLoading"
       show-empty
     />
-    <VisualEditor v-if="editorMode === 'visual'" v-model="content" :asset-folder="assetFolder" />
-    <template v-else-if="isEdit">
-      <CollabEditor
-        v-if="useCollaborativeMarkdown"
-        v-model="content"
-        :room="originalPath"
-        :asset-folder="assetFolder"
-        @version="originalUpdatedAt = $event"
-        @session="collabSession = $event"
-        @detached="leaveSharedEditing"
-      />
-      <MarkdownEditor v-else-if="originalPath" v-model="content" :asset-folder="assetFolder" />
-      <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
-    </template>
-    <MarkdownEditor v-else v-model="content" :asset-folder="assetFolder" />
     </section>
   </div>
 </template>

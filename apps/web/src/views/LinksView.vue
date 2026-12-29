@@ -30,14 +30,14 @@ const byTarget = computed(() => {
       <button class="btn-ghost" type="button" :disabled="loading" @click="load">{{ t('refresh') }}</button>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingBrokenLinks')" :lines="4" />
 
     <div v-if="byTarget.length" class="space-y-4">
       <div v-for="[target, sources] in byTarget" :key="target" class="card p-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0 font-mono text-sm">
-            <span class="text-red-600 dark:text-red-400">/{{ target }}</span>
+            <span class="text-red-700 dark:text-red-400">/{{ target }}</span>
             <span class="ml-2 text-xs text-[var(--c-text-muted)]">{{ t('linkCount', { count: sources.length }) }}</span>
           </div>
           <RouterLink class="btn-ghost" :to="'/' + target">{{ t('createPage') }}</RouterLink>

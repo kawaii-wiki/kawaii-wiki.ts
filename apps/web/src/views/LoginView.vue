@@ -286,7 +286,7 @@ onMounted(async () => {
         </div>
       </div>
       <p v-if="notice" class="text-sm text-emerald-700 dark:text-emerald-400">{{ notice }}</p>
-      <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+      <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
       <button class="btn-primary w-full justify-center" :disabled="submitDisabled">
         {{ submitLabel }}
       </button>

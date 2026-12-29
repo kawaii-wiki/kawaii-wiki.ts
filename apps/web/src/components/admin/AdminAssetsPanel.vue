@@ -145,7 +145,7 @@ async function deleteSelectedOrphans(): Promise<void> {
         </button>
       </div>
     </div>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <div class="mb-3 flex flex-wrap items-center gap-2 text-sm">
       <span class="text-[var(--c-text-muted)]">{{ t('orphanCount', { count: orphanAssets.length }) }}</span>
       <button class="btn-ghost" type="button" :disabled="!orphanAssets.length || cleaning" @click="selectAllOrphans">
@@ -160,7 +160,7 @@ async function deleteSelectedOrphans(): Promise<void> {
     </div>
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
-        <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
+        <thead class="text-left text-[var(--c-text-muted)] border-b border-[var(--c-border)]">
           <tr>
             <th class="p-3 font-medium w-10">{{ t('select') }}</th>
             <th class="p-3 font-medium">{{ t('file') }}</th>
@@ -176,7 +176,7 @@ async function deleteSelectedOrphans(): Promise<void> {
             <td class="p-3" colspan="7"><Skeleton :label="t('loadingAssets')" :lines="3" /></td>
           </tr>
           <tr v-else-if="!assets.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="7">{{ t('noAssetsYet') }}</td></tr>
-          <tr v-for="asset in assets" :key="asset.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
+          <tr v-for="asset in assets" :key="asset.id" class="border-b border-[var(--c-border)] last:border-0">
             <td class="p-3">
               <input
                 v-if="isOrphan(asset)"
@@ -185,7 +185,7 @@ async function deleteSelectedOrphans(): Promise<void> {
                 :aria-label="t('selectNamed', { name: asset.filename })"
                 @change="toggleOrphan(asset)"
               />
-              <span v-else class="text-xs text-gray-300" aria-hidden="true">--</span>
+              <span v-else class="text-xs text-[var(--c-text-muted)]" aria-hidden="true">--</span>
             </td>
             <td class="p-3">
               <div class="flex items-center gap-3">
@@ -193,7 +193,7 @@ async function deleteSelectedOrphans(): Promise<void> {
                   v-if="asset.mime.startsWith('image/')"
                   :src="asset.thumbUrl || asset.url"
                   :alt="asset.filename"
-                  class="h-12 w-12 rounded bg-gray-100 object-cover dark:bg-gray-900"
+                  class="h-12 w-12 rounded bg-[var(--c-surface-muted)] object-cover"
                 />
                 <input
                   class="input max-w-56 text-sm font-medium"
@@ -226,7 +226,7 @@ async function deleteSelectedOrphans(): Promise<void> {
                   v-for="page in usedOn(asset).slice(0, 3)"
                   :key="page.path"
                   :to="'/' + page.path"
-                  class="accent-border-hover rounded border border-gray-200 px-2 py-0.5 text-xs text-gray-700 dark:border-gray-800 dark:text-gray-300"
+                  class="accent-border-hover rounded border border-[var(--c-border)] px-2 py-0.5 text-xs text-[var(--c-text)]"
                 >
                   {{ page.title }}
                 </RouterLink>

@@ -186,7 +186,7 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('appearance') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <Skeleton v-if="loading" class="mb-3" :label="t('loadingAppearance')" :lines="4" />
     <form v-if="settings" class="card p-4 space-y-4 max-w-3xl" @submit.prevent="saveSettings">
       <input v-model="settings.siteTitle" class="input" :placeholder="t('siteTitle')" :aria-label="t('siteTitle')" />
@@ -202,7 +202,7 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
             :key="preset.value"
             type="button"
             class="rounded-[var(--radius)] border px-3 py-2 text-left transition"
-            :class="settings.themePreset === preset.value ? 'border-[var(--c-accent)] bg-[var(--c-surface-muted)] text-[var(--c-text)]' : 'border-[var(--c-border)] text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]'"
+            :class="settings.themePreset === preset.value ? 'border-[var(--c-accent-text)] bg-[var(--c-surface-muted)] text-[var(--c-text)]' : 'border-[var(--c-border)] text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]'"
             :aria-pressed="settings.themePreset === preset.value"
             @click="settings.themePreset = preset.value"
           >
