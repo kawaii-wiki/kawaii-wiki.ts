@@ -1,4 +1,5 @@
 import { t } from '@/lib/i18n'
+import { localizeServerError } from '@/lib/serverErrors'
 
 export interface FriendlyErrorInput {
   readonly kind?: string
@@ -7,10 +8,13 @@ export interface FriendlyErrorInput {
   readonly field?: string
 }
 
+// A request that does not fit the API's schema is answered with JSON for developers.
 const details = (message?: string): string =>
-  message ? ` ${t('errorDetails', { details: message })}` : ''
+  message && !message.startsWith('{') ? ` ${t('errorDetails', { details: message })}` : ''
 
 export const friendlyErrorMessage = (error: FriendlyErrorInput): string => {
+  const specific = error.message && localizeServerError(error.message)
+  if (specific) return specific
   if (error.kind === 'validation' || error.status === 422) {
     return `${t('errorValidation')}${details(error.message)}`
   }

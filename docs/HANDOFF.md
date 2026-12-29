@@ -244,7 +244,7 @@ Each item notes **where to plug in**.
       account linking, registration controls, and domain allow-listing are implemented.
 - [x] Comments — page comments with mentions, resolve/update/delete, and webhook events are implemented.
 - [x] Interface language — English and Japanese catalogs in `apps/web/src/locales`; add a
-      language by translating `en.ts` and registering it in `index.ts`.
+      language by translating `ja.ts` and `serverErrors/ja.ts`, and registering both in `index.ts`.
 - [ ] Tags, multi-site, SSR.
 - [ ] **Rust-backed search adapter.** Keep SQLite FTS5 as the default embedded engine; the
       `SearchIndexer` interface now exists, so future swaps no longer need page/comment/asset
