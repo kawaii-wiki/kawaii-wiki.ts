@@ -88,7 +88,7 @@ function retryState(): void {
     <AdminAsyncState :error="error" :loading="loading" @retry="reload" />
     <div class="card overflow-hidden">
       <div class="flex flex-wrap gap-2 border-b border-[var(--c-border)] p-3">
-        <select v-model="state" class="input max-w-64" :aria-label="t('attachmentTextState')" @change="show(0)">
+        <select v-model="state" class="input w-auto" :aria-label="t('attachmentTextState')" @change="show(0)">
           <option value="all">{{ t('all') }} ({{ countAll }})</option>
           <option v-for="(key, value) in states" :key="value" :value="value">{{ t(key) }} ({{ result?.counts[value] ?? 0 }})</option>
         </select>
