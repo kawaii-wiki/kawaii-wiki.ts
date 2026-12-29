@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Api, type User } from '@/lib/api'
+import { Api, type PublicUser } from '@/lib/api'
 import { hasText } from '@/lib/commentDrafts'
 import { useAuth } from '@/stores/auth'
 import { usePageComments } from './usePageComments'
@@ -18,7 +18,7 @@ describe('unsent comments', () => {
     vi.restoreAllMocks()
   })
 
-  const signIn = (id: string): void => { useAuth().user = { id, role: 'viewer' } as User }
+  const signIn = (id: string): void => { useAuth().user = { id, role: 'viewer' } as PublicUser }
   /** What a view does while it is on the screen. */
   const openView = (path = ref('docs/deploy')) => {
     const scope = effectScope()
@@ -42,6 +42,14 @@ describe('unsent comments', () => {
     signIn('bo')
     expect(comments.drafts.size).toBe(0)
     expect(comments.begunAt()).toBeNull()
+  })
+
+  test('are not asked for where a rule hides the comments', async () => {
+    const policy = { mode: 'authenticated', visible: false, writable: true, groupKey: null, manageable: false } as const
+    vi.mocked(Api.comments).mockResolvedValue({ comments: [], policy })
+    const { comments } = openView(ref('docs/hidden'))
+    await vi.waitFor(() => expect(comments.loadedPath.value).toBe('docs/hidden'))
+    expect(comments.policy.value.writable).toBe(false)
   })
 
   test('go along when the page is moved', async () => {

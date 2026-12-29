@@ -28,7 +28,8 @@ export const usePageComments = (path: Readonly<Ref<string>>) => {
       const result = await Api.comments(wanted)
       if (request !== latest) return
       comments.value = result.comments
-      policy.value = result.policy
+      // Without seeing the comments, nobody could see what became of their own.
+      policy.value = { ...result.policy, writable: result.policy.writable && result.policy.visible }
       loadedPath.value = wanted
       error.value = null
     } catch (reason) {
