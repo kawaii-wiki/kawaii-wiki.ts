@@ -76,6 +76,14 @@ that the key allows, with a description of their arguments.
 
 - Drafts are visible to people who can edit them. A key without `page:write`
   therefore does not see drafts, not even those of its owner.
+- `list_spaces` returns the [spaces](SPACES.md) that the key can open, with the name
+  and the `role` of its owner in each. Pages of a members-only space are there for
+  its members only.
+- A key reaches the personal space of its owner like any other pages, within its
+  scopes. It never reaches the personal space of somebody else, not even the key
+  of an administrator.
+- `move_page` to a path with another first part moves the page to another space,
+  which can change who reads it. It moves one page, without the pages below.
 - `search` looks in titles, summaries and text. Comments and attachments have
   their own scopes and tools.
 - `list_attachments` lists files that are used in pages the key can read.

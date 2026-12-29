@@ -95,6 +95,9 @@ OIDC supports `OIDC_ENABLED`, `OIDC_PROVIDER_ID`, `OIDC_PROVIDER_LABEL`,
 `OIDC_DEFAULT_ROLE`. Repeat them as `OIDC_1_*`, `OIDC_2_*`, or use the JSON
 array `KAWAII_WIKI_OIDC_PROVIDERS`.
 
+Who can read and edit the pages of a space, and whether people can have a personal
+space, is set in the interface and not with variables. See [Spaces](SPACES.md).
+
 ## Mail
 
 | Variable | Default | Purpose |
@@ -144,8 +147,8 @@ authoritative page set: startup then waits for Git, imports tracked Markdown,
 and removes active database pages that are absent from the repository. Git is
 still not a database backup.
 
-The files hold every page, drafts included, so a public repository publishes
-them. `status: draft` and `publishAt: <ISO 8601 date>` in the front matter mark
+The files hold every page except those in personal spaces. Drafts and the pages of
+members-only spaces are included, so a public repository publishes them. `status: draft` and `publishAt: <ISO 8601 date>` in the front matter mark
 pages that are not public yet. With Git as the source of truth, a new or changed
 file without `status` is a published page. Otherwise such a file leaves the
 status of the page as it is.

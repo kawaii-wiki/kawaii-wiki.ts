@@ -209,6 +209,9 @@ the exceptions above.
 - A change to somebody's access reaches open pages and shared editing within
   seconds. With several server processes this needs `KAWAII_WIKI_EVENT_BUS=db`,
   which is the default. Every request uses the rules of that moment in any case.
+- Files of a personal space that its owner deleted are not in the list of deleted
+  files in the administration. The owner can bring them back or remove them for good
+  with the API only.
 - Accounts cannot be deleted or activated again in the interface, so a personal
   space of a deactivated account stays until an administrator hands it over or
   removes it.
