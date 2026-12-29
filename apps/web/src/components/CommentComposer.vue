@@ -109,7 +109,10 @@ const onKeydown = (event: KeyboardEvent): void => {
 }
 
 onMounted(() => {
-  if (props.autofocus) field.value?.focus()
+  if (!props.autofocus) return
+  field.value?.focus()
+  // A panel is hidden until it has its place, and what is hidden cannot take the focus.
+  if (document.activeElement !== field.value) requestAnimationFrame(() => field.value?.focus())
 })
 defineExpose({ focus: () => field.value?.focus() })
 </script>
@@ -124,7 +127,6 @@ defineExpose({ focus: () => field.value?.focus() })
       maxlength="5000"
       :aria-label="label"
       :placeholder="t('addCommentPlaceholder')"
-      :data-autofocus="autofocus ? '' : undefined"
       aria-autocomplete="list"
       :aria-controls="listed ? listId : undefined"
       :aria-activedescendant="listed ? `${listId}-${active}` : undefined"

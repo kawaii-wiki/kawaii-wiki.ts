@@ -1315,7 +1315,6 @@ export const ja = {
   attachToSelection: 'ここに付ける',
   blockWithoutText: '文字のない段落',
   commentDeleted: 'このコメントは削除されました。',
-  commentDetached: 'この文章は、いまのページにはありません。',
   commentImported: 'インポート',
   commentOnBlock: 'コメントする: {text}',
   commentOnSelection: 'コメント',

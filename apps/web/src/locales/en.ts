@@ -1316,7 +1316,6 @@ export const en = {
   attachToSelection: 'Attach here',
   blockWithoutText: 'block without text',
   commentDeleted: 'This comment was deleted.',
-  commentDetached: 'This text is no longer on the page.',
   commentImported: 'Imported',
   commentOnBlock: 'Comment on: {text}',
   commentOnSelection: 'Comment',

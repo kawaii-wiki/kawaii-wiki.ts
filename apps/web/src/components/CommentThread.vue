@@ -50,12 +50,7 @@ const setResolved = async (resolved: boolean): Promise<void> => {
   <div class="comment-thread grid gap-2">
     <template v-if="anchor">
       <blockquote v-if="showsQuote" class="comment-quote line-clamp-3 border-l-2 border-[var(--c-accent-text)] pl-3 text-sm text-[var(--c-text-muted)] [overflow-wrap:anywhere]">{{ anchor.quote }}</blockquote>
-      <p v-if="anchor.state === 'detached'" class="text-sm">{{ t('commentDetached') }}</p>
-      <p v-else-if="anchor.state === 'changed'" class="text-xs text-[var(--c-text-muted)]">{{ t('commentTextChanged') }}</p>
-      <div v-if="(!beside && placed) || (anchor.state === 'detached' && manageable)">
-        <button v-if="placed" class="quiet-link text-sm" type="button" @click="emit('show', thread)">{{ t('showInText') }}</button>
-        <button v-else class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('attach', thread)">{{ t('attachAgain') }}</button>
-      </div>
+      <p v-if="anchor.state === 'changed'" class="text-xs text-[var(--c-text-muted)]">{{ t('commentTextChanged') }}</p>
     </template>
 
     <CommentItem :comment="thread.root" :comments="comments" :path="path" />
@@ -85,6 +80,8 @@ const setResolved = async (resolved: boolean): Promise<void> => {
       <button v-if="manageable" class="btn-ghost px-2 py-1" type="button" :disabled="busy" @click="setResolved(!thread.root.resolvedAt)">
         {{ thread.root.resolvedAt ? t('reopen') : t('resolve') }}
       </button>
+      <button v-if="!beside && placed" class="btn-ghost px-2 py-1" type="button" @click="emit('show', thread)">{{ t('showInText') }}</button>
+      <button v-if="anchor?.state === 'detached' && manageable" class="btn-ghost px-2 py-1" type="button" @click="emit('attach', thread)">{{ t('attachAgain') }}</button>
     </div>
   </div>
 </template>

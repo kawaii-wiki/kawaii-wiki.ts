@@ -40,11 +40,15 @@ const remove = async (): Promise<void> => {
 
 <template>
   <div class="min-w-0">
-    <p class="flex flex-wrap items-baseline gap-x-2 text-xs text-[var(--c-text-muted)]">
+    <div class="flex flex-wrap items-center gap-x-2 text-xs text-[var(--c-text-muted)]">
       <span v-if="!comment.deleted" class="font-medium text-[var(--c-text)]">{{ comment.authorName || t('anonymous') }}</span>
       <time :datetime="new Date(comment.createdAt).toISOString()">{{ formatDateTime(comment.createdAt) }}</time>
       <span v-if="comment.importedAt">{{ t('commentImported') }}</span>
-    </p>
+      <span v-if="!editing && comments.canChange(comment)" class="ml-auto flex">
+        <button ref="editButton" class="btn-ghost px-2 py-1 text-xs" type="button" @click="editing = true">{{ t('edit') }}</button>
+        <button class="btn-danger px-2 py-1 text-xs" type="button" @click="remove">{{ t('delete') }}</button>
+      </span>
+    </div>
     <CommentComposer
       v-if="editing"
       class="mt-2"
@@ -62,10 +66,6 @@ const remove = async (): Promise<void> => {
     />
     <p v-else-if="comment.deleted" class="mt-1 text-sm italic text-[var(--c-text-muted)]">{{ t('commentDeleted') }}</p>
     <div v-else v-markdown-enhance="markdownFeatures" class="comment-body prose dark:prose-invert mt-1 max-w-none text-sm" v-html="html(comment.body)"></div>
-    <div v-if="!editing && comments.canChange(comment)" class="mt-1 flex flex-wrap gap-1">
-      <button ref="editButton" class="btn-ghost px-2 py-1 text-xs" type="button" @click="editing = true">{{ t('edit') }}</button>
-      <button class="btn-danger px-2 py-1 text-xs" type="button" @click="remove">{{ t('delete') }}</button>
-    </div>
     <p v-if="error" class="mt-1 text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
   </div>
 </template>
