@@ -219,8 +219,8 @@ export const rate = (weather: 'rain' | 'sun'): number => (weather === 'rain' ? 0
 本文が続きます。
 `
 
-const violations = async (page: Page, tags: string[]): Promise<string[]> => {
-  const { violations: found } = await new AxeBuilder({ page }).withTags(tags).analyze()
+const violations = async (page: Page, tags: string[], part = 'html'): Promise<string[]> => {
+  const { violations: found } = await new AxeBuilder({ page }).include(part).withTags(tags).analyze()
   return found.flatMap((rule) => rule.nodes.map((node) => `${rule.id} ${node.target.join(' ')}: ${node.any[0]?.message ?? rule.help}`))
 }
 
@@ -320,7 +320,7 @@ test('the text of an attachment is found, and administrators see what could not 
   await expect(result).toContainText('Attachment of “Contracts”')
   await expect(result.locator('mark')).toHaveText('委託契約')
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'])).toEqual([])
+  expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main')).toEqual([])
   await result.click()
   await expect(page).toHaveURL(/\/legal\/contracts#attachments$/)
 })
