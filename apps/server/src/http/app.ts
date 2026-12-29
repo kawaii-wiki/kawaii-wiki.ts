@@ -51,7 +51,9 @@ import { createAssetRoutes } from './routes/assets.ts'
 import { createAuthRoutes } from './routes/auth.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
 import { createGitRoutes } from './routes/git.ts'
+import { createMcpRoutes } from './routes/mcp.ts'
 import { createPageRoutes } from './routes/pages.ts'
+import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
 import { createNotificationRoutes } from './routes/notifications.ts'
 import { createRealtimeRoutes } from './routes/realtime.ts'
@@ -589,7 +591,7 @@ export const createApp = ({
           description: 'The stable HTTP API for kawaii-wiki.ts v1.',
         },
       },
-      exclude: { paths: ['/assets/*', '/ui/*'] },
+      exclude: { paths: ['/assets/*', '/ui/*', '/api/mcp'] },
     }))
     .use(createSystemRoutes({
       env,
@@ -619,6 +621,19 @@ export const createApp = ({
       enforceCommentLimit,
     }))
     .use(createPreferenceRoutes())
+    .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))
+    .use(createMcpRoutes({
+      env,
+      services,
+      assetStorage,
+      logger,
+      version: APP_VERSION,
+      commandsFor,
+      createRateLimiter: createAppRateLimiter,
+      clientIp: (request, server) => clientIp(request, server, env.trustProxyHeaders),
+      allowComment: (request, server, { principal }) =>
+        commentLimiter.check(rateLimitKey(request, server, 'comment:create', principal)),
+    }))
     .use(createNotificationRoutes())
     .use(createTemplateRoutes({ logger }))
     .use(createExportImportRoutes({

@@ -162,7 +162,7 @@ export const createStaticRoutes = ({
       .get('*', async ({ request, principal }) => {
         if (!hasWebDist) return new Response('Not found', { status: 404 })
         const pathname = new URL(request.url).pathname
-        if (pathname.startsWith('/api') || pathname.startsWith('/assets')) {
+        if (['/api', '/assets', '/.well-known/'].some((prefix) => pathname.startsWith(prefix))) {
           return new Response('Not found', { status: 404 })
         }
         return shellResponse(pathname, principal)
