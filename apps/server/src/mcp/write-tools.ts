@@ -53,7 +53,7 @@ export const writeTools: readonly Tool[] = [
   writeTool({
     name: 'move_page',
     title: 'Move a page',
-    description: 'Give a page another path. The old path leads to the new one, and links in other pages are rewritten.',
+    description: 'Give a page another path. The old path leads to the new one, and links in other pages are rewritten. The first part of the path is the space, which decides who can read the page. Nothing leads from outside into a personal space (its key starts with ~).',
     scope: 'page:write',
     action: 'page.move',
     permission: 'page:move',
