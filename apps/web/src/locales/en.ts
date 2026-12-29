@@ -1404,6 +1404,8 @@ export const en = {
   personalSpaces: 'Personal spaces',
   createPersonalSpace: 'Create personal space',
   personalSpaceHint: 'Nobody else can open this space or see that it exists. It has no members and no public links.',
+  exportPersonalSpaces: 'Include personal spaces',
+  exportPersonalSpacesHint: 'Without them this is not a complete backup. The file then holds pages that you cannot open in the wiki, and the audit log records the export.',
   allowPersonalSpaces: 'Let people create a personal space',
   allowPersonalSpacesHint: 'Only the owner can open a personal space or see that it exists, not even administrators can. Turning this off keeps the spaces that exist.',
   abandonedSpaces: 'Personal spaces of deactivated accounts',

@@ -1403,6 +1403,8 @@ export const ja = {
   personalSpaces: '個人スペース',
   createPersonalSpace: '個人スペースを作成',
   personalSpaceHint: 'このスペースは、ほかのだれも開けず、あることも分かりません。メンバーと公開リンクはありません。',
+  exportPersonalSpaces: '個人スペースも含める',
+  exportPersonalSpacesHint: '含めないと、完全なバックアップにはなりません。含めると、Wikiでは自分に見えないページもファイルに入り、書き出したことが監査ログに残ります。',
   allowPersonalSpaces: '個人スペースの作成を許可',
   allowPersonalSpacesHint: '個人スペースは本人だけが開けます。管理者にも、あることは分かりません。オフにしても、すでにあるスペースは残ります。',
   abandonedSpaces: '停止したアカウントの個人スペース',

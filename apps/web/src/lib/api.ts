@@ -1153,7 +1153,7 @@ export const Api = {
     call<{ template: PageTemplate }>(client().api.templates({ id }).put(body)).then((d) => d.template),
   deleteTemplate: (id: string) =>
     call<{ id: string }>(client().api.templates({ id }).delete()),
-  exportSite: () => call<{
+  exportSite: (withPersonalSpaces = false) => call<{
     manifestVersion: number
     exportedAt: string
     pages: Array<{
@@ -1177,7 +1177,7 @@ export const Api = {
       updatedAt: number
     }>
     assets: AssetView[]
-  }>(client().api.export.site.get({ query: { format: 'json' } })),
+  }>(client().api.export.site.get({ query: { format: 'json', ...(withPersonalSpaces ? { personalSpaces: 'include' as const } : {}) } })),
   exportSiteZip: (withPersonalSpaces = false) =>
     download(`/api/export/site?format=zip${withPersonalSpaces ? '&personalSpaces=include' : ''}`),
   importSite: (manifest: { pages: SiteManifestPage[]; spaces?: SiteManifestSpace[] }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>

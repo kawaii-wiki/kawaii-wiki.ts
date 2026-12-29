@@ -80,7 +80,7 @@ const diffModes = computed(() => [
 
 async function restore(): Promise<void> {
   const revision = selectedRevision.value
-  if (!revision || !spaces.canEditAt(path)) return
+  if (!revision || !spaces.canEditAt(path.value)) return
   if (!await dialogs.confirm({
     title: t('restoreRevision'),
     message: t('restoreRevisionConfirm', { date: formatDateTime(revision.createdAt) }),
