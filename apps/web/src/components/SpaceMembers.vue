@@ -110,13 +110,13 @@ watch(() => props.space.key, load, { immediate: true })
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <Skeleton v-if="loading && !members.length" :label="t('loading')" :lines="3" />
     <ul v-else-if="members.length" class="divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]">
-      <li v-for="member in members" :key="keyOf(member)" class="grid items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:gap-3">
-        <div class="min-w-0">
+      <li v-for="member in members" :key="keyOf(member)" class="flex flex-wrap items-center gap-3 py-3">
+        <div class="min-w-0 flex-[1_1_12rem]">
           <p class="break-words font-medium">{{ nameOf(member) }}</p>
           <p class="text-sm text-[var(--c-text-muted)]">{{ kindOf(member) }}</p>
         </div>
         <select
-          class="input text-sm"
+          class="input w-40 text-sm"
           :value="member.role"
           :disabled="busy"
           :aria-label="t('roleOf', { name: nameOf(member) })"
@@ -124,15 +124,15 @@ watch(() => props.space.key, load, { immediate: true })
         >
           <option v-for="role in rolesFor(member.subjectType)" :key="role" :value="role">{{ spaceRoleLabel(role) }}</option>
         </select>
-        <button class="btn-danger justify-self-start" type="button" :disabled="busy" :aria-label="t('removeNamedMember', { name: nameOf(member) })" @click="remove(member)">
+        <button class="btn-danger" type="button" :disabled="busy" :aria-label="t('removeNamedMember', { name: nameOf(member) })" @click="remove(member)">
           {{ t('remove') }}
         </button>
       </li>
     </ul>
     <p v-else-if="!error" class="text-sm text-[var(--c-text-muted)]">{{ t('noSpaceMembers') }}</p>
 
-    <form class="card grid items-end gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_10rem_auto]" @submit.prevent="add">
-      <FormField :label="t('personOrGroup')" for-id="space-new-member">
+    <form class="card flex flex-wrap items-end gap-3 p-4" @submit.prevent="add">
+      <FormField class="min-w-0 flex-[1_1_14rem]" :label="t('personOrGroup')" for-id="space-new-member">
         <select id="space-new-member" v-model="added" class="input" required>
           <option value="" disabled>{{ t('choosePersonOrGroup') }}</option>
           <option v-if="!hasEveryone" :value="EVERYONE">{{ t('spaceEveryone') }}</option>
@@ -144,12 +144,12 @@ watch(() => props.space.key, load, { immediate: true })
           </optgroup>
         </select>
       </FormField>
-      <FormField :label="t('role')" for-id="space-new-role">
+      <FormField class="w-40" :label="t('role')" for-id="space-new-role">
         <select id="space-new-role" v-model="addedRole" class="input">
           <option v-for="role in addableRoles" :key="role" :value="role">{{ spaceRoleLabel(role) }}</option>
         </select>
       </FormField>
-      <button class="btn-primary justify-self-start" type="submit" :disabled="busy || !added">{{ t('addMember') }}</button>
+      <button class="btn-primary min-h-10" type="submit" :disabled="busy || !added">{{ t('addMember') }}</button>
     </form>
 
     <table class="w-full text-left text-sm">

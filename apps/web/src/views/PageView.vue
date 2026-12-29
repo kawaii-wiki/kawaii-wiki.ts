@@ -118,7 +118,7 @@ async function loadPageAndReview(): Promise<{ result: PageLookup; view: PageRevi
     : { result, view }
 }
 
-async function refreshPage(options: { showLoading: boolean; clearBefore?: boolean; leaveIfGone?: boolean }): Promise<void> {
+async function refreshPage(options: { showLoading: boolean; clearBefore?: boolean }): Promise<void> {
   if (options.showLoading) loading.value = true
   if (options.clearBefore) {
     error.value = null
@@ -156,7 +156,8 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
     }
   } catch (e) {
     const isGone = e instanceof ApiClientError && e.kind === 'not_found'
-    if (!options.showLoading && !(isGone && options.leaveIfGone)) return
+    // What is on the screen stays when the network fails, but not when the page is gone for this reader.
+    if (!options.showLoading && !isGone) return
     page.value = null
     graph.value = { nodes: [], edges: [] }
     backlinks.value = []
@@ -182,7 +183,7 @@ const stopRealtime = onWikiEvent((event) => {
 onUnmounted(stopRealtime)
 
 /** The page may have to go from the screen, or come back to it. */
-const stopAccessChange = onAccessChange(() => void refreshPage({ showLoading: !page.value, leaveIfGone: true }))
+const stopAccessChange = onAccessChange(() => void refreshPage({ showLoading: !page.value }))
 onUnmounted(stopAccessChange)
 </script>
 

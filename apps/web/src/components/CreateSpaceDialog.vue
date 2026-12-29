@@ -56,7 +56,7 @@ async function create(): Promise<void> {
       <FormField :label="t('spaceName')" for-id="space-name">
         <input id="space-name" v-model="name" class="input" maxlength="80" required />
       </FormField>
-      <FormField :label="t('spaceKey')" for-id="space-key" :hint="t('spaceKeyHint', { path: key || '…' })">
+      <FormField :label="t('spaceKey')" for-id="space-key" :hint="key ? t('spaceKeyHint', { path: key }) : t('spaceKeyRule')">
         <input id="space-key" v-model="chosenKey" class="input font-mono" maxlength="80" :placeholder="slugifySegment(name)" />
       </FormField>
       <FormField :label="t('description')" for-id="space-description">

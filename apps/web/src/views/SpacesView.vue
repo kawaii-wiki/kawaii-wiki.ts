@@ -122,7 +122,7 @@ onMounted(() => {
       <li v-for="space in setUp" :key="space.key" class="grid items-center gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3">
         <div class="min-w-0">
           <RouterLink class="accent-text break-words font-medium hover:underline" :to="`/_spaces/${space.key}`">
-            <span v-if="space.icon" aria-hidden="true">{{ space.icon }} </span>{{ space.name }}
+            <span v-if="space.icon" class="mr-1" aria-hidden="true">{{ space.icon }}</span>{{ space.name }}
           </RouterLink>
           <p v-if="space.description" class="line-clamp-2 break-words text-sm">{{ space.description }}</p>
           <p class="text-sm text-[var(--c-text-muted)]">{{ factsOf(space) }}</p>

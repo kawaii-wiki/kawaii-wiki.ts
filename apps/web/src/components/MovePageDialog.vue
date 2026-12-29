@@ -156,7 +156,7 @@ async function submit(): Promise<void> {
         <input v-model="target" class="input font-mono" :placeholder="isCopy ? 'docs/page' : 'docs/folder'" />
       </label>
       <label v-if="subpages" class="flex items-start gap-2 text-sm">
-        <input v-model="withSubpages" class="mt-1" type="checkbox" />
+        <input v-model="withSubpages" class="mt-1 shrink-0" type="checkbox" />
         <span>{{ t(isCopy ? 'copyWithSubpages' : 'moveWithSubpages', { count: subpages }) }}</span>
       </label>
       <p v-if="!isCopy" class="break-all text-sm text-[var(--c-text-muted)]">{{ t('newPathPreview', { path: destination }) }}</p>

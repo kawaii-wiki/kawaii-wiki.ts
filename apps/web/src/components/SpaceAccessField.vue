@@ -16,7 +16,7 @@ const options = [
   <fieldset class="grid min-w-0 gap-2" :disabled="disabled">
     <legend class="mb-1.5 text-sm font-medium">{{ t('spaceAccess') }}</legend>
     <label v-for="option in options" :key="option.value" class="flex items-start gap-2 text-sm">
-      <input v-model="access" class="mt-1" type="radio" name="space-access" :value="option.value" />
+      <input v-model="access" class="mt-1 shrink-0" type="radio" name="space-access" :value="option.value" />
       <span>
         <span class="block">{{ t(option.label) }}</span>
         <span class="block text-[var(--c-text-muted)]">{{ t(option.hint) }}</span>

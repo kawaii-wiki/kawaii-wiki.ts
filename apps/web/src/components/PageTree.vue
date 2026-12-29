@@ -531,6 +531,7 @@ const rows = computed<TreeRow[]>(() => {
           v-if="row.to"
           :to="row.to"
           class="page-tree-row"
+          :class="{ 'font-semibold': !row.isPage }"
           active-class="page-tree-row-active"
         >
           <span v-if="row.icon" class="shrink-0" aria-hidden="true">{{ row.icon }}</span>

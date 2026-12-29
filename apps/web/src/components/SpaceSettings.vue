@@ -135,7 +135,7 @@ async function importPages(files: FileList | null): Promise<void> {
         <FormField :label="t('spaceName')" for-id="space-settings-name">
           <input id="space-settings-name" v-model="name" class="input" maxlength="80" required />
         </FormField>
-        <FormField :label="t('pageIcon')" for-id="space-settings-icon">
+        <FormField :label="t('spaceIcon')" for-id="space-settings-icon">
           <input id="space-settings-icon" v-model="icon" class="input" maxlength="24" />
         </FormField>
       </div>
@@ -151,7 +151,7 @@ async function importPages(files: FileList | null): Promise<void> {
           </select>
         </FormField>
         <label class="flex items-start gap-2 text-sm">
-          <input v-model="publicSharing" class="mt-1" type="checkbox" />
+          <input v-model="publicSharing" class="mt-1 shrink-0" type="checkbox" />
           <span>
             <span class="block font-medium">{{ t('spacePublicSharing') }}</span>
             <span class="block text-[var(--c-text-muted)]">{{ t('spacePublicSharingHint') }}</span>
@@ -170,7 +170,7 @@ async function importPages(files: FileList | null): Promise<void> {
       </div>
       <template v-if="isActive">
         <p class="text-sm text-[var(--c-text-muted)]">{{ t('importIntoSpaceHint') }}</p>
-        <label class="flex items-center gap-2 text-sm"><input v-model="skipExisting" type="checkbox" />{{ t('keepExistingPages') }}</label>
+        <label class="flex items-center gap-2 text-sm"><input v-model="skipExisting" class="shrink-0" type="checkbox" />{{ t('keepExistingPages') }}</label>
         <label class="grid gap-1 text-sm">
           <span>{{ t('importIntoSpace') }}</span>
           <FileInput accept="application/json,.json" :disabled="busy" @change="importPages($event)" />

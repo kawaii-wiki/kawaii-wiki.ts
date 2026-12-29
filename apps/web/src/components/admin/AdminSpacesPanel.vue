@@ -79,14 +79,13 @@ onMounted(async () => {
 <template>
   <section>
     <h2 class="mb-1 text-lg font-semibold">{{ t('spaces') }}</h2>
-    <p class="mb-3 max-w-3xl text-sm text-[var(--c-text-muted)]">
-      {{ t('adminSpacesHint') }} <RouterLink class="quiet-link" to="/_spaces">{{ t('allSpaces') }}</RouterLink>
-    </p>
+    <p class="max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('adminSpacesHint') }}</p>
+    <p class="mb-4 mt-1 text-sm"><RouterLink class="quiet-link" to="/_spaces">{{ t('allSpaces') }}</RouterLink></p>
     <p v-if="failure" class="mb-3 text-sm text-red-700 dark:text-red-400" role="alert">{{ failure }}</p>
     <form class="card mb-6 max-w-3xl space-y-3 p-4" @submit.prevent="savePersonalSpaces">
       <h3 class="font-semibold">{{ t('personalSpaces') }}</h3>
       <label class="flex items-start gap-2 text-sm">
-        <input v-model="personalSpaces" class="mt-1" type="checkbox" />
+        <input v-model="personalSpaces" class="mt-1 shrink-0" type="checkbox" />
         <span>
           <span class="block font-medium">{{ t('allowPersonalSpaces') }}</span>
           <span class="block text-[var(--c-text-muted)]">{{ t('allowPersonalSpacesHint') }}</span>

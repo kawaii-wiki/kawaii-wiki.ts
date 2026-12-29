@@ -1322,7 +1322,9 @@ export const en = {
   createSpace: 'Create space',
   spaceName: 'Name',
   spaceKey: 'Key',
-  spaceKeyHint: 'Pages of this space start with /{path}. The key cannot change later.',
+  spaceKeyHint: 'The addresses of its pages start with /{path}/. The key cannot change later.',
+  spaceKeyRule: 'The first part of the page addresses. It cannot change later.',
+  spaceIcon: 'Icon',
   spaceAccess: 'Who can open the space',
   spaceOpenToSite: 'Open to the site',
   spaceOpenToSiteHint: 'Everybody keeps the role they have on the site. Members can have more.',
@@ -1416,7 +1418,7 @@ export const en = {
   handOverSpaceMessage: { one: 'Move {count} page of {name} to another place. Everybody who can read that place can then read it.', other: 'Move {count} pages of {name} to another place. Everybody who can read that place can then read them.' },
   deleteAbandonedSpaceConfirm: { one: 'Remove the personal space of {name} with {count} page for good? This cannot be undone.', other: 'Remove the personal space of {name} with {count} pages for good? This cannot be undone.' },
   pagesMoved: { one: '{count} page moved', other: '{count} pages moved' },
-  adminSpacesHint: 'Everybody with full access manages their space there. Administrators manage all of them, except personal ones.',
+  adminSpacesHint: 'People with full access manage their spaces from the list of spaces. Administrators can manage all of them, except personal ones.',
 
   // Moving and copying pages
   noSpaceChosen: 'None, or a new folder',

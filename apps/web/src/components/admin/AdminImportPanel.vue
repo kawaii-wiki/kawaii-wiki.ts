@@ -142,7 +142,7 @@ async function installOfficialDocs(): Promise<void> {
       <section class="card p-4">
         <h3 class="font-semibold mb-3">{{ t('siteExport') }}</h3>
         <label class="flex items-start gap-2 text-sm">
-          <input v-model="withPersonalSpaces" class="mt-1" type="checkbox" aria-describedby="export-personal-hint" />
+          <input v-model="withPersonalSpaces" class="mt-1 shrink-0" type="checkbox" aria-describedby="export-personal-hint" />
           {{ t('exportPersonalSpaces') }}
         </label>
         <p id="export-personal-hint" class="mb-4 mt-1 text-sm text-[var(--c-text-muted)]">{{ t('exportPersonalSpacesHint') }}</p>
