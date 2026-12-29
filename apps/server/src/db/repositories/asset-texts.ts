@@ -10,6 +10,11 @@ const selected = (selection: AssetTextSelection) =>
     ? inArray(assetTexts.assetId, [...selection.assetIds])
     : inArray(assetTexts.state, [...selection.states])
 
+const removeWords = (db: DB, assetId: string): void => {
+  db.$client.prepare('DELETE FROM asset_words WHERE asset_words MATCH ? AND asset_id = ?')
+    .run(`asset_id : "${assetId.replaceAll('"', '""')}"`, assetId)
+}
+
 /** SQLite/libSQL implementation of the driver-neutral attachment-text contract. */
 export const createSqliteAssetTextRepository = (db: DB): AssetTextRepository => ({
   async enqueueMissing(mimes, extractor, now) {
@@ -56,7 +61,7 @@ export const createSqliteAssetTextRepository = (db: DB): AssetTextRepository => 
         .where(and(eq(assetTexts.assetId, assetId), eq(assetTexts.claimId, claimId)))
         .returning({ assetId: assetTexts.assetId }).all()
       if (!finished.length) return false
-      db.$client.prepare('DELETE FROM asset_words WHERE asset_id = ?').run(assetId)
+      removeWords(db, assetId)
       if (words) db.$client.prepare('INSERT INTO asset_words(asset_id, words) VALUES (?, ?)').run(assetId, words)
       return true
     })
@@ -79,7 +84,7 @@ export const createSqliteAssetTextRepository = (db: DB): AssetTextRepository => 
   async remove(assetId) {
     db.transaction((tx) => {
       tx.delete(assetTexts).where(eq(assetTexts.assetId, assetId)).run()
-      db.$client.prepare('DELETE FROM asset_words WHERE asset_id = ?').run(assetId)
+      removeWords(db, assetId)
     })
     await db.$syncAfterWrite?.()
   },

@@ -622,10 +622,13 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
   `)
 
   // The words of attachments, already split by attachments/words.ts. The tokenizer
-  // only has to keep them apart, so it does not follow the configured one.
+  // only has to keep them apart, so it does not follow the configured one. The id
+  // is indexed too, because deleting by an unindexed column reads the whole table.
+  // The prefix index keeps the first letters of a search from reading every word.
   sqlite.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS asset_words USING fts5(
-      asset_id UNINDEXED, words, tokenize = "unicode61 remove_diacritics 0 categories 'L* M* N*'"
+      asset_id, words, prefix = '1 2',
+      tokenize = "unicode61 remove_diacritics 0 categories 'L* M* N*'"
     );
   `)
 

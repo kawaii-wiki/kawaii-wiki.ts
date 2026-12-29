@@ -24,7 +24,7 @@ export const createSqliteAttachmentSearchRepository = (db: DB): AttachmentSearch
     const rows = db.$client.prepare(`
       SELECT asset_id AS assetId FROM asset_words
       WHERE asset_words MATCH ? AND asset_id IN (SELECT value FROM json_each(?))
-    `).all(`"${words.join(' ')}" *`, JSON.stringify(assetIds)) as Array<{ assetId: string }>
+    `).all(`words : "${words.join(' ')}" *`, JSON.stringify(assetIds)) as Array<{ assetId: string }>
     return rows.map((row) => row.assetId)
   },
   async excerpts(assetIds, term) {
