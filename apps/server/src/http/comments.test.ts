@@ -3,6 +3,9 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { listBlocks, type PageInput, userMention } from '@kawaii-wiki/core'
 import type { CommentView } from '../services/comments.ts'
 import type { NotificationView } from '../services/notifications.ts'
+import { createCollabHub } from '../realtime/collab.ts'
+import { createClient } from '../realtime/collab-test-support.ts'
+import { createSqliteDatabaseAdapter } from './database-adapter.ts'
 import { type Account, callTool, closeWikis, createWiki, type Json, type Wiki } from './mcp-test-support.ts'
 
 // Each account costs a password hash.
@@ -140,6 +143,44 @@ describe('comment threads', () => {
     const old = (revisions as Array<{ id: string; content: string }>).find(({ content }) => content === TEXT)!
     await wiki.must('POST', '/api/page/restore-revision', writer.token, { path: PATH, revisionId: old.id })
     expect(await anchorOf(block)).toMatchObject({ state: 'attached', blockId: await blockOf('operator') })
+  })
+
+  test('follow two people who type at once, from one autosave to the next', async () => {
+    const { wiki, writer, reader, addPage, comment, list, blockOf } = await setUp()
+    await addPage()
+    const words = await comment(reader, { body: 'Really?', anchor: { blockId: await blockOf('rollback'), exact: 'about ten minutes' } })
+    const block = await comment(reader, { body: 'Who?', anchor: { blockId: await blockOf('operator') } })
+    const page = await wiki.must('GET', `/api/page?path=${PATH}`, writer.token)
+    const stored = { text: TEXT, updatedAt: (page.page as { updatedAt: number }).updatedAt }
+    const services = createSqliteDatabaseAdapter(wiki.db).createServices({})
+    let saves = 0
+    const hub = createCollabHub({
+      debounceMs: 5,
+      maxWaitMs: 10,
+      persist: async (room, text, expectedUpdatedAt, principal) => {
+        const saved = await services.pages.saveContent(room, text, principal, expectedUpdatedAt)
+        if (!saved.ok) throw new Error(saved.error.message)
+        saves += 1
+        return saved.value.updatedAt
+      },
+    })
+    try {
+      const [first, second] = [createClient(hub, PATH, () => stored), createClient(hub, PATH, () => stored)]
+      for (const client of [first, second]) client.connect(null, { id: writer.id, role: 'editor' })
+      for (const letter of 'Read this before you begin.\n\n') {
+        first.insertBefore('Every release', letter)
+        second.insertBefore('The rollback', letter.trim() || ' ')
+        await Bun.sleep(3)
+      }
+      second.insertBefore('operator on duty', 'experienced ')
+      await Bun.sleep(200)
+      expect(saves).toBeGreaterThan(2)
+    } finally {
+      hub.stop()
+    }
+    expect((await list()).map(({ id, anchor }) => [id, anchor?.state, anchor?.exact || anchor?.blockId])).toEqual([
+      [words.id, 'attached', 'about ten minutes'], [block.id, 'changed', await blockOf('experienced operator')],
+    ])
   })
 
   test('move with their page, and follow links that a move rewrites', async () => {
