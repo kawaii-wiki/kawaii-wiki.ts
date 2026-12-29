@@ -1,18 +1,14 @@
 <script setup lang="ts">
-import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Api, type PageSummary, type UserPreferenceKey, type UserPreferenceMap } from '@/lib/api'
+import { Api, type PageSummary, type SpaceView, type UserPreferenceKey, type UserPreferenceMap } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
-import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import { readMigratedStorage } from '@/lib/storage'
 import { useCopyUrl } from '@/composables/useCopyUrl'
-import { useDialogs } from '@/composables/useDialogs'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
-import { useToast } from '@/composables/useToast'
 import { useI18n } from '@/lib/i18n'
-import { isInsideItself, pathInFolder } from '@/lib/pageMove'
 import MovePageDialog from '@/components/MovePageDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
 
@@ -21,6 +17,8 @@ interface TreeNode {
   label: string
   path: string
   page?: PageSummary
+  /** On the first level, for a space that somebody set up. */
+  space?: SpaceView
   children: Map<string, TreeNode>
 }
 
@@ -31,6 +29,8 @@ interface TreeRow {
   icon: string
   depth: number
   isPage: boolean
+  /** Where the row leads, null for a plain folder. */
+  to: string | null
   hasChildren: boolean
   collapsed: boolean
 }
@@ -49,9 +49,7 @@ const props = defineProps<{
 const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
-const pagesStore = usePages()
-const dialogs = useDialogs()
-const toast = useToast()
+const spaces = useSpaces()
 const copyUrl = useCopyUrl()
 const { t } = useI18n()
 
@@ -137,8 +135,9 @@ const treeFilter = ref('')
 const navDisplay = ref(readNavDisplay())
 const draggingPath = ref<string | null>(null)
 const movePath = ref<string | null>(null)
+/** The folder that a page was dropped on. */
+const moveFolder = ref<string | null>(null)
 const treeRoot = ref<HTMLElement | null>(null)
-const moving = ref(false)
 
 const closeMenus = useMenuDismiss(treeRoot, 'details[data-menu]')
 
@@ -297,6 +296,13 @@ function compareNodes(a: TreeNode, b: TreeNode): number {
   return a.label.localeCompare(b.label)
 }
 
+/** The administrators' order of the spaces, with one's own space first. */
+const spacePosition = ({ space }: TreeNode): number =>
+  space?.type === 'personal' ? 0 : space?.position || Number.MAX_SAFE_INTEGER
+
+const compareSpaces = (a: TreeNode, b: TreeNode): number =>
+  spacePosition(a) - spacePosition(b) || compareNodes(a, b)
+
 function movePersonalOrder(path: string, delta: -1 | 1): void {
   const ordered = [...props.pages].sort(comparePages)
   const index = ordered.findIndex((page) => page.path === path)
@@ -315,42 +321,18 @@ const copyLink = (path: string): Promise<void> => copyUrl(`${window.location.ori
 function followMove({ from, to }: { from: string; to: string }): void {
   // Realtime may already have followed the redirect, which leaves a note in the query.
   if (currentPath.value === from || currentPath.value === to) void router.push('/' + to)
+  else if (currentPath.value.startsWith(`${from}/`)) void router.push(`/${to}${currentPath.value.slice(from.length)}`)
 }
 
+const canMove = (row: TreeRow): boolean => row.isPage && spaces.canEditAt(row.path)
 
-/** Dropping a page on another one skips the dialog's form, so it asks first. */
-async function moveByDrop(sourcePath: string, destinationFolder: string): Promise<void> {
-  if (!auth.canEdit || moving.value) return
-  const destination = pathInFolder(sourcePath, destinationFolder)
-  if (destination === sourcePath) return
-  if (isInsideItself(sourcePath, destination)) {
-    toast.error(t('moveOutsideSubtree'))
-    return
-  }
-  const inbound = await Api.backlinks(sourcePath).catch(() => [])
-  const warning = inbound.length
-    ? `\n\n${t('inboundLinksNotice', { count: inbound.length, path: sourcePath })}`
-    : ''
-  if (!await dialogs.confirm({
-    title: t('movePage'),
-    message: `${t('movePageConfirm', { from: sourcePath, to: destination })}${warning}`,
-    confirmLabel: t('move'),
-  })) return
-  moving.value = true
-  try {
-    const moved = await Api.movePage(sourcePath, destination)
-    await pagesStore.refresh()
-    toast.success(t('movedTo', { path: moved.path }))
-    followMove({ from: sourcePath, to: moved.path })
-  } catch (e) {
-    toast.error(friendlyError(e))
-  } finally {
-    moving.value = false
-  }
+function openMove(path: string, folder: string | null = null): void {
+  moveFolder.value = folder
+  movePath.value = path
 }
 
 function onDragStart(row: TreeRow, event: DragEvent): void {
-  if (!auth.canEdit || !row.isPage) return
+  if (!canMove(row)) return
   draggingPath.value = row.path
   event.dataTransfer?.setData('text/plain', row.path)
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
@@ -359,8 +341,7 @@ function onDragStart(row: TreeRow, event: DragEvent): void {
 function onDrop(row: TreeRow, event: DragEvent): void {
   const source = draggingPath.value || event.dataTransfer?.getData('text/plain')
   draggingPath.value = null
-  if (!source || source === row.path) return
-  void moveByDrop(source, row.path)
+  if (source && source !== row.path && spaces.canEditAt(row.path)) openMove(source, row.path)
 }
 
 const rows = computed<TreeRow[]>(() => {
@@ -384,27 +365,40 @@ const rows = computed<TreeRow[]>(() => {
     })
   }
 
+  for (const space of spaces.list) {
+    const isSetUp = space.createdAt !== null
+    const node = root.children.get(space.key)
+    if (node) node.space = space
+    if (!isSetUp) continue
+    if (node && space.name !== space.key) node.label = space.name
+    if (!node) root.children.set(space.key, { key: space.key, label: space.name, path: space.key, space, children: new Map() })
+  }
+
   const out: TreeRow[] = []
   const query = treeFilter.value.trim().toLocaleLowerCase()
   const matchingPaths = query
     ? new Set(props.pages
-        .filter((page) => [page.title, page.path, page.description, ...page.labels]
+        .filter((page) => [page.title, page.path, page.description, ...page.labels, spaces.nameOf(page.spaceKey)]
           .some((value) => value.toLocaleLowerCase().includes(query)))
         .map((page) => page.path))
     : null
-  const branchMatches = (path: string): boolean =>
-    !matchingPaths || [...matchingPaths].some((match) => match === path || match.startsWith(`${path}/`))
+  const branchMatches = ({ path, space }: TreeNode): boolean =>
+    !matchingPaths
+    || Boolean(space?.name.toLocaleLowerCase().includes(query))
+    || [...matchingPaths].some((match) => match === path || match.startsWith(`${path}/`))
   const visit = (node: TreeNode, depth: number): void => {
-    const children = [...node.children.values()].sort(compareNodes)
+    const children = [...node.children.values()].sort(node === root ? compareSpaces : compareNodes)
     for (const child of children) {
-      if (!branchMatches(child.path)) continue
+      if (!branchMatches(child)) continue
+      const isSpace = Boolean(child.space && child.space.createdAt !== null)
       out.push({
         key: child.key,
         label: child.label,
         path: child.path,
-        icon: child.page?.icon ?? '',
+        icon: (isSpace && child.space?.icon) || child.page?.icon || '',
         depth,
         isPage: Boolean(child.page),
+        to: child.page ? `/${child.path}` : isSpace ? `/_spaces/${child.key}` : null,
         hasChildren: child.children.size > 0,
         collapsed: matchingPaths ? false : isCollapsed(child.path),
       })
@@ -515,7 +509,7 @@ const rows = computed<TreeRow[]>(() => {
         class="page-tree-line group"
         :class="draggingPath && draggingPath !== row.path ? 'outline outline-1 outline-[var(--c-accent-text)]/40' : ''"
         :style="{ paddingLeft: 0.25 + row.depth * 0.75 + 'rem' }"
-        :draggable="auth.canEdit && row.isPage"
+        :draggable="canMove(row)"
         @dragstart="onDragStart(row, $event)"
         @dragend="draggingPath = null"
         @dragover.prevent
@@ -534,22 +528,22 @@ const rows = computed<TreeRow[]>(() => {
         </button>
         <span v-else class="page-tree-spacer"></span>
         <RouterLink
-          v-if="row.isPage"
-          :to="'/' + row.path"
+          v-if="row.to"
+          :to="row.to"
           class="page-tree-row"
           active-class="page-tree-row-active"
         >
           <span v-if="row.icon" class="shrink-0" aria-hidden="true">{{ row.icon }}</span>
-          <AppIcon v-else name="book" :size="15" class="shrink-0 text-[var(--c-text-muted)]" />
+          <AppIcon v-else :name="row.isPage ? 'book' : 'folder'" :size="15" class="shrink-0 text-[var(--c-text-muted)]" />
           <span class="truncate">{{ row.label }}</span>
         </RouterLink>
         <span v-else class="page-tree-folder flex items-center gap-1.5">
           <AppIcon :name="row.collapsed ? 'folder' : 'folder-open'" :size="16" class="shrink-0" />
           <span class="truncate">{{ row.label }}</span>
         </span>
-        <div v-if="row.isPage" class="page-tree-actions">
+        <div v-if="row.to" class="page-tree-actions">
           <RouterLink
-            v-if="auth.canEdit"
+            v-if="spaces.canEditAt(row.path)"
             class="page-tree-icon"
             :to="{ name: 'new', query: { path: `${row.path}/new-page` } }"
             :title="t('newChild')"
@@ -557,7 +551,7 @@ const rows = computed<TreeRow[]>(() => {
           >
             <AppIcon name="plus" :size="15" />
           </RouterLink>
-          <details data-menu>
+          <details v-if="row.isPage" data-menu>
           <summary class="page-tree-icon cursor-pointer list-none" :title="t('moreActions')" :aria-label="t('moreActionsFor', { name: row.label })" @click.stop>
             <AppIcon name="more" :size="15" />
           </summary>
@@ -574,7 +568,7 @@ const rows = computed<TreeRow[]>(() => {
             <button type="button" @click="movePersonalOrder(row.path, 1)">
               <AppIcon name="chevron-down" :size="14" />{{ t('moveDownMyList') }}
             </button>
-            <button v-if="auth.canEdit" type="button" @click="movePath = row.path">
+            <button v-if="canMove(row)" type="button" @click="openMove(row.path)">
               <AppIcon name="folder" :size="14" />{{ t('move') }}
             </button>
           </div>
@@ -587,6 +581,6 @@ const rows = computed<TreeRow[]>(() => {
       </p>
     </section>
 
-    <MovePageDialog :path="movePath" @close="movePath = null" @moved="followMove" />
+    <MovePageDialog :path="movePath" :folder="moveFolder" @close="movePath = null" @moved="followMove" />
   </nav>
 </template>

@@ -1,4 +1,5 @@
-import type { ApiKeyScope, PageStatus, ReviewState } from '@kawaii-wiki/core'
+import type { ApiKeyScope, PageStatus, ReviewState, SpaceRole } from '@kawaii-wiki/core'
+import type { SpaceView } from '@/lib/api'
 import { t, type MessageKey } from '@/lib/i18n'
 
 /**
@@ -79,3 +80,12 @@ export const positionLabel = labeller({
   left: 'positionLeft',
   right: 'positionRight',
 })
+
+export const spaceRoleLabel = labeller<SpaceRole>({
+  viewer: 'spaceRoleViewer',
+  editor: 'spaceRoleEditor',
+  full: 'spaceRoleFull',
+})
+
+export const spaceAccessLabel = ({ type, access }: Pick<SpaceView, 'type' | 'access'>): string =>
+  t(type === 'personal' ? 'spaceOnlyYou' : access === 'members' ? 'spaceMembersOnly' : 'spaceOpenToSite')

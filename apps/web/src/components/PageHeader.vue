@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { friendlyError, isConflict } from '@/lib/friendlyErrors'
+import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
 import { Api, type Page, type PageExportFormat, type ReviewSummary, type PageInsight, type PageShareView } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
@@ -12,6 +12,7 @@ import { useDialogs } from '@/composables/useDialogs'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { useToast } from '@/composables/useToast'
 import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import MovePageDialog from '@/components/MovePageDialog.vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
@@ -31,10 +32,14 @@ const router = useRouter()
 const toast = useToast()
 const copyUrl = useCopyUrl()
 const pagesStore = usePages()
+const spaces = useSpaces()
 
 const share = ref<PageShareView | null>(null)
 const shareBusy = ref(false)
 const movePath = ref<string | null>(null)
+const moveMode = ref<'move' | 'copy'>('move')
+/** A space can turn public links off. Without a set-up space they are on. */
+const canShare = computed(() => props.canEdit && spaces.at(props.page.path)?.publicSharing !== false)
 const insightsOpen = ref(false)
 const insightsLoading = ref(false)
 const insightsError = ref<string | null>(null)
@@ -111,7 +116,7 @@ async function exportPage(format: PageExportFormat): Promise<void> {
 }
 
 async function loadShare(): Promise<void> {
-  if (!props.canEdit) {
+  if (!canShare.value) {
     share.value = null
     return
   }
@@ -138,23 +143,9 @@ async function toggleWatch(): Promise<void> {
   }
 }
 
-async function duplicatePage(): Promise<void> {
-  const suggested = `${props.page.path}-copy`
-  const newPath = await dialogs.prompt({
-    title: t('duplicatePage'),
-    message: t('duplicatePageMessage'),
-    inputLabel: t('newPath'),
-    defaultValue: suggested,
-    required: true,
-    confirmLabel: t('duplicate'),
-  })
-  if (!newPath?.trim()) return
-  try {
-    const copy = await Api.copyPage(props.page.path, newPath.trim())
-    await router.push(`/_edit/${copy.path}`)
-  } catch (e) {
-    toast.error(isConflict(e) ? t('pathTaken', { path: newPath.trim() }) : friendlyError(e))
-  }
+function openMove(mode: 'move' | 'copy'): void {
+  moveMode.value = mode
+  movePath.value = props.page.path
 }
 
 async function archivePage(): Promise<void> {
@@ -239,7 +230,7 @@ async function revokeShareLink(): Promise<void> {
   }
 }
 
-watch(() => [props.page.path, props.canEdit] as const, () => {
+watch(() => [props.page.path, canShare.value] as const, () => {
   closeMoreMenu()
   movePath.value = null
   insightsOpen.value = false
@@ -291,7 +282,7 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
             <AppIcon name="eye" :size="16" />
             {{ watching ? t('watching') : t('watch') }}
           </button>
-          <button v-if="canEdit" class="btn-ghost" type="button" :disabled="shareBusy" @click="share ? copyShareLink() : createShareLink()">
+          <button v-if="canShare" class="btn-ghost" type="button" :disabled="shareBusy" @click="share ? copyShareLink() : createShareLink()">
             {{ share ? t('copyShareLink') : t('share') }}
           </button>
           <RouterLink v-if="canEdit" :to="'/_edit/' + page.path" class="btn-primary gap-1.5">
@@ -303,12 +294,12 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
             <summary class="btn-ghost cursor-pointer list-none gap-1.5"><AppIcon name="more" :size="16" />{{ t('moreActions') }}</summary>
             <div class="absolute inset-x-0 z-20 mt-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-lg sm:left-auto sm:w-64" @click="closeMoreMenuAfterAction">
               <button class="menu-item" type="button" @click="copyLink">{{ t('copyLink') }}</button>
-              <button v-if="canEdit && share" class="menu-item" type="button" :disabled="shareBusy" @click="revokeShareLink">{{ t('revokeShare') }}</button>
+              <button v-if="share" class="menu-item" type="button" :disabled="shareBusy" @click="revokeShareLink">{{ t('revokeShare') }}</button>
               <template v-if="canEdit">
                 <hr class="my-1 border-[var(--c-border)]" />
                 <RouterLink :to="{ name: 'new', query: { path: childPath } }" class="menu-item">{{ t('newChild') }}</RouterLink>
-                <button class="menu-item" type="button" @click="duplicatePage">{{ t('duplicate') }}</button>
-                <button class="menu-item" type="button" @click="movePath = page.path">{{ t('move') }}</button>
+                <button class="menu-item" type="button" @click="openMove('copy')">{{ t('duplicate') }}</button>
+                <button class="menu-item" type="button" @click="openMove('move')">{{ t('move') }}</button>
               </template>
               <button v-if="canSubmitReview" class="menu-item" type="button" @click="emit('submitReview')">{{ t('submitForReview') }}</button>
               <hr class="my-1 border-[var(--c-border)]" />
@@ -372,6 +363,12 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
         </div>
       </div>
     </div>
-    <MovePageDialog :path="movePath" @close="movePath = null" @moved="router.push('/' + $event.to)" />
+    <MovePageDialog
+      :path="movePath"
+      :mode="moveMode"
+      @close="movePath = null"
+      @moved="router.push('/' + $event.to)"
+      @copied="router.push('/_edit/' + $event.to)"
+    />
   </header>
 </template>

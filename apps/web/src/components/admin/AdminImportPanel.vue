@@ -2,6 +2,7 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { ref } from 'vue'
 import { Api, type Page } from '@/lib/api'
+import { downloadBlob } from '@/lib/download'
 import { usePages } from '@/stores/pages'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
@@ -18,15 +19,6 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const resultMessage = ref('')
 const installingDocs = ref(false)
-
-const downloadBlob = (blob: Blob, filename: string): void => {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
-}
 
 async function exportSite(): Promise<void> {
   loading.value = true

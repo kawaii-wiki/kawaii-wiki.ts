@@ -5,7 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { Api, ApiClientError, type AssetView, type Page, type PageBacklink, type PageLookup, type PageReviewView, type ReviewSummary } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
-import { onWikiEvent } from '@/lib/realtime'
+import { useSpaces } from '@/stores/spaces'
+import { onAccessChange, onWikiEvent } from '@/lib/realtime'
 import { ANONYMOUS_NAME, type PresenceViewer } from '@/lib/presence'
 import { usePresence } from '@/composables/usePresence'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
@@ -30,6 +31,7 @@ import AppIcon from '@/components/AppIcon.vue'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
+const spaces = useSpaces()
 const { formatDateTime, t } = useI18n()
 const { markdownFeatures } = useMarkdownFeatures()
 const reading = useReadingPreferences()
@@ -116,7 +118,7 @@ async function loadPageAndReview(): Promise<{ result: PageLookup; view: PageRevi
     : { result, view }
 }
 
-async function refreshPage(options: { showLoading: boolean; clearBefore?: boolean }): Promise<void> {
+async function refreshPage(options: { showLoading: boolean; clearBefore?: boolean; leaveIfGone?: boolean }): Promise<void> {
   if (options.showLoading) loading.value = true
   if (options.clearBefore) {
     error.value = null
@@ -153,12 +155,13 @@ async function refreshPage(options: { showLoading: boolean; clearBefore?: boolea
       await router.replace({ path: `/${result.page.path}`, query: { redirectedFrom: result.redirectedFrom[0] } })
     }
   } catch (e) {
-    if (!options.showLoading) return
+    const isGone = e instanceof ApiClientError && e.kind === 'not_found'
+    if (!options.showLoading && !(isGone && options.leaveIfGone)) return
     page.value = null
     graph.value = { nodes: [], edges: [] }
     backlinks.value = []
     attachments.value = []
-    missing.value = e instanceof ApiClientError && e.kind === 'not_found'
+    missing.value = isGone
     error.value = missing.value ? null : friendlyError(e)
   } finally {
     if (options.showLoading) loading.value = false
@@ -177,6 +180,10 @@ const stopRealtime = onWikiEvent((event) => {
   if (event.path === path.value || event.from === path.value) void refreshPage({ showLoading: false })
 })
 onUnmounted(stopRealtime)
+
+/** The page may have to go from the screen, or come back to it. */
+const stopAccessChange = onAccessChange(() => void refreshPage({ showLoading: !page.value, leaveIfGone: true }))
+onUnmounted(stopAccessChange)
 </script>
 
 <template>
@@ -186,7 +193,7 @@ onUnmounted(stopRealtime)
     <article class="w-full min-w-0 flex-1">
       <PageHeader
         :page="page"
-        :can-edit="auth.canEdit"
+        :can-edit="spaces.canEditAt(page.path)"
         :home-path="homePath"
         :review="reviewSummary"
         :can-submit-review="Boolean(review && !review.review && review.actions.includes('submit'))"
@@ -206,6 +213,9 @@ onUnmounted(stopRealtime)
         @close="submittingReview = false"
         @submitted="refreshPage({ showLoading: false })"
       />
+      <p v-if="spaces.at(page.path)?.state === 'archived'" class="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+        {{ t('spaceArchivedNotice') }}
+      </p>
       <p v-if="publicationNotice" class="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
         {{ publicationNotice }}
       </p>
@@ -325,10 +335,10 @@ onUnmounted(stopRealtime)
     :message="`/${path}`"
   >
     <template #actions>
-      <RouterLink v-if="auth.canEdit" :to="{ name: 'new', query: { path } }" class="btn-primary">
+      <RouterLink v-if="spaces.canEditAt(path)" :to="{ name: 'new', query: { path } }" class="btn-primary">
         {{ t('createThisPage') }}
       </RouterLink>
-      <RouterLink v-else to="/_login" class="btn-ghost">{{ t('signInCreate') }}</RouterLink>
+      <RouterLink v-else-if="!auth.isAuthed" to="/_login" class="btn-ghost">{{ t('signInCreate') }}</RouterLink>
     </template>
   </EmptyState>
 </template>

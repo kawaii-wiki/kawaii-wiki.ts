@@ -33,7 +33,7 @@ export const useImageUpload = (options: ImageUploadOptions) => {
     uploading.value = true
     try {
       for (const file of files) {
-        const asset = await Api.uploadAsset(file, options.folder?.())
+        const asset = await Api.uploadAsset(file, options.folder?.(), options.folder?.())
         const alt = asset.filename.replace(/\.[^.]+$/, '') || 'image'
         await options.insert(asset, alt)
       }

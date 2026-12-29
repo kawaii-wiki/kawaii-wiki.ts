@@ -5,8 +5,8 @@ import { diffWordsWithSpace, type Change } from 'diff'
 import { useRoute, useRouter } from 'vue-router'
 import { Api, type Page, type PageRevision } from '@/lib/api'
 import { paramToPath } from '@/router'
-import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
@@ -16,8 +16,8 @@ import { revisionActionLabel } from '@/lib/labels'
 
 const route = useRoute()
 const router = useRouter()
-const auth = useAuth()
 const pagesStore = usePages()
+const spaces = useSpaces()
 const dialogs = useDialogs()
 const toast = useToast()
 const { formatDateTime, t } = useI18n()
@@ -80,7 +80,7 @@ const diffModes = computed(() => [
 
 async function restore(): Promise<void> {
   const revision = selectedRevision.value
-  if (!revision || !auth.canEdit) return
+  if (!revision || !spaces.canEditAt(path)) return
   if (!await dialogs.confirm({
     title: t('restoreRevision'),
     message: t('restoreRevisionConfirm', { date: formatDateTime(revision.createdAt) }),
@@ -112,7 +112,7 @@ watch(path, load, { immediate: true })
         <p class="mt-1 font-mono text-sm text-[var(--c-text-muted)]">/{{ path }}</p>
       </div>
       <button
-        v-if="auth.canEdit && selectedRevision"
+        v-if="spaces.canEditAt(path) && selectedRevision"
         class="btn-primary"
         type="button"
         :disabled="restoring || selectedIsCurrent"

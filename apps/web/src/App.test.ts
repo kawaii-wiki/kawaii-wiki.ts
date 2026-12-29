@@ -7,11 +7,12 @@ import App from './App.vue'
 
 const api = vi.hoisted(() => ({
   listPages: vi.fn(),
+  spaces: vi.fn(),
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
-  return { ...actual, Api: { ...actual.Api, listPages: api.listPages } }
+  return { ...actual, Api: { ...actual.Api, listPages: api.listPages, spaces: api.spaces } }
 })
 
 const makeRouter = async (): Promise<Router> => {
@@ -32,6 +33,7 @@ const makeRouter = async (): Promise<Router> => {
 describe('App', () => {
   beforeEach(() => {
     api.listPages.mockResolvedValue([])
+    api.spaces.mockResolvedValue([])
   })
 
   afterEach(() => {

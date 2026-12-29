@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { SpaceAccess } from '@kawaii-wiki/core'
+import { Api, type ImportResult, type SpaceSubjectView, type SpaceView } from '@/lib/api'
+import { downloadBlob } from '@/lib/download'
+import { friendlyError } from '@/lib/friendlyErrors'
+import { useI18n } from '@/lib/i18n'
+import { useAuth } from '@/stores/auth'
+import { usePages } from '@/stores/pages'
+import { useDialogs } from '@/composables/useDialogs'
+import { useToast } from '@/composables/useToast'
+import FileInput from '@/components/FileInput.vue'
+import FormField from '@/components/FormField.vue'
+import SpaceAccessField from '@/components/SpaceAccessField.vue'
+
+const props = defineProps<{ space: SpaceView }>()
+const emit = defineEmits<{ changed: []; removed: [] }>()
+
+const auth = useAuth()
+const pagesStore = usePages()
+const dialogs = useDialogs()
+const toast = useToast()
+const { t } = useI18n()
+
+const name = ref('')
+const icon = ref('')
+const description = ref('')
+const access = ref<SpaceAccess>('site')
+const publicSharing = ref(true)
+const ownerId = ref('')
+const people = ref<SpaceSubjectView[]>([])
+const skipExisting = ref(false)
+const busy = ref(false)
+const error = ref<string | null>(null)
+
+const isPersonal = computed(() => props.space.type === 'personal')
+const isDefault = computed(() => props.space.type === 'default')
+const isActive = computed(() => props.space.state === 'active')
+
+watch(() => props.space, (space) => {
+  name.value = space.name
+  icon.value = space.icon
+  description.value = space.description
+  access.value = space.access
+  publicSharing.value = space.publicSharing
+  ownerId.value = space.owner?.id ?? ''
+}, { immediate: true })
+
+watch(() => props.space.key, async (key) => {
+  if (isPersonal.value) return
+  const [members, candidates] = await Promise.all([Api.spaceMembers(key), Api.spaceCandidates(key)]).catch(() => [[], []] as const)
+  people.value = [
+    ...members.filter(({ subjectType, active }) => subjectType === 'user' && active).map((member) => ({ ...member, name: member.name ?? t('unknown') })),
+    ...candidates.filter(({ subjectType }) => subjectType === 'user'),
+  ].sort((a, b) => a.name.localeCompare(b.name))
+}, { immediate: true })
+
+async function run(change: () => Promise<unknown>, message: string): Promise<boolean> {
+  busy.value = true
+  error.value = null
+  try {
+    await change()
+    if (message) toast.success(message)
+    return true
+  } catch (e) {
+    error.value = friendlyError(e)
+    return false
+  } finally {
+    busy.value = false
+  }
+}
+
+async function save(): Promise<void> {
+  const { space } = props
+  if (access.value !== space.access && !await dialogs.confirm({
+    title: t('changeSpaceAccess'),
+    message: t(access.value === 'members' ? 'closeSpaceConfirm' : 'openSpaceConfirm', { name: space.name }),
+    confirmLabel: t('changeSpaceAccess'),
+  })) return
+  const changes = isPersonal.value ? {} : {
+    ...(access.value === space.access ? {} : { access: access.value }),
+    ...(ownerId.value === (space.owner?.id ?? '') ? {} : { ownerId: ownerId.value || null }),
+    publicSharing: publicSharing.value,
+  }
+  if (await run(() => Api.updateSpace(space.key, { name: name.value, icon: icon.value, description: description.value, ...changes }), t('spaceSaved'))) emit('changed')
+}
+
+async function setArchived(archived: boolean): Promise<void> {
+  const { key, name: spaceName } = props.space
+  if (archived && !await dialogs.confirm({ title: t('archiveSpace'), message: t('archiveSpaceConfirm', { name: spaceName }), confirmLabel: t('archiveSpace') })) return
+  if (await run(() => archived ? Api.archiveSpace(key) : Api.unarchiveSpace(key), t(archived ? 'spaceArchived' : 'spaceUnarchived'))) emit('changed')
+}
+
+async function remove(): Promise<void> {
+  const { key, name: spaceName, pages } = props.space
+  if (!await dialogs.confirm({
+    title: t('deleteSpace'),
+    message: t('deleteSpaceConfirm', { name: spaceName, count: pages }),
+    danger: true,
+    confirmLabel: t('deleteSpace'),
+  })) return
+  if (await run(() => Api.deleteSpace(key), t('spaceDeleted'))) emit('removed')
+}
+
+const exportSpace = (format: 'json' | 'zip'): Promise<boolean> =>
+  run(async () => downloadBlob(
+    await Api.exportSpace(props.space.key, format),
+    `${props.space.key.replace(/^~/, 'personal-')}-${new Date().toISOString().slice(0, 10)}.${format}`,
+  ), '')
+
+async function importPages(files: FileList | null): Promise<void> {
+  const file = files?.[0]
+  if (!file) return
+  let results: ImportResult[] = []
+  const done = await run(async () => {
+    const manifest = JSON.parse(await file.text()) as Parameters<typeof Api.importSpace>[1]
+    results = await Api.importSpace(props.space.key, manifest, skipExisting.value ? 'skip' : 'upsert')
+  }, '')
+  if (!done) return
+  const failed = results.filter(({ ok }) => !ok).length
+  const counts = { imported: results.length - failed, total: results.length }
+  if (failed) error.value = t('importedPagesPartly', { ...counts, failed })
+  else toast.success(t('importedPages', counts))
+  await pagesStore.refresh()
+  emit('changed')
+}
+</script>
+
+<template>
+  <div class="grid gap-8">
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
+    <form class="grid max-w-2xl gap-4" @submit.prevent="save">
+      <h2 class="text-lg font-semibold">{{ t('spaceSettings') }}</h2>
+      <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]">
+        <FormField :label="t('spaceName')" for-id="space-settings-name">
+          <input id="space-settings-name" v-model="name" class="input" maxlength="80" required />
+        </FormField>
+        <FormField :label="t('pageIcon')" for-id="space-settings-icon">
+          <input id="space-settings-icon" v-model="icon" class="input" maxlength="24" />
+        </FormField>
+      </div>
+      <FormField :label="t('description')" for-id="space-settings-description">
+        <textarea id="space-settings-description" v-model="description" class="input" rows="2" maxlength="500"></textarea>
+      </FormField>
+      <template v-if="!isPersonal">
+        <SpaceAccessField v-model="access" :disabled="isDefault" :hint="isDefault ? t('defaultSpaceStaysOpen') : undefined" />
+        <FormField :label="t('spaceOwner')" for-id="space-settings-owner" :hint="t('spaceOwnerHint')">
+          <select id="space-settings-owner" v-model="ownerId" class="input">
+            <option value="">{{ t('noSpaceOwner') }}</option>
+            <option v-for="person in people" :key="person.subjectId ?? ''" :value="person.subjectId ?? ''">{{ person.name }}</option>
+          </select>
+        </FormField>
+        <label class="flex items-start gap-2 text-sm">
+          <input v-model="publicSharing" class="mt-1" type="checkbox" />
+          <span>
+            <span class="block font-medium">{{ t('spacePublicSharing') }}</span>
+            <span class="block text-[var(--c-text-muted)]">{{ t('spacePublicSharingHint') }}</span>
+          </span>
+        </label>
+      </template>
+      <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('personalSpaceHint') }}</p>
+      <button class="btn-primary justify-self-start" type="submit" :disabled="busy || !name.trim()">{{ t('saveSpace') }}</button>
+    </form>
+
+    <section class="grid max-w-2xl gap-3 border-t border-[var(--c-border)] pt-6">
+      <h2 class="text-lg font-semibold">{{ t('exportAndImport') }}</h2>
+      <div class="flex flex-wrap gap-2">
+        <button class="btn-ghost" type="button" :disabled="busy" @click="exportSpace('json')">{{ t('downloadJson') }}</button>
+        <button class="btn-ghost" type="button" :disabled="busy" @click="exportSpace('zip')">{{ t('downloadMarkdownZip') }}</button>
+      </div>
+      <template v-if="isActive">
+        <p class="text-sm text-[var(--c-text-muted)]">{{ t('importIntoSpaceHint') }}</p>
+        <label class="flex items-center gap-2 text-sm"><input v-model="skipExisting" type="checkbox" />{{ t('keepExistingPages') }}</label>
+        <label class="grid gap-1 text-sm">
+          <span>{{ t('importIntoSpace') }}</span>
+          <FileInput accept="application/json,.json" :disabled="busy" @change="importPages($event)" />
+        </label>
+      </template>
+    </section>
+
+    <section class="grid max-w-2xl gap-3 border-t border-[var(--c-border)] pt-6">
+      <h2 class="text-lg font-semibold">{{ t('archiveOrDelete') }}</h2>
+      <p v-if="isDefault" class="text-sm text-[var(--c-text-muted)]">{{ t('defaultSpaceStays') }}</p>
+      <template v-else>
+        <p class="text-sm text-[var(--c-text-muted)]">{{ t('archiveSpaceHint') }} {{ t(isPersonal || auth.isAdmin ? 'deleteSpaceHintAdmin' : 'deleteSpaceHint') }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button v-if="isActive" class="btn-ghost" type="button" :disabled="busy" @click="setArchived(true)">{{ t('archiveSpace') }}</button>
+          <button v-else class="btn-ghost" type="button" :disabled="busy" @click="setArchived(false)">{{ t('unarchiveSpace') }}</button>
+          <button class="btn-danger" type="button" :disabled="busy" @click="remove">{{ t('deleteSpace') }}</button>
+        </div>
+      </template>
+    </section>
+  </div>
+</template>

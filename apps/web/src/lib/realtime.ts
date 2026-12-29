@@ -1,6 +1,6 @@
 /**
  * Realtime client — subscribes to the server's SSE stream (`/api/events`) and
- * fans `page:changed` events out to in-app listeners. Reconnects mint fresh
+ * fans its events out to in-app listeners. Reconnects mint fresh
  * realtime tickets, so consumed one-time ticket URLs are never retried.
  */
 import { Api, getToken } from './api'
@@ -17,6 +17,7 @@ export interface WikiEvent {
 type Listener = (event: WikiEvent) => void
 
 const listeners = new Set<Listener>()
+const accessListeners = new Set<() => void>()
 export type RealtimeStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline'
 const status = ref<RealtimeStatus>(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'connecting')
 export const realtimeStatus = readonly(status)
@@ -59,6 +60,18 @@ const realtimeUrl = async (): Promise<string | null> => {
   }
 }
 
+/** Every open browser hears of a change of access at once, so they do not all ask at once. */
+const ACCESS_CHANGE_SPREAD_MS = 2_000
+let accessTimer: ReturnType<typeof setTimeout> | null = null
+
+const announceAccessChange = (): void => {
+  if (accessTimer) return
+  accessTimer = setTimeout(() => {
+    accessTimer = null
+    for (const listener of accessListeners) listener()
+  }, Math.random() * ACCESS_CHANGE_SPREAD_MS)
+}
+
 const openRealtime = async (): Promise<void> => {
   if (source || opening) return
   opening = true
@@ -76,9 +89,11 @@ const openRealtime = async (): Promise<void> => {
   }
   next.onmessage = (msg) => {
     try {
-      const event = JSON.parse(msg.data) as WikiEvent
+      const event = JSON.parse(msg.data) as WikiEvent | { type: 'access:changed' }
       if (event?.type === 'page:changed') {
         for (const listener of listeners) listener(event)
+      } else if (event?.type === 'access:changed') {
+        announceAccessChange()
       }
     } catch {
       /* ignore malformed frames */
@@ -109,5 +124,13 @@ export function onWikiEvent(listener: Listener): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
+  }
+}
+
+/** Somebody changed who can read or edit what. It does not say what changed. */
+export function onAccessChange(listener: () => void): () => void {
+  accessListeners.add(listener)
+  return () => {
+    accessListeners.delete(listener)
   }
 }

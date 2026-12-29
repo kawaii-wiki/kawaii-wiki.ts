@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Api, type LabelCount, type PageSpace, type SearchFileType, type SearchHit, type SearchResultType } from '@/lib/api'
+import { Api, type LabelCount, type SearchFileType, type SearchHit, type SearchResultType, type SpaceView } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
 import { useListNavigation, useSearch, type SearchFilters } from '@/composables/useSearch'
@@ -25,7 +25,7 @@ const author = ref('')
 const updatedAfter = ref('')
 const updatedBefore = ref('')
 const labels = ref<LabelCount[]>([])
-const spaces = ref<PageSpace[]>([])
+const spaces = ref<SpaceView[]>([])
 
 const resultTypes = computed(() => [
   { value: '', label: t('all') },
@@ -245,7 +245,7 @@ onMounted(async () => {
           <input v-model.trim="pathPrefix" class="input text-sm" :placeholder="t('pathPrefix')" :aria-label="t('pathPrefix')" @input="onInput" />
           <select v-model="spaceKey" class="input text-sm" :aria-label="t('spaceFilter')" @change="runNow">
             <option value="">{{ t('anySpace') }}</option>
-            <option v-for="space in spaces" :key="space.key" :value="space.key">{{ space.key }}</option>
+            <option v-for="space in spaces" :key="space.key" :value="space.key">{{ space.name }}</option>
           </select>
           <input v-model.trim="locale" class="input text-sm" :placeholder="t('locale')" :aria-label="t('locale')" @input="onInput" />
           <select v-model="status" class="input text-sm" :aria-label="t('pageStatus')" @change="runNow">
