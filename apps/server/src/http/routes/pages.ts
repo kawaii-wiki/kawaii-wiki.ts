@@ -7,6 +7,7 @@ import {
   type Principal,
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
+import type { PageSummary } from '../../services/pages.ts'
 import { isUserActive } from '../../services/users.ts'
 import type { AutomationEvent } from '../../services/webhooks.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
@@ -34,6 +35,16 @@ const pageOf = <T>(items: T[], limit = 100, offset = 0) => {
 const visiblePages = async (services: Services, principal: Principal | null) =>
   await services.pageAccess.visible(principal, await services.pages.list())
 
+/**
+ * Lists return whole pages, as they always did in 1.x. `fields=summary` leaves
+ * out the text, which is most of the answer and seldom needed.
+ */
+const fieldsQuery = { fields: t.Optional(t.Literal('summary')) }
+const listedPages = async (services: Services, principal: Principal | null, fields?: 'summary'): Promise<PageSummary[]> =>
+  fields === 'summary'
+    ? await visiblePages(services, principal)
+    : await services.pageAccess.visible(principal, await services.pages.allActive())
+
 const visiblePaths = async (services: Services, principal: Principal | null): Promise<Set<string>> =>
   new Set((await visiblePages(services, principal)).map((page) => page.path))
 
@@ -60,13 +71,13 @@ export const createPageRoutes = ({
   app
     .get('/api/pages', async ({ query, services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
-      const result = pageOf(await visiblePages(services, principal), query.limit, query.offset)
+      const result = pageOf(await listedPages(services, principal, query.fields), query.limit, query.offset)
       return { pages: result.items, total: result.total, limit: result.limit, offset: result.offset }
-    }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
+    }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()), ...fieldsQuery }) })
     .get('/api/pages/popular', async ({ query, services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
       const readable = new Map(
-        (await visiblePages(services, principal)).map((page) => [page.path, page]),
+        (await listedPages(services, principal, query.fields)).map((page) => [page.path, page]),
       )
       return {
         pages: (await services.analytics.popular(query.days, query.limit)).flatMap((insight) => {
@@ -78,13 +89,14 @@ export const createPageRoutes = ({
       query: t.Object({
         days: t.Optional(t.Numeric()),
         limit: t.Optional(t.Numeric()),
+        ...fieldsQuery,
       }),
     })
-    .get('/api/users/:id/profile', async ({ params, services, principal }) => {
+    .get('/api/users/:id/profile', async ({ params, query, services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
       const user = await services.users.findById(params.id)
       if (!isUserActive(user)) throw new HttpError(notFound('User profile not found'))
-      const readablePages = await visiblePages(services, principal)
+      const readablePages = await listedPages(services, principal, query.fields)
       const byPath = new Map(readablePages.map((page) => [page.path, page]))
       const profile = publicUserProfile(user)
       const favoritePages = profile.profileFavoritePages.flatMap((path) => {
@@ -102,6 +114,7 @@ export const createPageRoutes = ({
       }
     }, {
       params: t.Object({ id: t.String() }),
+      query: t.Object(fieldsQuery),
     })
     .get('/api/spaces', async ({ query, services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
@@ -401,7 +414,9 @@ export const createPageRoutes = ({
         const { expectedUpdatedAt = null, collabSession, ...patch } = body
         const attempt = async () => {
           const previous = valueIfOk(await services.pages.getByPath(query.path))
-          const base = previous ? collab.baseVersion(previous, expectedUpdatedAt, collabSession) : expectedUpdatedAt
+          const base = previous
+            ? await collab.baseVersion(previous, expectedUpdatedAt, collabSession, patch.content)
+            : expectedUpdatedAt
           return { previous, base, result: await services.pages.update(query.path, { ...patch, expectedUpdatedAt: base }, principal) }
         }
         let outcome = await attempt()

@@ -77,19 +77,21 @@ export const createCollabRuntime = (options: CollabOptions = {}) => {
     connecting(id: string): void {
       connecting.set(id, [])
     },
-    open(
+    /** Resolves to false when `roomId` names a room that no longer exists. */
+    async open(
       id: string,
       room: string,
       send: (data: Uint8Array) => unknown,
-      seed: () => CollabSeed,
+      readPage: () => Promise<CollabSeed>,
       principal: Principal,
       roomId?: string | null,
-    ): boolean {
+    ): Promise<boolean> {
+      const page = await hub.prepare(room, readPage, roomId)
       const early = connecting.get(id)
       if (!early) return true // the socket closed in the meantime
       connecting.delete(id)
       const conn: CollabConn = { send: (data) => void send(data) }
-      if (!hub.open(room, conn, seed, principal, roomId)) return false
+      if (!hub.open(room, conn, () => page, principal, roomId)) return false
       conns.set(id, { room, conn, principal })
       for (const bytes of early) hub.message(room, conn, bytes)
       return true
@@ -111,5 +113,6 @@ export const createCollabRuntime = (options: CollabOptions = {}) => {
     },
     baseVersion: hub.baseVersion,
     saved: hub.saved,
+    stop: hub.stop,
   }
 }

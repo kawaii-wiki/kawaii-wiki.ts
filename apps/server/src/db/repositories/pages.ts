@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lt, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, lt, ne, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { pageAnalytics, pageAssetRefs, pageComments, pageRedirects, pageRevisions, pages, searchOutbox, users } from '../schema.ts'
 import { isUniqueConstraintError } from '../errors.ts'
@@ -14,6 +14,10 @@ import {
 export const createSqlitePageReadRepository = (db: DB): PageReadRepository => ({
   async listActive() {
     return db.select().from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path)).all()
+  },
+  async listActiveSummaries() {
+    const { content: _content, renderedHtml: _renderedHtml, toc: _toc, ...summary } = getTableColumns(pages)
+    return db.select(summary).from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path)).all()
   },
   async listInactive() {
     return db.select().from(pages).where(ne(pages.lifecycle, 'active')).orderBy(desc(pages.updatedAt)).all()

@@ -5,6 +5,7 @@ import {
   parseJsonStringArray,
   parsePageFile,
   serializePageFile,
+  type Principal,
 } from '@kawaii-wiki/core'
 import { unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
@@ -15,30 +16,40 @@ import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../officia
 
 const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
+/** HTTP headers are ASCII only, so other characters go in the encoded form that every browser prefers. */
+const contentDisposition = (type: 'inline' | 'attachment', filename: string): string => {
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+  return `${type}; filename="${filename.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encoded}`
+}
+
 export interface ExportImportRoutesContext {
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly assetStorage: AssetStorage
+  readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
 }
 
 export const createExportImportRoutes = ({
   pageWriteEffects,
   assetStorage,
+  consumeRealtimeTicket,
 }: ExportImportRoutesContext) => (app: BaseApp) =>
   app
     .get(
       '/api/export/page',
       async ({ query, services, principal }) => {
-        const page = unwrap(await services.pageAccess.readExact(principal, query.path))
+        const reader = principal ?? await consumeRealtimeTicket(query.ticket)
+        const page = unwrap(await services.pageAccess.readExact(reader, query.path))
         const htmlFormat = query.format === 'html' || query.format === 'print'
         const filename = `${page.path.split('/').at(-1) || 'page'}.${htmlFormat ? 'html' : 'md'}`
         if (htmlFormat) {
           const printCss = query.format === 'print' ? `<style>
             @page{margin:18mm}body{font:16px/1.6 system-ui,sans-serif;max-width:75ch;margin:auto;color:#111}h1,h2,h3{break-after:avoid}pre,table,blockquote{break-inside:avoid}pre{white-space:pre-wrap;border:1px solid #ddd;padding:1rem}img{max-width:100%}a{color:inherit}header{border-bottom:1px solid #ddd;margin-bottom:2rem}footer{border-top:1px solid #ddd;margin-top:3rem;font-size:.8rem;color:#555}
           </style>` : ''
-          return new Response(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p></header>${page.renderedHtml}<footer>/${htmlText(page.path)}</footer></body></html>`, {
+          const lang = [page.locale, services.settings.public().defaultLocale].find((locale) => locale && locale !== 'und')
+          return new Response(`<!doctype html><html${lang ? ` lang="${htmlText(lang)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p></header>${page.renderedHtml}<footer>/${htmlText(page.path)}</footer></body></html>`, {
             headers: {
               'content-type': 'text/html; charset=utf-8',
-              'content-disposition': `${query.format === 'print' ? 'inline' : 'attachment'}; filename="${filename}"`,
+              'content-disposition': contentDisposition(query.format === 'print' ? 'inline' : 'attachment', filename),
             },
           })
         }
@@ -56,7 +67,7 @@ export const createExportImportRoutes = ({
           {
             headers: {
               'content-type': 'text/markdown; charset=utf-8',
-              'content-disposition': `attachment; filename="${filename}"`,
+              'content-disposition': contentDisposition('attachment', filename),
             },
           },
         )
@@ -65,6 +76,8 @@ export const createExportImportRoutes = ({
         query: t.Object({
           path: t.String(),
           format: t.Optional(t.Union([t.Literal('markdown'), t.Literal('html'), t.Literal('print')])),
+          /** One-time ticket, for links that the browser opens without an authorization header. */
+          ticket: t.Optional(t.String()),
         }),
       },
     )

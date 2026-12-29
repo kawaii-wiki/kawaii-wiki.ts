@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createDb } from '../db/client.ts'
+import { createDb, createLibsqlDb } from '../db/client.ts'
 import { createSqliteDatabaseAdapter } from './database-adapter.ts'
 
 describe('createSqliteDatabaseAdapter', () => {
@@ -24,6 +24,10 @@ describe('createSqliteDatabaseAdapter', () => {
     expect(bus.size()).toBe(0)
     bus.close()
 
+    // Editing sessions are shared with other processes wherever the event bus is.
+    expect(adapter.createCollabStore({ eventBus: 'memory', instanceId: 'test', pollIntervalMs: 1000 })).toBeNull()
+    expect(await adapter.createCollabStore({ eventBus: 'db', instanceId: 'test', pollIntervalMs: 1000 })?.load('none')).toBeUndefined()
+
     // Repositories are functional against the same handle.
     await adapter.realtimeTicketRepo.insert({ ticket: 't', userId: 'u', expiresAt: 1, createdAt: 0 })
     expect(await adapter.realtimeTicketRepo.consume('t')).toEqual({ userId: 'u', expiresAt: 1 })
@@ -32,6 +36,12 @@ describe('createSqliteDatabaseAdapter', () => {
       { retentionMs: Number.MAX_SAFE_INTEGER, maxRows: 10 },
     )
 
+    adapter.close()
+  })
+
+  test('keeps editing sessions in the process on libSQL, where every write may go over the network', () => {
+    const adapter = createSqliteDatabaseAdapter(createLibsqlDb({ driver: 'libsql', url: ':memory:', authToken: null, replicaPath: null }))
+    expect(adapter.createCollabStore({ eventBus: 'db', instanceId: 'test', pollIntervalMs: 1000 })).toBeNull()
     adapter.close()
   })
 })

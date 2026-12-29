@@ -240,7 +240,6 @@ export interface PageService {
     content: string,
     principal: Principal | null,
     expectedUpdatedAt?: number | null,
-    expectedContent?: string,
   ): Promise<Result<PageRecord, AppError>>
   restoreRevision(path: string, revisionId: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   archive(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
@@ -399,7 +398,7 @@ export const createPageService = (
     },
 
     async list() {
-      return await pageReads.listActive()
+      return await pageReads.listActiveSummaries()
     },
 
     async trash() {
@@ -408,7 +407,7 @@ export const createPageService = (
 
     async spaces() {
       const spaces = new Map<string, PageSpace>()
-      for (const page of await pageReads.listActive()) {
+      for (const page of await pageReads.listActiveSummaries()) {
         const current = spaces.get(page.spaceKey)
         spaces.set(page.spaceKey, {
           key: page.spaceKey,
@@ -465,7 +464,7 @@ export const createPageService = (
 
     async labels() {
       const counts = new Map<string, number>()
-      for (const page of await pageReads.listActive()) {
+      for (const page of await pageReads.listActiveSummaries()) {
         for (const label of parseLabels(page.labels)) {
           counts.set(label, (counts.get(label) ?? 0) + 1)
         }
@@ -749,15 +748,13 @@ export const createPageService = (
       return ok({ page: page.value, created: true })
     },
 
-    async saveContent(path, content, principal, expectedUpdatedAt = null, expectedContent) {
+    async saveContent(path, content, principal, expectedUpdatedAt = null) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = requirePagePermission(principal, 'page:update', current.path)
       if (!allowed.ok) return allowed
       const changedOutside = conflict(`Page "${path}" changed outside the collaborative editor`)
-      if (expectedUpdatedAt !== null && current.updatedAt !== expectedUpdatedAt && current.content !== expectedContent) {
-        return err(changedOutside)
-      }
+      if (expectedUpdatedAt !== null && current.updatedAt !== expectedUpdatedAt) return err(changedOutside)
 
       const validated = validatePageInput({
         path: current.path,

@@ -11,6 +11,7 @@ import { createPostgresAuthzRepository } from './repositories/authz.ts'
 import { createPostgresAdminRepository } from './repositories/admin.ts'
 import { createPostgresPageReadRepository } from './repositories/pages.ts'
 import { DuplicateAuthzGroupError, type PermissionGrantRecord } from '../../repositories/authz.ts'
+import type { PageRecord } from '../../repositories/pages.ts'
 
 describe.skipIf(!testPostgresUrl)('postgres authz/admin/page-read contracts', () => {
   let harness: PostgresContractDb
@@ -174,6 +175,8 @@ describe.skipIf(!testPostgresUrl)('postgres authz/admin/page-read contracts', ()
     ])
     const repo = createPostgresPageReadRepository(harness.db)
     expect((await repo.listActive()).map((p) => p.id)).toEqual(['p1'])
+    const [{ content: _content, renderedHtml: _renderedHtml, toc: _toc, ...summary }] = await repo.listActive() as [PageRecord]
+    expect(await repo.listActiveSummaries()).toEqual([summary])
     expect((await repo.listInactive()).map((p) => p.id)).toEqual(['p2', 'p3']) // desc updatedAt
     expect((await repo.listRedirects()).map((r) => r.fromPath)).toEqual(['old/a', 'old/b']) // asc fromPath
   })

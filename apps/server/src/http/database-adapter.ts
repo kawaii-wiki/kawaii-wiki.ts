@@ -11,12 +11,14 @@ import type { DatabaseDriver } from '../db/config.ts'
 import type { DB } from '../db/client.ts'
 import { createServices } from '../db/services.ts'
 import { createSqliteAuditLogRepository } from '../db/repositories/audit-log.ts'
+import { createSqliteCollabStore } from '../db/repositories/collab.ts'
 import { createSqliteRealtimeTicketRepository } from '../db/repositories/realtime-tickets.ts'
 import type { Services, ServiceOptions } from '../services/index.ts'
 import { createRealtimeBus } from '../realtime/runtime.ts'
 import type { EventBus } from '../realtime/bus.ts'
 import type { RealtimeEnv } from '../env.ts'
 import type { AuditLogRepository } from '../repositories/audit-log.ts'
+import type { CollabStore } from '../repositories/collab.ts'
 import type { RealtimeTicketRepository } from '../repositories/realtime-tickets.ts'
 import type { RateLimitDatabase } from './rate-limit.ts'
 import type { ElasticsearchSearchDataSource } from '../search/elasticsearch/search.ts'
@@ -28,6 +30,12 @@ export interface DatabaseAdapter {
   createServices(options: ServiceOptions): Services
   /** Build the realtime event bus (DB-backed or in-memory per `realtime.eventBus`). */
   createRealtimeBus(realtime: RealtimeEnv): EventBus
+  /**
+   * Shares editing sessions between server processes. Null keeps them in this
+   * process: without the shared event bus, and on libSQL, where every write of
+   * a remote database would block the server while people type.
+   */
+  createCollabStore(realtime: RealtimeEnv): CollabStore | null
   readonly auditLogRepo: AuditLogRepository
   readonly realtimeTicketRepo: RealtimeTicketRepository
   /** Driver-specific page/outbox access used only by the optional ES runtime. */
@@ -46,6 +54,7 @@ export const createSqliteDatabaseAdapter = (db: DB): DatabaseAdapter => ({
   driver: db.$driver,
   createServices: (options) => createServices(db, options),
   createRealtimeBus: (realtime) => createRealtimeBus(db, realtime),
+  createCollabStore: (realtime) => (realtime.eventBus === 'db' && db.$driver === 'sqlite' ? createSqliteCollabStore(db) : null),
   auditLogRepo: createSqliteAuditLogRepository(db),
   realtimeTicketRepo: createSqliteRealtimeTicketRepository(db),
   elasticsearch: createSqliteElasticsearchDataSource(db),

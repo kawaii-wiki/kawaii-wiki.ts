@@ -5,7 +5,7 @@ import { isPublished } from '../../services/page-access.ts'
 import type { EventBus, WikiEvent } from '../../realtime/bus.ts'
 import { createCollabRuntime, createPresenceRuntime } from '../../realtime/runtime.ts'
 import type { CollabSeed } from '../../realtime/collab.ts'
-import { HttpError } from '../errors.ts'
+import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import type { BaseApp } from '../base.ts'
 
@@ -148,14 +148,16 @@ export const createRealtimeRoutes = ({
             ws.close(1008, 'Authentication required')
             return
           }
-          const current = await services.pages.getByPath(room)
-          if (!current.ok || !requirePermission(principal, 'page:update', { path: room }).ok) {
+          const editable = (await services.pages.getByPath(room)).ok && requirePermission(principal, 'page:update', { path: room }).ok
+          if (!editable) {
             ws.close(COLLAB_REFUSED, 'This page cannot be edited')
             return
           }
-          const { content: text, updatedAt } = current.value
-          const seed = (): CollabSeed => ({ text, updatedAt })
-          if (!collab.open(ws.id, room, (data) => ws.raw.send(data), seed, principal, ws.data.query.session)) {
+          const readPage = async (): Promise<CollabSeed> => {
+            const { content: text, updatedAt } = unwrap(await services.pages.getByPath(room))
+            return { text, updatedAt }
+          }
+          if (!await collab.open(ws.id, room, (data) => ws.raw.send(data), readPage, principal, ws.data.query.session)) {
             ws.close(COLLAB_ROOM_GONE, 'This editing session has ended')
           }
         })().catch(() => ws.close(1011, 'Collab authentication failed'))

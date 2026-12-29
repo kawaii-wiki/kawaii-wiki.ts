@@ -28,6 +28,9 @@ export interface PageRecord {
   readonly updatedAt: number
 }
 
+/** A page without its text, for lists. */
+export type PageListingRecord = Omit<PageRecord, 'content' | 'renderedHtml' | 'toc'>
+
 export interface PageRevisionWithAuthorRecord {
   readonly id: string
   readonly pageId?: string
@@ -56,6 +59,8 @@ export interface PageRevisionContributorRecord {
 
 export interface PageReadRepository {
   listActive(): Promise<PageRecord[]>
+  /** The same pages, without reading their text from the database. */
+  listActiveSummaries(): Promise<PageListingRecord[]>
   listInactive(): Promise<PageRecord[]>
   listRecentRevisions(before: number | null, limit: number): Promise<PageRevisionWithAuthorRecord[]>
   listRedirects(): Promise<PageRedirectRecord[]>

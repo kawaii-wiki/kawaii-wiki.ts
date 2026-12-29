@@ -161,4 +161,33 @@ test('owner setup, page creation, and search work through the production app', a
   await expect(page.getByLabel('Password')).toBeVisible()
   await expect(page.getByLabel('6-digit authentication code or backup code')).toHaveCount(0)
 
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('not my password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('Invalid email or password.')).toBeVisible()
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+
+  // A draft is for its editors only, and the browser opens export links without the sign-in.
+  const draft = 'ガイド/はじめに'
+  expect(await page.evaluate(async (path) => {
+    const response = await fetch('/api/pages', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${localStorage.getItem('token')}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ path, title: 'はじめに', content: '下書きの本文', status: 'draft', locale: 'ja' }),
+    })
+    return response.ok
+  }, draft)).toBe(true)
+  await page.goto(`/${draft}`)
+  await more.click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download Markdown' }).click()
+  expect((await download).suggestedFilename()).toBe('はじめに.md')
+  await more.click()
+  const popup = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Print' }).click()
+  const printable = await popup
+  await expect(printable.getByText('下書きの本文')).toBeVisible()
+  await expect(printable.locator('html')).toHaveAttribute('lang', 'ja')
 })

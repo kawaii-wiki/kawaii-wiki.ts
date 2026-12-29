@@ -29,6 +29,7 @@ import {
   LINK_PREVIEW_KINDS,
   WIKI_EVENT_TYPES,
   WIKI_EVENT_ACTIONS,
+  COLLAB_CHANGE_KINDS,
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
@@ -437,6 +438,27 @@ export const wikiEvents = pgTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('wiki_events_id_idx').on(t.id)],
+)
+
+// Shared editing sessions (one per page) and the changes made in them, so that
+// several server processes can serve the same session. Pruned when unused.
+export const collabSessions = pgTable('collab_sessions', {
+  path: text('path').primaryKey(),
+  id: text('id').notNull(),
+  activeAt: millis('active_at').notNull(),
+})
+
+export const collabChanges = pgTable(
+  'collab_changes',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    sessionId: text('session_id').notNull(),
+    sourceId: text('source_id').notNull(),
+    kind: text('kind', { enum: COLLAB_CHANGE_KINDS }).notNull(),
+    data: text('data').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('collab_changes_session_idx').on(t.sessionId, t.id)],
 )
 
 export const searchOutbox = pgTable(

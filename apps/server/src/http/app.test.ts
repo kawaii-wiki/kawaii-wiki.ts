@@ -3121,6 +3121,50 @@ describe('http app page utilities', () => {
     expect(tableCount(db, 'page_analytics')).toBe(0)
   }, HTTP_TEST_TIMEOUT_MS)
 
+  test('exports pages with any name, and drafts for the people who may read them', async () => {
+    const { app } = createFixture()
+    const { token } = await register(app, 'admin@example.com')
+    const created = await app.handle(jsonRequest('/api/pages', {
+      path: 'ガイド/はじめに', title: 'はじめに', content: '本文', status: 'draft', locale: 'ja',
+    }, token))
+    expect(created.status).toBe(200)
+    const url = (format: string, ticket = ''): Request =>
+      new Request(`http://localhost/api/export/page?${new URLSearchParams({ path: 'ガイド/はじめに', format, ...(ticket ? { ticket } : {}) })}`)
+
+    const ticket = await realtimeTicket(app, token)
+    const html = await app.handle(url('html', ticket))
+    expect(html.status).toBe(200)
+    expect(html.headers.get('content-disposition')).toBe(
+      `attachment; filename="____.html"; filename*=UTF-8''${encodeURIComponent('はじめに')}.html`,
+    )
+    expect(await html.text()).toStartWith('<!doctype html><html lang="ja">')
+    const markdown = await app.handle(url('markdown', await realtimeTicket(app, token)))
+    expect(await markdown.text()).toContain('本文')
+
+    // The link works once, and only with a ticket: a draft looks missing to everyone else.
+    expect((await app.handle(url('html', ticket))).status).toBe(404)
+    expect((await app.handle(url('html'))).status).toBe(404)
+  }, HTTP_TEST_TIMEOUT_MS)
+
+  test('page lists can leave out the text', async () => {
+    const { app } = createFixture()
+    const { token, user } = await register(app, 'admin@example.com')
+    await createPage(app, token, 'docs/one', 'long text')
+    await app.handle(new Request('http://localhost/api/page?path=docs/one', { headers: { authorization: `Bearer ${token}` } }))
+    const pagesOf = async (path: string): Promise<Array<Record<string, unknown>>> => {
+      const body = await (await app.handle(new Request(`http://localhost${path}`))).json() as Record<string, any>
+      return body.pages ?? body.authoredPages
+    }
+
+    for (const path of ['/api/pages?', '/api/pages/popular?', `/api/users/${user.id}/profile?`]) {
+      const [whole] = await pagesOf(path)
+      const [summary] = await pagesOf(`${path}fields=summary`)
+      expect(whole).toMatchObject({ path: 'docs/one', content: 'long text' })
+      const { content: _content, renderedHtml: _renderedHtml, toc: _toc, ...rest } = whole!
+      expect(summary).toEqual(rest)
+    }
+  }, HTTP_TEST_TIMEOUT_MS)
+
   test('exports pages/site data and imports markdown frontmatter', async () => {
     const { app } = createFixture()
     const { token } = await register(app, 'admin@example.com')

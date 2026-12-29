@@ -41,6 +41,9 @@ export const WIKI_EVENT_TYPES = ['page:changed'] as const
 /** wiki_events.action */
 export const WIKI_EVENT_ACTIONS = ['created', 'updated', 'moved', 'deleted'] as const
 
+/** collab_changes.kind */
+export const COLLAB_CHANGE_KINDS = ['update', 'awareness', 'saving', 'saved'] as const
+
 /** webhook_deliveries.status */
 export const WEBHOOK_DELIVERY_STATUSES = ['pending', 'succeeded', 'failed'] as const
 

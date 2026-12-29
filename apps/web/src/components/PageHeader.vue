@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
-import { Api, type Page, type PageInsight, type PageShareView } from '@/lib/api'
+import { Api, type Page, type PageExportFormat, type PageInsight, type PageShareView } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -60,9 +60,6 @@ const coverStyle = computed(() =>
 )
 
 const childPath = computed(() => `${props.page.path}/new-page`)
-const markdownExportUrl = computed(() => `/api/export/page?path=${encodeURIComponent(props.page.path)}&format=markdown`)
-const htmlExportUrl = computed(() => `/api/export/page?path=${encodeURIComponent(props.page.path)}&format=html`)
-const printExportUrl = computed(() => `/api/export/page?path=${encodeURIComponent(props.page.path)}&format=print`)
 const labels = computed(() => props.page.labels.filter((label) => !label.startsWith('kawaii-wiki-')))
 const reviewDate = computed(() =>
   props.page.reviewAt ? formatDate(props.page.reviewAt) : null,
@@ -93,6 +90,18 @@ const readingStats = computed(() => {
     minutes: Math.max(1, Math.ceil(readingUnits / 220)),
   }
 })
+
+async function exportPage(format: PageExportFormat): Promise<void> {
+  // Browsers allow a new tab during the click only, not after waiting for the address.
+  const tab = format === 'print' ? window.open('', '_blank') : null
+  try {
+    const url = await Api.pageExportUrl(props.page.path, format)
+    ;(tab ?? window).location.assign(url)
+  } catch (e) {
+    tab?.close()
+    toast.error(friendlyError(e))
+  }
+}
 
 async function loadShare(): Promise<void> {
   if (!props.canEdit) {
@@ -296,9 +305,9 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
               <RouterLink :to="'/_history/' + page.path" class="menu-item">{{ t('history') }}</RouterLink>
               <button class="menu-item" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>
               <hr class="my-1 border-[var(--c-border)]" />
-              <a class="menu-item" :href="markdownExportUrl">{{ t('downloadMarkdown') }}</a>
-              <a class="menu-item" :href="htmlExportUrl">{{ t('downloadHtml') }}</a>
-              <a class="menu-item" :href="printExportUrl" target="_blank" rel="noopener">{{ t('printPdf') }}</a>
+              <button class="menu-item" type="button" @click="exportPage('markdown')">{{ t('downloadMarkdown') }}</button>
+              <button class="menu-item" type="button" @click="exportPage('html')">{{ t('downloadHtml') }}</button>
+              <button class="menu-item" type="button" @click="exportPage('print')">{{ t('printPdf') }}</button>
               <template v-if="canEdit">
                 <hr class="my-1 border-[var(--c-border)]" />
                 <button class="menu-item" type="button" @click="archivePage">{{ t('archive') }}</button>

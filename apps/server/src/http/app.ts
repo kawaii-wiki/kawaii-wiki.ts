@@ -524,9 +524,11 @@ export const createApp = ({
     logger.warn({ type: 'git', action: 'auto_sync_failed', error }),
   )
 
+  const collabStore = database.createCollabStore(env.realtime)
   const collab = createCollabRuntime({
-    persist: async (room, text, expected, principal) => {
-      const result = await services.pages.saveContent(room, text, principal, expected.updatedAt, expected.text)
+    sharing: collabStore && { store: collabStore, pollIntervalMs: env.realtime.pollIntervalMs },
+    persist: async (room, text, expectedUpdatedAt, principal) => {
+      const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt)
       if (result.ok) {
         void pageWriteEffects({
           action: 'updated',
@@ -543,9 +545,12 @@ export const createApp = ({
         }))
         return result.value.updatedAt
       }
-      // Changed, moved or deleted by someone outside the room: stop autosaving and let the editors decide.
-      logger.warn({ type: 'collab', action: 'stale_autosave_skipped', room, error: result.error.message })
-      return 'conflict'
+      // Another save was first. The room knows whether it was one of its own; if not, it stops
+      // autosaving and lets the editors decide, as it does when the page was moved or deleted.
+      const isConflict = result.error.kind === 'conflict'
+      logger[isConflict ? 'info' : 'warn']({ type: 'collab', action: 'autosave_refused', room, error: result.error.message })
+      const current = await services.pages.getByPath(room)
+      return { stored: isConflict && current.ok ? current.value : null }
     },
   })
 
@@ -614,6 +619,7 @@ export const createApp = ({
     .use(createExportImportRoutes({
       pageWriteEffects,
       assetStorage,
+      consumeRealtimeTicket,
     }))
     .use(createSearchRoutes({ requireSearchRead }))
     .use(createRealtimeRoutes({

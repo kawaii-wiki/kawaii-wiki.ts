@@ -25,7 +25,7 @@
  * fails loudly on drift. Full-text search (SQLite FTS5 -> MySQL `FULLTEXT`) is
  * intentionally NOT here yet — it lands in a later search slice.
  */
-import { mysqlTable, varchar, text, bigint, boolean, index, primaryKey } from 'drizzle-orm/mysql-core'
+import { mysqlTable, varchar, text, longtext, bigint, boolean, index, primaryKey } from 'drizzle-orm/mysql-core'
 import {
   ROLES,
   WEBAUTHN_CHALLENGE_PURPOSES,
@@ -38,6 +38,7 @@ import {
   LINK_PREVIEW_KINDS,
   WIKI_EVENT_TYPES,
   WIKI_EVENT_ACTIONS,
+  COLLAB_CHANGE_KINDS,
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
@@ -446,6 +447,28 @@ export const wikiEvents = mysqlTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('wiki_events_id_idx').on(t.id)],
+)
+
+// Shared editing sessions (one per page) and the changes made in them, so that
+// several server processes can serve the same session. Pruned when unused.
+export const collabSessions = mysqlTable('collab_sessions', {
+  path: varchar('path', { length: 255 }).primaryKey(),
+  id: varchar('id', { length: 255 }).notNull(),
+  activeAt: millis('active_at').notNull(),
+})
+
+export const collabChanges = mysqlTable(
+  'collab_changes',
+  {
+    id: bigint('id', { mode: 'number' }).autoincrement().primaryKey(),
+    sessionId: varchar('session_id', { length: 255 }).notNull(),
+    sourceId: varchar('source_id', { length: 255 }).notNull(),
+    kind: varchar('kind', { length: 32, enum: COLLAB_CHANGE_KINDS }).notNull(),
+    // The first update holds the whole page in base64, which TEXT (64 KiB) may not fit.
+    data: longtext('data').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('collab_changes_session_idx').on(t.sessionId, t.id)],
 )
 
 export const searchOutbox = mysqlTable(
