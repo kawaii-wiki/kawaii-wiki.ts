@@ -161,7 +161,9 @@ one query bounded instead.
 | Properties and views of a Base | 200, and 100 |
 
 A query beyond a limit is refused with a message that names it. It is never cut
-short in silence.
+short in silence. A query that takes a second or more is logged as a warning
+(`type: bases`, `action: slow_query`) with the Base, the time, and what the query
+did, but none of its values.
 
 ## API
 

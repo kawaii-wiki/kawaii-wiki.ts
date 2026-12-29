@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
 ### Added
 
 - Bases: tables whose rows are pages, with typed properties, table and board
@@ -12,6 +14,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   in the text of any page. `docs/BASES.md` describes them.
 - The rows of a view can be saved as CSV, and a CSV file can be imported after
   its columns are matched and checked.
+- Webhooks are told of changes to a Base (`base.*`), and automation rules can
+  start on `base.row.create` and `base.row.update`.
 
 ### Changed
 
