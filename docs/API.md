@@ -154,10 +154,10 @@ Taking the last person with full access away answers `409`.
 pages below. The answer then has all of them in `pages`. A move with `subtree` is
 made completely or not at all. `POST /api/page/move/preview` and
 `POST /api/page/copy/preview` take the same body and change nothing. The preview of
-a move names the `pages`, what stands in the way (`conflicts`, `refused`), the
-`links` that follow or break, how many people gain or lose `access`, and the pages
-whose public link ends (`shares`) or that stop being rows of their Base
-(`endedRows`).
+a move names the `pages`, how many `subpages` there are, what stands in the way
+(`conflicts`, `refused`), the `links` that follow or break, how many people gain or
+lose `access`, and the pages whose public link ends (`shares`) or that stop being
+rows of their Base (`endedRows`).
 
 `POST /api/assets` takes the `path` of the page that the file is for. Send it for a
 page in a members-only or personal space: only then does the file belong to that

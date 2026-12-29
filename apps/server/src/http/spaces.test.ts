@@ -458,6 +458,10 @@ describe('personal spaces', () => {
     expect(await rowsOf(shared, editor)).toEqual(['docs/plan/b'])
     expect((await wiki.must('GET', `/api/page/bases?path=${key}/a`, editor.token)).row).toBeNull()
 
+    // The rows of a Base count as pages below, also when they are not asked for.
+    const alone = await wiki.must('POST', '/api/page/move/preview', editor.token, { oldPath: `${key}/plan`, newPath: 'docs/mine' })
+    expect(alone.preview).toMatchObject({ subpages: 1, pages: [{ from: `${key}/plan` }], endedRows: [{ path: `${key}/plan/a` }] })
+
     // A Base that moves with its rows keeps them, also on the way out of the personal space.
     const out = { oldPath: `${key}/plan`, newPath: 'docs/mine', subtree: true }
     expect(((await wiki.must('POST', '/api/page/move/preview', editor.token, out)).preview as Json).endedRows).toEqual([])

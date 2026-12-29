@@ -39,9 +39,10 @@ const destination = computed(() => {
   if (!props.path) return ''
   return isCopy.value ? normalizePath(target.value) : pathInFolder(props.path, target.value)
 })
-const subpages = computed(() => pagesStore.list.filter(({ path }) => path.startsWith(`${props.path}/`)).length)
+/** How many pages lie below. The preview corrects it, because the list has no rows of Bases. */
+const subpages = ref(0)
 const subtree = computed(() => subpages.value > 0 && withSubpages.value)
-const request = computed(() => JSON.stringify([props.mode, props.path, destination.value, subtree.value]))
+const request = computed(() => JSON.stringify([props.mode, props.path, destination.value, withSubpages.value]))
 const isUnchanged = computed(() => !destination.value || destination.value === props.path)
 
 const targetSpace = computed({
@@ -76,6 +77,7 @@ watch(() => props.path, (path) => {
   error.value = null
   preview.value = null
   withSubpages.value = true
+  subpages.value = pagesStore.list.filter((page) => page.path.startsWith(`${path}/`)).length
   if (path) target.value = isCopy.value ? `${path}-copy` : props.folder ?? parentFolder(path)
 }, { immediate: true })
 
@@ -97,9 +99,11 @@ async function loadPreview(): Promise<void> {
   if (!from) return
   try {
     const result = isCopy.value
-      ? await Api.previewCopy(from, destination.value, subtree.value)
-      : await Api.previewMove(from, destination.value, subtree.value)
-    if (request.value === wanted) preview.value = { request: wanted, result }
+      ? await Api.previewCopy(from, destination.value, withSubpages.value)
+      : await Api.previewMove(from, destination.value, withSubpages.value)
+    if (request.value !== wanted) return
+    subpages.value = result.subpages
+    preview.value = { request: wanted, result }
   } catch (e) {
     if (request.value === wanted) error.value = friendlyError(e)
   }

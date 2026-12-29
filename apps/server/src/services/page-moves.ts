@@ -49,6 +49,8 @@ export interface MovePreview {
   readonly toSpace: string
   readonly crossesSpaces: boolean
   readonly pages: ReadonlyArray<{ readonly from: string; readonly to: string; readonly title: string }>
+  /** How many pages lie below that could go along. */
+  readonly subpages: number
   /** What stands in the way. With an entry in one of these the move is refused. */
   readonly conflicts: ReadonlyArray<{ readonly path: string; readonly inTrash: boolean }>
   readonly refused: readonly MovePreviewPage[]
@@ -71,7 +73,7 @@ export interface MovePreview {
   readonly historyHidden: boolean
 }
 
-export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'conflicts' | 'refused'> {
+export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'subpages' | 'conflicts' | 'refused'> {
   /** Whether somebody who is not signed in will be able to read a copy once it is published. */
   readonly publicAfter: boolean
 }
@@ -118,7 +120,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
     async previewMove(principal, oldPath, newPath, subtree = false) {
       const plan = await pages.planMove(oldPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: moves, conflicts, refused, relinked, parted } = plan.value
+      const { from, to, pages: moves, subpages, conflicts, refused, relinked, parted } = plan.value
       const [fromSpace, toSpace] = [spaceKeyOf(from), spaceKeyOf(to)]
       const moving = new Set(moves.map(({ page }) => page.id))
       const oldPaths = new Set(moves.map(({ page }) => normalizeLinkPath(page.path)))
@@ -133,6 +135,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
         toSpace,
         crossesSpaces: fromSpace !== toSpace,
         pages: moves.map(stepOf),
+        subpages,
         conflicts: conflicts.map(obstacleOf),
         refused: refused.map(summary),
         links: {
@@ -153,11 +156,12 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
     async previewCopy(principal, fromPath, newPath, subtree = false) {
       const plan = await pages.planCopy(fromPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: copies, conflicts, refused } = plan.value
+      const { from, to, pages: copies, subpages, conflicts, refused } = plan.value
       return ok({
         from,
         to,
         pages: copies.map(stepOf),
+        subpages,
         conflicts: conflicts.map(obstacleOf),
         refused: refused.map(summary),
         publicAfter: await isPublicAt(copies.map((copy) => copy.newPath)),

@@ -213,6 +213,8 @@ export interface PageMovePlan {
   readonly from: string
   readonly to: string
   readonly pages: readonly PageMove[]
+  /** How many pages lie below, whether they go along or not. Only those that this person can see. */
+  readonly subpages: number
   /** Pages in the way, active or in the trash. */
   readonly conflicts: readonly PageRecord[]
   /** Pages that would move with the others, but that this person may not move. */
@@ -228,6 +230,7 @@ export interface PageCopyPlan {
   readonly from: string
   readonly to: string
   readonly pages: readonly PageMove[]
+  readonly subpages: number
   readonly conflicts: readonly PageRecord[]
   /** Pages whose copies this person may not create. */
   readonly refused: readonly PageRecord[]
@@ -560,20 +563,20 @@ export const createPageService = (
     principal: Principal | null,
     subtree: boolean,
     active: readonly PageRecord[],
-  ): Promise<Result<{ to: string; pages: PageMove[] }, AppError>> => {
+  ): Promise<Result<{ to: string; pages: PageMove[]; subpages: number }, AppError>> => {
     const validated = validatePageInput({ path: newPath, title: 'path', content: '' })
     if (!validated.ok) return validated
     const to = validated.value.path
     // Shorter paths first, so that a page leaves a path before another one takes it.
-    const pages = active
-      .filter((page) => page.path === from || (subtree && isInTree(page.path, from) && canView(principal, page)))
+    const below = active.filter((page) => page.path !== from && isInTree(page.path, from) && canView(principal, page))
+    const pages = [...active.filter((page) => page.path === from), ...(subtree ? below : [])]
       .map((page) => ({ page, newPath: `${to}${page.path.slice(from.length)}` }))
       .sort((a, b) => a.page.path.length - b.page.path.length || a.page.path.localeCompare(b.page.path))
     for (const move of pages) {
       const valid = validatePageInput({ path: move.newPath, title: 'path', content: '' })
       if (!valid.ok) return valid
     }
-    return ok({ to, pages })
+    return ok({ to, pages, subpages: below.length })
   }
 
   /** What stands at the new paths. A page there that this person may not know of just refuses the one that would take its place. */
@@ -599,7 +602,7 @@ export const createPageService = (
     const active = (await pageReads.listActive()).filter((page) => page.path !== from || canView(principal, page))
     const tree = await treeFor(from, newPath, principal, subtree, active)
     if (!tree.ok) return tree
-    const { to, pages } = tree.value
+    const { to, pages, subpages } = tree.value
     if (!pages.length) return err(notFound(`No page at "${fromPath}"`))
     const allowedThere = await requirePagePermission(principal, 'page:create', to)
     if (!allowedThere.ok) return allowedThere
@@ -608,6 +611,7 @@ export const createPageService = (
       from,
       to,
       pages,
+      subpages,
       conflicts,
       refused: pages.filter(({ page, newPath }) => blocked.has(page.id) || !can(principal, 'page:create', { path: newPath })).map(({ page }) => page),
     })
@@ -627,9 +631,9 @@ export const createPageService = (
     if (!allowed.ok) return allowed
     const tree = await treeFor(from, newPath, principal, subtree, active)
     if (!tree.ok) return tree
-    const { to, pages } = tree.value
+    const { to, pages, subpages } = tree.value
     if (!pages.length) return missing
-    if (to === from) return ok({ from, to, pages: [], conflicts: [], refused: [], relinked: [], parted: [] })
+    if (to === from) return ok({ from, to, pages: [], subpages, conflicts: [], refused: [], relinked: [], parted: [] })
     if (subtree && isInTree(to, from)) return err(validationError('A page cannot be moved below itself', 'newPath'))
     const allowedThere = await requirePagePermission(principal, 'page:move', to)
     if (!allowedThere.ok) return allowedThere
@@ -650,6 +654,7 @@ export const createPageService = (
       from,
       to,
       pages,
+      subpages,
       conflicts,
       refused: pages.filter(({ page, newPath }) => blocked.has(page.id) || ![page.path, newPath].every((path) => can(principal, 'page:move', { path })))
         .map(({ page }) => page),

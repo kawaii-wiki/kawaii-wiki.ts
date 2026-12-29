@@ -46,7 +46,7 @@ describe('MovePageDialog', () => {
     api.listPages.mockResolvedValue([])
     api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to))
     api.previewCopy.mockImplementation(async (from: string, to: string) =>
-      ({ from, to, pages: [{ from, to, title: from }], conflicts: [], refused: [], publicAfter: false }))
+      ({ from, to, pages: [{ from, to, title: from }], subpages: 0, conflicts: [], refused: [], publicAfter: false }))
   })
   afterEach(() => vi.useRealTimers())
 
@@ -93,8 +93,9 @@ describe('MovePageDialog', () => {
     expect(api.movePage).not.toHaveBeenCalled()
   })
 
-  test('takes the pages below along unless told otherwise', async () => {
-    const wrapper = await open('docs/setup', { pages: ['docs/setup', 'docs/setup/linux', 'docs/setup-old'], folder: 'help' })
+  test('takes the pages below along unless told otherwise, also those that the list leaves out', async () => {
+    api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to, { subpages: 1 }))
+    const wrapper = await open('docs/setup', { pages: ['docs/setup', 'docs/setup-old'], folder: 'help' })
     expect(wrapper.text()).toContain('Also move the 1 page below')
     expect(api.previewMove).toHaveBeenCalledWith('docs/setup', 'help/setup', true)
     await wrapper.get('form').trigger('submit')

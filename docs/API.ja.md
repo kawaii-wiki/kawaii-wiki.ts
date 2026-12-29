@@ -90,7 +90,7 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 `GET /api/spaces` の `key`、`pages`、`updatedAt` はこれまでと同じで、ほかの項目が加わりました。`pages` は呼び出した人が読めるページの数なので、`0` のこともあります。`role` は呼び出した人のロールです。一部のページだけを読める場合は `null` になります。開けないスペースへの応答は、存在しないスペースと同じ `404` です。フルアクセスを持つ最後の人を外そうとすると、`409` を返します。
 
-`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、妨げになるもの（`conflicts`、`refused`）、書き換わるリンクと切れるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`）、データベースの行ではなくなるページ（`endedRows`）が入ります。
+`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、下位のページの数（`subpages`）、妨げになるもの（`conflicts`、`refused`）、書き換わるリンクと切れるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`）、データベースの行ではなくなるページ（`endedRows`）が入ります。
 
 `POST /api/assets` には、ファイルを使うページの `path` を指定できます。メンバーのみのスペースと個人スペースのページには、必ず指定してください。指定すると、ファイルは最初からそのスペースのものになります。指定しない場合、どのページでもまだ使われていないファイルは、サイト全体のものとして扱われます。
 

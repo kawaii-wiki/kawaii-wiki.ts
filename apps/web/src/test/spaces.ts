@@ -28,6 +28,7 @@ export const movePreview = (from: string, to: string, changes: Partial<MovePrevi
   toSpace: to.split('/')[0]!,
   crossesSpaces: from.split('/')[0] !== to.split('/')[0],
   pages: [{ from, to, title: from }],
+  subpages: 0,
   conflicts: [],
   refused: [],
   links: { rewritten: [], broken: [], toPersonal: [], redirects: true },
