@@ -105,7 +105,7 @@ export interface CommentUpdate {
 export interface CommentServiceOptions {
   readonly comments: CommentRepository
   readonly pages: Pick<PageService, 'findAny'>
-  readonly access: Pick<PageAccessService, 'canSee'>
+  readonly access: Pick<PageAccessService, 'readExact'>
   readonly mentions: Pick<MentionService, 'directory'>
   readonly searchIndexer?: SearchIndexer
 }
