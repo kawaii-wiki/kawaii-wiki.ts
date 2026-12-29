@@ -54,6 +54,7 @@ export interface Tool {
 }
 
 type Fields = Parameters<typeof t.Object>[0]
+type Args<F extends Fields> = Static<ReturnType<typeof t.Object<F>>>
 
 interface ToolText {
   readonly name: string
@@ -66,12 +67,13 @@ const targetOf = (args: unknown): string | null => {
   return typeof path === 'string' ? normalizePath(path) : null
 }
 
-const createTool = <F extends Fields>(
+/** `run` gets arguments that match `fields`. */
+const createTool = (
   text: ToolText,
   scope: ApiKeyScope | null,
   annotations: { readonly readOnlyHint: boolean; readonly destructiveHint: boolean },
-  fields: F,
-  run: (args: Static<ReturnType<typeof t.Object<F>>>, context: ToolContext) => Promise<ToolResult>,
+  fields: Fields,
+  run: (args: unknown, context: ToolContext) => Promise<ToolResult>,
 ): Tool => {
   const schema = t.Object(fields, { additionalProperties: false })
   const validator = getSchemaValidator(schema)
@@ -86,7 +88,7 @@ const createTool = <F extends Fields>(
     },
     target: targetOf,
     async call(args, context) {
-      if (validator.Check(args)) return run(args as Static<typeof schema>, context)
+      if (validator.Check(args)) return run(args, context)
       const problems = [...validator.Errors(args)].slice(0, 5).map(({ path, message }) => `${path || '/'}: ${message}`)
       return err(`Invalid arguments. ${problems.join('; ')}`)
     },
@@ -95,8 +97,8 @@ const createTool = <F extends Fields>(
 
 export const readTool = <F extends Fields>(
   { scope, fields, ...text }: ToolText & { readonly scope: ApiKeyScope | null; readonly fields: F },
-  run: (args: Static<ReturnType<typeof t.Object<F>>>, context: ToolContext) => Promise<ToolResult>,
-): Tool => createTool(text, scope, { readOnlyHint: true, destructiveHint: false }, fields, run)
+  run: (args: Args<F>, context: ToolContext) => Promise<ToolResult>,
+): Tool => createTool(text, scope, { readOnlyHint: true, destructiveHint: false }, fields, (args, context) => run(args as Args<F>, context))
 
 const idempotencyFields = {
   idempotencyKey: t.String({
@@ -120,24 +122,24 @@ interface WriteTool<F extends Fields> extends ToolText {
 /** A tool that changes something. It says what it changed, and a repeated call changes nothing more. */
 export const writeTool = <F extends Fields>(
   { scope, action, permission, destructive, fields, ...text }: WriteTool<F>,
-  change: (args: Static<ReturnType<typeof t.Object<F>>> & { path: string }, context: ToolContext) => Promise<Result<JsonObject, string>>,
+  change: (args: Args<F> & { path: string }, context: ToolContext) => Promise<Result<JsonObject, string>>,
 ): Tool => createTool(
   text,
   scope,
   { readOnlyHint: false, destructiveHint: destructive },
   { ...fields, ...idempotencyFields },
   async (args, context) => {
-    const { idempotencyKey, ...request } = args as Static<ReturnType<typeof t.Object<F>>> & { path: string; idempotencyKey: string }
+    const { idempotencyKey, ...request } = args as { path: string; idempotencyKey: string }
     const path = normalizePath(request.path)
     const actions: Action[] = ['page:read', ...(permission ? [permission] : [])]
     if (!actions.every((needed) => can(context.principal, needed, { path }))) return err(refusedAt(path))
 
     const fingerprint = JSON.stringify([text.name, Object.entries(request).sort(([a], [b]) => (a < b ? -1 : 1))])
     const outcome = await context.services.idempotency.once(context.key.keyId, idempotencyKey, fingerprint, async () =>
-      context.signal.aborted ? err('The call was cancelled before anything was changed.') : await change({ ...request, path }, context))
+      context.signal.aborted ? err('The call was cancelled before anything was changed.') : await change({ ...request, path } as Args<F> & { path: string }, context))
     switch (outcome.kind) {
       case 'done': return ok({ data: { action, target: path, ...outcome.value, replayed: outcome.replayed } })
-      case 'failed': return outcome
+      case 'failed': return err(outcome.error)
       case 'mismatch': return err('This idempotencyKey belongs to a different call. Use a new one for a new change.')
       case 'unfinished': return err('The first call with this idempotencyKey is still running or was interrupted. Read the target to see whether it was changed, and use a new idempotencyKey only if it was not.')
     }
