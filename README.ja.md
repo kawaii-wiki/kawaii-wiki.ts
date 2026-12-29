@@ -21,7 +21,7 @@ docker run -d --name kawaii-wiki --restart unless-stopped \
   -p 4000:4000 \
   -v kawaii-wiki-data:/data \
   -e KAWAII_WIKI_FTS_TOKENIZER=trigram \
-  ghcr.io/hjosugi/kawaii-wiki.ts:1
+  ghcr.io/kawaii-wiki/kawaii-wiki.ts:1
 ```
 
 <http://localhost:4000/setup> を開いてください。コンテナは初回起動時に永続ボリューム内に安全なJWTシークレットを作成します。

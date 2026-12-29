@@ -3,6 +3,10 @@
 
 # アップグレードとロールバック
 
+## 1.0.35以降のイメージ名
+
+イメージは `ghcr.io/kawaii-wiki/kawaii-wiki.ts` で公開します。以前の `ghcr.io/hjosugi/kawaii-wiki.ts` は1.0.34で止まっているため、`:1` と `:latest` を指定していても更新は届きません。Composeファイルまたは `docker run` のイメージ名を変更してください。`/data` ボリュームはそのまま使えます。
+
 ## アップグレード前に
 
 1. `CHANGELOG.md` を読み、対象のイメージタグを確認します。
