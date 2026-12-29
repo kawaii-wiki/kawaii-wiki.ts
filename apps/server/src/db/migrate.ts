@@ -492,6 +492,22 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     );
     CREATE INDEX IF NOT EXISTS page_asset_refs_asset_idx ON page_asset_refs(asset_id);
 
+    CREATE TABLE IF NOT EXISTS asset_texts (
+      asset_id        TEXT PRIMARY KEY,
+      state           TEXT NOT NULL,
+      reason          TEXT,
+      hash            TEXT,
+      extractor       INTEGER NOT NULL,
+      text            TEXT NOT NULL,
+      characters      INTEGER NOT NULL,
+      truncated       INTEGER NOT NULL,
+      attempts        INTEGER NOT NULL,
+      next_attempt_at INTEGER NOT NULL,
+      claim_id        TEXT,
+      updated_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS asset_texts_due_idx ON asset_texts(state, next_attempt_at);
+
     CREATE TABLE IF NOT EXISTS wiki_events (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,
       source_id  TEXT NOT NULL,
@@ -603,6 +619,14 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at);
     CREATE INDEX IF NOT EXISTS audit_log_action_idx ON audit_log(action);
     CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log(user_id);
+  `)
+
+  // The words of attachments, already split by attachments/words.ts. The tokenizer
+  // only has to keep them apart, so it does not follow the configured one.
+  sqlite.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS asset_words USING fts5(
+      asset_id UNINDEXED, words, tokenize = "unicode61 remove_diacritics 0 categories 'L* M* N*'"
+    );
   `)
 
   // Full-text search index. Columns: page_id (returned, not searched), then

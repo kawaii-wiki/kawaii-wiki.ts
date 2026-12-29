@@ -2,6 +2,8 @@ import type { AdminRepository } from './admin.ts'
 import type { AnalyticsRepository } from './analytics.ts'
 import type { ApiKeyRepository } from './api-keys.ts'
 import type { AssetRepository } from './assets.ts'
+import type { AssetTextRepository } from './asset-texts.ts'
+import type { AttachmentSearchRepository } from './attachment-search.ts'
 import type { AuthAccountRepository } from './auth-accounts.ts'
 import type { AuthRecoveryRepository } from './auth-recovery.ts'
 import type { AuthzRepository } from './authz.ts'
@@ -41,6 +43,8 @@ export interface ServiceRepositories {
   readonly webhookDeliveries: WebhookDeliveryRepository
   readonly webhookAutomation: WebhookAutomationRepository
   readonly assets: AssetRepository
+  readonly assetTexts: AssetTextRepository
+  readonly attachmentSearch: AttachmentSearchRepository
   readonly settings: SettingsRepository
   readonly pageReads: PageReadRepository
 }
