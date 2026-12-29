@@ -130,6 +130,47 @@ describe('BaseBoard', () => {
     expect(state.moveRow).toHaveBeenCalledWith('two', null)
   })
 
+  const drag = async (wrapper: VueWrapper, [from, card]: [number, number], [to, target]: [number, number]): Promise<void> => {
+    const columns = wrapper.findAll('section')
+    await columns[from]!.findAll('li')[card]!.trigger('dragstart')
+    await columns[to]!.findAll('li')[target]!.trigger('drop')
+    await flushPromises()
+  }
+  const columnsOf = (state: ReturnType<typeof stateWith>, columns: Record<string, BaseRowView[]>): void => {
+    state.answer.value = { ...state.answer.value, groups: Object.entries(columns).map(([key, items]) => ({ key, total: items.length, rows: items, cursor: null, aggregates: [] })) }
+  }
+
+  test('a card dropped on a card of another column comes in front of it', async () => {
+    const state = stateWith({ groupBy: ['state'] }, { groups: true })
+    const [one, two, three, four] = ['one', 'two', 'three', 'four'].map((id, index) => row(id, { state: index < 2 ? 'open' : 'done' }))
+    columnsOf(state, { open: [one!, two!], done: [three!, four!] })
+    const wrapper = board(state)
+    await drag(wrapper, [0, 0], [1, 0])
+    expect(state.moveRow).toHaveBeenLastCalledWith('one', null)
+    await drag(wrapper, [0, 0], [1, 1])
+    expect(state.moveRow).toHaveBeenLastCalledWith('one', 'three')
+  })
+
+  test('on a person board, a row that is in several columns is placed by the column it is dropped in', async () => {
+    const state = stateWith({ groupBy: ['who'] }, { groups: true })
+    state.base.value = { ...state.base.value, properties: [property('who', 'person')] }
+    const [first, both, last] = [row('first', { who: ['bob'] }), row('both', { who: ['ann', 'bob'] }), row('last', { who: ['bob'] })]
+    columnsOf(state, { ann: [both], bob: [first, both, last] })
+    const wrapper = board(state)
+
+    // In front of the last card of the column that has the dragged card already.
+    await drag(wrapper, [0, 0], [1, 2])
+    expect(state.setValues).toHaveBeenLastCalledWith('both', { who: ['bob'] }, undefined, { expected: { who: ['ann', 'bob'] } })
+    expect(state.moveRow).toHaveBeenLastCalledWith('both', 'first')
+
+    // Onto its own card: it leaves the column it came from, and keeps its place.
+    state.setValues.mockClear()
+    state.moveRow.mockClear()
+    await drag(wrapper, [0, 0], [1, 1])
+    expect(state.setValues).toHaveBeenCalledWith('both', { who: ['bob'] }, undefined, { expected: { who: ['ann', 'bob'] } })
+    expect(state.moveRow).not.toHaveBeenCalled()
+  })
+
   test('cards that a person may not change cannot be dragged', () => {
     const wrapper = board(stateWith({ groupBy: ['state'] }, { groups: true, canEdit: false }))
     expect(wrapper.findAll('li').map((card) => card.attributes('draggable'))).toEqual(['false', 'false', 'false'])
