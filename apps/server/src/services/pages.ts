@@ -259,6 +259,8 @@ export interface PageService {
 export interface PageServiceOptions {
   readonly renderMarkdown?: (content: string) => RenderResult
   readonly defaultLocale?: () => string
+  /** Told of every change of a page's text, whoever or whatever made it, before the change is returned. */
+  readonly onTextChange?: (edit: { readonly pageId: string; readonly before: string; readonly after: string }) => Promise<void>
 }
 
 export const createPageService = (
@@ -408,7 +410,10 @@ export const createPageService = (
           updatedAt: now,
       },
     })
-    if (page) touchDerived()
+    if (page) {
+      touchDerived()
+      if (current.renderedHtml !== html) await options.onTextChange?.({ pageId: current.id, before: current.renderedHtml, after: html })
+    }
     return page
   }
 
@@ -910,11 +915,13 @@ export const createPageService = (
 
       const now = nextVersion(current)
       const rewrittenPages: RewrittenPageWrite[] = []
+      const textChanges: Array<{ pageId: string; before: string; after: string }> = []
       for (const candidate of await pageReads.listActive()) {
         const content = rewritePageLinks(candidate.content, current.path, v.path)
         if (content === candidate.content) continue
         const rendered = renderPageMarkdown(content)
         const rewrittenAt = nextVersion(candidate)
+        textChanges.push({ pageId: candidate.id, before: candidate.renderedHtml, after: rendered.html })
         rewrittenPages.push({
           pageId: candidate.id,
           content,
@@ -933,7 +940,10 @@ export const createPageService = (
         revision: revisionFor(current, principal, 'moved', now),
         rewrittenPages,
       })
-      if (page) touchDerived()
+      if (page) {
+        touchDerived()
+        for (const change of textChanges) await options.onTextChange?.(change)
+      }
       return page ? ok(page) : err(notFound(`Page "${oldPath}" disappeared while it was being moved`))
     },
 

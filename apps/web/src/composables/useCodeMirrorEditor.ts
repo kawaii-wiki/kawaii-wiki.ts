@@ -76,7 +76,7 @@ export const useCodeMirrorCommands = (currentView: () => EditorView | null) => {
 }
 
 export interface MarkdownEditorExtensionOptions {
-  readonly completion: CompletionSource
+  readonly completions: readonly CompletionSource[]
   readonly drop: (event: DragEvent) => boolean
   readonly paste: (event: ClipboardEvent) => boolean
   readonly extra?: readonly Extension[]
@@ -85,7 +85,7 @@ export interface MarkdownEditorExtensionOptions {
 export const markdownEditorExtensions = (options: MarkdownEditorExtensionOptions): Extension[] => [
   basicSetup,
   markdown(),
-  autocompletion({ override: [options.completion] }),
+  autocompletion({ override: [...options.completions] }),
   oneDark,
   EditorView.lineWrapping,
   EditorView.domEventHandlers({ drop: options.drop, paste: options.paste }),

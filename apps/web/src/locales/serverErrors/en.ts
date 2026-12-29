@@ -66,6 +66,8 @@ export const en = [
   'Comment body is required',
   'Comment body must be 5000 characters or fewer',
   'Comments are not open to this account',
+  'A comment can mention {max} people or fewer',
+  'The saved page does not contain this text. Save or reload the page, then comment again.',
 
   // Files and links
   'Asset contents do not match the declared type',

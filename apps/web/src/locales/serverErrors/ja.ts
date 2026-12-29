@@ -62,6 +62,9 @@ export const ja: LocaleServerErrors = {
   'Comment body is required': 'コメントを入力してください。',
   'Comment body must be 5000 characters or fewer': 'コメントは5000文字以内にしてください。',
   'Comments are not open to this account': 'このアカウントではコメントできません。',
+  'A comment can mention {max} people or fewer': '1件のコメントでメンションできるのは{max}人までです。',
+  'The saved page does not contain this text. Save or reload the page, then comment again.':
+    '保存されているページにこの文章がありません。ページを保存するか再読み込みしてから、もう一度コメントしてください。',
 
   'Asset contents do not match the declared type': 'アセットの中身が、指定された種類と一致しません。',
   'Asset must be {size} or smaller': 'アセットは{size}以下にしてください。',

@@ -45,7 +45,9 @@ import type {
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
+  AnchorState,
   ApiKeyScope,
+  CommentAnchor,
   Json,
   ViewConfig,
   ExtractedCalendarEvent,
@@ -588,6 +590,29 @@ export interface PageComment {
   resolvedAt: number | null
   createdAt: number
   updatedAt: number
+  threadId: string | null
+  anchor: CommentAnchorView | null
+  mentionedUsers: MentionedUser[]
+  deleted: boolean
+  importedAt: number | null
+}
+/** Where a thread is on the page now, and what it was about at first (`quote`). */
+export interface CommentAnchorView extends CommentAnchor {
+  state: AnchorState
+}
+export interface CommentPlace {
+  blockId: string
+  exact?: string
+  prefix?: string
+  suffix?: string
+}
+export interface MentionedUser {
+  id: string
+  name: string
+}
+export interface MentionSuggestions {
+  users: MentionedUser[]
+  pages: Array<{ path: string; title: string }>
 }
 export interface PageShareView {
   token: string
@@ -800,6 +825,7 @@ export interface CommentPolicyView {
   visible: boolean
   writable: boolean
   groupKey: string | null
+  manageable: boolean
 }
 export interface NotificationView {
   id: string
@@ -1122,14 +1148,20 @@ export const Api = {
     ),
   comments: (path: string) =>
     call<{ comments: PageComment[]; policy: CommentPolicyView }>(client().api.page.comments.get({ query: { path } })),
-  createComment: (path: string, body: string) =>
-    call<{ comment: PageComment }>(client().api.page.comments.post({ path, body })).then(
+  createComment: (path: string, body: string, about: { threadId?: string; anchor?: CommentPlace } = {}) =>
+    call<{ comment: PageComment }>(client().api.page.comments.post({ path, body, ...about })).then(
       (d) => d.comment,
     ),
   updateComment: (id: string, body: string) =>
     call<{ comment: PageComment }>(client().api.page.comments({ id }).put({ body })).then((d) => d.comment),
   resolveComment: (id: string) =>
     call<{ comment: PageComment }>(client().api.page.comments({ id }).resolve.post()).then((d) => d.comment),
+  reopenComment: (id: string) =>
+    call<{ comment: PageComment }>(client().api.page.comments({ id }).reopen.post()).then((d) => d.comment),
+  attachComment: (id: string, place: CommentPlace) =>
+    call<{ comment: PageComment }>(client().api.page.comments({ id }).anchor.put(place)).then((d) => d.comment),
+  mentions: (path: string, q: string, where: 'page' | 'comment') =>
+    call<MentionSuggestions>(client().api.mentions.get({ query: { path, q, in: where } })),
   deleteComment: (id: string) =>
     call<{ id: string }>(client().api.page.comments({ id }).delete()),
   templates: () =>
@@ -1189,7 +1221,7 @@ export const Api = {
       id?: string; ownerId?: string | null; reviewAt?: number | null; publishAt?: number | null
       path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
       content: string; labels: string; status?: Page['status']; locale?: string; navOrder?: number | null; pinned?: boolean
-      reviews?: unknown[]
+      reviews?: unknown[]; comments?: unknown[]
     }>
     /** Missing in backups of older versions. */
     bases?: Parameters<ReturnType<typeof client>['api']['import']['site']['post']>[0]['bases']

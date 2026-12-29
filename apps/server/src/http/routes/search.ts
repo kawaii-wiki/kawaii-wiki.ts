@@ -12,6 +12,7 @@ export const createSearchRoutes = ({ requireSearchRead, canReadAssets }: SearchR
     requireSearchRead(principal)
     const visible = await services.pageAccess.visible(principal, await services.pages.list())
     const readablePaths = new Set(visible.map((page) => page.path))
+    const showsComments = await Promise.all(visible.map((page) => services.pageAccess.canReadComments(principal, page.path)))
     return await services.search.search(
       query.q ?? '',
       {
@@ -35,6 +36,7 @@ export const createSearchRoutes = ({ requireSearchRead, canReadAssets }: SearchR
       {
         readablePaths: [...readablePaths],
         canRead: (path) => readablePaths.has(path),
+        commentsHiddenAt: visible.flatMap(({ path }, index) => (showsComments[index] ? [] : [path])),
         attachments: await canReadAssets(principal),
       },
     )

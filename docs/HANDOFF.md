@@ -243,7 +243,8 @@ Each item notes **where to plug in**.
 **Larger / later**
 - [x] OAuth/OIDC strategy — generic and multi-provider OIDC config, login start/callback,
       account linking, registration controls, and domain allow-listing are implemented.
-- [x] Comments — page comments with mentions, resolve/update/delete, and webhook events are implemented.
+- [x] Comments — threads on a page, a block, or selected words, with replies, mentions of people and
+      pages, resolve/reopen/reattach, and webhook events are implemented (`INLINE_COMMENTS_RFC.md`).
 - [x] Interface language — English and Japanese catalogs in `apps/web/src/locales`; add a
       language by translating `ja.ts` and `serverErrors/ja.ts`, and registering both in `index.ts`.
 - [ ] Tags, multi-site, SSR.
@@ -325,7 +326,7 @@ apps/web/src/
 
 docs/
   KAWAII_WIKI_DESIGN_RFC.md   product/design direction for kawaii/pop/game-wiki surfaces
-  INLINE_COMMENTS_RFC.md      block/heading anchored comments decision
+  INLINE_COMMENTS_RFC.md      anchored comments: decision and how they were built
   LIVE_PREVIEW_EDITOR_SPIKE.md optional CodeMirror live-preview editor spike
 ```
 

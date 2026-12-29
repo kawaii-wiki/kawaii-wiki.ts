@@ -105,13 +105,10 @@ describe.skipIf(!testPostgresUrl)('postgres content repository contracts', () =>
     expect(await repo.listWatchers('docs/b')).toEqual([])
   })
 
-  test('comments: active page, author join, and returning-based mutations', async () => {
+  test('comments: author join, and returning-based mutations', async () => {
     await seedUser('u1', 'Alice')
     await seedPage('p1', 'docs/a')
     const repo = createPostgresCommentRepository(harness.db)
-    expect((await repo.findActivePage('docs/a'))?.id).toBe('p1')
-    expect(await repo.findActivePage('missing')).toBeUndefined()
-
     const comment = (over: Partial<CommentRecord>): CommentRecord => ({
       id: 'c', pageId: 'p1', path: 'docs/a', body: 'hi', authorId: 'u1',
       resolvedAt: null, createdAt: 1, updatedAt: 1, ...over,

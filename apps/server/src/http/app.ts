@@ -54,6 +54,7 @@ import { type BaseRoutesContext, createBaseRoutes } from './routes/bases.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
 import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
+import { createCommentRoutes } from './routes/comments.ts'
 import { createPageRoutes } from './routes/pages.ts'
 import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
@@ -377,8 +378,9 @@ export const createApp = ({
     request: Request,
     server: RequestIpServer | null | undefined,
     principal: Principal | null,
+    scope: 'comment:create' | 'comment:change' = 'comment:create',
   ): void => {
-    enforceRateLimit(commentLimiter, request, server, 'comment:create', principal, 'Too many comments; try again later')
+    enforceRateLimit(commentLimiter, request, server, scope, principal, 'Too many comments; try again later')
   }
 
   const enforceBaseLimit: BaseRoutesContext['enforceBaseLimit'] = (kind, request, server, principal) =>
@@ -483,12 +485,16 @@ export const createApp = ({
     auditData = {},
     automation,
     mirror = action === 'deleted' ? 'delete' : action === 'moved' ? 'move' : 'save',
+    mentionsSince,
   }: PageWriteEffectsInput): Promise<void> => {
     const targetPath = path ?? page?.path
     if (!targetPath) return
     feedCache.clear()
     emitPageChanged(action, targetPath, from)
     await services.notifications.pageChanged(action, targetPath, from, principal?.id ?? null)
+    if (page && action !== 'deleted' && mentionsSince !== undefined) {
+      await services.notifications.notifyPageMentions({ page, previous: mentionsSince, actorId: principal?.id ?? null })
+    }
     const author = await gitAuthor(principal?.id)
     const mirrorWrite = mirror === 'save' && page
       ? git.savePage(page, author)
@@ -568,12 +574,14 @@ export const createApp = ({
   const collab = createCollabRuntime({
     sharing: collabStore && { store: collabStore, pollIntervalMs: env.realtime.pollIntervalMs },
     persist: async (room, text, expectedUpdatedAt, principal, editors) => {
+      const previous = await services.pages.getByPath(room)
       const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt, editors.map(({ id }) => id))
       if (result.ok) {
         void pageWriteEffects({
           action: 'updated',
           page: result.value,
           principal,
+          mentionsSince: previous.ok ? previous.value : null,
           auditAction: 'collab.autosave',
           automation: {
             type: 'page.updated',
@@ -652,8 +660,12 @@ export const createApp = ({
     .use(createPageRoutes({
       logger,
       commands: commandsFor(),
-      emitPageChanged,
       pageWriteEffects,
+    }))
+    .use(createCommentRoutes({
+      logger,
+      commands: commandsFor(),
+      emitPageChanged,
       publishAutomation,
       enforceCommentLimit,
     }))

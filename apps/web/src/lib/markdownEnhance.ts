@@ -1,5 +1,5 @@
 import type { Directive } from 'vue'
-import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
+import { BLOCK_ID_ATTRIBUTE, createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
 import { Api, type PageSummary, type PopularPage, type PublicSettings, type RecentChange, type YoutubeLatestVideo } from './api'
 import { localizeBlocks } from './blockText'
 import { enhanceCodeBlocks } from './codeCopy'
@@ -61,8 +61,10 @@ export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSett
   return pendingSettings
 }
 
-export const rendererForMarkdownFeatures = (settings: MarkdownFeatureSettings): MarkdownRenderer => {
+/** With `sourceLines`, the blocks say on which line of the Markdown they begin. */
+export const rendererForMarkdownFeatures = (settings: MarkdownFeatureSettings, sourceLines = false): MarkdownRenderer => {
   const key = [
+    sourceLines ? 'lines' : 'no-lines',
     settings.enableMath ? 'math' : 'no-math',
     settings.enableEmoji ? 'emoji' : 'no-emoji',
     settings.defaultLocale,
@@ -72,6 +74,7 @@ export const rendererForMarkdownFeatures = (settings: MarkdownFeatureSettings): 
   const cached = rendererCache.get(key)
   if (cached) return cached
   const renderer = createRenderer({
+    sourceLines,
     features: {
       math: settings.enableMath,
       emoji: settings.enableEmoji,
@@ -151,6 +154,9 @@ const enhanceMermaid = async (root: HTMLElement): Promise<void> => {
       rendered.className = 'wiki-diagram wiki-mermaid-rendered'
       rendered.setAttribute('role', 'img')
       rendered.innerHTML = svg
+      // Comments find the diagram by the id of its block.
+      const blockId = block.getAttribute(BLOCK_ID_ATTRIBUTE)
+      if (blockId) rendered.setAttribute(BLOCK_ID_ATTRIBUTE, blockId)
       block.replaceWith(rendered)
     } catch {
       block.dataset.mermaidError = 'true'

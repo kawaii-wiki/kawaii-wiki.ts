@@ -1,7 +1,15 @@
-import { err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
-import type { NotificationRecord, NotificationRepository } from '../repositories/notifications.ts'
+import { denies, err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
+import type { NotificationRecord, NotificationRepository, NotificationTargetRecord } from '../repositories/notifications.ts'
 import type { PageListingRecord } from '../repositories/pages.ts'
-import type { CommentView } from './comments.ts'
+import {
+  commentNotification,
+  commentRecipients,
+  pageMentionNotification,
+  pageMentionRecipients,
+  type CommentNews,
+  type PageMentionNews,
+} from './mention-notifications.ts'
+import type { MentionService } from './mentions.ts'
 import { isPublished } from './page-access.ts'
 
 export interface NotificationView {
@@ -24,7 +32,10 @@ export interface NotificationService {
   markRead(principal: Principal | null, id?: string): Promise<Result<{ readAt: number }, AppError>>
   watch(principal: Principal | null, path: string, watching: boolean): Promise<Result<{ path: string; watching: boolean }, AppError>>
   watching(principal: Principal | null, path: string): Promise<Result<{ path: string; watching: boolean }, AppError>>
-  notifyComment(comment: CommentView): Promise<void>
+  /** Tells everybody a comment concerns, once each, and only if they may read the page. */
+  notifyComment(news: CommentNews): Promise<void>
+  /** Tells the people that an edit of a page mentions for the first time. */
+  notifyPageMentions(news: PageMentionNews): Promise<void>
   notifyReview(
     userIds: readonly string[],
     event: ReviewNotificationEvent,
@@ -74,7 +85,21 @@ const parsePayload = (value: string): Record<string, unknown> => {
   }
 }
 
-export const createNotificationService = (repository: NotificationRepository): NotificationService => {
+interface NotificationTarget {
+  readonly commentId?: string
+  readonly pageId?: string
+}
+
+/** Comments and mentions are about something that can move, be deleted or be hidden after they were announced. */
+const targetOf = (payload: Record<string, unknown>): NotificationTarget => ({
+  ...(typeof payload.commentId === 'string' ? { commentId: payload.commentId } : {}),
+  ...(typeof payload.pageId === 'string' ? { pageId: payload.pageId } : {}),
+})
+
+export const createNotificationService = (
+  repository: NotificationRepository,
+  mentions: Pick<MentionService, 'directory'>,
+): NotificationService => {
   const requireUser = (principal: Principal | null): Result<Principal, AppError> =>
     principal ? ok(principal) : err(unauthorized())
 
@@ -103,13 +128,42 @@ export const createNotificationService = (repository: NotificationRepository): N
     return ok(undefined)
   }
 
+  /** Leads to where the comment or page is now, and leaves out what is gone. */
+  const withCurrentPages = async (records: readonly NotificationRecord[]): Promise<NotificationView[]> => {
+    const rows = records.map((row) => ({ ...row, payload: parsePayload(row.payload) }))
+    const targets = rows.map(({ payload }) => targetOf(payload))
+    const [ofComments, ofPages] = await Promise.all([
+      repository.findCommentPages([...new Set(targets.flatMap(({ commentId }) => commentId ?? []))]),
+      repository.findPagesById([...new Set(targets.flatMap(({ pageId }) => pageId ?? []))]),
+    ])
+    const pages = new Map<string, NotificationTargetRecord>([
+      ...ofComments.map(({ commentId, ...page }) => [`comment:${commentId}`, page] as const),
+      ...ofPages.map(({ pageId, ...page }) => [`page:${pageId}`, page] as const),
+    ])
+    return rows.flatMap((row, index) => {
+      const { commentId, pageId } = targets[index]!
+      if (!commentId && !pageId) return [row]
+      const page = pages.get(commentId ? `comment:${commentId}` : `page:${pageId}`)
+      return page?.lifecycle === 'active' ? [{ ...row, path: page.path, payload: { ...row.payload, title: page.title } }] : []
+    })
+  }
+
+  /** A lively thread is one unread entry, not one for each answer. An entry about a deleted answer is not on the list. */
+  const hasUnreadReply = async (userId: string, threadId: string | null): Promise<boolean> =>
+    (await withCurrentPages(await repository.listByUser(userId, 50)))
+      .some(({ readAt, payload }) => readAt === null && payload.event === 'reply' && payload.threadId === threadId)
+
+  /** The page may be read now, and its comments where it is about one. */
+  const mayRead = (principal: Principal, { path, payload }: NotificationView): boolean =>
+    !path || (requirePermission(principal, 'page:read', { path }).ok && !(targetOf(payload).commentId && denies(principal, 'comment:read', { path })))
+
   return {
     async list(principal, limit = 50) {
       const user = requireUser(principal)
       if (!user.ok) return user
       const capped = Math.min(Math.max(Math.trunc(limit), 1), 100)
-      const readable = (await repository.listByUser(user.value.id, capped))
-        .filter((row) => !row.path || requirePermission(principal, 'page:read', { path: row.path }).ok)
+      const located = await withCurrentPages(await repository.listByUser(user.value.id, capped))
+      const readable = located.filter((row) => mayRead(user.value, row))
       // A page that went back to draft hides its title from people who cannot edit it.
       const hiddenPaths = new Set<string>()
       for (const path of new Set(readable.flatMap((row) => row.path ?? []))) {
@@ -118,10 +172,7 @@ export const createNotificationService = (repository: NotificationRepository): N
       }
       const rows = readable.filter((row) => !row.path || !hiddenPaths.has(row.path))
       const unread = rows.filter((row) => row.readAt === null).length
-      return ok({
-        notifications: rows.map((row) => ({ ...row, payload: parsePayload(row.payload) })),
-        unread,
-      })
+      return ok({ notifications: rows, unread })
     },
 
     async markRead(principal, id) {
@@ -152,27 +203,24 @@ export const createNotificationService = (repository: NotificationRepository): N
       return ok({ path: normalized, watching })
     },
 
-    async notifyComment(comment) {
-      const page = await repository.findPage(comment.path)
+    async notifyComment(news) {
+      const page = await repository.findPage(news.comment.path)
       if (!page) return
-      const targets = new Set<string>()
-      for (const user of await repository.listUsers()) {
-        const aliases = [
-          user.name.toLowerCase().replace(/\s+/g, '.'),
-          user.name.toLowerCase().replace(/\s+/g, ''),
-          user.email.split('@')[0]?.toLowerCase() ?? '',
-        ]
-        if (comment.mentions.some((mention) => aliases.includes(mention))) targets.add(user.id)
+      const watchers = news.comment.threadId ? [] : (await repository.listWatchers(page.path)).map(({ userId }) => userId)
+      const recipients = await commentRecipients(await mentions.directory(), news, page, watchers)
+      for (const [userId, event] of recipients) {
+        if (event === 'reply' && await hasUnreadReply(userId, news.comment.threadId)) continue
+        await repository.insertOnce(commentNotification(userId, event, news.comment, page, Date.now()))
       }
-      if (page.ownerId) targets.add(page.ownerId)
-      if (page.authorId) targets.add(page.authorId)
-      if (comment.authorId) targets.delete(comment.authorId)
-      for (const userId of targets) {
-        await insert(userId, 'comment', page.path, `${comment.authorName ?? 'Someone'} commented on ${page.title}`, {
-          commentId: comment.id,
-          title: page.title,
-          author: comment.authorName,
-        })
+    },
+
+    async notifyPageMentions(news) {
+      const recipients = await pageMentionRecipients(mentions.directory, news)
+      const author = recipients.length && news.actorId
+        ? (await repository.listUsers()).find(({ id }) => id === news.actorId)?.name ?? null
+        : null
+      for (const userId of recipients) {
+        await repository.insertOnce(pageMentionNotification(userId, news.page, author, Date.now()))
       }
     },
 

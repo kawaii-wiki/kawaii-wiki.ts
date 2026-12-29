@@ -1,6 +1,7 @@
 import { t } from 'elysia'
 import { can, err, normalizePath, ok, parseJsonStringArray, type Result } from '@kawaii-wiki/core'
 import type { AssetUsageView, AssetView } from '../services/assets.ts'
+import type { CommentView } from '../services/comments.ts'
 import type { PageSummary } from '../services/pages.ts'
 import { isUserActive } from '../services/users.ts'
 import { missingPage, paged, pagingFields, pagingOf, readablePage, readTool, type Tool, type ToolContext } from './tool.ts'
@@ -49,6 +50,12 @@ const attachmentOf = ({ asset, pages }: AssetUsageView) => ({
   url: asset.url,
   createdAt: asset.createdAt,
   usedBy: pages.map((page) => page.path),
+})
+
+/** The place of a thread in words. How the wiki finds it again is of no use to a model. */
+const commentOf = ({ path: _path, anchor, ...comment }: CommentView) => ({
+  ...comment,
+  anchor: anchor && { state: anchor.state, quote: anchor.quote, blockId: anchor.blockId, blockKind: anchor.kind },
 })
 
 const readAttachment = async (asset: AssetView, { assetStorage }: ToolContext): Promise<Result<ArrayBuffer, string>> => {
@@ -154,7 +161,7 @@ export const readTools: readonly Tool[] = [
   readTool({
     name: 'list_comments',
     title: 'List comments',
-    description: 'The comments on a page, oldest first.',
+    description: 'The comments on a page, oldest first. `threadId` names the comment that a reply answers, `anchor` the words or block that a thread is about.',
     scope: 'comment:read',
     fields: { path: t.String({ minLength: 1 }), ...pagingFields },
   }, async ({ path, ...paging }, context) => {
@@ -167,7 +174,7 @@ export const readTools: readonly Tool[] = [
       return err('This key may not read the comments of this page.')
     }
     const { items, ...rest } = paged(comments.value, paging)
-    return ok({ data: { path: page.value.path, comments: items.map(({ path: _path, ...comment }) => comment), ...rest } })
+    return ok({ data: { path: page.value.path, comments: items.map(commentOf), ...rest } })
   }),
 
   readTool({

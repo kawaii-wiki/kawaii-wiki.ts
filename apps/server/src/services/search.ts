@@ -12,7 +12,7 @@ export { buildMatchQuery, containsCjk } from './search-query.ts'
 
 export type SearchHitKind = 'page' | 'comment' | 'asset'
 /** `all` covers comments and file names too, `page` only what the page itself says. */
-export type SearchScope = 'all' | 'title' | 'page'
+export type SearchScope = 'all' | 'uncommented' | 'title' | 'page'
 export type SearchSort = 'relevance' | 'recent'
 export type SearchResultType = 'page' | 'attachment'
 export type SearchFileType = 'pdf' | 'docx'
@@ -81,6 +81,8 @@ export type SearchAccess =
   | {
       readonly readablePaths: readonly string[]
       readonly canRead?: (path: string) => boolean
+      /** Of these paths, the ones whose comments the reader may not see. */
+      readonly commentsHiddenAt?: readonly string[]
       /** The reader may open attachments. Without it, none are searched. */
       readonly attachments?: boolean
     }
@@ -182,6 +184,31 @@ const mayOpenAttachments = (access: SearchAccess | undefined): boolean =>
   typeof access === 'object' && access.attachments === true
 
 export const createSearchService = (indexer: SearchIndexer, attachments?: AttachmentSearch): SearchService => {
+  /** Hidden comments must not even show in the number of hits, so the pages with them are asked for apart. */
+  const searchPages = async (query: string, request: Required<SearchRequest>, access?: SearchAccess): Promise<SearchResponse> => {
+    if (typeof access !== 'object' || !access.commentsHiddenAt?.length || request.scope !== 'all') {
+      return await indexer.search(query, request, access)
+    }
+    const hidden = new Set(access.commentsHiddenAt)
+    const end = request.offset + request.limit
+    const searchAmong = async (scope: SearchScope, isAmong: (path: string) => boolean): Promise<SearchResponse> =>
+      await indexer.search(query, { ...request, scope, offset: 0, limit: end }, { ...access, readablePaths: access.readablePaths.filter(isAmong) })
+    const [whole, uncommented] = await Promise.all([
+      searchAmong('all', (path) => !hidden.has(path)),
+      searchAmong('uncommented', (path) => hidden.has(path)),
+    ])
+    const total = whole.total + uncommented.total
+    return {
+      ...uncommented,
+      ...whole,
+      hits: sortHits([...whole.hits, ...uncommented.hits], request.sort).slice(request.offset, end),
+      total,
+      limit: request.limit,
+      offset: request.offset,
+      hasMore: end < total,
+    }
+  }
+
   const searchEverything = async (query: string, options: SearchOptions, access?: SearchAccess): Promise<SearchResponse> => {
     const request = normalizeRequest(options)
     const onlyAttachments = options.type === 'attachment' || options.fileType !== undefined
@@ -193,12 +220,12 @@ export const createSearchService = (indexer: SearchIndexer, attachments?: Attach
           inNames: onlyAttachments,
         }, (path) => canReadSearchPath(access, path))
       : []
-    if (!onlyAttachments && files.length === 0) return await indexer.search(query, request, access)
+    if (!onlyAttachments && files.length === 0) return await searchPages(query, request, access)
 
     const end = request.offset + request.limit
     const pages = onlyAttachments
       ? emptyResponse(query, request)
-      : await indexer.search(query, { ...request, offset: 0, limit: end }, access)
+      : await searchPages(query, { ...request, offset: 0, limit: end }, access)
     const hits = sortHits([...pages.hits, ...files], request.sort).slice(request.offset, end)
     const total = pages.total + files.length
     return {
