@@ -134,9 +134,9 @@ set up.
 | `POST /api/spaces` | `name`; optional `key`, `description`, `icon`, `access` (`site`, `members`), `publicSharing`, `aiPolicy` (`off`, `local`, `any`) |
 | `POST /api/spaces/personal` | The personal space of the caller, created if there is none; optional `name` |
 | `PUT /api/spaces/order` | `keys` in the order of the list; administrators only |
-| `GET`, `PATCH /api/spaces/{key}` | One space; `PATCH` takes the fields of `POST` except `key`, and `ownerId` |
+| `GET`, `PATCH /api/spaces/{key}` | One space; `PATCH` takes the fields of `POST` except `key`, and `ownerId`. Changing `access` to `members` turns `publicSharing` off, unless the same request sets it to `true` |
 | `POST /api/spaces/{key}/archive`, `/unarchive`, `/restore`, `DELETE /api/spaces/{key}` | Change the state |
-| `DELETE /api/spaces/{key}/purge` | Remove a deleted space with its pages for good |
+| `DELETE /api/spaces/{key}/purge` | Remove a deleted space with its pages for good. A space that is not open to the site takes its files along, and the versions that pages had there before they moved out |
 | `GET`, `PUT`, `DELETE /api/spaces/{key}/members` | `subjectType` (`everyone`, `group`, `user`), `subjectId`, and for `PUT` the `role` (`viewer`, `editor`, `full`) |
 | `GET /api/spaces/{key}/candidates` | People and groups that can become members |
 | `GET /api/spaces/{key}/export` | The space with its pages; `format=zip` for an archive with the files |
@@ -155,14 +155,16 @@ pages below. The answer then has all of them in `pages`. A move with `subtree` i
 made completely or not at all. `POST /api/page/move/preview` and
 `POST /api/page/copy/preview` take the same body and change nothing. The preview of
 a move names the `pages`, how many `subpages` there are, what stands in the way
-(`conflicts`, `refused`), the `links` that follow or break, how many people gain or
-lose `access`, and the pages whose public link ends (`shares`) or that stop being
-rows of their Base (`endedRows`).
+(`conflicts`, `refused`), how many people gain or lose `access`, and the pages whose
+public link ends (`shares`) or that stop being rows of their Base (`endedRows`). Its
+`links` name the other pages whose links follow (`rewritten`), keep the old path that
+leads to the new one (`redirected`), or lead nowhere (`broken`).
 
 `POST /api/assets` takes the `path` of the page that the file is for. Send it for a
 page in a members-only or personal space: only then does the file belong to that
 space from the start. Without it, a file that no page uses yet belongs to the
-whole site.
+whole site, and uploading it needs `asset:write` on the site. A role in a space is
+not enough. The same goes for `GET /api/redirects` with `page:update`.
 
 `GET /api/export/site` has `spaces` with members and settings, and
 `personalSpaces`, which is `left-out` unless the request has

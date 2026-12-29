@@ -5,6 +5,34 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Spaces: a name, an owner, members and settings for the first part of page
+  paths, which keeps its meaning and its addresses. A space is open to the site
+  or for members only, its members can read, edit or manage it, and it can exist
+  without pages. `docs/SPACES.md` has the table of what each role allows.
+- Spaces can be archived, deleted, restored, removed for good, put in order, and
+  exported and imported with their Bases. The last person who can manage a space
+  cannot be removed.
+- Personal spaces, which nobody but their owner can see, administrators included.
+  They are off after an upgrade; administrators turn them on under Spaces.
+- Pages can be moved and copied together with the pages below them. A preview
+  shows what becomes of links, readers, public links and rows of Bases.
+- API: `/api/spaces`, `subtree` for moving and copying pages, `/preview` for both,
+  `path` for uploads, `spaces` and `personalSpaces` in the site export, the event
+  `access:changed`, and `space.*` for webhooks and automation rules.
+
+### Changed
+
+- A page that moves to another space loses its public link.
+- A change to somebody's access reaches their open pages and shared editing within
+  seconds.
+
+### Fixed
+
+- A page that was moved away, or that the reader may no longer see, does not stay
+  on the screen.
+
 ## [1.2.1] - 2026-12-30
 
 ### Security

@@ -106,6 +106,17 @@ A deleted space disappears with its pages. People with full access find it under
 can remove it for good together with its pages and their history. The space with
 the home page can be neither archived nor deleted.
 
+Removing a members-only or personal space for good also removes
+
+- its files, except those that something elsewhere still needs: a page, also one
+  that is archived or in the trash, an older version, a cover, a comment or a
+  template
+- the versions that pages had in the space before they moved out of it, with the
+  reviews of these versions. The pages themselves stay.
+- redirects from and to its addresses
+
+Without the space, nothing would say any more that they were closed to others.
+
 ## Nobody is locked out
 
 - The last person with full access cannot be removed or given a lower role. This
@@ -142,6 +153,24 @@ Two more things can be seen. The audit log records that somebody moved a page of
 shared space into "a personal space". Whoever runs the server can read the
 database and its backups.
 
+## Files
+
+A file that only pages of a members-only or personal space use belongs to that
+space, also when these pages are in the trash. It lies in a folder that starts
+with the key, and nobody else sees it, even when no page uses it any more. The
+wiki sees to that when a file is uploaded for a page of the space, when a page is
+saved there or moves there, and when a space is closed.
+
+- To rename, move or delete such a file, somebody needs that permission in the
+  space. Their role on the site does not count there, and neither does having
+  uploaded the file. If pages elsewhere use the file too, they need the permission
+  there as well.
+- Such a file stays in the folder of the space, whichever folder it is moved to.
+- Uploading a file for no particular page needs a role on the site. A role in a
+  space is enough for the pages of that space.
+- When a page in somebody's personal space uses a file of a shared page, nobody
+  else is told, and the file can still be changed or deleted.
+
 ## Moving and copying
 
 Moving a page to another space changes who can read it. The dialog shows the
@@ -149,7 +178,8 @@ effect before anything happens:
 
 - the pages that move along, and paths that are already in use, also in the trash
 - how many people can no longer read or edit the pages, and how many more can
-- links in other pages that will follow, and those that will lead nowhere
+- links in other pages that will follow, those that keep the old address, and those
+  that will lead nowhere
 - whether the old addresses lead to the new ones
 - public links that stop working
 - pages that stop being rows of a [Base](BASES.md)
@@ -158,6 +188,12 @@ effect before anything happens:
 A move needs the permission to move the page and to create one at the new place,
 for each page that moves. If one of them cannot move, none does. Pages below that
 you cannot see stay where they are.
+
+Links in other pages follow a move, with two exceptions. Pages of an archived space
+do not change. And when a page moves to a place in a members-only space, only the
+links within that space follow: pages outside of it have other readers, who would
+find the new path in them. These links keep the old address, which leads everybody
+to the page who can open it.
 
 From a shared space into a personal one nothing leads there afterwards: the old
 addresses stop working and links in shared pages stay as they were. A move within
@@ -174,7 +210,7 @@ or public links.
 
 | Setting | Meaning |
 | --- | --- |
-| Public links | Without them, existing public links to pages of the space do not open, and nobody can create new ones. Off when a members-only space is created. |
+| Public links | Without them, existing public links to pages of the space do not open, and nobody can create new ones. Off when a members-only space is created, and turned off when a space is closed, unless whoever closes it keeps them on. Turning them on again also opens the old links. |
 | AI policy | Which AI providers may get the text of the space: `off` (default), `local` or `any`. The value is stored and can be read and changed with the API. No feature uses it yet. |
 | Owner | The person to ask about the space. The owner always has full access. |
 | Order | Administrators set the order of the spaces in the list and the page tree. |

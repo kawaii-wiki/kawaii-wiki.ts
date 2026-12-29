@@ -78,9 +78,9 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 | `POST /api/spaces` | `name`。任意で `key`、`description`、`icon`、`access`（`site`、`members`）、`publicSharing`、`aiPolicy`（`off`、`local`、`any`） |
 | `POST /api/spaces/personal` | 呼び出した人の個人スペース。なければ作る。任意で `name` |
 | `PUT /api/spaces/order` | 一覧の順に並べた `keys`。管理者だけ |
-| `GET`・`PATCH /api/spaces/{key}` | 1つのスペース。`PATCH` には `key` を除く `POST` の項目と `ownerId` を指定できる |
+| `GET`・`PATCH /api/spaces/{key}` | 1つのスペース。`PATCH` には `key` を除く `POST` の項目と `ownerId` を指定できる。`access` を `members` に変えると、同じリクエストで `publicSharing` を `true` にしない限り、公開リンクはオフになる |
 | `POST /api/spaces/{key}/archive`・`/unarchive`・`/restore`、`DELETE /api/spaces/{key}` | 状態の変更 |
-| `DELETE /api/spaces/{key}/purge` | 削除済みのスペースを、ページごと完全に削除 |
+| `DELETE /api/spaces/{key}/purge` | 削除済みのスペースを、ページごと完全に削除。サイト全体に公開していないスペースでは、ファイルと、外に移ったページがそこにあったときの版も削除 |
 | `GET`・`PUT`・`DELETE /api/spaces/{key}/members` | `subjectType`（`everyone`、`group`、`user`）、`subjectId`。`PUT` には `role`（`viewer`、`editor`、`full`）も指定 |
 | `GET /api/spaces/{key}/candidates` | メンバーに追加できる人とグループ |
 | `GET /api/spaces/{key}/export` | スペースとそのページ。`format=zip` なら、ファイルも含むアーカイブ |
@@ -90,9 +90,9 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 `GET /api/spaces` の `key`、`pages`、`updatedAt` はこれまでと同じで、ほかの項目が加わりました。`pages` は呼び出した人が読めるページの数なので、`0` のこともあります。`role` は呼び出した人のロールです。一部のページだけを読める場合は `null` になります。開けないスペースへの応答は、存在しないスペースと同じ `404` です。フルアクセスを持つ最後の人を外そうとすると、`409` を返します。
 
-`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、下位のページの数（`subpages`）、妨げになるもの（`conflicts`、`refused`）、書き換わるリンクと切れるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`）、データベースの行ではなくなるページ（`endedRows`）が入ります。
+`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、下位のページの数（`subpages`）、妨げになるもの（`conflicts`、`refused`）、ほかのページにあるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`）、データベースの行ではなくなるページ（`endedRows`）が入ります。`links` には、リンクが書き換わるページ（`rewritten`）、新しいパスへ転送される古いパスのまま残るページ（`redirected`）、リンクが切れるページ（`broken`）が入ります。
 
-`POST /api/assets` には、ファイルを使うページの `path` を指定できます。メンバーのみのスペースと個人スペースのページには、必ず指定してください。指定すると、ファイルは最初からそのスペースのものになります。指定しない場合、どのページでもまだ使われていないファイルは、サイト全体のものとして扱われます。
+`POST /api/assets` には、ファイルを使うページの `path` を指定できます。メンバーのみのスペースと個人スペースのページには、必ず指定してください。指定すると、ファイルは最初からそのスペースのものになります。指定しない場合、どのページでもまだ使われていないファイルは、サイト全体のものとして扱われます。このアップロードには、サイトでの `asset:write` が必要です。スペースでのロールだけではできません。`GET /api/redirects` にも、同じようにサイトでの `page:update` が必要です。
 
 `GET /api/export/site` には、メンバーと設定を含む `spaces` と、`personalSpaces` が入ります。`personalSpaces` は、`personalSpaces=include` を付けて呼び出さない限り `left-out` です。`POST /api/import/site` は `spaces` を受け取り、復元したスペースと、見つからなかったメンバー（`skippedMembers`）を返します。
 
