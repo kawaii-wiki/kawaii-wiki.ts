@@ -10,7 +10,7 @@ export const createMysqlWebhookDeliveryRepository = (db: MysqlDb): WebhookDelive
     return row
   },
   async insert(record) {
-    await db.insert(webhookDeliveries).values(record)
+    await db.insert(webhookDeliveries).values(record).onDuplicateKeyUpdate({ set: { id: record.id } })
   },
   async update(id, changes) {
     await db.update(webhookDeliveries).set(changes).where(eq(webhookDeliveries.id, id))

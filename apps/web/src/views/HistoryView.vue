@@ -59,7 +59,9 @@ async function load(): Promise<void> {
     ])
     page.value = nextPage
     revisions.value = nextRevisions
-    selectedId.value = nextRevisions[0]?.id ?? null
+    // A link from a review names the revision that it is about.
+    const linked = nextRevisions.find((revision) => revision.id === route.query.revision)
+    selectedId.value = (linked ?? nextRevisions[0])?.id ?? null
     compareId.value = 'current'
   } catch (e) {
     error.value = friendlyError(e)

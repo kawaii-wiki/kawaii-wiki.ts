@@ -24,6 +24,11 @@ import {
   WEBHOOK_DELIVERY_STATUSES,
   AUTOMATION_RULE_TYPES,
   SEARCH_OUTBOX_OPERATIONS,
+  REVIEW_STEPS,
+  REVIEW_PERSON_ROLES,
+  REVIEWER_TYPES,
+  REVIEW_DECISIONS,
+  REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
 } from './schema-enums'
@@ -297,6 +302,118 @@ export const pageRevisions = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('revisions_page_idx').on(t.pageId), index('revisions_created_idx').on(t.createdAt)],
+)
+
+// One submission of a page for review. The highest number of a page is its current review.
+export const pageReviews = sqliteTable(
+  'page_reviews',
+  {
+    id: text('id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    number: integer('number').notNull(),
+    revisionId: text('revision_id').notNull(),
+    step: text('step', { enum: REVIEW_STEPS }).notNull(),
+    version: integer('version').notNull(),
+    requiredApprovals: integer('required_approvals').notNull(),
+    separateDuties: integer('separate_duties', { mode: 'boolean' }).notNull(),
+    validDays: integer('valid_days'),
+    remindDays: integer('remind_days').notNull(),
+    submittedBy: text('submitted_by').notNull(),
+    submittedAt: integer('submitted_at').notNull(),
+    pageVersion: integer('page_version').notNull(),
+    message: text('message').notNull(),
+    decidedAt: integer('decided_at'),
+    expiresAt: integer('expires_at'),
+  },
+  (t) => [
+    index('page_reviews_page_idx').on(t.pageId, t.number),
+    index('page_reviews_step_idx').on(t.step),
+    index('page_reviews_revision_idx').on(t.revisionId),
+  ],
+)
+
+// Who wrote the text under review, and who was asked to review it.
+export const pageReviewPeople = sqliteTable(
+  'page_review_people',
+  {
+    reviewId: text('review_id').notNull(),
+    role: text('role', { enum: REVIEW_PERSON_ROLES }).notNull(),
+    subjectType: text('subject_type', { enum: REVIEWER_TYPES }).notNull(),
+    subjectId: text('subject_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.reviewId, t.role, t.subjectType, t.subjectId] })],
+)
+
+export const pageReviewDecisions = sqliteTable(
+  'page_review_decisions',
+  {
+    reviewId: text('review_id').notNull(),
+    userId: text('user_id').notNull(),
+    decision: text('decision', { enum: REVIEW_DECISIONS }).notNull(),
+    comment: text('comment').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.reviewId, t.userId, t.decision] })],
+)
+
+// Reminders that were sent. The key makes sure that only one server instance sends each.
+export const pageReviewReminders = sqliteTable(
+  'page_review_reminders',
+  {
+    reviewId: text('review_id').notNull(),
+    kind: text('kind', { enum: REVIEW_REMINDER_KINDS }).notNull(),
+    dueAt: integer('due_at').notNull(),
+    claimedAt: integer('claimed_at').notNull(),
+    publishedAt: integer('published_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.reviewId, t.kind, t.dueAt] }),
+    index('page_review_reminders_published_idx').on(t.publishedAt),
+  ],
+)
+
+// Who changed the text of a page without a revision to show for it: shared editing saves without one, and old ones are purged.
+export const pageTextAuthors = sqliteTable(
+  'page_text_authors',
+  {
+    pageId: text('page_id').notNull(),
+    userId: text('user_id').notNull(),
+    changedAt: integer('changed_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pageId, t.userId] })],
+)
+
+// Revisions of saves that left the text alone. The text can still differ from the next revision, because shared editing saves without one.
+export const pageMetadataRevisions = sqliteTable('page_metadata_revisions', {
+  revisionId: text('revision_id').primaryKey(),
+  pageId: text('page_id').notNull(),
+}, (t) => [index('page_metadata_revisions_page_idx').on(t.pageId)])
+
+export const reviewPolicies = sqliteTable('review_policies', {
+  id: text('id').primaryKey(),
+  pathPrefix: text('path_prefix').notNull().unique(),
+  requiredApprovals: integer('required_approvals').notNull(),
+  separateDuties: integer('separate_duties', { mode: 'boolean' }).notNull(),
+  reviewers: text('reviewers').notNull(),
+  validDays: integer('valid_days'),
+  remindDays: integer('remind_days').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+// Reviews that came with an import. They are shown for reference and never verify a page.
+export const pageExternalReviews = sqliteTable(
+  'page_external_reviews',
+  {
+    id: text('id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    origin: text('origin').notNull(),
+    textHash: text('text_hash').notNull(),
+    data: text('data').notNull(),
+    importedBy: text('imported_by'),
+    importedAt: integer('imported_at').notNull(),
+  },
+  (t) => [index('page_external_reviews_page_idx').on(t.pageId)],
 )
 
 export const pageComments = sqliteTable(

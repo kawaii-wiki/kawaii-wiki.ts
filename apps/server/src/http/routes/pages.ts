@@ -244,7 +244,7 @@ export const createPageRoutes = ({
       async ({ query, services, principal }) => {
         const { page, redirectedFrom } = unwrap(await services.pageAccess.read(principal, query.path))
         unwrap(services.analytics.recordPageView(page.path, principal))
-        return { page, redirectedFrom }
+        return { page, redirectedFrom, review: await services.reviews.summary(page) }
       },
       { query: t.Object({ path: t.String() }) },
     )

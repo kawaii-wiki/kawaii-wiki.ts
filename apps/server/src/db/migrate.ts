@@ -392,6 +392,91 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS revisions_page_idx ON page_revisions(page_id);
     CREATE INDEX IF NOT EXISTS revisions_created_idx ON page_revisions(created_at);
 
+    CREATE TABLE IF NOT EXISTS page_reviews (
+      id                 TEXT PRIMARY KEY,
+      page_id            TEXT NOT NULL,
+      number             INTEGER NOT NULL,
+      revision_id        TEXT NOT NULL,
+      step               TEXT NOT NULL,
+      version            INTEGER NOT NULL,
+      required_approvals INTEGER NOT NULL,
+      separate_duties    INTEGER NOT NULL,
+      valid_days         INTEGER,
+      remind_days        INTEGER NOT NULL,
+      submitted_by       TEXT NOT NULL,
+      submitted_at       INTEGER NOT NULL,
+      page_version       INTEGER NOT NULL,
+      message            TEXT NOT NULL,
+      decided_at         INTEGER,
+      expires_at         INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS page_reviews_page_idx ON page_reviews(page_id, number);
+    CREATE INDEX IF NOT EXISTS page_reviews_step_idx ON page_reviews(step);
+    CREATE INDEX IF NOT EXISTS page_reviews_revision_idx ON page_reviews(revision_id);
+
+    CREATE TABLE IF NOT EXISTS page_review_people (
+      review_id    TEXT NOT NULL,
+      role         TEXT NOT NULL,
+      subject_type TEXT NOT NULL,
+      subject_id   TEXT NOT NULL,
+      PRIMARY KEY (review_id, role, subject_type, subject_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS page_review_decisions (
+      review_id  TEXT NOT NULL,
+      user_id    TEXT NOT NULL,
+      decision   TEXT NOT NULL,
+      comment    TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (review_id, user_id, decision)
+    );
+
+    CREATE TABLE IF NOT EXISTS page_review_reminders (
+      review_id    TEXT NOT NULL,
+      kind         TEXT NOT NULL,
+      due_at       INTEGER NOT NULL,
+      claimed_at   INTEGER NOT NULL,
+      published_at INTEGER,
+      PRIMARY KEY (review_id, kind, due_at)
+    );
+    CREATE INDEX IF NOT EXISTS page_review_reminders_published_idx ON page_review_reminders(published_at);
+
+    CREATE TABLE IF NOT EXISTS page_text_authors (
+      page_id    TEXT NOT NULL,
+      user_id    TEXT NOT NULL,
+      changed_at INTEGER NOT NULL,
+      PRIMARY KEY (page_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS page_metadata_revisions (
+      revision_id TEXT PRIMARY KEY,
+      page_id     TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_metadata_revisions_page_idx ON page_metadata_revisions(page_id);
+
+    CREATE TABLE IF NOT EXISTS review_policies (
+      id                 TEXT PRIMARY KEY,
+      path_prefix        TEXT NOT NULL UNIQUE,
+      required_approvals INTEGER NOT NULL,
+      separate_duties    INTEGER NOT NULL,
+      reviewers          TEXT NOT NULL,
+      valid_days         INTEGER,
+      remind_days        INTEGER NOT NULL,
+      created_at         INTEGER NOT NULL,
+      updated_at         INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS page_external_reviews (
+      id          TEXT PRIMARY KEY,
+      page_id     TEXT NOT NULL,
+      origin      TEXT NOT NULL,
+      text_hash   TEXT NOT NULL,
+      data        TEXT NOT NULL,
+      imported_by TEXT,
+      imported_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_external_reviews_page_idx ON page_external_reviews(page_id);
+
     CREATE TABLE IF NOT EXISTS page_comments (
       id          TEXT PRIMARY KEY,
       page_id     TEXT NOT NULL,

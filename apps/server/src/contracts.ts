@@ -45,10 +45,24 @@ export type { AuthzGroupView } from './services/authz.ts'
 export type { ApiKeyView } from './services/api-keys.ts'
 export type { OwnedPersonalApiKeyView, PersonalApiKeyView, PersonalApiKeyStatus } from './services/personal-api-keys.ts'
 export type {
+  AutomationTrigger,
   WebhookSubscriptionView,
   WebhookDeliveryView,
   AutomationRuleView,
 } from './services/webhooks.ts'
 export type { AnalyticsSummary, PageInsight } from './services/analytics.ts'
+export type {
+  PageReviewView,
+  ReviewDecisionView,
+  ReviewDetails,
+  ReviewOverview,
+  ReviewOverviewItem,
+  ReviewOverviewShow,
+  ReviewPolicyView,
+  ReviewSummary,
+  WaitingReview,
+} from './services/reviews.ts'
+export type { ReviewerView, ReviewPersonView } from './services/review-people.ts'
+export type { ExternalReviewView } from './services/review-transfer.ts'
 export type { NotificationView, NotificationList } from './services/notifications.ts'
 export type { GitStatus } from './storage/git.ts'

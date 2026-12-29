@@ -61,6 +61,8 @@ interface Room extends SharedSession {
   firstDirtyAt: number
   /** Clients of this process changed the text since it was last saved here. */
   dirty: boolean
+  /** Who made those changes. A save names all of them, not only the last one. */
+  editors: Map<string, Principal>
   /** Page versions written by this room. Work based on any of them is part of the shared text. */
   readonly versions: Set<number>
   updatedAt: number | null
@@ -99,6 +101,8 @@ export interface CollabOptions {
     text: string,
     expectedUpdatedAt: number | null,
     principal: Principal | null,
+    /** Everyone whose changes are in `text` and were not saved before. */
+    editors: readonly Principal[],
   ) => CollabPersistResult | Promise<CollabPersistResult>
   /** Share rooms with the other server processes on the same database. */
   sharing?: CollabSharing | null
@@ -225,16 +229,22 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
   const trySave = async (room: Room): Promise<boolean> => {
     const text = textOf(room)
     const expected = room.updatedAt
-    if (!persist || isStale(room) || (!room.dirty && hashOf(text) === room.savedHash)) return true
+    const { editors } = room
+    if (!persist || isStale(room) || (!room.dirty && !editors.size && hashOf(text) === room.savedHash)) return true
     room.dirty = false
+    room.editors = new Map()
+    const keepUnsaved = (): void => {
+      room.dirty = true
+      room.editors = new Map([...editors, ...room.editors])
+    }
     try {
       await announceSave(room, text)
-      const result = await persist(room.name, text, expected, room.lastPrincipal)
+      const result = await persist(room.name, text, expected, room.lastPrincipal, [...editors.values()])
       if (typeof result === 'number') setVersion(room, result, text)
       if (typeof result === 'number' || !result) return true
       await exchange?.sync()
       const { stored } = result
-      room.dirty = true
+      keepUnsaved()
       if (!stored || !isOwn(room, { updatedAt: stored.updatedAt, text: stored.content })) {
         markStale(room)
         return true
@@ -242,7 +252,7 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
       recordVersion(room, stored.updatedAt, hashOf(stored.content))
       return false
     } catch (error) {
-      room.dirty = true
+      keepUnsaved()
       throw error
     }
   }
@@ -307,6 +317,7 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
       saveTimer: null,
       firstDirtyAt: 0,
       dirty: false,
+      editors: new Map(),
       versions: new Set(),
       updatedAt: null,
       savedHash: hashOf(''),
@@ -325,8 +336,10 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
       broadcast(room, encoding.toUint8Array(encoder), origin as CollabConn)
       if (sharing && origin !== REMOTE) room.outgoing.push({ kind: 'update', update })
       if (room.conns.has(origin as CollabConn)) {
+        const editor = room.principals.get(origin as CollabConn) ?? null
         room.dirty = true
-        scheduleSave(room, room.principals.get(origin as CollabConn) ?? null)
+        if (editor) room.editors.set(editor.id, editor)
+        scheduleSave(room, editor)
       }
     })
 
@@ -560,8 +573,11 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
       if (!isOwn(room, { updatedAt: previous.updatedAt, text: previous.content })) return
       setVersion(room, page.updatedAt, page.content)
       // Someone else's newest edits may not have been in the saved text yet, or not even here.
-      if (textOf(room) === page.content) room.dirty = false
-      if (sharing || room.dirty || textOf(room) !== page.content) scheduleSave(room, principal)
+      if (textOf(room) === page.content) {
+        room.dirty = false
+        if (principal) room.editors.delete(principal.id) // the revision names them
+      }
+      if (sharing || room.dirty || room.editors.size || textOf(room) !== page.content) scheduleSave(room, principal)
     },
 
     text(name) {
