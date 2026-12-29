@@ -84,7 +84,7 @@ const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === op
       v-for="button in buttons" :key="button.panel" class="btn-ghost" type="button" aria-haspopup="dialog" :aria-expanded="opened?.panel === button.panel"
       @click="open(button.panel, $event)"
     >{{ button.count ? t('baseCountedLabel', { label: button.label, count: button.count }) : button.label }}</button>
-    <input v-model="state.search.value" class="input w-40 py-1.5 text-sm" type="search" :placeholder="t('baseSearchRows')" :aria-label="t('baseSearchRows')" />
+    <input v-model="state.search.value" class="input w-40 max-w-full py-1.5 text-sm" type="search" :placeholder="t('baseSearchRows')" :aria-label="t('baseSearchRows')" />
 
     <AnchoredPanel
       v-if="opened" :key="opened.panel" :anchor="opened.anchor" :label="panelLabel"

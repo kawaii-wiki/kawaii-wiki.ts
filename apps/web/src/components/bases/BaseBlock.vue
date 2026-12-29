@@ -186,7 +186,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
 </script>
 
 <template>
-  <section ref="root" class="base-block not-prose grid min-w-0 scroll-mt-20 gap-2 text-sm" :aria-label="base?.name ?? t('baseName')">
+  <section ref="root" class="base-block not-prose grid grid-cols-1 min-w-0 scroll-mt-20 gap-2 text-sm" :aria-label="base?.name ?? t('baseName')">
     <Skeleton v-if="state.loading.value && !base" :label="t('loading')" :lines="4" />
     <p v-else-if="state.missing.value" class="rounded-md border border-[var(--c-border)] p-3 text-[var(--c-text-muted)]">{{ t('baseMissing') }}</p>
     <div v-else-if="state.error.value && !state.answer.value" class="rounded-md border border-[var(--c-border)] p-3">

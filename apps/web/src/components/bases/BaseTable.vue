@@ -200,7 +200,7 @@ const setTotal = (id: string, name: string): void => {
           <th v-if="canEdit" scope="col">
             <input type="checkbox" class="mx-auto my-2.5 block" :checked="everySelected" :aria-label="t('baseSelectAll')" @change="emit('select', state.rows.value.map(({ id }) => id), !everySelected)" />
           </th>
-          <th v-for="(column, index) in allColumns" :key="column.property.id" scope="col" class="relative" :aria-sort="sortOf(column.property.id)">
+          <th v-for="(column, index) in allColumns" :key="column.property.id" :data-column="index" scope="col" class="relative" :aria-sort="sortOf(column.property.id)">
             <button
               class="flex min-h-9 w-full min-w-0 items-center gap-1 px-2 py-1.5 text-left font-medium hover:bg-[var(--c-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"
               type="button" aria-haspopup="dialog" :aria-expanded="menu?.property.id === column.property.id" :title="column.property.name"
@@ -221,7 +221,7 @@ const setTotal = (id: string, name: string): void => {
         <tbody v-if="isShown(section)">
           <tr v-if="section.group">
             <th :colspan="allColumns.length + (canEdit ? 2 : 1)" scope="rowgroup" class="bg-[var(--c-surface-muted)] text-left">
-              <button class="flex min-h-9 items-center gap-2 px-2 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]" :style="{ paddingLeft: `${0.5 + section.depth * 1.25}rem` }" type="button" :aria-expanded="!closed.has(section.key)" @click="toggleGroup(section.key)">
+              <button class="base-pinned flex min-h-9 items-center gap-2 px-2 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]" :style="{ paddingLeft: `${0.5 + section.depth * 1.25}rem` }" type="button" :aria-expanded="!closed.has(section.key)" @click="toggleGroup(section.key)">
                 <AppIcon :name="closed.has(section.key) ? 'chevron-right' : 'chevron-down'" :size="16" />
                 {{ groupLabel(section) }}
                 <span class="font-normal text-[var(--c-text-muted)]">{{ t('baseRowCount', { count: section.group.total }) }}</span>
@@ -232,7 +232,7 @@ const setTotal = (id: string, name: string): void => {
           <template v-if="!closed.has(section.key) && !section.group?.groups">
             <tr
               v-for="row in section.rows" :key="row.id" :data-row="row.id" :aria-selected="canEdit ? selected.has(row.id) : undefined"
-              :class="[selected.has(row.id) ? 'bg-[var(--c-surface-muted)]' : '', over === row.id && dragged !== row.id ? 'base-drop' : '']"
+              :class="over === row.id && dragged !== row.id ? 'base-drop' : ''"
               @dragover="dragged && ($event.preventDefault(), over = row.id)" @drop.prevent="drop(row.id)"
             >
               <td v-if="canEdit">
@@ -264,11 +264,11 @@ const setTotal = (id: string, name: string): void => {
               <td :colspan="allColumns.length + (canEdit ? 2 : 1)" class="px-2 py-3 text-[var(--c-text-muted)]">{{ filtered ? t('baseNoMatches') : t('baseNoRows') }}</td>
             </tr>
             <tr v-if="section.group ? section.group.cursor : state.answer.value?.cursor">
-              <td :colspan="allColumns.length + (canEdit ? 2 : 1)"><button class="btn-ghost m-1" type="button" @click="state.loadMore(section.group ? section.path : undefined)">{{ t('baseLoadMore') }}</button></td>
+              <td :colspan="allColumns.length + (canEdit ? 2 : 1)"><button class="btn-ghost base-pinned m-1" type="button" @click="state.loadMore(section.group ? section.path : undefined)">{{ t('baseLoadMore') }}</button></td>
             </tr>
             <tr v-if="canEdit">
               <td :colspan="allColumns.length + 2" class="p-0">
-                <form class="flex" @submit.prevent="add(section)">
+                <form class="base-pinned flex w-80 max-w-full" @submit.prevent="add(section)">
                   <input v-model="newTitle[section.key]" :data-new="section.key" class="min-h-9 w-full bg-transparent px-2 placeholder:text-[var(--c-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]" :placeholder="t('baseNewRow')" :aria-label="section.group ? t('baseNewRowIn', { group: groupLabel(section) }) : t('baseNewRow')" maxlength="200" />
                   <button v-if="newTitle[section.key]?.trim()" class="btn-ghost" type="submit" :disabled="adding">{{ t('baseAddRow') }}</button>
                 </form>
@@ -280,7 +280,7 @@ const setTotal = (id: string, name: string): void => {
       <tfoot v-if="state.answer.value">
         <tr>
           <td v-if="canEdit"></td>
-          <td class="px-2 py-1.5 text-[var(--c-text-muted)]">{{ state.answer.value.total === null ? '' : t('baseRowCount', { count: state.answer.value.total }) }}</td>
+          <td data-column="0" class="px-2 py-1.5 text-[var(--c-text-muted)]">{{ state.answer.value.total === null ? '' : t('baseRowCount', { count: state.answer.value.total }) }}</td>
           <td v-for="column in columns" :key="column.property.id">
             <label class="relative block min-h-8 px-2 py-1.5 text-[var(--c-text-muted)] focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--c-accent-text)] hover:bg-[var(--c-surface-muted)]">
               <span class="block truncate" :class="totalOf(column.property.id) ? '' : 'base-total-empty'">{{ totalOf(column.property.id) ? totalText(column.property, state.answer.value.aggregates) : t('baseTotal') }}</span>

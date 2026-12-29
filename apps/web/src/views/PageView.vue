@@ -252,16 +252,18 @@ onUnmounted(stopRealtime)
         <Skeleton v-if="graphLoading" :label="t('loading')" :lines="3" />
         <InteractiveGraph v-else :graph="graph" :focus-path="page.path" compact />
       </div>
-      <div
-        ref="contentElement"
-        v-markdown-enhance="markdownFeatures"
-        class="prose dark:prose-invert"
-        :class="[
-          reading.width.value === 'comfortable' ? 'max-w-[72ch]' : 'max-w-none',
-          reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base',
-        ]"
-        v-html="renderedContent"
-      ></div>
+      <div class="page-text">
+        <div
+          ref="contentElement"
+          v-markdown-enhance="markdownFeatures"
+          class="prose dark:prose-invert"
+          :class="[
+            reading.width.value === 'comfortable' ? 'max-w-[72ch]' : 'max-w-none',
+            reading.fontSize.value === 'small' ? 'text-sm' : reading.fontSize.value === 'large' ? 'text-lg' : 'text-base',
+          ]"
+          v-html="renderedContent"
+        ></div>
+      </div>
       <BaseEmbeds v-if="renderedContent.includes('data-wiki-base')" :container="contentElement" :html="renderedContent" :page="page.path" :linked-view="linkedView" :linked-settings="linkedSettings" />
       <BaseBlock
         v-for="base in separateBases" :key="base.id" class="mt-8" :base="base.id" :view="linkedView" :settings="linkedSettings" :page="page.path"

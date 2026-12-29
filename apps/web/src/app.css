@@ -2528,6 +2528,14 @@ html.dark {
 }
 
 /* Bases: tables, boards and the options in their cells. */
+
+/* Text has a readable width. A table in it may use all the room beside it. */
+.page-text {
+  container-type: inline-size;
+}
+.page-text .wiki-base {
+  width: 100cqw;
+}
 .base-table {
   min-width: 100%;
   table-layout: fixed;
@@ -2535,7 +2543,8 @@ html.dark {
   color: var(--c-text);
 }
 :where(.base-table) :is(th, td) {
-  overflow: hidden;
+  /* `hidden` would make each cell a scroll container of its own, and nothing in it could stay in sight. */
+  overflow: clip;
   border: 0 solid var(--c-border);
   border-width: 0 1px 1px 0;
   padding: 0;
@@ -2554,6 +2563,25 @@ html.dark {
 @media (hover: none) {
   .base-table label > .base-total-empty {
     visibility: visible !important;
+  }
+}
+/* The title stays in sight while the other columns are scrolled. What spans the columns stays as well. */
+.base-table tr {
+  background: var(--c-bg);
+}
+.base-table tr[aria-selected='true'] {
+  background: var(--c-surface-muted);
+}
+.base-table .base-pinned {
+  position: sticky;
+  left: 0;
+}
+@media (min-width: 640px) {
+  .base-table [data-column='0'] {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: inherit;
   }
 }
 .base-table .base-drop > * {
