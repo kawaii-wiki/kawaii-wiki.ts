@@ -18,17 +18,21 @@ import {
   indexedText,
   likeRank,
   likeSnippet,
+  searchedText,
   sortHits,
   tokenizerHint,
 } from '../../../services/search-support.ts'
 import {
+  canReadNothing,
   canReadSearchPath,
+  readablePathsJson,
   type SearchAccess,
   type SearchHit,
   type SearchIndexer,
   type SearchIndexStatus,
   type SearchRequest,
   type SearchResponse,
+  type SearchScope,
   type SearchTokenizer,
 } from '../../../services/search.ts'
 import type { PostgresClient, PostgresDb } from '../client.ts'
@@ -108,6 +112,7 @@ export const createPostgresSearchIndexer = (
     like: string,
     request: Required<SearchRequest>,
     limit: number,
+    readable: string | null,
   ): Promise<CandidateRow[]> => {
     const f = request.filters
     const pathPrefix = f.pathPrefix?.trim() || null
@@ -128,6 +133,9 @@ export const createPostgresSearchIndexer = (
       JOIN pages p ON p.id = ps.page_id
       LEFT JOIN users u ON u.id = p.author_id
       WHERE (ps.tsv @@ websearch_to_tsquery('simple', ${tsquery}) OR ps.searchable LIKE ${like})
+        AND (${request.scope}::text <> 'page'
+             OR left(ps.searchable, length(ps.title) + length(ps.description) + length(ps.content) + 2) LIKE ${like})
+        AND (${readable}::text IS NULL OR p.path IN (SELECT json_array_elements_text((${readable}::text)::json)))
         AND p.lifecycle = 'active'
         AND (${pathPrefix}::text IS NULL OR p.path LIKE ${pathPrefix ? `${escapeLike(pathPrefix)}%` : null})
         AND (${label}::text IS NULL OR p.labels LIKE ${label})
@@ -142,12 +150,12 @@ export const createPostgresSearchIndexer = (
     `) as CandidateRow[]
   }
 
-  const toHit = (row: CandidateRow, matchTerms: readonly string[], query: string, now: number): SearchHit => {
+  const toHit = (row: CandidateRow, matchTerms: readonly string[], query: string, now: number, scope: SearchScope): SearchHit => {
     const chosen = likeSnippet(
       { title: row.sTitle, description: row.sDescription, content: row.sContent },
       matchTerms,
-      row.sComments,
-      row.sAssets,
+      scope === 'page' ? '' : row.sComments,
+      scope === 'page' ? '' : row.sAssets,
     )
     return {
       path: row.path,
@@ -185,21 +193,21 @@ export const createPostgresSearchIndexer = (
       const parsed = parseSearchQuery(query)
       const matchTerms = [...parsed.positive, ...parsed.phrases].map((term) => term.toLowerCase())
       const excludeTerms = parsed.negative.map((term) => term.toLowerCase())
-      if (matchTerms.length === 0) return emptyResponse(query, request, hint)
+      if (matchTerms.length === 0 || canReadNothing(access)) return emptyResponse(query, request, hint)
 
       const now = Date.now()
       const tsquery = matchTerms.join(' ')
       const like = `%${escapeLike(matchTerms[0] ?? '')}%`
       try {
-        const rows = await fetchCandidates(tsquery, like, request, clampCandidate(request.offset, request.limit))
+        const rows = await fetchCandidates(tsquery, like, request, clampCandidate(request.offset, request.limit), readablePathsJson(access))
         const hits = sortHits(
           rows
             .filter((row) => canReadSearchPath(access, row.path))
             .filter((row) => {
-              const haystack = request.scope === 'title' ? row.sTitle.toLowerCase() : row.searchable
+              const haystack = searchedText(row, request.scope)
               return matchTerms.every((term) => haystack.includes(term)) && !excludeTerms.some((term) => haystack.includes(term))
             })
-            .map((row) => toHit(row, matchTerms, query, now)),
+            .map((row) => toHit(row, matchTerms, query, now, request.scope)),
           request.sort,
         )
         const total = hits.length
