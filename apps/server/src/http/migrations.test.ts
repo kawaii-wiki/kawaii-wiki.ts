@@ -141,6 +141,24 @@ describe('import jobs', () => {
     expect(events[4]).toMatchObject({ outcome: 'complete', pages: { created: 2 }, assets: { created: 1 } })
   }, TIMEOUT_MS)
 
+  test('run with an API key of an administrator for as long as the key is valid', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const { apiKey, secret } = await send<{ apiKey: { id: string }; secret: string }>(app, 'POST', '/api/admin/api-keys', admin, { name: 'Import', role: 'admin' })
+    const first = await stageJob({ ...fixture, admin: secret }, zipOf(NOTES))
+    expect(await act({ ...fixture, admin: secret }, first.id, 'apply', { backupConfirmed: true })).toMatchObject({ status: 'done', outcome: 'complete' })
+
+    const second = await stageJob(fixture, zipOf({ 'later.md': 'Later' }))
+    await send(app, 'DELETE', `/api/admin/api-keys/${apiKey.id}`, admin)
+    fixture.db.$client.prepare("UPDATE migration_jobs SET phase = 'apply', status = 'active', actor_id = ?, next_attempt_at = 0 WHERE id = ?")
+      .run(`api-key:${apiKey.id}`, second.id)
+    // Another job wakes the runner, which then also finds this one.
+    await stageJob(fixture, zipOf(NOTES))
+    expect(await settle(fixture, second.id)).toMatchObject({ phase: 'apply', status: 'failed', reason: 'actor' })
+    expect(paths(fixture)).toEqual(['guide/start', 'home'])
+    expect(await act(fixture, second.id, 'resume')).toMatchObject({ status: 'done', outcome: 'complete' })
+  }, TIMEOUT_MS)
+
   test('without a change in the source change nothing', async () => {
     const fixture = await createFixture()
     await applyJob(fixture, zipOf(NOTES))
