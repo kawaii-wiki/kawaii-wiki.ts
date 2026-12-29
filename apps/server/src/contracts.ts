@@ -66,3 +66,13 @@ export type { ReviewerView, ReviewPersonView } from './services/review-people.ts
 export type { ExternalReviewView } from './services/review-transfer.ts'
 export type { NotificationView, NotificationList } from './services/notifications.ts'
 export type { GitStatus } from './storage/git.ts'
+export type {
+  MigrationAdapterView,
+  MigrationItemView,
+  MigrationJobAction,
+  MigrationJobDetails,
+  MigrationJobView,
+  MigrationLogView,
+} from './migration/views.ts'
+export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
+export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'

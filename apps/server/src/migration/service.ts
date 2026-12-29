@@ -1,0 +1,398 @@
+/** What administrators do with migration jobs. The work itself is done by the runner, in the background. */
+import {
+  conflict,
+  err,
+  normalizePath,
+  notFound,
+  ok,
+  validationError,
+  type AppError,
+  type PageStatus,
+  type Principal,
+  type Result,
+} from '@kawaii-wiki/core'
+import { audit, type StructuredLogger } from '../observability/logging.ts'
+import type {
+  ContentOriginRepository,
+  MigrationItemFilter,
+  MigrationJobChanges,
+  MigrationJobGuard,
+  MigrationJobRecord,
+  MigrationLogRecord,
+  MigrationRepository,
+} from '../repositories/migrations.ts'
+import type { MigrationAdapter, MigrationField } from './adapter.ts'
+import { createRedactor, type CredentialBox, type MigrationSecrets } from './credentials.ts'
+import { sha256Hex, SOURCE_PART_BYTES, type MigrationFiles } from './files.ts'
+import { createPlanner } from './plan.ts'
+import { reportParts, type ReportFormat, type ReportLanguage } from './report.ts'
+import type { MigrationRunner } from './runner.ts'
+import { sourcePartsOf } from './source.ts'
+import type { JobOptions, StageCheckpoint, TargetOptions } from './staged.ts'
+import type { MigrationTarget } from './target.ts'
+import {
+  actionsOf,
+  adapterView,
+  itemView,
+  jobDetails,
+  jobView,
+  retryableIn,
+  type MigrationAdapterView,
+  type MigrationItemView,
+  type MigrationJobAction,
+  type MigrationJobDetails,
+  type MigrationJobView,
+} from './views.ts'
+
+/** Jobs that still wait for a person or run. Each may hold a large source. */
+const MAX_OPEN_JOBS = 20
+const MAX_NAME = 200
+const MAX_PREFIX = 200
+/** Shorter ones could not be told from ordinary text, and so not be kept out of logs and reports. */
+const MIN_SECRET = 4
+
+export interface MigrationJobInput {
+  readonly adapter: string
+  readonly name?: string
+  readonly target?: Partial<TargetOptions>
+  /** Values for the fields of the adapter, without secrets. */
+  readonly options?: Readonly<Record<string, string | boolean>>
+  readonly secrets?: MigrationSecrets
+}
+
+export interface MigrationItemDecision {
+  readonly included?: boolean
+  /** Where the page goes, as a full path. */
+  readonly path?: string
+}
+
+export interface MigrationReport {
+  readonly filename: string
+  readonly parts: AsyncIterable<string>
+}
+
+type Answer<T> = Promise<Result<T, AppError>>
+
+export interface MigrationService {
+  adapters(): MigrationAdapterView[]
+  list(page: { readonly limit: number; readonly offset: number }): Promise<{ readonly total: number; readonly jobs: MigrationJobView[] }>
+  get(id: string): Answer<MigrationJobDetails>
+  create(input: MigrationJobInput, principal: Principal): Answer<MigrationJobDetails>
+  /** `offset` is how much has arrived so far. Sending the last part once more changes nothing. */
+  upload(id: string, offset: number, bytes: Uint8Array): Answer<MigrationJobDetails>
+  check(id: string, principal: Principal): Answer<MigrationJobDetails>
+  /** Read the source and plan the changes. Once that is done, plan them again. */
+  prepare(id: string, principal: Principal): Answer<MigrationJobDetails>
+  apply(id: string, backupConfirmed: boolean, principal: Principal): Answer<MigrationJobDetails>
+  cancel(id: string, principal: Principal): Answer<MigrationJobDetails>
+  resume(id: string, principal: Principal): Answer<MigrationJobDetails>
+  rollBack(id: string, principal: Principal): Answer<MigrationJobDetails>
+  /** The job, its files and its report. What it brought to the wiki stays. */
+  remove(id: string, principal: Principal): Answer<{ readonly id: string }>
+  items(id: string, filter: MigrationItemFilter, page: { readonly limit: number; readonly offset: number }): Answer<MigrationItemView[]>
+  decide(id: string, itemId: string, decision: MigrationItemDecision, principal: Principal): Answer<MigrationItemView>
+  log(id: string, after: number, limit: number): Answer<MigrationLogRecord[]>
+  logText(id: string): Answer<MigrationReport>
+  report(id: string, format: ReportFormat, language: ReportLanguage): Answer<MigrationReport>
+}
+
+export interface MigrationServiceDeps {
+  readonly jobs: MigrationRepository
+  readonly origins: ContentOriginRepository
+  readonly files: MigrationFiles
+  readonly target: MigrationTarget
+  readonly runner: Pick<MigrationRunner, 'wake' | 'interrupt' | 'discard'>
+  readonly adapters: readonly MigrationAdapter[]
+  /** Null when this server has no lasting secret to encrypt with. */
+  readonly credentials: CredentialBox | null
+  readonly maxSourceBytes: number
+  readonly logger: StructuredLogger
+}
+
+const NOT_NOW = 'The import job is not in a state that allows this. Reload it and try again.'
+
+const checkField = (field: MigrationField, value: unknown): AppError | null => {
+  const isEmpty = value === undefined || value === ''
+  if (isEmpty) return field.required ? validationError('A required value is missing', field.name) : null
+  if (field.kind === 'flag') return typeof value === 'boolean' ? null : validationError('The value is not valid', field.name)
+  if (typeof value !== 'string' || value.length > 2_000) return validationError('The value is not valid', field.name)
+  if (field.kind === 'choice') return field.choices?.includes(value) ? null : validationError('The value is not valid', field.name)
+  if (field.kind === 'url' && !/^https?:\/\/\S+$/i.test(value)) return validationError('The address must start with http:// or https://', field.name)
+  return null
+}
+
+const checkValues = (
+  adapter: MigrationAdapter, options: Readonly<Record<string, unknown>>, secrets: MigrationSecrets,
+): AppError | null => {
+  const redact = createRedactor(secrets)
+  for (const field of adapter.fields) {
+    const error = checkField(field, field.kind === 'secret' ? secrets[field.name] : options[field.name])
+    if (error) return error
+  }
+  const kindOf = (name: string) => adapter.fields.find((field) => field.name === name)?.kind
+  for (const [name, value] of Object.entries(options)) {
+    if (!kindOf(name) || kindOf(name) === 'secret') return validationError('The value is not valid', name)
+    if (typeof value === 'string' && redact(value) !== value) {
+      return validationError('This value contains a credential. Enter it in the field for credentials.', name)
+    }
+  }
+  for (const [name, value] of Object.entries(secrets)) {
+    if (kindOf(name) !== 'secret') return validationError('The value is not valid', name)
+    if (value.length < MIN_SECRET) return validationError('The credential is too short', name)
+  }
+  return null
+}
+
+export const createMigrationService = (deps: MigrationServiceDeps): MigrationService => {
+  const { jobs, runner, files } = deps
+  const adapterOf = (job: Pick<MigrationJobRecord, 'adapter'>) => deps.adapters.find(({ id }) => id === job.adapter)
+  const isArchive = (job: MigrationJobRecord): boolean => adapterOf(job)?.input !== 'connection'
+
+  const find = async (id: string): Answer<MigrationJobRecord> => {
+    const job = await jobs.findJob(id)
+    return job ? ok(job) : err(notFound('Import job not found'))
+  }
+  const detailsOf = async (job: MigrationJobRecord): Promise<MigrationJobDetails> =>
+    jobDetails(job, isArchive(job), await jobs.countItems(job.id), job.fingerprint ? await jobs.listByFingerprint(job.fingerprint) : [])
+  const get = async (id: string): Answer<MigrationJobDetails> => {
+    const job = await find(id)
+    return job.ok ? ok(await detailsOf(job.value)) : job
+  }
+  const record = (action: string, job: Pick<MigrationJobRecord, 'id' | 'adapter' | 'name'>, principal: Principal, details = {}): void =>
+    audit(deps.logger, `migration.${action}`, {
+      userId: principal.id, migrationId: job.id, adapter: job.adapter, name: job.name, ...details,
+    })
+
+  /** The job, if it allows the action now. */
+  const allowed = async (id: string, action: MigrationJobAction): Answer<MigrationJobRecord> => {
+    const job = await find(id)
+    if (!job.ok) return job
+    return actionsOf(job.value, isArchive(job.value), retryableIn(await jobs.countItems(id))).includes(action) ? job : err(conflict(NOT_NOW))
+  }
+
+  const guardOf = ({ phase, status, claimId }: MigrationJobRecord): MigrationJobGuard => ({ phase, status, claimId })
+
+  const start = async (
+    action: MigrationJobAction, job: MigrationJobRecord, changes: MigrationJobChanges, principal: Principal,
+  ): Answer<MigrationJobDetails> => {
+    const now = Date.now()
+    const changed = await jobs.changeJob(job.id, guardOf(job), {
+      status: 'active', outcome: null, reason: null, message: null, cancelRequested: false, attempts: 0, nextAttemptAt: now,
+      actorId: principal.id, updatedAt: now, finishedAt: null, ...changes,
+    })
+    if (!changed) return err(conflict(NOT_NOW))
+    record(action === 'roll-back' ? 'roll_back' : action, job, principal)
+    runner.wake()
+    return await get(job.id)
+  }
+
+  const cleanTarget = (input: Partial<TargetOptions> = {}): Result<TargetOptions, AppError> => {
+    const pathPrefix = normalizePath(input.pathPrefix ?? '')
+    if (pathPrefix.length > MAX_PREFIX) return err(validationError('The folder for the imported pages is too long', 'pathPrefix'))
+    return ok({ pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus })
+  }
+
+  const itemOf = async (jobId: string, itemId: string) => {
+    const item = await jobs.findItem(itemId)
+    return item?.jobId === jobId ? item : undefined
+  }
+
+  async function* logLines(id: string): AsyncGenerator<string> {
+    for (let after = 0; ;) {
+      const entries = await jobs.listLog(id, after, 500)
+      for (const { createdAt, level, code, message } of entries) {
+        yield `${new Date(createdAt).toISOString()} ${level.toUpperCase()} ${code} ${message.replace(/\s+/g, ' ')}`.trimEnd() + '\n'
+      }
+      const last = entries.at(-1)
+      if (!last) return
+      after = last.id
+    }
+  }
+
+  return {
+    adapters: () => deps.adapters.map(adapterView),
+
+    async list({ limit, offset }) {
+      const [total, records] = await Promise.all([jobs.countJobs(), jobs.listJobs(limit, offset)])
+      return { total, jobs: records.map((job) => jobView(job, isArchive(job))) }
+    },
+    get,
+
+    async create({ adapter: adapterId, name = '', target: targetInput, options = {}, secrets: given = {} }, principal) {
+      const adapter = deps.adapters.find(({ id }) => id === adapterId)
+      if (!adapter) return err(validationError('Unknown kind of source', 'adapter'))
+      const secrets = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ''))
+      const invalid = checkValues(adapter, options, secrets)
+      if (invalid) return err(invalid)
+      const parsed = adapter.parseOptions(options)
+      if (!parsed.ok) return parsed
+      const target = cleanTarget(targetInput)
+      if (!target.ok) return target
+      const hasSecrets = Object.keys(secrets).length > 0
+      if (hasSecrets && !deps.credentials) {
+        return err(conflict('Credentials cannot be stored safely. An operator has to set KAWAII_WIKI_MIGRATION_SECRET or JWT_SECRET.'))
+      }
+      const recent = await jobs.listJobs(500, 0)
+      if (recent.filter(({ status }) => status === 'waiting' || status === 'active').length >= MAX_OPEN_JOBS) {
+        return err(conflict('There are too many open import jobs. Finish or delete some first.'))
+      }
+      const id = crypto.randomUUID()
+      const now = Date.now()
+      const job: MigrationJobRecord = {
+        id,
+        adapter: adapter.id,
+        adapterVersion: adapter.version,
+        name: createRedactor(secrets)(name).trim().slice(0, MAX_NAME) || adapter.id,
+        options: JSON.stringify({ target: target.value, source: options } satisfies JobOptions),
+        phase: 'source',
+        status: 'waiting',
+        outcome: null,
+        sourceKey: `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', ''),
+        sourceSize: 0,
+        sourceParts: '[]',
+        sourceHash: null,
+        source: null,
+        fingerprint: null,
+        inventory: null,
+        checkpoint: null,
+        credentials: hasSecrets && deps.credentials ? deps.credentials.seal(id, secrets) : null,
+        reason: null,
+        message: null,
+        cancelRequested: false,
+        attempts: 0,
+        nextAttemptAt: 0,
+        claimId: null,
+        actorId: principal.id,
+        createdBy: principal.id,
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: null,
+        cleanedAt: null,
+      }
+      await jobs.insertJob(job)
+      record('create', job, principal)
+      return ok(await detailsOf(job))
+    },
+
+    async upload(id, offset, bytes) {
+      const found = await allowed(id, 'upload')
+      if (!found.ok) return found
+      const job = found.value
+      const { hashes } = sourcePartsOf(job)
+      const part = offset / SOURCE_PART_BYTES
+      if (!Number.isInteger(part) || !bytes.byteLength || bytes.byteLength > SOURCE_PART_BYTES) {
+        return err(validationError('A part of the file has the wrong size'))
+      }
+      const hash = sha256Hex(bytes)
+      if (part === hashes.length - 1 && hashes[part] === hash) return ok(await detailsOf(job))
+      if (offset !== job.sourceSize) return err(conflict('The upload does not continue where it stopped. Reload it and try again.'))
+      if (offset + bytes.byteLength > deps.maxSourceBytes) {
+        return err(validationError('The file is larger than this wiki accepts for an import'))
+      }
+      await files.putPart(job.sourceKey, part, bytes)
+      const changed = await jobs.changeJob(id, { ...guardOf(job), sourceSize: offset }, {
+        sourceSize: offset + bytes.byteLength, sourceParts: JSON.stringify([...hashes, hash]), updatedAt: Date.now(),
+      })
+      return changed ? await get(id) : err(conflict(NOT_NOW))
+    },
+
+    async check(id, principal) {
+      const job = await allowed(id, 'check')
+      return job.ok ? await start('check', job.value, { phase: 'preflight', inventory: null, checkpoint: null }, principal) : job
+    },
+
+    async prepare(id, principal) {
+      const job = await allowed(id, 'prepare')
+      if (!job.ok) return job
+      const planAgain: StageCheckpoint = { step: 'plan', after: -1 }
+      const checkpoint = job.value.phase === 'stage' ? JSON.stringify(planAgain) : null
+      return await start('prepare', job.value, { phase: 'stage', checkpoint }, principal)
+    },
+
+    async apply(id, backupConfirmed, principal) {
+      const job = await allowed(id, 'apply')
+      if (!job.ok) return job
+      if (!backupConfirmed) return err(validationError('Confirm that there is a backup of this wiki', 'backupConfirmed'))
+      return await start('apply', job.value, { phase: 'apply', checkpoint: null }, principal)
+    },
+
+    async cancel(id, principal) {
+      const job = await allowed(id, 'cancel')
+      if (!job.ok) return job
+      const now = Date.now()
+      const isIdle = job.value.claimId === null
+      const changed = await jobs.changeJob(id, guardOf(job.value), isIdle ? { status: 'cancelled', updatedAt: now } : { cancelRequested: true, updatedAt: now })
+      if (!changed) return err(conflict(NOT_NOW))
+      record('cancel', job.value, principal, { phase: job.value.phase })
+      if (!isIdle) {
+        runner.interrupt(id)
+        runner.wake()
+      }
+      return await get(id)
+    },
+
+    async resume(id, principal) {
+      const job = await allowed(id, 'resume')
+      if (!job.ok) return job
+      if (job.value.phase === 'apply') await jobs.retryItems(id, Date.now())
+      return await start('resume', job.value, {}, principal)
+    },
+
+    async rollBack(id, principal) {
+      const job = await allowed(id, 'roll-back')
+      return job.ok ? await start('roll-back', job.value, { phase: 'rollback', checkpoint: null }, principal) : job
+    },
+
+    async remove(id, principal) {
+      const job = await allowed(id, 'delete')
+      if (!job.ok) return job
+      // From here on nobody can start it any more.
+      const now = Date.now()
+      const isTaken = await jobs.changeJob(id, guardOf(job.value), { status: 'cancelled', credentials: null, cleanedAt: now, updatedAt: now })
+      if (!isTaken) return err(conflict(NOT_NOW))
+      if (job.value.cleanedAt === null) await runner.discard(job.value)
+      await jobs.removeJob(id)
+      record('delete', job.value, principal)
+      return ok({ id })
+    },
+
+    async items(id, filter, { limit, offset }) {
+      const job = await find(id)
+      return job.ok ? ok((await jobs.listItems(id, filter, { limit, offset })).map(itemView)) : job
+    },
+
+    async decide(id, itemId, decision, principal) {
+      const job = await find(id)
+      if (!job.ok) return job
+      const item = await itemOf(id, itemId)
+      if (!item) return err(notFound('Import job not found'))
+      const path = decision.path === undefined ? undefined : normalizePath(decision.path)
+      if (path !== undefined && (item.kind !== 'page' || !path || path.length > 500)) return err(validationError('Path is required', 'path'))
+      const isTaken = path !== undefined && path !== item.targetPath
+        && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
+      if (isTaken) return err(conflict('Another page of this import already goes to this path'))
+      const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
+      // `restricted` stays the reason until someone includes the item.
+      const planner = createPlanner({ jobs, origins: deps.origins, target: deps.target }, job.value)
+      const plan = item.kind === 'page' ? (await planner.decidePage(changed)).changes : await planner.decideAsset(changed)
+      const next = { included: changed.included, targetPath: changed.targetPath, ...plan, updatedAt: Date.now() }
+      if (!await jobs.decideItem(id, itemId, next)) return err(conflict(NOT_NOW))
+      record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })
+      return ok(itemView({ ...item, ...next }))
+    },
+
+    async log(id, after, limit) {
+      const job = await find(id)
+      return job.ok ? ok(await jobs.listLog(id, after, limit)) : job
+    },
+    async logText(id) {
+      const job = await find(id)
+      return job.ok ? ok({ filename: `import-${id}.log`, parts: logLines(id) }) : job
+    },
+    async report(id, format, language) {
+      const job = await get(id)
+      if (!job.ok) return job
+      return ok({ filename: `import-${id}.${format}`, parts: reportParts(jobs, job.value, format, language) })
+    },
+  }
+}

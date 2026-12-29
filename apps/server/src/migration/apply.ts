@@ -1,0 +1,165 @@
+/**
+ * Writes the staged items to the wiki.
+ *
+ * The server may stop at any moment. So every item notes what it is about to do
+ * before it does it, and has the id of its page or file from the start. The next
+ * attempt looks at the wiki to see how far the last one came, and goes on from
+ * there.
+ */
+import { isPageStatus, normalizeLabels, parseJsonStringArray, type AppError, type Principal } from '@kawaii-wiki/core'
+import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
+import type { PageRecord } from '../repositories/pages.ts'
+import { createItemWork, type ItemDeps } from './items.ts'
+import type { PageContent, PageDecision, Planner } from './plan.ts'
+import type { JobRun } from './run.ts'
+import { parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import type { MigrationTarget } from './target.ts'
+
+/** How often a page is planned again because someone was faster. */
+const MAX_PLANS = 3
+/** No page has this version: whoever wrote it, it was not this job. */
+const UNKNOWN_VERSION = -1
+const UNFINISHED = ['staged', 'writing', 'written'] as const
+
+const failureOf = (error: AppError): MigrationItemChanges => ({
+  state: 'failed',
+  reason: error.kind === 'validation' ? 'invalid' : error.kind === 'forbidden' ? 'forbidden' : 'write-failed',
+  message: error.message,
+  retryable: error.kind !== 'validation',
+})
+
+/** `invalid` means that something is wrong with the item. The other reasons are choices. */
+const leaveOut = (changes: MigrationItemChanges): MigrationItemChanges =>
+  ({ ...changes, previous: null, state: changes.reason === 'invalid' ? 'failed' : 'skipped' })
+
+const giveUp = (item: MigrationItemRecord): MigrationItemChanges =>
+  item.state === 'written'
+    ? { state: 'applied', reason: 'follow-up-failed', message: 'It was written, but the audit entry, a webhook or the Git mirror may be missing.' }
+    : { state: 'failed', reason: 'write-failed', message: 'The wiki could not store it.', retryable: true }
+
+const previousOf = (page: PageRecord, origin: ContentOriginRecord | null): PreviousPage => ({
+  version: page.updatedAt,
+  origin,
+  page: {
+    title: page.title,
+    description: page.description,
+    content: page.content,
+    icon: page.icon,
+    coverUrl: page.coverUrl,
+    coverPosition: page.coverPosition,
+    labels: normalizeLabels(parseJsonStringArray(page.labels)),
+    status: isPageStatus(page.status) ? page.status : 'draft',
+    ownerId: page.ownerId,
+    reviewAt: page.reviewAt,
+    publishAt: page.publishAt,
+    locale: page.locale,
+    navOrder: page.navOrder,
+    pinned: page.pinned,
+  },
+})
+
+const hasText = (page: PageRecord, { input }: PageContent): boolean => page.title === input.title && page.content === input.content
+
+/** The page, if an attempt that noted `writing` got as far as writing it. */
+export const findWrittenPage = async (
+  target: Pick<MigrationTarget, 'pageById'>, item: MigrationItemRecord, content: PageContent,
+): Promise<PageRecord | null> => {
+  const page = await target.pageById(item.targetId)
+  if (!page || item.action === 'create') return page ?? null
+  const untouched = page.updatedAt === parseJson<PreviousPage>(item.previous ?? '{}').version
+  return !untouched && hasText(page, content) ? page : null
+}
+
+/** The version that this job gave the page, as far as that can still be told. */
+export const writtenVersion = (item: MigrationItemRecord, page: PageRecord, content: PageContent): number =>
+  item.action === 'create' ? page.createdAt : hasText(page, content) ? page.updatedAt : UNKNOWN_VERSION
+
+export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
+  const { target } = deps
+  const work = createItemWork(run, deps)
+
+  const findWritten = async (item: MigrationItemRecord): Promise<PageRecord | null> =>
+    await findWrittenPage(target, item, await planner.contentOf(item))
+
+  const writePage = async (
+    item: MigrationItemRecord, { input, existing }: NonNullable<PageDecision['write']>,
+  ): Promise<{ item: MigrationItemRecord; error: AppError | null }> => {
+    const previous = existing && previousOf(existing, await work.originOf(item))
+    const writing = await work.change(item, { state: 'writing', previous: previous && JSON.stringify(previous) })
+    const { path: _path, ...patch } = input
+    const page = existing
+      ? await target.updatePage(existing, patch, principal)
+      : await target.createPage(item.targetId, input, principal)
+    return page.ok ? { item: await work.change(writing, { state: 'written' }), error: null } : { item: writing, error: page.error }
+  }
+
+  /** Plans and writes a page. Afterwards it is `written`, `skipped` or `failed`. */
+  const storePage = async (start: MigrationItemRecord): Promise<MigrationItemRecord> => {
+    let item = start
+    for (let plans = 1; ; plans += 1) {
+      const { changes, write } = await planner.decidePage(item)
+      if (!write) return await work.change(item, leaveOut(changes))
+      const result = await writePage({ ...item, ...changes }, write)
+      if (!result.error) return result.item
+      if (result.error.kind !== 'conflict' || plans === MAX_PLANS) return await work.change(result.item, failureOf(result.error))
+      item = await findWritten(result.item) ? result.item : { ...result.item, state: 'staged' }
+      if (item.state === 'writing') return await work.change(item, { state: 'written' })
+    }
+  }
+
+  const finishPage = async (item: MigrationItemRecord, repeated: boolean): Promise<void> => {
+    const content = await planner.contentOf(item)
+    const page = await target.pageById(item.targetId)
+    if (page) {
+      const version = writtenVersion(item, page, content)
+      await work.saveOrigin(item, 'page', version, content.hash)
+      if (page.lifecycle === 'active') {
+        const action = item.action === 'create' ? 'created' : 'updated'
+        const eventId = work.eventId(item, 'apply')
+        await target.announcePage({ action, path: page.path, page, jobId: run.job.id, eventId, repeated }, principal)
+        const { reviews } = parseJson<StagedPage>(item.data)
+        if (reviews?.length) await target.addReviews(page, reviews, principal)
+      }
+      // An automation rule may have changed labels or the status. That still belongs to the import.
+      const after = await target.pageById(item.targetId)
+      if (after && page.updatedAt === version && hasText(after, content)) await work.saveOrigin(item, 'page', after.updatedAt, content.hash)
+    }
+    await work.change(item, { state: 'applied' })
+  }
+
+  const applyPage = async (start: MigrationItemRecord): Promise<void> => {
+    let item = start
+    if (item.state === 'writing') {
+      item = await work.change(item, await findWritten(item) ? { state: 'written' } : { state: 'staged', previous: null })
+    }
+    if (item.state === 'staged') item = await storePage(item)
+    if (item.state === 'written') await finishPage(item, start.state === 'written')
+  }
+
+  const applyAsset = async (start: MigrationItemRecord): Promise<void> => {
+    let item = start
+    let asset = await target.assetById(item.targetId)
+    if (item.state === 'staged') {
+      const changes = await planner.decideAsset(item)
+      item = await work.change(item, changes.action === 'none' ? leaveOut(changes) : { ...changes, state: 'writing' })
+    }
+    if (item.state === 'writing' && !asset) {
+      const { filename, folder, mime } = parseJson<StagedAsset>(item.data)
+      const bytes = await deps.files.getFile(run.job.sourceKey, item.id)
+      if (!bytes) return void await work.change(item, { state: 'failed', reason: 'missing-file', message: 'The staged file is gone.' })
+      const storageName = item.targetPath ?? target.storageNameFor(item.targetId, filename, mime)
+      const created = await target.createAsset({ id: item.targetId, filename, storageName, folder, mime, bytes }, principal)
+      if (!created.ok) return void await work.change(item, failureOf(created.error))
+      asset = created.value
+    }
+    if (item.state === 'writing') item = await work.change(item, { state: 'written' })
+    if (item.state !== 'written') return
+    await work.saveOrigin(item, 'asset', asset?.createdAt ?? UNKNOWN_VERSION, item.sourceHash)
+    if (asset) await target.announceAsset('uploaded', asset, run.job.id, work.eventId(item, 'apply'), start.state === 'written', principal)
+    await work.change(item, { state: 'applied' })
+    await deps.files.removeFile(run.job.sourceKey, item.id)
+  }
+
+  await work.each('asset', UNFINISHED, applyAsset, giveUp)
+  await work.each('page', UNFINISHED, applyPage, giveUp)
+}
