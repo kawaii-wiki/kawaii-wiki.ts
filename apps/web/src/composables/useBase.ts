@@ -19,7 +19,7 @@ import {
   type BaseRowView,
   type BaseView,
 } from '@/lib/api'
-import { friendlyError, isConflict } from '@/lib/friendlyErrors'
+import { friendlyError, friendlyErrorMessage, isConflict } from '@/lib/friendlyErrors'
 import { onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { useToast } from '@/composables/useToast'
 
@@ -68,6 +68,8 @@ export const useBase = (source: () => BaseSource) => {
 
   let request = 0
   let saving = 0
+  /** The version of the view that the unsaved settings were made on. Saving them over a newer one is refused. */
+  let draftVersion = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const queryBody = (): BaseQueryBody => ({
@@ -107,28 +109,35 @@ export const useBase = (source: () => BaseSource) => {
 
   const reload = async (settings?: ViewConfig | null): Promise<void> => {
     const { base: baseId, view: viewId } = source()
+    const shown = view.value?.id
+    /** Another view was chosen while this one was read. The choice counts, so read that one instead. */
+    const overtaken = (): boolean => view.value?.id !== shown
     try {
       if (view.value || viewId) {
-        const wanted = view.value?.id ?? viewId!
+        const wanted = shown ?? viewId!
         const found = await Api.bases.view(wanted).catch((cause: unknown) => {
           if (!baseId || !(cause instanceof ApiClientError) || cause.kind !== 'not_found') throw cause
           return null
         })
-        if (found && (!baseId || found.base.id === baseId)) {
-          base.value = found.base
-          view.value = found.view
-        } else {
-          // The view was deleted while it was shown, or a link names one of another Base: go on with the first one.
-          base.value = await Api.bases.get(baseId!)
-          view.value = base.value.views[0] ?? null
-        }
+        const kept = found && (!baseId || found.base.id === baseId) ? found : null
+        // The view was deleted while it was shown, or a link names one of another Base: go on with the first one.
+        const next = kept ? kept.base : await Api.bases.get(baseId!)
+        if (overtaken()) return await reload()
+        base.value = next
+        view.value = kept ? kept.view : next.views[0] ?? null
+        // Unsaved settings of a view that is gone do not belong to the one that takes its place.
+        if (!kept) draft.value = null
       } else if (baseId) {
         base.value = await Api.bases.get(baseId)
         view.value = base.value.views[0] ?? null
       }
       missing.value = false
-      if (settings && base.value && view.value?.id === viewId) draft.value = readViewConfig(settings, base.value.properties)
+      if (settings && base.value && view.value?.id === viewId) {
+        draft.value = readViewConfig(settings, base.value.properties)
+        draftVersion = view.value!.version
+      }
     } catch (cause) {
+      if (overtaken()) return await reload()
       missing.value = cause instanceof ApiClientError && (cause.kind === 'not_found' || cause.kind === 'forbidden')
       error.value = friendlyError(cause)
       return
@@ -198,13 +207,15 @@ export const useBase = (source: () => BaseSource) => {
   }
 
   /** Runs a change and tells the person when it did not work. */
-  const attempt = async <T>(run: () => Promise<T>, undo?: () => void): Promise<T | null> => {
+  const attempt = async <T>(run: () => Promise<T>, undo?: () => void, onError?: (reason: string) => void): Promise<T | null> => {
     saving += 1
     try {
       return await run()
     } catch (cause) {
       undo?.()
-      toast.error(friendlyError(cause))
+      const reason = friendlyError(cause)
+      toast.error(reason)
+      onError?.(reason)
       if (isConflict(cause)) scheduleReload(0)
       return null
     } finally {
@@ -219,20 +230,38 @@ export const useBase = (source: () => BaseSource) => {
     return ids.some((id) => used.includes(JSON.stringify(id)))
   }
 
-  const setValues = async (rowId: string, values: Record<string, Json>, found: BaseReferences = NO_REFERENCES): Promise<boolean> => {
+  /**
+   * `expected` are the values the person saw when they began to change them: the server refuses the
+   * change when somebody else was faster. Without it, what is shown now counts.
+   */
+  const setValues = async (
+    rowId: string, values: Record<string, Json>, found: BaseReferences = NO_REFERENCES,
+    { expected: seen, onError }: { expected?: Record<string, Json>; onError?: (reason: string) => void } = {},
+  ): Promise<boolean> => {
     const current = base.value
     const row = findRow(rowId)
-    if (!current || !row) return false
-    const expected = Object.fromEntries(Object.keys(values).map((id) => [id, row.values[id] ?? null]))
-    if (same(values, expected)) return true
+    if (!current || !row) {
+      onError?.(friendlyErrorMessage({ kind: 'not_found' }))
+      return false
+    }
+    const shown = Object.fromEntries(Object.keys(values).map((id) => [id, row.values[id] ?? null]))
+    if (same(values, shown)) return true
+    const expected = seen ?? shown
     keepReferences(found)
     const filled = Object.fromEntries(Object.entries({ ...row.values, ...values }).filter(([, value]) => value !== null))
     patchRow(rowId, { values: filled })
-    const saved = await attempt(() => Api.bases.updateRow(current.id, rowId, { values, expected }), () => patchRow(rowId, { values: row.values }))
+    const saved = await attempt(() => Api.bases.updateRow(current.id, rowId, { values, expected }), () => patchRow(rowId, { values: row.values }), onError)
     if (!saved) return false
     accept(saved)
     if (mattersForOrder(Object.keys(values))) scheduleReload(0)
     return true
+  }
+
+  /** `setValues` for the editor of one value: answers why it did not work, or null. */
+  const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
+    let reason: string | null = null
+    await setValues(rowId, { [propertyId]: value }, found, { expected: { [propertyId]: expected }, onError: (why) => { reason = why } })
+    return reason
   }
 
   const setTitle = async (rowId: string, title: string): Promise<boolean> => {
@@ -321,6 +350,8 @@ export const useBase = (source: () => BaseSource) => {
   }
 
   const changeConfig = (patch: Partial<ViewConfig>): void => {
+    // Without unsaved settings, the change is made on what is shown now.
+    if (!dirty.value) draftVersion = view.value?.version ?? 0
     const next = Object.fromEntries(Object.entries({ ...config.value, ...patch }).filter(([, value]) => value !== undefined && value !== null && !(Array.isArray(value) && !value.length))) as ViewConfig
     const needsRows = (['filter', 'sorts', 'groupBy', 'aggregates'] as const).some((key) => !same(next[key], config.value[key]))
     draft.value = same(next, view.value?.config ?? {}) ? null : next
@@ -331,6 +362,7 @@ export const useBase = (source: () => BaseSource) => {
     if (next.id === view.value?.id && !settings) return
     view.value = next
     draft.value = settings
+    draftVersion = next.version
     answer.value = null
     await loadRows()
   }
@@ -338,7 +370,7 @@ export const useBase = (source: () => BaseSource) => {
   const saveView = async (): Promise<boolean> => {
     const current = view.value
     if (!current || !draft.value) return false
-    const saved = await attempt(() => Api.bases.updateView(current.id, { config: draft.value!, expectedVersion: current.version }))
+    const saved = await attempt(() => Api.bases.updateView(current.id, { config: draft.value!, expectedVersion: draftVersion }))
     if (!saved) return false
     view.value = saved
     draft.value = null
@@ -356,7 +388,10 @@ export const useBase = (source: () => BaseSource) => {
     const saved = await attempt(() => Api.bases.updateView(target.id, { name, expectedVersion: target.version }))
     if (!saved) return
     replaceView(saved)
-    if (view.value?.id === saved.id) view.value = saved
+    if (view.value?.id !== saved.id) return
+    // The person's own new name is no reason to refuse their unsaved settings.
+    if (draftVersion === target.version) draftVersion = saved.version
+    view.value = saved
   }
 
   const addView = async (input: { name: string; type?: string; config?: ViewConfig; copyOf?: string }): Promise<BaseView | null> => {
@@ -386,7 +421,7 @@ export const useBase = (source: () => BaseSource) => {
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
     findRow, reload, loadMore, attempt, accept, keepReferences,
-    setValues, setTitle, addRow, moveRow, releaseRow, trashRow,
+    setValues, saveValue, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,
   }
 }

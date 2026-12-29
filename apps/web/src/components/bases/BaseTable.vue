@@ -170,7 +170,8 @@ const add = async (section: Section): Promise<void> => {
   ;[...table.value?.querySelectorAll<HTMLElement>('[data-new]') ?? []].find(({ dataset }) => dataset.new === section.key)?.focus()
 }
 
-const save = (row: BaseRowView, property: BaseProperty, value: Json, names?: BaseReferences): void => { void props.state.setValues(row.id, { [property.id]: value }, names) }
+const save = (row: BaseRowView, property: BaseProperty, value: Json, expected: Json, names?: BaseReferences): Promise<string | null> =>
+  props.state.saveValue(row.id, property.id, value, expected, names)
 const everySelected = computed(() => props.state.rows.value.length > 0 && props.state.rows.value.every(({ id }) => props.selected.has(id)))
 
 // ── Totals ───────────────────────────────────────────────────────────────────
@@ -252,7 +253,7 @@ const setTotal = (id: string, name: string): void => {
               >
                 <BaseCell
                   :base-id="state.base.value!.id" :property="column.property" :value="valueIn(row, column.property)" :references="state.references.value"
-                  :row-title="row.title" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" @save="(value, names) => save(row, column.property, value, names)"
+                  :row-title="row.title" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" :save="(value, expected, names) => save(row, column.property, value, expected, names)"
                 />
               </td>
               <td class="text-center">

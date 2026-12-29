@@ -73,6 +73,58 @@ describe('useBase', () => {
     expect(state.findRow('a')!.values).toEqual({ n: 9 })
   })
 
+  test('sends the value that was seen when the editing began, and answers why that failed', async () => {
+    const { state } = await open()
+    bases.query.mockResolvedValue(answer([row('a', { n: 9 }), row('b', { n: 2 })]))
+    news.base!({ type: 'base:changed', base: 'b', row: 'a' })
+    await later(600)
+    bases.updateRow.mockRejectedValue(new ApiClientError('Somebody changed this cell', 'conflict', 409))
+    expect(await state.saveValue('a', 'n', 5, 1)).toBe('Somebody changed this cell')
+    expect(bases.updateRow).toHaveBeenCalledWith('b', 'a', { values: { n: 5 }, expected: { n: 1 } })
+  })
+
+  test('unsaved settings are saved against the version they were made on', async () => {
+    const { state } = await open()
+    state.changeConfig({ sorts: [{ property: 'n', direction: 'desc' }] })
+    bases.view.mockResolvedValue({ base, view: { ...view('v1', { sorts: [{ property: 'n', direction: 'asc' }] }), version: 2 } })
+    news.base!({ type: 'base:changed', base: 'b' })
+    await later(600)
+    bases.updateView.mockRejectedValue(new ApiClientError('Somebody changed this view', 'conflict', 409))
+    expect(await state.saveView()).toBe(false)
+    expect(bases.updateView).toHaveBeenLastCalledWith('v1', expect.objectContaining({ expectedVersion: 1 }))
+    expect(state.dirty.value).toBe(true)
+    await later(0)
+
+    // Settings that are made after the newer view was read belong to it.
+    state.discardConfig()
+    state.changeConfig({ sorts: [{ property: 'n', direction: 'desc' }] })
+    bases.updateView.mockResolvedValue({ ...view('v1'), version: 3 })
+    await state.saveView()
+    expect(bases.updateView).toHaveBeenLastCalledWith('v1', expect.objectContaining({ expectedVersion: 2 }))
+  })
+
+  test('renaming a view does not turn the own unsaved settings down', async () => {
+    const { state } = await open()
+    state.changeConfig({ sorts: [{ property: 'n', direction: 'desc' }] })
+    bases.updateView.mockResolvedValue({ ...view('v1'), name: 'New', version: 2 })
+    await state.renameView(state.view.value!, 'New')
+    await state.saveView()
+    expect(bases.updateView).toHaveBeenLastCalledWith('v1', expect.objectContaining({ expectedVersion: 2 }))
+  })
+
+  test('a view chosen while the Base is read again stays chosen', async () => {
+    const { state } = await open()
+    let arrive!: (value: object) => void
+    bases.view.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve }))
+    news.base!({ type: 'base:changed', base: 'b' })
+    await later(600)
+    await state.showView(view('v2'))
+    arrive({ base, view: view('v1') })
+    await flushPromises()
+    expect(state.view.value!.id).toBe('v2')
+    expect(bases.query.mock.lastCall![1]).toMatchObject({ view: 'v2' })
+  })
+
   test('reads once after many announcements, and not while a change is on its way', async () => {
     const { state } = await open()
     bases.query.mockClear()

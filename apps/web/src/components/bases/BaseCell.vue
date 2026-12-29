@@ -3,7 +3,7 @@
 import { computed, ref } from 'vue'
 import { type BaseProperty, type Json, isEditableType } from '@kawaii-wiki/core'
 import type { BaseReferences } from '@/lib/api'
-import { valueLabel } from '@/lib/bases'
+import { type SaveValue, valueLabel } from '@/lib/bases'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
 import BaseValue from './BaseValue.vue'
 import BaseValueInput from './BaseValueInput.vue'
@@ -19,8 +19,8 @@ const props = defineProps<{
   editable: boolean
   wrap?: boolean
   tabindex?: number
+  save: SaveValue
 }>()
-const emit = defineEmits<{ save: [value: Json, references?: BaseReferences] }>()
 const { t } = useI18n()
 
 const button = ref<HTMLElement | null>(null)
@@ -33,12 +33,18 @@ const label = computed(() => {
 })
 
 /** A press outside saves as well; only what cannot be saved keeps the panel open. */
-const leave = (reason: 'escape' | 'outside' | 'done'): void => {
-  if (reason === 'escape' || input.value?.commit() !== false) editing.value = false
+const leave = async (reason: 'escape' | 'outside' | 'done'): Promise<void> => {
+  const editor = input.value
+  if (reason !== 'escape' && editor && !await editor.commit()) return
+  // While the answer was on its way, the panel may have been closed and opened again.
+  if (input.value === editor) editing.value = false
 }
 const finish = (): void => {
+  // The focus goes back to the cell, unless the person has moved on while the value was saved.
+  const focused = document.activeElement
+  const here = !focused || focused === document.body || Boolean((input.value?.$el as Element | undefined)?.contains(focused))
   editing.value = false
-  button.value?.focus()
+  if (here) button.value?.focus()
 }
 </script>
 
@@ -46,13 +52,13 @@ const finish = (): void => {
   <label v-if="property.type === 'checkbox'" class="flex min-h-8 items-center px-2">
     <input
       type="checkbox" data-cell :checked="value === true" :disabled="!canEdit" :tabindex="tabindex"
-      :aria-label="`${property.name}: ${rowTitle}`" @change="emit('save', ($event.target as HTMLInputElement).checked || null)"
+      :aria-label="`${property.name}: ${rowTitle}`" @change="save(($event.target as HTMLInputElement).checked || null, value)"
     />
   </label>
   <button
     v-else-if="canEdit" ref="button" type="button" data-cell :tabindex="tabindex" :aria-label="label" aria-haspopup="dialog" :aria-expanded="editing"
     class="block min-h-8 w-full min-w-0 rounded-sm px-2 py-1.5 text-left hover:bg-[var(--c-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"
-    @click="editing = !editing"
+    @click="editing ? leave('done') : editing = true"
   >
     <BaseValue :property="property" :value="value" :references="references" :wrap="wrap" />
   </button>
@@ -60,6 +66,6 @@ const finish = (): void => {
     <BaseValue :property="property" :value="value" :references="references" :wrap="wrap" links />
   </div>
   <AnchoredPanel v-if="editing" :anchor="button" :label="property.name" @close="leave">
-    <BaseValueInput ref="input" :base-id="baseId" :property="property" :value="value" :references="references" @save="(next, names) => emit('save', next, names)" @close="finish" />
+    <BaseValueInput ref="input" :base-id="baseId" :property="property" :value="value" :references="references" :save="save" @close="finish" />
   </AnchoredPanel>
 </template>

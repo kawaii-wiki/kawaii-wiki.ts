@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** A row beside its table: its title, all of its properties, and the text of its page. */
 import { computed, ref, watch } from 'vue'
-import { Api, type Page } from '@/lib/api'
+import type { BaseProperty, Json } from '@kawaii-wiki/core'
+import { Api, type BaseReferences, type Page } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { friendlyError } from '@/lib/friendlyErrors'
@@ -18,6 +19,8 @@ const { t } = useI18n()
 const { markdownFeatures } = useMarkdownFeatures()
 
 const row = computed(() => props.rowId ? props.state.findRow(props.rowId) : undefined)
+const saverFor = (rowId: string) => (property: BaseProperty, value: Json, expected: Json, names?: BaseReferences): Promise<string | null> =>
+  props.state.saveValue(rowId, property.id, value, expected, names)
 const page = ref<Page | null>(null)
 const text = computed(() => page.value ? textWithoutTitle(page.value).trim() : '')
 const error = ref<string | null>(null)
@@ -54,7 +57,7 @@ watch(() => row.value?.path, async (path) => {
       <h2 v-else class="text-xl font-semibold">{{ row.title }}</h2>
       <BaseRowProperties
         :base-id="state.base.value!.id" :properties="state.base.value!.properties" :row="row" :references="state.references.value"
-        @save="(property, value, names) => state.setValues(row!.id, { [property.id]: value }, names)"
+        :save="saverFor(row.id)"
       />
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <Skeleton v-else-if="!page" :label="t('loading')" :lines="3" />

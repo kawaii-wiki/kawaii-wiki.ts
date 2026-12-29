@@ -2,13 +2,13 @@
 /** A Base on a page: its views, the settings of the view that is shown, and the rows. */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { type BaseProperty, type Json, type ViewConfig, isEditableType } from '@kawaii-wiki/core'
-import { Api, type BaseReferences, type BaseRowView, type BaseView } from '@/lib/api'
+import { type BaseProperty, type ViewConfig, isEditableType } from '@kawaii-wiki/core'
+import { Api, type BaseRowView, type BaseView } from '@/lib/api'
 import { useBase } from '@/composables/useBase'
 import { useCopyUrl } from '@/composables/useCopyUrl'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
-import { canGroupBoard, groupText, orderedColumns, valueAfterMove, viewLink } from '@/lib/bases'
+import { type SaveValue, canGroupBoard, groupText, orderedColumns, valueAfterMove, viewLink } from '@/lib/bases'
 import { useI18n } from '@/lib/i18n'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -151,8 +151,10 @@ const moveToGroup = async (row: BaseRowView, to: string | null): Promise<void> =
   const property = boardProperty.value
   closeMenu()
   if (!property) return
-  const value = valueAfterMove(property, row.values[property.id] ?? null, groupOf(row), to)
-  if (value !== undefined) await state.setValues(row.id, { [property.id]: value })
+  // The row as it was when the menu was opened: a change since then is refused, not written over.
+  const seen = row.values[property.id] ?? null
+  const value = valueAfterMove(property, seen, groupOf(row), to)
+  if (value !== undefined) await state.setValues(row.id, { [property.id]: value }, undefined, { expected: { [property.id]: seen } })
 }
 const canOrder = computed(() => canEditView.value && !state.config.value.sorts?.length && !state.config.value.groupBy?.length && !state.search.value)
 const placeOf = (row: BaseRowView): number => state.rows.value.findIndex(({ id }) => id === row.id)
@@ -177,24 +179,48 @@ const trash = async (rows: readonly BaseRowView[]): Promise<void> => {
 const bulkProperty = ref('')
 const bulkChoices = computed(() => base.value?.properties.filter(({ type }) => isEditableType(type)) ?? [])
 const bulkTarget = computed(() => bulkChoices.value.find(({ id }) => id === bulkProperty.value))
-const saving = ref(false)
-const setForSelected = async (value: Json, names?: BaseReferences): Promise<void> => {
-  const property = bulkTarget.value
-  if (!property || saving.value) return
-  saving.value = true
-  const rows = selectedRows.value.filter(({ canEdit }) => canEdit)
-  let done = 0
-  for (const row of rows) {
-    if (!await state.setValues(row.id, { [property.id]: value }, names)) break
-    done += 1
-  }
-  saving.value = false
-  toast.success(t('baseChangedRows', { count: done }))
+const editableSelected = computed(() => selectedRows.value.filter(({ canEdit }) => canEdit))
+/** The changes to selected rows that are not finished. */
+const saving = ref(0)
+let queue: Promise<unknown> = Promise.resolve()
+let choices = 0
+/** For each cell, which choice was made for it last. */
+const latestChoice = new Map<string, number>()
+
+/** Sets a property on the rows that are selected now, one after the other. A later choice for a cell takes over. */
+const setForSelected = (property: BaseProperty): SaveValue => (value, _, names) => {
+  const ids = editableSelected.value.map(({ id }) => id)
+  const mine = ++choices
+  const isLatest = (id: string): boolean => latestChoice.get(`${id}:${property.id}`) === mine
+  for (const id of ids) latestChoice.set(`${id}:${property.id}`, mine)
+  saving.value += 1
+  const run = queue.then(async () => {
+    let done = 0
+    let reason: string | null = null
+    for (const id of ids) {
+      if (!isLatest(id)) continue
+      if (!await state.setValues(id, { [property.id]: value }, names, { onError: (why) => { reason = why } })) break
+      done += 1
+    }
+    saving.value -= 1
+    if (!ids.length || ids.some(isLatest)) toast.success(t('baseChangedRows', { count: done }))
+    return reason
+  })
+  queue = run
+  return run
 }
-const closeBulk = (reason: string): void => {
-  if (reason === 'escape' || bulkInput.value?.commit() !== false) closeMenu()
+const clearSelected = (): void => {
+  const property = bulkTarget.value
+  closeMenu()
+  if (property) void setForSelected(property)(null, null)
 }
 const bulkInput = ref<InstanceType<typeof BaseValueInput> | null>(null)
+const closeBulk = async (reason: string): Promise<void> => {
+  const shown = menu.value
+  if (reason !== 'escape' && bulkInput.value && !await bulkInput.value.commit()) return
+  // While the rows were saved, another menu may have been opened.
+  if (menu.value === shown) closeMenu()
+}
 const goTo = (path: string): void => { void router.push(`/${path}`) }
 </script>
 
@@ -237,7 +263,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
       </div>
       <div v-if="selectedRows.length" class="flex flex-wrap items-center gap-2 rounded-md bg-[var(--c-surface-muted)] px-3 py-1.5" role="status">
         <span class="mr-auto">{{ t('baseSelectedRows', { count: selectedRows.length }) }}</span>
-        <button v-if="bulkChoices.length" class="btn-ghost" type="button" aria-haspopup="dialog" :aria-expanded="menu?.kind === 'bulk'" :disabled="saving" @click="bulkProperty = bulkProperty || bulkChoices[0]!.id; toggleMenu('bulk', $event)">{{ t('baseSetProperty') }}</button>
+        <button v-if="bulkChoices.length" class="btn-ghost" type="button" aria-haspopup="dialog" :aria-expanded="menu?.kind === 'bulk'" :disabled="saving > 0" @click="bulkProperty = bulkProperty || bulkChoices[0]!.id; toggleMenu('bulk', $event)">{{ t('baseSetProperty') }}</button>
         <button class="btn-danger" type="button" @click="trash(selectedRows)">{{ t('moveToTrash') }}</button>
         <button class="btn-ghost" type="button" @click="selected = new Set()">{{ t('baseClearSelection') }}</button>
       </div>
@@ -253,7 +279,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
       <BaseRowPanel :state="state" :row-id="openRow" @close="openRow = null" />
       <BasePropertyDialog
         :open="Boolean(propertyDialog)" :base="base" :property="propertyDialog?.property ?? null"
-        @close="propertyDialog = null" @changed="(next) => { propertyDialog = null; void state.acceptBase(next) }"
+        @close="propertyDialog = null" @changed="(next) => { propertyDialog = null; void state.acceptBase(next) }" @stale="state.reload()"
       />
 
       <BaseExportDialog :open="transfer === 'export'" :base="base" :properties="shownProperties" :selection="selection" @close="transfer = null" />
@@ -300,8 +326,12 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
           <FormField :label="t('baseProperty')" for-id="base-bulk-property">
             <select id="base-bulk-property" v-model="bulkProperty" class="input"><option v-for="property in bulkChoices" :key="property.id" :value="property.id">{{ property.name }}</option></select>
           </FormField>
-          <label v-if="bulkTarget?.type === 'checkbox'" class="flex items-center gap-2"><input type="checkbox" @change="setForSelected(($event.target as HTMLInputElement).checked || null)" />{{ t('baseChecked') }}</label>
-          <BaseValueInput v-else-if="bulkTarget" ref="bulkInput" :key="bulkTarget.id" :base-id="base.id" :property="bulkTarget" :value="null" :references="state.references.value" @save="setForSelected" @close="closeMenu" />
+          <label v-if="bulkTarget?.type === 'checkbox'" class="flex items-center gap-2"><input type="checkbox" @change="setForSelected(bulkTarget!)(($event.target as HTMLInputElement).checked || null, null)" />{{ t('baseChecked') }}</label>
+          <BaseValueInput
+            v-else-if="bulkTarget" ref="bulkInput" :key="bulkTarget.id" bulk :base-id="base.id" :property="bulkTarget" :value="null" :references="state.references.value"
+            :save="setForSelected(bulkTarget)" @close="closeMenu"
+          />
+          <button v-if="bulkTarget" class="btn-ghost justify-self-start" type="button" @click="clearSelected">{{ t('baseClearInSelected', { count: editableSelected.length }) }}</button>
         </div>
       </AnchoredPanel>
       <AnchoredPanel v-else-if="menu?.kind === 'row'" :key="menu.row.id" :anchor="menu.anchor" :label="menu.row.title" panel-class="w-64" @close="closeMenu">
