@@ -155,12 +155,16 @@ revisions. A thread that lost its place returns to it when the same text does.
 
 Comments can only be read by people who may read the page **now**. For everyone
 else a comment does not exist, not even for its author, and notifications about it
-are left out.
+are left out. A page rule or a grant that denies `comment:read` hides the comments
+of a readable page in the same way, also from the search: the list is empty with
+`visible: false`, and changes to a comment are answered with `403`. Adding a
+comment depends on `comment:write` alone.
 
 A mention is stored as a link that names one account or page:
 `[@Name](/_u/{userId})`, `[Title](/path)`. A typed `@name` counts when it means
 exactly one person who may read the comments. `mentionedUsers` lists the people a
-comment mentions. Each person gets one notification for a comment, and an edit
+comment mentions. `mentions` has the typed names, and the names of chosen people in
+the same form (`ana.silva`), except names that are e-mail addresses. Each person gets one notification for a comment, and an edit
 only tells people who were not mentioned before. A comment can mention 20 people.
 
 A person can write 10 comments a minute from one address, and change 10. Visitors

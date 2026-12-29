@@ -114,10 +114,15 @@ version that keeps two edits at once from overwriting each other's result.
 
 - The id of a fence without `id:` is a hash of what it shows, not of its source, so
   that it can be computed from stored HTML too.
-- `id:` is a setting in callouts and other fences with fields. Before, a callout
-  showed the line as text.
+- `id:` with a single word is a setting in callouts and other fences with fields.
+  Before, a callout showed the line as text. It still does so with a sentence, as
+  in `id: the employee number is required`.
 - A comment without a place is listed under "Text no longer on the page", apart
   from comments on the page as a whole.
+- Words that a block repeats are told apart by all of the text around them, and
+  blocks that say the same by their order.
+- A comment on words that are not saved yet waits in the browser tab, and goes on
+  at its words when the page is saved.
 - A selection over several blocks becomes a comment on its part in the first one.
 - A Base in the text is one block. A comment can be about the view as a whole, but
   not about words in its rows, because not every reader may see the same rows.
