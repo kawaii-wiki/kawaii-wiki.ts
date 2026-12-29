@@ -1,3 +1,4 @@
+import { isPersonalPath } from '@kawaii-wiki/core'
 import type { AuditLogRepository } from '../repositories/audit-log.ts'
 
 export type LogLevel = 'info' | 'warn' | 'error'
@@ -84,11 +85,25 @@ export const createAuditLogger = (
   error: (event) => sink.error(event),
 })
 
+const PATH_FIELDS = ['path', 'folder', 'from', 'fromPath', 'toPath', 'previousPath'] as const
+
+/** Whether something that administrators would read is about a personal space, which only its owner knows of. */
+export const mentionsPersonalSpace = (fields: Record<string, unknown>): boolean =>
+  PATH_FIELDS.some((field) => {
+    const value = fields[field]
+    return typeof value === 'string' && isPersonalPath(value)
+  })
+
+/** The text without the paths of personal spaces, for the log of the server. */
+export const withoutPersonalPaths = (text: string): string => text.replace(/(?:~|%7e)[0-9a-f]{16}[^\s"'?&]*/gi, '[personal]')
+
+/** Entries about a personal space are left out, see `mentionsPersonalSpace`. */
 export const audit = (
   logger: StructuredLogger,
   action: string,
   fields: Record<string, unknown> = {},
 ): void => {
+  if (mentionsPersonalSpace(fields)) return
   logger.info({
     type: 'audit',
     action,

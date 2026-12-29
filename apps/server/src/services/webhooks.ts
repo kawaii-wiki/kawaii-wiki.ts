@@ -183,7 +183,15 @@ export interface WebhookServiceOptions {
   readonly now?: () => number
   readonly policy?: Partial<WebhookDeliveryPolicy>
   readonly pageService?: import('./pages.ts').PageService
+  /** Who changes pages for automation rules. */
+  readonly automationPrincipal?: () => Promise<Principal>
 }
+
+/** Subscribers and rules never hear of a personal space, which only its owner knows of. */
+const isAboutPersonalSpace = (data: Record<string, unknown>): boolean =>
+  mentionsPersonalSpace(data)
+  || Object.values(data).some((value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    && mentionsPersonalSpace(value as Record<string, unknown>))
 
 export const createWebhookService = (
   subscriptionRepository: WebhookSubscriptionRepository,
@@ -197,7 +205,11 @@ export const createWebhookService = (
   const now = options.now ?? (() => Date.now())
 
   const subscriptions = createWebhookSubscriptions(subscriptionRepository, { allowPrivateTargets, now })
-  const automation = createAutomationRules(automationRepository, { now, pageService: options.pageService })
+  const automation = createAutomationRules(automationRepository, {
+    now,
+    pageService: options.pageService,
+    principal: options.automationPrincipal,
+  })
   const delivery = createWebhookDelivery(deliveryRepository, {
     fetcher,
     resolver,
@@ -220,6 +232,7 @@ export const createWebhookService = (
     deleteAutomationRule: automation.delete,
 
     async publish(event) {
+      if (isAboutPersonalSpace(event.data)) return []
       const applied = await automation.applyRules(event)
       const payload: WebhookPayload = {
         schemaVersion: 1,

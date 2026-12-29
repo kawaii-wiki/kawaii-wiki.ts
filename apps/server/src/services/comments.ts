@@ -4,6 +4,7 @@ import {
   type Result,
   err,
   forbidden,
+  isReadOnlySpace,
   normalizePath,
   notFound,
   ok,
@@ -11,6 +12,7 @@ import {
   validationError,
 } from '@kawaii-wiki/core'
 import type { CommentRecord, CommentRepository } from '../repositories/comments.ts'
+import type { AuthzService } from './authz.ts'
 import type { SearchIndexer } from './search.ts'
 
 export interface CommentView {
@@ -65,7 +67,21 @@ const toView = (comment: CommentRecord, authorName: string | null): CommentView 
   updatedAt: comment.updatedAt,
 })
 
-export const createCommentService = (repository: CommentRepository, searchIndexer?: SearchIndexer): CommentService => {
+export const createCommentService = (
+  repository: CommentRepository,
+  searchIndexer?: SearchIndexer,
+  authz?: Pick<AuthzService, 'hides' | 'policy'>,
+): CommentService => {
+  /** In an archived space the comments stay as they are. */
+  const isReadOnly = async (path: string): Promise<boolean> => Boolean(authz) && isReadOnlySpace(path, await authz?.policy())
+
+  /** A comment that this person may change. One in a space that they are not in does not exist for them. */
+  const findOwn = async (id: string, principal: Principal | null): Promise<Result<CommentRecord, AppError>> => {
+    const comment = await repository.findById(id)
+    if (!comment || await authz?.hides(principal, comment.path)) return err(notFound('Comment not found'))
+    return canMutate(principal, comment) && !await isReadOnly(comment.path) ? ok(comment) : err(forbidden())
+  }
+
   const nameOf = async (id: string | null): Promise<string | null> =>
     id ? repository.findAuthorName(id) : null
 
@@ -79,7 +95,7 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     return ok(clean)
   }
 
-  const policyFor = (page: { path: string; labels: string }, principal: Principal | null): CommentPolicyView => {
+  const policyFor = async (page: { path: string; labels: string }, principal: Principal | null): Promise<CommentPolicyView> => {
     const labels = new Set<string>()
     try {
       const parsed = JSON.parse(page.labels) as unknown
@@ -98,9 +114,9 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
           : groupKey
             ? 'group'
             : 'authenticated'
-    const writable = mode === 'open'
+    const writable = !await isReadOnly(page.path) && (mode === 'open'
       || (mode === 'authenticated' && Boolean(principal && requirePermission(principal, 'comment:write', { path: page.path }).ok))
-      || (mode === 'group' && Boolean(principal?.groups?.includes(groupKey ?? '')))
+      || (mode === 'group' && Boolean(principal?.groups?.includes(groupKey ?? ''))))
     return { mode, visible: mode !== 'off', writable, groupKey }
   }
 
@@ -108,7 +124,7 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     async policy(path, principal) {
       const page = await repository.findActivePage(normalizePath(path))
       if (!page) return err(notFound(`No page at "${path}"`))
-      return ok(policyFor(page, principal))
+      return ok(await policyFor(page, principal))
     },
 
     async list(path) {
@@ -121,7 +137,7 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     async create(path, body, principal) {
       const page = await repository.findActivePage(normalizePath(path))
       if (!page) return err(notFound(`No page at "${path}"`))
-      const commentPolicy = policyFor(page, principal)
+      const commentPolicy = await policyFor(page, principal)
       if (!commentPolicy.writable) return err(forbidden('Comments are not open to this account'))
       const clean = cleanBody(body)
       if (!clean.ok) return clean
@@ -142,9 +158,9 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     },
 
     async update(id, body, principal) {
-      const comment = await repository.findById(id)
-      if (!comment) return err(notFound('Comment not found'))
-      if (!canMutate(principal, comment)) return err(forbidden())
+      const found = await findOwn(id, principal)
+      if (!found.ok) return found
+      const comment = found.value
       const clean = cleanBody(body)
       if (!clean.ok) return clean
       const updated = { ...comment, body: clean.value, updatedAt: Date.now() }
@@ -154,9 +170,9 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     },
 
     async resolve(id, principal) {
-      const comment = await repository.findById(id)
-      if (!comment) return err(notFound('Comment not found'))
-      if (!canMutate(principal, comment)) return err(forbidden())
+      const found = await findOwn(id, principal)
+      if (!found.ok) return found
+      const comment = found.value
       const now = Date.now()
       const updated = { ...comment, resolvedAt: now, updatedAt: now }
       if (!await repository.resolve(id, now, now)) return err(notFound('Comment not found'))
@@ -164,9 +180,9 @@ export const createCommentService = (repository: CommentRepository, searchIndexe
     },
 
     async remove(id, principal) {
-      const comment = await repository.findById(id)
-      if (!comment) return err(notFound('Comment not found'))
-      if (!canMutate(principal, comment)) return err(forbidden())
+      const found = await findOwn(id, principal)
+      if (!found.ok) return found
+      const comment = found.value
       if (!await repository.delete(id)) return err(notFound('Comment not found'))
       await searchIndexer?.indexPageById(comment.pageId)
       return ok({ id, path: comment.path })

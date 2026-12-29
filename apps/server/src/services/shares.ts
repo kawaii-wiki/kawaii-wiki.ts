@@ -55,7 +55,12 @@ const toView = (share: PageShareRecord): PageShareView => ({
   createdAt: share.createdAt,
 })
 
-export const createPageShareService = (repository: PageShareRepository): PageShareService => {
+export interface PageShareOptions {
+  /** Whether the space of a page allows public links. When it does not, the ones that exist stop working. */
+  readonly allowsSharing: (path: string) => Promise<boolean>
+}
+
+export const createPageShareService = (repository: PageShareRepository, { allowsSharing }: PageShareOptions): PageShareService => {
   const canManageShare = (path: string, principal: Principal | null): principal is Principal =>
     Boolean(principal && requirePermission(principal, 'page:update', { path }).ok)
 
@@ -76,7 +81,7 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
       const allowed = ensureManageShare(normalized, principal)
       if (!allowed.ok) return allowed
       const share = await repository.findActiveForPath(normalized, Date.now())
-      return ok(share ? toView(share) : null)
+      return ok(share && await allowsSharing(normalized) ? toView(share) : null)
     },
 
     async create(input, principal) {
@@ -84,6 +89,7 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
       const allowed = ensureManageShare(path, principal)
       if (!allowed.ok) return allowed
       if (!await repository.findActivePage(path)) return err(notFound(`No page at "${path}"`))
+      if (!await allowsSharing(path)) return err(forbidden('Public links are turned off in this space'))
 
       const now = Date.now()
       const expiresAt = input.expiresAt ?? null
@@ -124,6 +130,7 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
       }
       const page = await repository.findActivePage(share.path)
       if (!page) return err(notFound('Shared page not found'))
+      if (!await allowsSharing(share.path)) return err(notFound('Share link not found'))
       return ok({ share: toView(share), page })
     },
   }

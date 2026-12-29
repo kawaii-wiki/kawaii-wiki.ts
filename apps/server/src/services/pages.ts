@@ -13,6 +13,7 @@ import {
   type Result,
   ok,
   err,
+  type Action,
   type AppError,
   type Principal,
   type PageInput,
@@ -23,12 +24,19 @@ import {
   renderMarkdown,
   type RenderResult,
   extractPageLinks,
-  rewritePageLinks,
   extractCalendarEvents,
   normalizePath,
   normalizeLabels,
   parseJsonStringArray,
+  can,
+  forbidden,
+  isHiddenBySpace,
+  isPersonalPath,
+  isPersonalSpaceKey,
+  normalizeLinkPath,
+  redirectPageLinks,
   requirePermission,
+  spaceKeyOf,
   isPageStatus,
   normalizeLocale,
   type PageStatus,
@@ -42,9 +50,11 @@ import {
   type PageLifecycle,
   type PageReadRepository,
   type PageRecord,
+  type NewPageWrite,
+  type PageRevisionContributorRecord,
   type PageRevisionRecord,
+  type PageRevisionWithAuthorRecord,
   type PageWriteRepository,
-  type RewrittenPageWrite,
 } from '../repositories/pages.ts'
 import { isPublished } from './page-access.ts'
 
@@ -66,12 +76,6 @@ export interface PageSummary {
   readonly pinned: boolean
   readonly spaceKey: string
   readonly locale: string
-  readonly updatedAt: number
-}
-
-export interface PageSpace {
-  readonly key: string
-  readonly pages: number
   readonly updatedAt: number
 }
 
@@ -196,11 +200,48 @@ export interface UpsertPageFileResult {
   readonly previous?: PageRecord
 }
 
+export interface PageMove {
+  readonly page: PageRecord
+  readonly newPath: string
+}
+
+/** What a move would do. The move itself follows the same plan. */
+export interface PageMovePlan {
+  readonly from: string
+  readonly to: string
+  readonly pages: readonly PageMove[]
+  /** Pages in the way, active or in the trash. */
+  readonly conflicts: readonly PageRecord[]
+  /** Pages that would move with the others, but that this person may not move. */
+  readonly refused: readonly PageRecord[]
+  /** Pages whose links would follow, with their new text. */
+  readonly relinked: ReadonlyArray<{ readonly page: PageRecord; readonly content: string }>
+}
+
+/** What a copy would do. */
+export interface PageCopyPlan {
+  readonly from: string
+  readonly to: string
+  readonly pages: readonly PageMove[]
+  readonly conflicts: readonly PageRecord[]
+  /** Pages whose copies this person may not create. */
+  readonly refused: readonly PageRecord[]
+}
+
+export interface MovedPage {
+  readonly page: PageRecord
+  readonly from: string
+}
+
+export interface PageTreeOptions {
+  /** Include the pages below. Pages that the person cannot see stay where they are. */
+  readonly subtree?: boolean
+}
+
 export interface PageService {
   list(): Promise<PageSummary[]>
   allActive(): Promise<PageRecord[]>
   trash(): Promise<PageSummary[]>
-  spaces(): Promise<PageSpace[]>
   graph(): Promise<PageGraph>
   backlinks(path: string): Promise<PageBacklink[]>
   labels(): Promise<LabelCount[]>
@@ -215,14 +256,18 @@ export interface PageService {
   createRedirect(fromPath: string, toPath: string, principal: Principal | null): Promise<Result<PageRedirectView, AppError>>
   deleteRedirect(fromPath: string, principal: Principal | null): Promise<Result<{ fromPath: string }, AppError>>
   events(): Promise<ExtractedCalendarEvent[]>
-  history(path: string): Promise<Result<PageRevisionSummary[], AppError>>
-  revisionInsights(path: string): Promise<Result<PageRevisionInsight, AppError>>
+  /** `include` decides per revision by the path it was made at, for example in a space the reader is not in. */
+  history(path: string, include?: (path: string) => Promise<boolean>): Promise<Result<PageRevisionSummary[], AppError>>
+  revisionInsights(path: string, include?: (path: string) => Promise<boolean>): Promise<Result<PageRevisionInsight, AppError>>
   getByPath(path: string): Promise<Result<PageRecord, AppError>>
   /** The page at a path in any lifecycle state, including archived and deleted pages. */
   findAny(path: string): Promise<PageRecord | undefined>
   resolveByPath(path: string): Promise<Result<ResolvedPage, AppError>>
   create(input: PageInput, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
+  planCopy(fromPath: string, newPath: string, principal: Principal | null, options?: PageTreeOptions): Promise<Result<PageCopyPlan, AppError>>
+  /** Copy a page and the pages below it, all or none. Links between them lead to the copies. */
+  copyTree(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord[], AppError>>
   update(path: string, patch: UpdatePagePatch, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   upsertFromFile(
     path: string,
@@ -247,6 +292,9 @@ export interface PageService {
   archive(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   restore(path: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
   move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<PageRecord, AppError>>
+  planMove(oldPath: string, newPath: string, principal: Principal | null, options?: PageTreeOptions): Promise<Result<PageMovePlan, AppError>>
+  /** Move a page and the pages below it, all or none. */
+  moveTree(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<MovedPage[], AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
   purge(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
 }
@@ -254,7 +302,22 @@ export interface PageService {
 export interface PageServiceOptions {
   readonly renderMarkdown?: (content: string) => RenderResult
   readonly defaultLocale?: () => string
+  /** Whether a reader must not learn about a path. Defaults to the principal's own rules. */
+  readonly hides?: (principal: Principal | null, path: string) => Promise<boolean>
 }
+
+const isInTree = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`)
+
+/** The same as the repository counts for all revisions, for the ones a reader may know of. */
+const contributorsOf = (revisions: readonly PageRevisionWithAuthorRecord[]): PageRevisionContributorRecord[] =>
+  [...Map.groupBy(revisions, ({ authorId }) => authorId)]
+    .map(([authorId, own]) => ({
+      authorId,
+      authorName: own[0]?.authorName ?? null,
+      revisions: own.length,
+      lastContributionAt: Math.max(...own.map(({ createdAt }) => createdAt)),
+    }))
+    .sort((a, b) => b.lastContributionAt - a.lastContributionAt)
 
 export const createPageService = (
   pageReads: PageReadRepository,
@@ -263,6 +326,7 @@ export const createPageService = (
 ): PageService => {
   const renderPageMarkdown = options.renderMarkdown ?? renderMarkdown
   const defaultLocale = options.defaultLocale ?? (() => 'und')
+  const hides = options.hides ?? (async (principal: Principal | null, path: string) => isHiddenBySpace(principal, path))
   let derivedVersion = 0
   const touchDerived = (): void => { derivedVersion += 1 }
 
@@ -295,11 +359,17 @@ export const createPageService = (
   const findRedirect = (path: string): Promise<string | null> =>
     pageWrites.findRedirect(normalizePath(path))
 
-  const requirePagePermission = (
+  /** A refusal does not tell a page in a hidden space from one that does not exist. */
+  const requirePagePermission = async (
     principal: Principal | null,
-    action: Parameters<typeof requirePermission>[1],
-    path?: string,
-  ): Result<true, AppError> => requirePermission(principal, action, path ? { path } : {})
+    action: Action,
+    path: string,
+    /** The path as the caller wrote it, which the answer for a missing page repeats. */
+    asked: string = path,
+  ): Promise<Result<true, AppError>> => {
+    if (can(principal, action, { path })) return ok(true)
+    return err(await hides(principal, path) ? notFound(`No page at "${asked}"`) : forbidden())
+  }
 
   const resolvePath = async (path: string): Promise<Result<ResolvedPage, AppError>> => {
     let currentPath = normalizePath(path)
@@ -339,6 +409,16 @@ export const createPageService = (
     description: page.description, content: page.content, authorId: principal?.id ?? null,
     action, createdAt: now,
   })
+
+  const revisionsOf = async (
+    pageId: string,
+    include: (path: string) => Promise<boolean> = async () => true,
+  ): Promise<PageRevisionWithAuthorRecord[]> => {
+    const revisions = await pageReads.listRevisions(pageId)
+    const included = new Map(await Promise.all([...new Set(revisions.map(({ path }) => path))]
+      .map(async (path) => [path, await include(path)] as const)))
+    return revisions.filter(({ path }) => included.get(path))
+  }
 
   /** `updatedAt` is also the version that editors and reviews compare, so every write must move it. */
   const nextVersion = (page: Pick<PageRecord, 'updatedAt'>): number => Math.max(Date.now(), page.updatedAt + 1)
@@ -399,6 +479,205 @@ export const createPageService = (
     return page
   }
 
+  const canView = (principal: Principal | null, page: PageRecord): boolean =>
+    can(principal, 'page:read', { path: page.path })
+    && (isPublished(page) || can(principal, 'page:update', { path: page.path, asActive: true }))
+
+  /** The new page that an input describes, when this person may create it and the path is free. */
+  const candidateFor = async (input: PageInput, principal: Principal | null): Promise<Result<PageRecord, AppError>> => {
+    const validated = validatePageInput({ ...input, locale: input.locale ?? defaultLocale() })
+    if (!validated.ok) return validated
+    const v = validated.value
+    const allowed = await requirePagePermission(principal, 'page:create', v.path)
+    if (!allowed.ok) return allowed
+
+    const existing = await findByPath(v.path)
+    if (existing) return err(pathConflict(existing, v.path))
+
+    const { html, toc } = renderPageMarkdown(v.content)
+    const now = Date.now()
+    return ok({
+      id: crypto.randomUUID(),
+      path: v.path,
+      title: v.title,
+      description: v.description,
+      content: v.content,
+      icon: v.icon,
+      coverUrl: v.coverUrl,
+      coverPosition: v.coverPosition,
+      renderedHtml: html,
+      toc: JSON.stringify(toc),
+      contentType: 'markdown',
+      lifecycle: 'active',
+      labels: JSON.stringify(v.labels),
+      status: v.status,
+      ownerId: v.ownerId,
+      reviewAt: v.reviewAt,
+      publishAt: v.publishAt,
+      navOrder: v.navOrder,
+      pinned: v.pinned,
+      spaceKey: spaceKeyOf(v.path),
+      locale: v.locale,
+      authorId: principal?.id ?? null,
+      createdAt: now,
+      updatedAt: now,
+    })
+  }
+
+  const copyOf = (source: PageRecord, path: string, principal: Principal | null, keepStatus: boolean): PageInput => ({
+    path,
+    title: `${source.title} (copy)`,
+    content: source.content,
+    description: source.description,
+    icon: source.icon,
+    coverUrl: source.coverUrl,
+    coverPosition: source.coverPosition,
+    labels: parseLabels(source.labels),
+    status: keepStatus && isPageStatus(source.status) ? source.status : 'draft',
+    ownerId: principal?.id ?? source.ownerId,
+    reviewAt: null,
+    publishAt: null,
+    locale: source.locale,
+  })
+
+  /** The pages that go along, each with its new path. What this person cannot see stays out of it without a word. */
+  const treeFor = async (
+    from: string,
+    newPath: string,
+    principal: Principal | null,
+    subtree: boolean,
+    active: readonly PageRecord[],
+  ): Promise<Result<{ to: string; pages: PageMove[] }, AppError>> => {
+    const validated = validatePageInput({ path: newPath, title: 'path', content: '' })
+    if (!validated.ok) return validated
+    const to = validated.value.path
+    // Shorter paths first, so that a page leaves a path before another one takes it.
+    const pages = active
+      .filter((page) => page.path === from || (subtree && isInTree(page.path, from) && canView(principal, page)))
+      .map((page) => ({ page, newPath: `${to}${page.path.slice(from.length)}` }))
+      .sort((a, b) => a.page.path.length - b.page.path.length || a.page.path.localeCompare(b.page.path))
+    for (const move of pages) {
+      const valid = validatePageInput({ path: move.newPath, title: 'path', content: '' })
+      if (!valid.ok) return valid
+    }
+    return ok({ to, pages })
+  }
+
+  const planCopy = async (
+    fromPath: string,
+    newPath: string,
+    principal: Principal | null,
+    { subtree = false }: PageTreeOptions = {},
+  ): Promise<Result<PageCopyPlan, AppError>> => {
+    const from = normalizePath(fromPath)
+    const allowed = await requirePagePermission(principal, 'page:read', from, fromPath)
+    if (!allowed.ok) return allowed
+    const active = (await pageReads.listActive()).filter((page) => page.path !== from || canView(principal, page))
+    const tree = await treeFor(from, newPath, principal, subtree, active)
+    if (!tree.ok) return tree
+    const { to, pages } = tree.value
+    if (!pages.length) return err(notFound(`No page at "${fromPath}"`))
+    const allowedThere = await requirePagePermission(principal, 'page:create', to)
+    if (!allowedThere.ok) return allowedThere
+    const found = await Promise.all(pages.map((copy) => findByPath(copy.newPath)))
+    return ok({
+      from,
+      to,
+      pages,
+      conflicts: found.flatMap((page) => page ?? []),
+      refused: pages.filter((copy) => !can(principal, 'page:create', { path: copy.newPath })).map(({ page }) => page),
+    })
+  }
+
+  const planMove = async (
+    oldPath: string,
+    newPath: string,
+    principal: Principal | null,
+    { subtree = false }: PageTreeOptions = {},
+  ): Promise<Result<PageMovePlan, AppError>> => {
+    const missing = err(notFound(`No page at "${oldPath}"`))
+    const from = normalizePath(oldPath)
+    const active = await pageReads.listActive()
+    if (!active.some(({ path }) => path === from) && !subtree) return missing
+    const allowed = await requirePagePermission(principal, 'page:move', from, oldPath)
+    if (!allowed.ok) return allowed
+    const tree = await treeFor(from, newPath, principal, subtree, active)
+    if (!tree.ok) return tree
+    const { to, pages } = tree.value
+    if (!pages.length) return missing
+    if (to === from) return ok({ from, to, pages: [], conflicts: [], refused: [], relinked: [] })
+    if (subtree && isInTree(to, from)) return err(validationError('A page cannot be moved below itself', 'newPath'))
+    const allowedThere = await requirePagePermission(principal, 'page:move', to)
+    if (!allowedThere.ok) return allowedThere
+
+    const newPaths = new Map(pages.map((move) => [normalizeLinkPath(move.page.path), move.newPath]))
+    const leaving = new Set(pages.map(({ page }) => page.path))
+    const found = await Promise.all(pages.map((move) => leaving.has(move.newPath) ? undefined : findByPath(move.newPath)))
+
+    // The path of a personal space must not appear in pages that others can read.
+    const targetKey = spaceKeyOf(to)
+    const mayLinkThere = (page: PageRecord): boolean =>
+      !isPersonalSpaceKey(targetKey) || spaceKeyOf(newPaths.get(normalizeLinkPath(page.path)) ?? page.path) === targetKey
+    const relinked = active.filter(mayLinkThere)
+      .map((page) => ({ page, content: redirectPageLinks(page.content, (path) => newPaths.get(path)) }))
+      .filter(({ page, content }) => content !== page.content)
+
+    return ok({
+      from,
+      to,
+      pages,
+      conflicts: found.flatMap((page) => page ?? []),
+      refused: pages.filter((move) => ![move.page.path, move.newPath].every((path) => can(principal, 'page:move', { path })))
+        .map(({ page }) => page),
+      relinked,
+    })
+  }
+
+  const carryOut = async ({ from, to, pages, conflicts, refused, relinked }: PageMovePlan, principal: Principal | null): Promise<Result<MovedPage[], AppError>> => {
+    if (refused.length) return err(forbidden('You do not have permission to move every page below this one'))
+    const [inTheWay] = conflicts
+    if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
+
+    const crossesSpaces = spaceKeyOf(from) !== spaceKeyOf(to)
+    const now = Date.now()
+    let moved: PageRecord[]
+    try {
+      moved = await pageWrites.move({
+        pages: pages.map(({ page, newPath }) => {
+          const updatedAt = nextVersion(page)
+          return {
+            pageId: page.id,
+            oldPath: page.path,
+            newPath,
+            spaceKey: spaceKeyOf(newPath),
+            updatedAt,
+            revision: revisionFor(page, principal, 'moved', updatedAt),
+          }
+        }),
+        rewrittenPages: relinked.map(({ page, content }) => {
+          const { html, toc } = renderPageMarkdown(content)
+          const updatedAt = nextVersion(page)
+          return {
+            pageId: page.id,
+            content,
+            renderedHtml: html,
+            toc: JSON.stringify(toc),
+            updatedAt,
+            revision: revisionFor(page, principal, 'updated', updatedAt),
+          }
+        }),
+        leaveRedirects: !(crossesSpaces && isPersonalSpaceKey(spaceKeyOf(to))),
+        endSharesAt: crossesSpaces ? now : null,
+      })
+    } catch (error) {
+      if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${to}"`))
+      throw error
+    }
+    touchDerived()
+    const oldPaths = new Map(pages.map(({ page }) => [page.id, page.path]))
+    return ok(moved.map((page) => ({ page, from: oldPaths.get(page.id) ?? from })))
+  }
+
   return {
     async allActive() {
       return await pageReads.listActive()
@@ -410,19 +689,6 @@ export const createPageService = (
 
     async trash() {
       return await pageReads.listInactive()
-    },
-
-    async spaces() {
-      const spaces = new Map<string, PageSpace>()
-      for (const page of await pageReads.listActiveSummaries()) {
-        const current = spaces.get(page.spaceKey)
-        spaces.set(page.spaceKey, {
-          key: page.spaceKey,
-          pages: (current?.pages ?? 0) + 1,
-          updatedAt: Math.max(current?.updatedAt ?? 0, page.updatedAt),
-        })
-      }
-      return [...spaces.values()].sort((a, b) => a.key.localeCompare(b.key))
     },
 
     async graph() {
@@ -523,7 +789,7 @@ export const createPageService = (
     },
 
     async redirects(principal) {
-      const allowed = requirePagePermission(principal, 'page:update')
+      const allowed = requirePermission(principal, 'page:update')
       if (!allowed.ok) return allowed
       return ok(await pageReads.listRedirects())
     },
@@ -531,10 +797,13 @@ export const createPageService = (
     async createRedirect(fromPath, toPath, principal) {
       const from = normalizePath(fromPath)
       const to = normalizePath(toPath)
-      const allowed = requirePagePermission(principal, 'page:update', to)
+      const allowed = await requirePagePermission(principal, 'page:update', to)
       if (!allowed.ok) return allowed
       if (!from || !to) return err(validationError('Redirect paths are required', 'fromPath'))
       if (from === to) return err(conflict('Redirect source and target must be different'))
+      if (isPersonalPath(to) && spaceKeyOf(from) !== spaceKeyOf(to)) return err(conflict('Only pages of the same personal space can lead there'))
+      const allowedFrom = await requirePagePermission(principal, 'page:update', from)
+      if (!allowedFrom.ok) return allowedFrom
       const sourcePage = await findByPath(from)
       if (sourcePage?.lifecycle === 'active') return err(conflict(`A page already exists at "${from}"`))
       const existing = await findRedirect(from)
@@ -550,7 +819,7 @@ export const createPageService = (
 
     async deleteRedirect(fromPath, principal) {
       const from = normalizePath(fromPath)
-      const allowed = requirePagePermission(principal, 'page:update', from)
+      const allowed = await requirePagePermission(principal, 'page:update', from)
       if (!allowed.ok) return allowed
       const existing = await findRedirect(from)
       if (!existing) return err(notFound(`No redirect at "${from}"`))
@@ -564,17 +833,19 @@ export const createPageService = (
         .sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title))
     },
 
-    async history(path) {
+    async history(path, include) {
       const page = await findByPath(path)
       if (!page) return err(notFound(`No page at "${path}"`))
-      return ok(await pageReads.listRevisions(page.id) as PageRevisionSummary[])
+      return ok(await revisionsOf(page.id, include) as PageRevisionSummary[])
     },
 
-    async revisionInsights(path) {
+    async revisionInsights(path, include) {
       const page = await findByPath(path)
       if (page?.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const revisions = await pageReads.listRevisions(page.id)
-      const contributors = (await pageReads.revisionContributors(page.id)).map((row) => ({
+      const all = await pageReads.listRevisions(page.id)
+      const revisions = include ? await revisionsOf(page.id, include) : all
+      const contributed = revisions.length === all.length ? await pageReads.revisionContributors(page.id) : contributorsOf(revisions)
+      const contributors = contributed.map((row) => ({
           authorId: row.authorId,
           authorName: row.authorName ?? (row.authorId ? 'Unknown user' : 'Unknown'),
           revisions: row.revisions,
@@ -598,50 +869,13 @@ export const createPageService = (
     },
 
     async create(input, principal) {
-      const validated = validatePageInput({ ...input, locale: input.locale ?? defaultLocale() })
-      if (!validated.ok) return validated
-      const v = validated.value
-      const allowed = requirePagePermission(principal, 'page:create', v.path)
-      if (!allowed.ok) return allowed
-
-      const existing = await findByPath(v.path)
-      if (existing) return err(pathConflict(existing, v.path))
-
-      const { html, toc } = renderPageMarkdown(v.content)
-      const now = Date.now()
-      const id = crypto.randomUUID()
-
-      const candidate: PageRecord = {
-        id,
-        path: v.path,
-        title: v.title,
-        description: v.description,
-        content: v.content,
-        icon: v.icon,
-        coverUrl: v.coverUrl,
-        coverPosition: v.coverPosition,
-        renderedHtml: html,
-        toc: JSON.stringify(toc),
-        contentType: 'markdown',
-        lifecycle: 'active',
-        labels: JSON.stringify(v.labels),
-        status: v.status,
-        ownerId: v.ownerId,
-        reviewAt: v.reviewAt,
-        publishAt: v.publishAt,
-        navOrder: v.navOrder,
-        pinned: v.pinned,
-        spaceKey: v.path.split('/')[0] || 'main',
-        locale: v.locale,
-        authorId: principal?.id ?? null,
-        createdAt: now,
-        updatedAt: now,
-      }
+      const candidate = await candidateFor(input, principal)
+      if (!candidate.ok) return candidate
       let page: PageRecord | undefined
       try {
-        page = await pageWrites.create(candidate, revisionFor(candidate, principal, 'created', now))
+        page = await pageWrites.create(candidate.value, revisionFor(candidate.value, principal, 'created', candidate.value.createdAt))
       } catch (error) {
-        if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${v.path}"`))
+        if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${candidate.value.path}"`))
         throw error
       }
       if (page) touchDerived()
@@ -651,32 +885,45 @@ export const createPageService = (
     async copy(fromPath, newPath, principal, keepStatus = false) {
       const source = await findByPath(fromPath)
       if (!source || source.lifecycle !== 'active') return err(notFound(`No page at "${fromPath}"`))
-      const readable = requirePagePermission(principal, 'page:read', source.path)
+      const readable = await requirePagePermission(principal, 'page:read', source.path, fromPath)
       if (!readable.ok) return readable
-      if (!isPublished(source) && !requirePagePermission(principal, 'page:update', source.path).ok) {
-        return err(notFound(`No page at "${fromPath}"`))
+      if (!canView(principal, source)) return err(notFound(`No page at "${fromPath}"`))
+      return await this.create(copyOf(source, newPath, principal, keepStatus), principal)
+    },
+
+    planCopy,
+
+    async copyTree(fromPath, newPath, principal, keepStatus = false) {
+      const plan = await planCopy(fromPath, newPath, principal, { subtree: true })
+      if (!plan.ok) return plan
+      const { from, to, pages, conflicts, refused } = plan.value
+      if (refused.length) return err(forbidden('You do not have permission to create every one of these pages'))
+      const [inTheWay] = conflicts
+      if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
+
+      const newPaths = new Map(pages.map((copy) => [normalizeLinkPath(copy.page.path), copy.newPath]))
+      const entries: NewPageWrite[] = []
+      for (const { page: source, newPath: path } of pages) {
+        const content = redirectPageLinks(source.content, (link) => newPaths.get(link))
+        const input = copyOf({ ...source, content }, path, principal, keepStatus)
+        const candidate = await candidateFor(source.path === from ? input : { ...input, title: source.title }, principal)
+        if (!candidate.ok) return candidate
+        entries.push({ page: candidate.value, revision: revisionFor(candidate.value, principal, 'created', candidate.value.createdAt) })
       }
-      return await this.create({
-        path: newPath,
-        title: `${source.title} (copy)`,
-        content: source.content,
-        description: source.description,
-        icon: source.icon,
-        coverUrl: source.coverUrl,
-        coverPosition: source.coverPosition,
-        labels: parseLabels(source.labels),
-        status: keepStatus && isPageStatus(source.status) ? source.status : 'draft',
-        ownerId: principal?.id ?? source.ownerId,
-        reviewAt: null,
-        publishAt: null,
-        locale: source.locale,
-      }, principal)
+      try {
+        const copies = await pageWrites.createAll(entries)
+        touchDerived()
+        return ok(copies)
+      } catch (error) {
+        if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${to}"`))
+        throw error
+      }
     },
 
     async update(path, patch, principal) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const allowed = requirePagePermission(principal, 'page:update', current.path)
+      const allowed = await requirePagePermission(principal, 'page:update', current.path, path)
       if (!allowed.ok) return allowed
       const changedMeanwhile = conflict(`Page "${path}" changed since you opened it; reload the latest version before saving.`)
       if (patch.expectedUpdatedAt != null && current.updatedAt !== patch.expectedUpdatedAt) return err(changedMeanwhile)
@@ -758,7 +1005,7 @@ export const createPageService = (
     async saveContent(path, content, principal, expectedUpdatedAt = null, authorIds = principal ? [principal.id] : []) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const allowed = requirePagePermission(principal, 'page:update', current.path)
+      const allowed = await requirePagePermission(principal, 'page:update', current.path, path)
       if (!allowed.ok) return allowed
       const changedOutside = conflict(`Page "${path}" changed outside the collaborative editor`)
       if (expectedUpdatedAt !== null && current.updatedAt !== expectedUpdatedAt) return err(changedOutside)
@@ -795,10 +1042,10 @@ export const createPageService = (
     async restoreRevision(path, revisionId, principal) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const allowed = requirePagePermission(principal, 'page:update', current.path)
+      const allowed = await requirePagePermission(principal, 'page:update', current.path, path)
       if (!allowed.ok) return allowed
       const revision = await pageWrites.findRevision(revisionId)
-      if (!revision || revision.pageId !== current.id) return err(notFound('Revision not found'))
+      if (!revision || revision.pageId !== current.id || await hides(principal, revision.path)) return err(notFound('Revision not found'))
 
       const page = await writeExistingPage(
         current,
@@ -827,7 +1074,7 @@ export const createPageService = (
     async archive(path, principal) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const allowed = requirePagePermission(principal, 'page:delete', current.path)
+      const allowed = await requirePagePermission(principal, 'page:delete', current.path, path)
       if (!allowed.ok) return allowed
       const now = nextVersion(current)
       const page = await pageWrites.setLifecycle({
@@ -844,7 +1091,7 @@ export const createPageService = (
     async restore(path, principal) {
       const current = await findByPath(path)
       if (!current) return err(notFound(`No page at "${path}"`))
-      const allowed = requirePagePermission(principal, 'page:update', current.path)
+      const allowed = await requirePagePermission(principal, 'page:update', current.path, path)
       if (!allowed.ok) return allowed
       if (current.lifecycle === 'active') return ok(current)
       const now = nextVersion(current)
@@ -860,70 +1107,27 @@ export const createPageService = (
     },
 
     async move(oldPath, newPath, principal) {
-      const current = await findByPath(oldPath)
-      if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${oldPath}"`))
-      const allowed = requirePagePermission(principal, 'page:move', current.path)
-      if (!allowed.ok) return allowed
+      const plan = await planMove(oldPath, newPath, principal)
+      if (!plan.ok) return plan
+      if (plan.value.from === plan.value.to) return await this.getByPath(oldPath)
+      const moved = await carryOut(plan.value, principal)
+      if (!moved.ok) return moved
+      const [root] = moved.value
+      return root ? ok(root.page) : err(notFound(`Page "${oldPath}" disappeared while it was being moved`))
+    },
 
-      const validated = validatePageInput({
-        path: newPath,
-        title: current.title,
-        content: current.content,
-        description: current.description,
-        labels: parseLabels(current.labels),
-        icon: current.icon,
-        coverUrl: current.coverUrl,
-        coverPosition: current.coverPosition,
-        status: isPageStatus(current.status) ? current.status : 'draft',
-        ownerId: current.ownerId,
-        reviewAt: current.reviewAt,
-        publishAt: current.publishAt,
-        locale: current.locale,
-        navOrder: current.navOrder,
-        pinned: current.pinned,
-      })
-      if (!validated.ok) return validated
-      const v = validated.value
+    planMove,
 
-      if (v.path === current.path) return ok(current)
-      const allowedThere = requirePagePermission(principal, 'page:move', v.path)
-      if (!allowedThere.ok) return allowedThere
-      const existing = await findByPath(v.path)
-      if (existing) return err(pathConflict(existing, v.path))
-
-      const now = nextVersion(current)
-      const rewrittenPages: RewrittenPageWrite[] = []
-      for (const candidate of await pageReads.listActive()) {
-        const content = rewritePageLinks(candidate.content, current.path, v.path)
-        if (content === candidate.content) continue
-        const rendered = renderPageMarkdown(content)
-        const rewrittenAt = nextVersion(candidate)
-        rewrittenPages.push({
-          pageId: candidate.id,
-          content,
-          renderedHtml: rendered.html,
-          toc: JSON.stringify(rendered.toc),
-          updatedAt: rewrittenAt,
-          revision: revisionFor(candidate, principal, 'updated', rewrittenAt),
-        })
-      }
-      const page = await pageWrites.move({
-        pageId: current.id,
-        oldPath: current.path,
-        newPath: v.path,
-        spaceKey: v.path.split('/')[0] || 'main',
-        updatedAt: now,
-        revision: revisionFor(current, principal, 'moved', now),
-        rewrittenPages,
-      })
-      if (page) touchDerived()
-      return page ? ok(page) : err(notFound(`Page "${oldPath}" disappeared while it was being moved`))
+    async moveTree(oldPath, newPath, principal) {
+      const plan = await planMove(oldPath, newPath, principal, { subtree: true })
+      if (!plan.ok) return plan
+      return plan.value.from === plan.value.to ? ok([]) : await carryOut(plan.value, principal)
     },
 
     async remove(path, principal) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const allowed = requirePagePermission(principal, 'page:delete', current.path)
+      const allowed = await requirePagePermission(principal, 'page:delete', current.path, path)
       if (!allowed.ok) return allowed
 
       const now = nextVersion(current)
@@ -938,7 +1142,9 @@ export const createPageService = (
     },
 
     async purge(path, principal) {
-      const allowed = requirePagePermission(principal, 'admin:access')
+      const target = normalizePath(path)
+      const isPersonal = isPersonalSpaceKey(spaceKeyOf(target))
+      const allowed = isPersonal ? await requirePagePermission(principal, 'space:manage', target) : requirePermission(principal, 'admin:access')
       if (!allowed.ok) return allowed
 
       const current = await findByPath(path)

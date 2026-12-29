@@ -33,6 +33,8 @@ import { createTotpService, type TotpService } from './totp.ts'
 import { createNotificationService, type NotificationService } from './notifications.ts'
 import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
 import { createReviewService, type ReviewService } from './reviews.ts'
+import { createSpaceService, type SpaceService } from './spaces.ts'
+import { createPageMoveService, type PageMoveService } from './page-moves.ts'
 import {
   createWebhookService,
   type WebhookFetcher,
@@ -89,6 +91,8 @@ export interface Services {
   readonly notifications: NotificationService
   readonly reviews: ReviewService
   readonly reviewReminders: ReviewReminderService
+  readonly spaces: SpaceService
+  readonly pageMoves: PageMoveService
   /** Lightweight, schema-free database connectivity probe for health checks. */
   readonly ping: () => Promise<void>
 }
@@ -133,7 +137,7 @@ export const createServiceLayer = (
   options: ServiceOptions = {},
 ): Services => {
   const { repositories, pageWrites, searchIndexer } = data
-  const authz = createAuthzService(repositories.authz)
+  const authz = createAuthzService(repositories.authz, repositories.spaces)
   const auth = options.auth ?? defaultAuth
   const assetUpload = options.assetUpload ?? defaultAssetUpload
   const readsAttachments = options.attachmentText?.enabled ?? true
@@ -190,11 +194,22 @@ export const createServiceLayer = (
   const pageService = createPageService(repositories.pageReads, pageWrites, {
     renderMarkdown: (content) => rendererForSettings().renderMarkdown(content),
     defaultLocale: () => settings.public().defaultLocale,
+    hides: authz.hides,
   })
   const pageAccess = createPageAccessService({
     authz,
     pages: pageService,
     privateWiki: () => settings.public().privateWiki,
+  })
+  const spaces = createSpaceService({
+    repository: repositories.spaces,
+    users: repositories.admin,
+    groups: repositories.authz,
+    authz,
+    listPages: () => pageService.list(),
+    access: pageAccess,
+    homePath: () => settings.public().homePath,
+    personalSpaces: () => settings.public().personalSpaces,
   })
   const reviewPeople = { users: repositories.admin, groups: repositories.authz, authz, access: pageAccess }
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
@@ -214,17 +229,18 @@ export const createServiceLayer = (
       searchIndexer,
       texts: repositories.assetTexts,
       canSeePage: pageAccess.canSee,
+      authz,
     }),
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),
     admin: createAdminService(repositories.admin, authz),
-    comments: createCommentService(repositories.comments, searchIndexer),
+    comments: createCommentService(repositories.comments, searchIndexer, authz),
     analytics: createAnalyticsService(repositories.analytics),
     settings,
     authz,
     authProviders,
     oidc: createOidcService(repositories.oidcStates, repositories.authAccounts, repositories.users, auth, authz),
     passkeys: createPasskeyService(repositories.passkeys, repositories.users, auth),
-    shares: createPageShareService(repositories.pageShares),
+    shares: createPageShareService(repositories.pageShares, spaces),
     templates: createPageTemplateService(repositories.pageTemplates),
     preferences: createUserPreferenceService(repositories.userPreferences),
     linkPreviews: createLinkPreviewService(repositories.linkPreviews, {
@@ -256,9 +272,19 @@ export const createServiceLayer = (
       allowPrivateTargets: options.allowPrivateWebhookTargets,
       policy: options.webhookPolicy,
       pageService,
+      automationPrincipal: () => authz.systemPrincipal('automation'),
       },
     ),
+    spaces,
+    pageMoves: createPageMoveService({
+      pages: pageService,
+      access: pageAccess,
+      shares: repositories.pageShares,
+      users: repositories.admin,
+      authz,
+      spaces,
+    }),
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

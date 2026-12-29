@@ -1,4 +1,4 @@
-import { err, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
+import { can, err, isPersonalPath, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
 import type { NotificationRecord, NotificationRepository } from '../repositories/notifications.ts'
 import type { PageListingRecord } from '../repositories/pages.ts'
 import type { CommentView } from './comments.ts'
@@ -97,7 +97,7 @@ export const createNotificationService = (repository: NotificationRepository): N
     if (!allowed.ok) return allowed
     const page = await repository.findPage(path)
     if (!page) return err(notFound(`No page at "${path}"`))
-    if (!isPublished(page) && !requirePermission(principal, 'page:update', { path }).ok) {
+    if (!isPublished(page) && !can(principal, 'page:update', { path, asActive: true })) {
       return err(notFound(`No page at "${path}"`))
     }
     return ok(undefined)
@@ -114,7 +114,7 @@ export const createNotificationService = (repository: NotificationRepository): N
       const hiddenPaths = new Set<string>()
       for (const path of new Set(readable.flatMap((row) => row.path ?? []))) {
         const page = await repository.findPage(path)
-        if (page && !isPublished(page) && !requirePermission(principal, 'page:update', { path }).ok) hiddenPaths.add(path)
+        if (page && !isPublished(page) && !can(principal, 'page:update', { path, asActive: true })) hiddenPaths.add(path)
       }
       const rows = readable.filter((row) => !row.path || !hiddenPaths.has(row.path))
       const unread = rows.filter((row) => row.readAt === null).length
@@ -193,7 +193,7 @@ export const createNotificationService = (repository: NotificationRepository): N
         // Autosaves update a page every few seconds; one unread entry says enough.
         if (action === 'updated' && (await repository.listByUser(watcher.userId, 50)).some((row) =>
           row.readAt === null && row.kind === 'page' && row.path === path && parsePayload(row.payload).action === 'updated')) continue
-        await insert(watcher.userId, 'page', path, `${title} was ${action}`, { action, from: from ?? null, title })
+        await insert(watcher.userId, 'page', path, `${title} was ${action}`, { action, from: from && !isPersonalPath(from) ? from : null, title })
       }
       if (action === 'deleted') await repository.deleteWatchers(path)
     },

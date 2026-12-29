@@ -1,10 +1,11 @@
 /**
  * The one place that decides who may see a page.
  *
- * Three rules apply together: the path rules (grants and page rules), the
- * private-wiki setting, and publication (drafts and scheduled pages are only
- * for people who can update them). Every route that returns page content, a
- * title or a path must ask here instead of checking `page:read` itself.
+ * Three rules apply together: `can()` in core (roles, spaces, grants and page
+ * rules), the private-wiki setting, and publication (drafts and scheduled pages
+ * are only for people who can update them). Every route that returns page
+ * content, a title or a path must ask here instead of checking `page:read`
+ * itself.
  */
 import {
   type AppError,
@@ -47,10 +48,12 @@ export interface PageAccessService {
   /** Load a page at exactly this path, including one in the trash. */
   readExact(principal: Principal | null, path: string): Promise<Result<PageRecord, AppError>>
   recentChanges(principal: Principal | null, limit?: number, before?: number | null): Promise<RecentChange[]>
+  /** Whether the path lies in a space that the reader must not learn about. */
+  hides(principal: Principal | null, path: string): Promise<boolean>
 }
 
 export interface PageAccessOptions {
-  readonly authz: Pick<AuthzService, 'canAnonymous'>
+  readonly authz: Pick<AuthzService, 'canAnonymous' | 'hides'>
   readonly pages: Pick<PageService, 'findAny' | 'resolveByPath' | 'recentChanges'>
   readonly privateWiki: () => boolean
 }
@@ -63,19 +66,20 @@ export const createPageAccessService = ({ authz, pages, privateWiki }: PageAcces
 
   const canKnow = async (principal: Principal | null, page: PageVisibility): Promise<boolean> =>
     await canReadPath(principal, page.path)
-    && (isPublished(page) || can(principal, 'page:update', { path: page.path }))
+    && (isPublished(page) || can(principal, 'page:update', { path: page.path, asActive: true }))
 
   const canSee = async (principal: Principal | null, page: PageVisibility): Promise<boolean> =>
     await canKnow(principal, page)
-    && ((page.lifecycle ?? 'active') === 'active' || can(principal, 'page:delete', { path: page.path }))
-
-  const requireRead = async (principal: Principal | null, path?: string): Promise<Result<true, AppError>> => {
-    if (!principal && privateWiki()) return err(unauthorized())
-    return await canReadPath(principal, path) ? ok(true) : err(forbidden())
-  }
+    && ((page.lifecycle ?? 'active') === 'active' || can(principal, 'page:delete', { path: page.path, asActive: true }))
 
   // A hidden page answers exactly like a missing one, so nothing tells them apart.
   const missing = (path: string): Result<never, AppError> => err(notFound(`No page at "${path}"`))
+
+  const requireRead = async (principal: Principal | null, path?: string): Promise<Result<true, AppError>> => {
+    if (!principal && privateWiki()) return err(unauthorized())
+    if (await canReadPath(principal, path)) return ok(true)
+    return path && await authz.hides(principal, path) ? missing(path) : err(forbidden())
+  }
 
   return {
     canReadPath,
@@ -107,5 +111,7 @@ export const createPageAccessService = ({ authz, pages, privateWiki }: PageAcces
       return await pages.recentChanges(limit, before, async (change, page) =>
         Boolean(page) && await canReadPath(principal, change.path) && await canKnow(principal, page!))
     },
+
+    hides: authz.hides,
   }
 }

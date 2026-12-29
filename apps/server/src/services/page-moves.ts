@@ -1,0 +1,164 @@
+/**
+ * What a move or copy would do, before anybody decides about it. The plan comes
+ * from the page service, which follows the same one when it moves the pages.
+ *
+ * Only what the person may know is in the answer: people are counted, not named,
+ * and a page that they cannot see does not appear.
+ */
+import {
+  type AppError,
+  type Principal,
+  type Result,
+  can,
+  extractPageLinks,
+  isPersonalPath,
+  isPersonalSpaceKey,
+  normalizeLinkPath,
+  ok,
+  spaceKeyOf,
+} from '@kawaii-wiki/core'
+import type { AdminRepository } from '../repositories/admin.ts'
+import type { PageShareRepository } from '../repositories/page-shares.ts'
+import type { PageRecord } from '../repositories/pages.ts'
+import type { AuthzService } from './authz.ts'
+import type { PageAccessService } from './page-access.ts'
+import type { PageMove, PageService } from './pages.ts'
+import type { SpaceService } from './spaces.ts'
+import { isUserActive } from './users.ts'
+
+export interface MovePreviewPage {
+  readonly path: string
+  readonly title: string
+}
+
+/** How many people win or lose something with at least one of the pages. */
+export interface AccessEffect {
+  readonly gainReading: number
+  readonly loseReading: number
+  readonly gainEditing: number
+  readonly loseEditing: number
+  /** Whether somebody who is not signed in can read at least one of the pages. */
+  readonly publicBefore: boolean
+  readonly publicAfter: boolean
+}
+
+export interface MovePreview {
+  readonly from: string
+  readonly to: string
+  readonly fromSpace: string
+  readonly toSpace: string
+  readonly crossesSpaces: boolean
+  readonly pages: ReadonlyArray<{ readonly from: string; readonly to: string; readonly title: string }>
+  /** What stands in the way. With an entry in one of these the move is refused. */
+  readonly conflicts: ReadonlyArray<{ readonly path: string; readonly inTrash: boolean }>
+  readonly refused: readonly MovePreviewPage[]
+  readonly links: {
+    /** Other pages whose links will follow. */
+    readonly rewritten: readonly MovePreviewPage[]
+    /** Other pages whose links will lead nowhere. */
+    readonly broken: readonly MovePreviewPage[]
+    /** Pages of this move that link into a personal space, where nobody else can follow. */
+    readonly toPersonal: readonly MovePreviewPage[]
+    /** Whether the old paths lead to the new ones. */
+    readonly redirects: boolean
+  }
+  readonly access: AccessEffect
+  /** Pages whose public link stops working. */
+  readonly shares: readonly MovePreviewPage[]
+  /** Whether versions from before the move are only shown to people who are in the old space. */
+  readonly historyHidden: boolean
+}
+
+export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'conflicts' | 'refused'> {
+  /** Whether somebody who is not signed in will be able to read a copy once it is published. */
+  readonly publicAfter: boolean
+}
+
+export interface PageMoveService {
+  previewMove(principal: Principal | null, from: string, to: string, subtree?: boolean): Promise<Result<MovePreview, AppError>>
+  previewCopy(principal: Principal | null, from: string, to: string, subtree?: boolean): Promise<Result<CopyPreview, AppError>>
+}
+
+export interface PageMoveServiceOptions {
+  readonly pages: Pick<PageService, 'planMove' | 'planCopy' | 'allActive'>
+  readonly access: Pick<PageAccessService, 'visible' | 'canReadPath'>
+  readonly shares: Pick<PageShareRepository, 'findActiveForPath'>
+  readonly users: Pick<AdminRepository, 'listUsers' | 'listGroupMemberships'>
+  readonly authz: Pick<AuthzService, 'principalsForUsers'>
+  readonly spaces: Pick<SpaceService, 'isClosed'>
+}
+
+const summary = ({ path, title }: PageRecord): MovePreviewPage => ({ path, title })
+const stepOf = ({ page, newPath }: PageMove) => ({ from: page.path, to: newPath, title: page.title })
+const linkedPaths = ({ content }: PageRecord): string[] => extractPageLinks(content).map(({ path }) => path)
+const obstacleOf = ({ path, lifecycle }: PageRecord) => ({ path, inTrash: lifecycle !== 'active' })
+
+export const createPageMoveService = ({ pages, access, shares, users, authz, spaces }: PageMoveServiceOptions): PageMoveService => {
+  const isPublicAt = async (paths: readonly string[]): Promise<boolean> =>
+    (await Promise.all(paths.map((path) => access.canReadPath(null, path)))).some(Boolean)
+
+  const accessEffect = async (moves: readonly PageMove[]): Promise<AccessEffect> => {
+    const people = await authz.principalsForUsers((await users.listUsers()).filter(isUserActive), await users.listGroupMemberships())
+    const count = (action: 'page:read' | 'page:update', wins: boolean): number =>
+      people.filter((person) => moves.some(({ page, newPath }) =>
+        can(person, action, { path: page.path }) !== wins && can(person, action, { path: newPath }) === wins)).length
+    return {
+      gainReading: count('page:read', true),
+      loseReading: count('page:read', false),
+      gainEditing: count('page:update', true),
+      loseEditing: count('page:update', false),
+      publicBefore: await isPublicAt(moves.map(({ page }) => page.path)),
+      publicAfter: await isPublicAt(moves.map(({ newPath }) => newPath)),
+    }
+  }
+
+  return {
+    async previewMove(principal, oldPath, newPath, subtree = false) {
+      const plan = await pages.planMove(oldPath, newPath, principal, { subtree })
+      if (!plan.ok) return plan
+      const { from, to, pages: moves, conflicts, refused, relinked } = plan.value
+      const [fromSpace, toSpace] = [spaceKeyOf(from), spaceKeyOf(to)]
+      const moving = new Set(moves.map(({ page }) => page.id))
+      const oldPaths = new Set(moves.map(({ page }) => normalizeLinkPath(page.path)))
+      const others = (await access.visible(principal, await pages.allActive())).filter(({ id }) => !moving.has(id))
+      const following = new Set(relinked.map(({ page }) => page.id))
+      const linking = others.filter((page) => linkedPaths(page).some((path) => oldPaths.has(path)))
+      const shared = await Promise.all(moves.map(async ({ page }) => await shares.findActiveForPath(page.path, Date.now()) ? [page] : []))
+      return ok({
+        from,
+        to,
+        fromSpace,
+        toSpace,
+        crossesSpaces: fromSpace !== toSpace,
+        pages: moves.map(stepOf),
+        conflicts: conflicts.map(obstacleOf),
+        refused: refused.map(summary),
+        links: {
+          rewritten: linking.filter(({ id }) => following.has(id)).map(summary),
+          broken: linking.filter(({ id }) => !following.has(id)).map(summary),
+          toPersonal: isPersonalSpaceKey(toSpace) ? [] : moves
+            .filter(({ page }) => linkedPaths(page).some((path) => isPersonalPath(path) && !oldPaths.has(path)))
+            .map(({ page }) => summary(page)),
+          redirects: !(fromSpace !== toSpace && isPersonalSpaceKey(toSpace)),
+        },
+        access: await accessEffect(moves),
+        shares: shared.flat().map(summary),
+        historyHidden: fromSpace !== toSpace && await spaces.isClosed(fromSpace),
+      })
+    },
+
+    async previewCopy(principal, fromPath, newPath, subtree = false) {
+      const plan = await pages.planCopy(fromPath, newPath, principal, { subtree })
+      if (!plan.ok) return plan
+      const { from, to, pages: copies, conflicts, refused } = plan.value
+      return ok({
+        from,
+        to,
+        pages: copies.map(stepOf),
+        conflicts: conflicts.map(obstacleOf),
+        refused: refused.map(summary),
+        publicAfter: await isPublicAt(copies.map((copy) => copy.newPath)),
+      })
+    },
+  }
+}
