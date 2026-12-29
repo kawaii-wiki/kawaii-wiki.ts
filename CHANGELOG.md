@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-30
+
 ### Security
 
 - Someone who can no longer read a page can no longer edit, resolve, or delete
