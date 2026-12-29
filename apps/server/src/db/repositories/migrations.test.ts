@@ -45,4 +45,5 @@ test.skipIf(!externalUrl)('external libsql runs a whole import with two processe
   const db = createLibsqlDb({ driver: 'libsql', url: externalUrl ?? '', authToken, replicaPath: join(dir, 'replica.db') })
   await checkMigrationJobs(createSqliteDatabaseAdapter(db), dir)
   db.$client.close()
-}, 60_000)
+  // Every write goes to the server and waits for the replica.
+}, 180_000)
