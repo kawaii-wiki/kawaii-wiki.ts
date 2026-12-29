@@ -1,4 +1,4 @@
-import type { PageStatus, ReviewState } from '@kawaii-wiki/core'
+import type { ApiKeyScope, PageStatus, ReviewState } from '@kawaii-wiki/core'
 import { t, type MessageKey } from '@/lib/i18n'
 
 /**
@@ -53,6 +53,23 @@ export const roleLabel = labeller({
   admin: 'roleAdmin',
   editor: 'roleEditor',
   viewer: 'roleViewer',
+})
+
+export const apiKeyStatusLabel = labeller({
+  active: 'apiKeyActive',
+  expired: 'apiKeyExpired',
+  revoked: 'apiKeyRevoked',
+})
+
+export const apiKeyScopeLabel = labeller<ApiKeyScope>({
+  'page:read': 'scopePageRead',
+  'search:read': 'scopeSearchRead',
+  'comment:read': 'scopeCommentRead',
+  'asset:read': 'scopeAssetRead',
+  'member:read': 'scopeMemberRead',
+  'page:write': 'scopePageWrite',
+  'page:delete': 'scopePageDelete',
+  'comment:write': 'scopeCommentWrite',
 })
 
 export const positionLabel = labeller({

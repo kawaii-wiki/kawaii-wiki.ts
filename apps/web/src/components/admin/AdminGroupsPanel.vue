@@ -60,16 +60,16 @@ async function addUserToGroup(user: AdminUserView): Promise<void> {
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('adminGroups') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <Skeleton v-if="loading" class="mb-3" :label="t('loadingGroups')" :lines="3" />
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-4">
       <div class="card overflow-hidden">
         <table class="w-full text-sm">
-          <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
+          <thead class="text-left text-[var(--c-text-muted)] border-b border-[var(--c-border)]">
             <tr><th class="p-3 font-medium">{{ t('group') }}</th><th class="p-3 font-medium">{{ t('description') }}</th><th class="p-3 font-medium">{{ t('members') }}</th></tr>
           </thead>
           <tbody>
-            <tr v-for="group in groups" :key="group.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
+            <tr v-for="group in groups" :key="group.id" class="border-b border-[var(--c-border)] last:border-0">
               <td class="p-3"><div class="font-medium">{{ group.name }}</div><div class="text-xs font-mono text-[var(--c-text-muted)]">{{ group.key }}</div></td>
               <td class="p-3 text-[var(--c-text-muted)]">{{ group.description }}</td>
               <td class="p-3 text-[var(--c-text-muted)]">{{ group.members }}</td>

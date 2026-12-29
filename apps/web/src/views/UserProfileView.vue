@@ -7,11 +7,14 @@ import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
 import { roleLabel } from '@/lib/labels'
+import { useAuth } from '@/stores/auth'
 import EmptyState from '@/components/EmptyState.vue'
+import PersonalApiKeys from '@/components/PersonalApiKeys.vue'
 import Skeleton from '@/components/Skeleton.vue'
 
 const { t } = useI18n()
 const route = useRoute()
+const auth = useAuth()
 const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
 const profile = ref<UserProfileResponse | null>(null)
 const loading = ref(false)
@@ -93,6 +96,8 @@ watch(userId, load, { immediate: true })
         </RouterLink>
       </div>
     </section>
+
+    <PersonalApiKeys v-if="auth.user?.id === userId" />
   </article>
 
   <EmptyState v-else :title="t('profileNotFound')" :message="error ?? userId" />

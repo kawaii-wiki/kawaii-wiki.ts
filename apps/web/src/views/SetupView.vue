@@ -116,7 +116,7 @@ onMounted(async () => {
           {{ t('setupIntroduction') }}
         </p>
         <dl class="mt-8 grid gap-3 text-sm">
-          <div class="border-l-2 border-[var(--c-accent)] pl-3">
+          <div class="border-l-2 border-[var(--c-accent-text)] pl-3">
             <dt class="font-semibold">{{ t('noSeedCommand') }}</dt>
             <dd class="text-[var(--c-text-muted)]">{{ t('noSeedDescription') }}</dd>
           </div>
@@ -146,7 +146,7 @@ onMounted(async () => {
                   :key="option.value"
                   type="button"
                   class="rounded-[var(--radius)] border px-3 py-2 text-sm font-medium transition-colors"
-                  :class="theme === option.value ? 'border-[var(--c-accent)] bg-[var(--c-surface-muted)] text-[var(--c-text)]' : 'border-[var(--c-border)] text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]'"
+                  :class="theme === option.value ? 'border-[var(--c-accent-text)] bg-[var(--c-surface-muted)] text-[var(--c-text)]' : 'border-[var(--c-border)] text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)]'"
                   :aria-pressed="theme === option.value"
                   @click="theme = option.value"
                 >
@@ -162,7 +162,7 @@ onMounted(async () => {
                   v-for="option in tokenizerOptions"
                   :key="option.value"
                   class="block cursor-pointer rounded-[var(--radius)] border p-3 transition-colors"
-                  :class="tokenizer === option.value ? 'border-[var(--c-accent)] bg-[var(--c-surface-muted)]' : 'border-[var(--c-border)] hover:bg-[var(--c-surface-muted)]'"
+                  :class="tokenizer === option.value ? 'border-[var(--c-accent-text)] bg-[var(--c-surface-muted)]' : 'border-[var(--c-border)] hover:bg-[var(--c-surface-muted)]'"
                 >
                   <span class="flex items-start gap-3">
                     <input v-model="tokenizer" class="mt-1" type="radio" name="tokenizer" :value="option.value" />
@@ -200,7 +200,7 @@ onMounted(async () => {
             </label>
           </section>
 
-          <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+          <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
           <button class="btn-primary w-full justify-center" type="submit" :disabled="!canSubmit">
             {{ busy ? t('creatingWiki') : t('createWiki') }}
           </button>

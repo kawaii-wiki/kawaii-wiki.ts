@@ -9,6 +9,8 @@ import { createPostgresOidcStateRepository } from './oidc-states.ts'
 import { createPostgresPasskeyRepository } from './passkeys.ts'
 import { createPostgresTotpRepository } from './totp.ts'
 import { createPostgresApiKeyRepository } from './api-keys.ts'
+import { createPostgresPersonalApiKeyRepository } from './personal-api-keys.ts'
+import { createPostgresIdempotencyKeyRepository } from './idempotency-keys.ts'
 import { createPostgresPageShareRepository } from './page-shares.ts'
 import { createPostgresAnalyticsRepository } from './analytics.ts'
 import { createPostgresLinkPreviewRepository } from './link-previews.ts'
@@ -36,6 +38,8 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   passkeys: createPostgresPasskeyRepository(db),
   totp: createPostgresTotpRepository(db),
   apiKeys: createPostgresApiKeyRepository(db),
+  personalApiKeys: createPostgresPersonalApiKeyRepository(db),
+  idempotencyKeys: createPostgresIdempotencyKeyRepository(db),
   pageShares: createPostgresPageShareRepository(db),
   analytics: createPostgresAnalyticsRepository(db),
   linkPreviews: createPostgresLinkPreviewRepository(db),

@@ -25,6 +25,8 @@ import { createLinkPreviewService, type LinkPreviewService } from './link-previe
 import { createMailService, type MailSender, type MailService } from './mail.ts'
 import { createAuthRecoveryService, type AuthRecoveryService } from './auth-recovery.ts'
 import { createApiKeyService, type ApiKeyService } from './api-keys.ts'
+import { createPersonalApiKeyService, type PersonalApiKeyService } from './personal-api-keys.ts'
+import { createIdempotencyService, type IdempotencyService } from './idempotency.ts'
 import { createTotpService, type TotpService } from './totp.ts'
 import { createNotificationService, type NotificationService } from './notifications.ts'
 import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
@@ -76,6 +78,8 @@ export interface Services {
   readonly mail: MailService
   readonly recovery: AuthRecoveryService
   readonly apiKeys: ApiKeyService
+  readonly personalApiKeys: PersonalApiKeyService
+  readonly idempotency: IdempotencyService
   readonly webhooks: WebhookService
   readonly totp: TotpService
   readonly notifications: NotificationService
@@ -191,11 +195,12 @@ export const createServiceLayer = (
   const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
     registration: () => settings.public().registration,
   })
+  const users = createUserService(repositories.users)
   return {
     pages: pageService,
     pageAccess,
     search: createSearchService(searchIndexer),
-    users: createUserService(repositories.users),
+    users,
     assets: createAssetService(repositories.assets, {
       urlForStorageName: options.assetUrl,
       searchIndexer,
@@ -219,6 +224,8 @@ export const createServiceLayer = (
     mail,
     recovery: createAuthRecoveryService(repositories.authRecovery, auth, mail),
     apiKeys: createApiKeyService(repositories.apiKeys, authz),
+    personalApiKeys: createPersonalApiKeyService(repositories.personalApiKeys, users, authz),
+    idempotency: createIdempotencyService(repositories.idempotencyKeys),
     totp: createTotpService(repositories.totp, auth.siteName),
     notifications: createNotificationService(repositories.notifications),
     reviews: createReviewService({
@@ -244,4 +251,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, TotpService, NotificationService, ReviewService, ReviewReminderService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AdminService, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, WebhookService, WebhookFetcher, WebhookHostnameResolver }

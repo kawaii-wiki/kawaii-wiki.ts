@@ -22,7 +22,7 @@ import {
 } from '../page-write.ts'
 import { commentSnapshot } from '../representations.ts'
 import { publicUserProfile } from '../representations.ts'
-import type { createCollabRuntime } from '../../realtime/runtime.ts'
+import type { PageCommands } from '../page-commands.ts'
 import type { BaseApp } from '../base.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 
@@ -53,7 +53,7 @@ const shareTokenAuditId = (token: string): string =>
 
 export interface PageRoutesContext {
   readonly logger: StructuredLogger
-  readonly collab: Pick<ReturnType<typeof createCollabRuntime>, 'baseVersion' | 'saved'>
+  readonly commands: PageCommands
   readonly emitPageChanged: (action: PageChangedAction, path: string, from?: string) => void
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
@@ -62,7 +62,7 @@ export interface PageRoutesContext {
 
 export const createPageRoutes = ({
   logger,
-  collab,
+  commands,
   emitPageChanged,
   pageWriteEffects,
   publishAutomation,
@@ -199,16 +199,7 @@ export const createPageRoutes = ({
     })
     .post(
       '/api/pages',
-      async ({ body, services, principal }) => {
-        const page = unwrap(await services.pages.create(body, principal))
-        return runPageWrite(pageWriteEffects, {
-          action: 'created',
-          page,
-          principal,
-          auditAction: 'page.create',
-          automationType: 'page.created',
-        })
-      },
+      async ({ body, principal }) => unwrap(await commands.create(body, principal)),
       {
         body: t.Object({
           path: t.String(),
@@ -331,24 +322,9 @@ export const createPageRoutes = ({
     )
     .post(
       '/api/page/comments',
-      async ({ body, services, principal, request, server }) => {
+      async ({ body, principal, request, server }) => {
         enforceCommentLimit(request, server, principal)
-        const page = unwrap(await services.pageAccess.readExact(principal, body.path))
-        const comment = unwrap(await services.comments.create(page.path, body.body, principal))
-        await services.notifications.notifyComment(comment)
-        emitPageChanged('updated', comment.path)
-        audit(logger, 'comment.create', {
-          userId: principal?.id ?? null,
-          path: comment.path,
-          commentId: comment.id,
-          mentions: comment.mentions,
-        })
-        await publishAutomation({
-          type: 'comment.created',
-          actorId: principal?.id ?? null,
-          data: { comment: commentSnapshot(comment) },
-        })
-        return { comment }
+        return unwrap(await commands.addComment(body.path, body.body, principal))
       },
       { body: t.Object({ path: t.String(), body: t.String() }) },
     )
@@ -410,32 +386,8 @@ export const createPageRoutes = ({
     )
     .put(
       '/api/page',
-      async ({ query, body, services, principal }) => {
-        const { expectedUpdatedAt = null, collabSession, ...patch } = body
-        const attempt = async () => {
-          const previous = valueIfOk(await services.pages.getByPath(query.path))
-          const base = previous
-            ? await collab.baseVersion(previous, expectedUpdatedAt, collabSession, patch.content)
-            : expectedUpdatedAt
-          return { previous, base, result: await services.pages.update(query.path, { ...patch, expectedUpdatedAt: base }, principal) }
-        }
-        let outcome = await attempt()
-        // An autosave of the room this person edits in can land between the read and the write.
-        if (!outcome.result.ok && outcome.result.error.kind === 'conflict' && outcome.base !== expectedUpdatedAt) {
-          outcome = await attempt()
-        }
-        const { previous } = outcome
-        const page = unwrap(outcome.result)
-        if (previous) collab.saved(page, previous, collabSession, principal)
-        return runPageWrite(pageWriteEffects, {
-          action: 'updated',
-          page,
-          principal,
-          auditAction: 'page.update',
-          automationType: 'page.updated',
-          previous,
-        })
-      },
+      async ({ query, body: { collabSession, ...patch }, principal }) =>
+        unwrap(await commands.update(query.path, patch, principal, collabSession)),
       {
         query: t.Object({ path: t.String() }),
         body: t.Object({
@@ -513,21 +465,7 @@ export const createPageRoutes = ({
     )
     .post(
       '/api/page/move',
-      async ({ body, services, principal }) => {
-        const previous = valueIfOk(await services.pages.getByPath(body.oldPath))
-        const page = unwrap(await services.pages.move(body.oldPath, body.newPath, principal))
-        return runPageWrite(pageWriteEffects, {
-          action: 'moved',
-          page,
-          from: body.oldPath,
-          principal,
-          auditAction: 'page.move',
-          auditData: { from: body.oldPath },
-          automationType: 'page.moved',
-          automationData: { previousPath: body.oldPath },
-          previous,
-        })
-      },
+      async ({ body, principal }) => unwrap(await commands.move(body.oldPath, body.newPath, principal)),
       {
         body: t.Object({
           oldPath: t.String(),
@@ -537,25 +475,7 @@ export const createPageRoutes = ({
     )
     .delete(
       '/api/page',
-      async ({ query, services, principal }) => {
-        const previous = valueIfOk(await services.pages.getByPath(query.path))
-        const result = unwrap(await services.pages.remove(query.path, principal))
-        await pageWriteEffects({
-          action: 'deleted',
-          path: result.path,
-          principal,
-          auditAction: 'page.delete',
-          automation: {
-            type: 'page.deleted',
-            actorId: principal?.id ?? null,
-            data: {
-              path: result.path,
-              ...removedPagePayload(previous),
-            },
-          },
-        })
-        return result
-      },
+      async ({ query, principal }) => unwrap(await commands.remove(query.path, principal)),
       { query: t.Object({ path: t.String() }) },
     )
     .delete(

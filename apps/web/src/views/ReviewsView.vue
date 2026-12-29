@@ -30,9 +30,9 @@ const { data: reviews, loading, error, reload } = useAsyncData(
       </template>
     </EmptyState>
     <template v-else>
-      <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <Skeleton v-if="loading && !reviews.length" :label="t('loading')" :lines="4" />
-      <ul v-else-if="reviews.length" class="card divide-y divide-gray-100 dark:divide-gray-800">
+      <ul v-else-if="reviews.length" class="card divide-y divide-[var(--c-border)]">
         <li v-for="item in reviews" :key="item.path" class="grid gap-1 px-4 py-3">
           <RouterLink class="accent-text break-words font-medium hover:underline" :to="'/' + item.path">{{ item.title }}</RouterLink>
           <p class="text-sm text-[var(--c-text-muted)]">

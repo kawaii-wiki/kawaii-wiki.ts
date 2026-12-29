@@ -331,7 +331,7 @@ watch(
       <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
     </EditorToolbar>
     <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }}</p>
-    <p v-if="uploadError" class="text-sm text-red-600 dark:text-red-400">{{ uploadError }}</p>
+    <p v-if="uploadError" class="text-sm text-red-700 dark:text-red-400">{{ uploadError }}</p>
     <div v-if="slashMenuOpen" class="slash-menu">
       <button
         v-for="action in visibleSlashActions()"
@@ -350,7 +350,7 @@ watch(
     </div>
     <div
       ref="editor"
-      class="visual-editor prose dark:prose-invert max-w-none min-h-[60vh] rounded-lg border border-gray-200 bg-white p-5 outline-none dark:border-gray-800 dark:bg-gray-900"
+      class="visual-editor prose dark:prose-invert max-w-none min-h-[60vh] rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 outline-none"
       role="textbox"
       aria-multiline="true"
       :aria-label="t('contentEditor')"

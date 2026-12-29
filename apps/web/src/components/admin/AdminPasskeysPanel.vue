@@ -45,8 +45,8 @@ async function deletePasskey(passkey: PasskeyView): Promise<void> {
 </script>
 
 <template>
-  <div class="border-t border-gray-100 dark:border-gray-800 pt-3 space-y-3">
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+  <div class="border-t border-[var(--c-border)] pt-3 space-y-3">
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <div class="font-medium">{{ t('passkeys') }}</div>
@@ -55,7 +55,7 @@ async function deletePasskey(passkey: PasskeyView): Promise<void> {
       <button class="btn-ghost" type="button" :disabled="busy" @click="registerPasskey">{{ t('addPasskey') }}</button>
     </div>
     <Skeleton v-if="loading" :label="t('loadingPasskeys')" :lines="2" />
-    <div v-for="passkey in passkeys" :key="passkey.id" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 dark:border-gray-800 p-3">
+    <div v-for="passkey in passkeys" :key="passkey.id" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--c-border)] p-3">
       <div>
         <div class="font-medium">{{ passkey.name }}</div>
         <div class="text-xs text-[var(--c-text-muted)]">{{ passkey.deviceType === 'singleDevice' ? t('passkeySingleDevice') : t('passkeyMultiDevice') }} · {{ passkey.backedUp ? t('passkeySynced') : t('passkeyNotSynced') }}</div>

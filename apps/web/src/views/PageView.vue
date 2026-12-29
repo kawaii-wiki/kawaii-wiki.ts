@@ -253,14 +253,14 @@ onUnmounted(stopRealtime)
             <div class="flex items-center justify-between gap-3">
               <span>{{ t('readingWidth') }}</span>
               <div class="inline-flex rounded border border-[var(--c-border)] p-0.5">
-                <button class="rounded px-2 py-1" :class="reading.width.value === 'comfortable' ? 'bg-[var(--c-accent)] text-white' : ''" type="button" :aria-pressed="reading.width.value === 'comfortable'" @click="reading.setWidth('comfortable')">{{ t('narrow') }}</button>
-                <button class="rounded px-2 py-1" :class="reading.width.value === 'wide' ? 'bg-[var(--c-accent)] text-white' : ''" type="button" :aria-pressed="reading.width.value === 'wide'" @click="reading.setWidth('wide')">{{ t('wide') }}</button>
+                <button class="rounded px-2 py-1" :class="reading.width.value === 'comfortable' ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : ''" type="button" :aria-pressed="reading.width.value === 'comfortable'" @click="reading.setWidth('comfortable')">{{ t('narrow') }}</button>
+                <button class="rounded px-2 py-1" :class="reading.width.value === 'wide' ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : ''" type="button" :aria-pressed="reading.width.value === 'wide'" @click="reading.setWidth('wide')">{{ t('wide') }}</button>
               </div>
             </div>
             <div class="flex items-center justify-between gap-3">
               <span>{{ t('readingFontSize') }}</span>
               <div class="inline-flex rounded border border-[var(--c-border)] p-0.5">
-                <button v-for="size in readingFontSizes" :key="size.value" class="rounded px-2 py-1" :class="reading.fontSize.value === size.value ? 'bg-[var(--c-accent)] text-white' : ''" type="button" :aria-pressed="reading.fontSize.value === size.value" @click="reading.setFontSize(size.value)">{{ t(size.label) }}</button>
+                <button v-for="size in readingFontSizes" :key="size.value" class="rounded px-2 py-1" :class="reading.fontSize.value === size.value ? 'bg-[var(--c-accent)] text-[var(--c-on-accent)]' : ''" type="button" :aria-pressed="reading.fontSize.value === size.value" @click="reading.setFontSize(size.value)">{{ t(size.label) }}</button>
               </div>
             </div>
           </div>
@@ -290,7 +290,7 @@ onUnmounted(stopRealtime)
         v-html="renderedContent"
       ></div>
       <PageAttachments :assets="attachments" />
-      <section v-if="backlinks.length" class="mt-10 border-t border-gray-200 dark:border-gray-800 pt-5">
+      <section v-if="backlinks.length" class="mt-10 border-t border-[var(--c-border)] pt-5">
         <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('linkedFrom') }}</h2>
         <div class="mt-3 flex flex-wrap gap-2">
           <RouterLink

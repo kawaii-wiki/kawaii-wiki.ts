@@ -105,7 +105,7 @@ async function submit(): Promise<void> {
       <FormField :label="t('messageToReviewers')" for-id="review-message">
         <textarea id="review-message" v-model="message" class="input" rows="3" maxlength="2000"></textarea>
       </FormField>
-      <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <div class="flex flex-wrap justify-end gap-2">
         <button class="btn-ghost" type="button" :disabled="busy" @click="close">{{ t('cancel') }}</button>
         <button class="btn-primary" type="submit" :disabled="busy || loading">{{ t('submitForReview') }}</button>

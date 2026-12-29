@@ -90,7 +90,7 @@ async function disableTotp(): Promise<void> {
 
 <template>
   <div class="space-y-3">
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <p v-if="notice" class="text-sm text-emerald-700 dark:text-emerald-400">{{ notice }}</p>
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>

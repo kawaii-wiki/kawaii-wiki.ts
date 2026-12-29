@@ -82,7 +82,7 @@ async function decide(): Promise<void> {
       <FormField :label="t(text.comment)" for-id="review-comment">
         <textarea id="review-comment" v-model="comment" class="input" rows="4" maxlength="2000" :required="text.commentRequired"></textarea>
       </FormField>
-      <p v-if="error" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error }}</p>
+      <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <div class="flex flex-wrap justify-end gap-2">
         <button class="btn-ghost" type="button" :disabled="busy" @click="close">{{ t('cancel') }}</button>
         <button

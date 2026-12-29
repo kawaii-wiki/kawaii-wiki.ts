@@ -61,7 +61,7 @@ onUnmounted(() => {
               <kbd
                 v-for="k in s.keys"
                 :key="k"
-                class="rounded border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-1.5 py-0.5 text-xs font-mono"
+                class="rounded border border-[var(--c-border)] bg-[var(--c-surface-muted)] px-1.5 py-0.5 text-xs font-mono"
                 >{{ k }}</kbd
               >
             </span>

@@ -44,6 +44,7 @@ import {
 import { createBaseApp, type JwtVerifier } from './base.ts'
 import { pageSnapshot } from './representations.ts'
 import type { PageChangedAction, PageWriteEffectsInput } from './page-write.ts'
+import { createPageCommands } from './page-commands.ts'
 import { announceReviewReminder } from './review-events.ts'
 import { unrefTimer } from '../utils/timers.ts'
 import { createAdminRoutes } from './routes/admin.ts'
@@ -51,7 +52,9 @@ import { createAssetRoutes } from './routes/assets.ts'
 import { createAuthRoutes } from './routes/auth.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
 import { createGitRoutes } from './routes/git.ts'
+import { createMcpRoutes } from './routes/mcp.ts'
 import { createPageRoutes } from './routes/pages.ts'
+import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
 import { createNotificationRoutes } from './routes/notifications.ts'
 import { createRealtimeRoutes } from './routes/realtime.ts'
@@ -565,6 +568,10 @@ export const createApp = ({
     },
   })
 
+  const commandsFor = (auditData?: Record<string, unknown>) => createPageCommands({
+    services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation,
+  }, auditData)
+
   return createBaseApp({
     env,
     services,
@@ -595,7 +602,7 @@ export const createApp = ({
           description: 'The stable HTTP API for kawaii-wiki.ts v1.',
         },
       },
-      exclude: { paths: ['/assets/*', '/ui/*'] },
+      exclude: { paths: ['/assets/*', '/ui/*', '/api/mcp'] },
     }))
     .use(createSystemRoutes({
       env,
@@ -618,7 +625,7 @@ export const createApp = ({
     }))
     .use(createPageRoutes({
       logger,
-      collab,
+      commands: commandsFor(),
       emitPageChanged,
       pageWriteEffects,
       publishAutomation,
@@ -626,6 +633,19 @@ export const createApp = ({
     }))
     .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
+    .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))
+    .use(createMcpRoutes({
+      env,
+      services,
+      assetStorage,
+      logger,
+      version: APP_VERSION,
+      commandsFor,
+      createRateLimiter: createAppRateLimiter,
+      clientIp: (request, server) => clientIp(request, server, env.trustProxyHeaders),
+      allowComment: (request, server, { principal }) =>
+        commentLimiter.check(rateLimitKey(request, server, 'comment:create', principal)),
+    }))
     .use(createNotificationRoutes())
     .use(createTemplateRoutes({ logger }))
     .use(createExportImportRoutes({

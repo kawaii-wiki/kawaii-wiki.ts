@@ -157,17 +157,17 @@ function describeActions(rule: AutomationRuleView): string {
 <template>
   <section>
     <h2 class="text-lg font-semibold mb-3">{{ t('automationRules') }}</h2>
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
     <Skeleton v-if="loading" class="mb-3" :label="t('loadingAutomationRules')" :lines="3" />
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_24rem] gap-4">
       <div class="card overflow-hidden">
         <table class="w-full text-sm">
-          <thead class="text-left text-[var(--c-text-muted)] border-b border-gray-200 dark:border-gray-800">
+          <thead class="text-left text-[var(--c-text-muted)] border-b border-[var(--c-border)]">
             <tr><th class="p-3 font-medium">{{ t('rule') }}</th><th class="p-3 font-medium">{{ t('automationEffect') }}</th><th class="p-3 font-medium w-24">{{ t('actions') }}</th></tr>
           </thead>
           <tbody>
             <tr v-if="!rules.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="3">{{ t('noAutomationRulesYet') }}</td></tr>
-            <tr v-for="rule in rules" :key="rule.id" class="border-b border-gray-100 dark:border-gray-800/60 last:border-0">
+            <tr v-for="rule in rules" :key="rule.id" class="border-b border-[var(--c-border)] last:border-0">
               <td class="p-3">
                 <div class="font-medium">{{ rule.name }}</div>
                 <div class="text-xs text-[var(--c-text-muted)]">{{ describeConditions(rule) }}</div>

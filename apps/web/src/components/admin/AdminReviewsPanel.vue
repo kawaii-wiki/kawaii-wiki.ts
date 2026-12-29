@@ -85,7 +85,7 @@ function showGroup(value: string): void {
     <AdminAsyncState :error="error" :loading="loading" @retry="load(offset)" />
     <div class="card overflow-hidden">
       <table class="w-full text-sm">
-        <thead class="border-b border-gray-200 text-left text-[var(--c-text-muted)] dark:border-gray-800">
+        <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>
             <th class="p-3 font-medium">{{ t('page') }}</th>
             <th class="p-3 font-medium">{{ t('pageReview') }}</th>
@@ -101,7 +101,7 @@ function showGroup(value: string): void {
           <tr v-else-if="!pages.length">
             <td class="p-3 text-[var(--c-text-muted)]" colspan="5">{{ t('noPagesMatchFilters') }}</td>
           </tr>
-          <tr v-for="page in pages" :key="page.path" class="border-b border-gray-100 last:border-0 dark:border-gray-800/60">
+          <tr v-for="page in pages" :key="page.path" class="border-b border-[var(--c-border)] last:border-0">
             <td class="p-3">
               <RouterLink class="accent-text font-medium hover:underline" :to="'/' + page.path">{{ page.title }}</RouterLink>
               <div class="break-all font-mono text-xs text-[var(--c-text-muted)]">/{{ page.path }}</div>

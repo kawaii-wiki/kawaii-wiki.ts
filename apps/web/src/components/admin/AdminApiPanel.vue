@@ -35,7 +35,7 @@ const example = computed(() => `curl -H "Authorization: Bearer YOUR_API_KEY" \\\
             <h3 class="font-semibold">GraphQL</h3>
             <p class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('graphqlNotAvailableDescription') }}</p>
           </div>
-          <span class="shrink-0 whitespace-nowrap rounded-full bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-200">{{ t('notAvailable') }}</span>
+          <span class="shrink-0 whitespace-nowrap rounded-full bg-[var(--c-surface-muted)] px-2 py-1 text-xs font-semibold text-[var(--c-text)]">{{ t('notAvailable') }}</span>
         </div>
       </section>
     </div>

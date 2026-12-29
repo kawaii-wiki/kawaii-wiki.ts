@@ -63,6 +63,8 @@ export interface Principal {
   readonly role: Role
   readonly groups?: readonly string[]
   readonly policy?: PermissionPolicy
+  /** When set, the only actions possible, whatever the role, grants and rules allow. */
+  readonly limitedTo?: readonly Action[]
 }
 
 const MATRIX: Record<Role, ReadonlySet<Action>> = {
@@ -191,6 +193,9 @@ const roleAllows = (principal: Principal | null, action: Action): boolean => {
   return equivalentActions(action).some((candidate) => MATRIX[principal.role].has(candidate))
 }
 
+const withinLimit = (principal: Principal | null, action: Action): boolean =>
+  !principal?.limitedTo || equivalentActions(action).some((candidate) => principal.limitedTo!.includes(candidate))
+
 /** Anonymous users may read; authenticated users also receive optional policy grants/rules. */
 export const can = (
   principal: Principal | null,
@@ -198,6 +203,8 @@ export const can = (
   resource: PermissionResource = {},
   policy: PermissionPolicy | undefined = principal?.policy,
 ): boolean => {
+  if (!withinLimit(principal, action)) return false
+
   const rule = pageRuleDecision(principal, action, resource.path, policy)
   if (rule === 'deny') return false
   if (rule === 'allow') return true

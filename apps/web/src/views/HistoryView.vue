@@ -123,7 +123,7 @@ watch(path, load, { immediate: true })
       </button>
     </div>
 
-    <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <Skeleton v-if="loading" :label="t('loadingHistory')" title :lines="5" />
 
     <div v-else class="grid grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)] gap-5">
@@ -131,8 +131,8 @@ watch(path, load, { immediate: true })
         <button
           v-for="revision in revisions"
           :key="revision.id"
-          class="w-full text-left rounded-md px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
-          :class="revision.id === selectedId ? 'bg-gray-100 dark:bg-gray-800' : ''"
+          class="w-full text-left rounded-md px-3 py-2 hover:bg-[var(--c-surface-muted)]"
+          :class="revision.id === selectedId ? 'bg-[var(--c-surface-muted)]' : ''"
           type="button"
           @click="selectedId = revision.id"
         >
@@ -146,7 +146,7 @@ watch(path, load, { immediate: true })
       </aside>
 
       <section class="card overflow-hidden">
-        <div class="border-b border-gray-200 dark:border-gray-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="border-b border-[var(--c-border)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
             <h2 class="font-semibold truncate">{{ selectedRevision?.title ?? page?.title ?? t('currentPage') }}</h2>
             <p v-if="selectedRevision" class="text-xs text-[var(--c-text-muted)]">
@@ -174,11 +174,11 @@ watch(path, load, { immediate: true })
           </label>
           <SegmentedControl v-model="diffMode" :options="diffModes" :label="t('diffLayout')" />
         </div>
-        <pre v-if="diffMode === 'unified'" class="m-0 max-h-[70vh] overflow-auto whitespace-pre-wrap p-4 text-sm leading-6"><template v-for="(part, index) in diff" :key="index"><component
+        <pre v-if="diffMode === 'unified'" tabindex="0" role="region" :aria-label="t('changes')" class="m-0 max-h-[70vh] overflow-auto whitespace-pre-wrap p-4 text-sm leading-6"><template v-for="(part, index) in diff" :key="index"><component
           :is="part.added ? 'ins' : part.removed ? 'del' : 'span'"
           :class="part.added ? 'history-added' : part.removed ? 'history-removed' : 'history-same'"
         >{{ part.value }}</component></template></pre>
-        <div v-else class="grid max-h-[70vh] divide-y divide-[var(--c-border)] overflow-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+        <div v-else tabindex="0" role="region" :aria-label="t('changes')" class="grid max-h-[70vh] divide-y divide-[var(--c-border)] overflow-auto sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           <section><h3 class="sticky top-0 bg-[var(--c-surface-muted)] px-3 py-2 text-xs font-semibold">{{ selectedRevision?.title || t('from') }}</h3><pre class="m-0 whitespace-pre-wrap p-3 text-sm">{{ selectedRevision?.content }}</pre></section>
           <section><h3 class="sticky top-0 bg-[var(--c-surface-muted)] px-3 py-2 text-xs font-semibold">{{ compareRevision?.title || t('currentPage') }}</h3><pre class="m-0 whitespace-pre-wrap p-3 text-sm">{{ newerContent }}</pre></section>
         </div>

@@ -6,7 +6,7 @@ import { reviewStateLabel } from '@/lib/labels'
 defineProps<{ review: ReviewSummary }>()
 
 const tone: Record<ReviewState, string> = {
-  draft: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200',
+  draft: 'bg-[var(--c-surface-muted)] text-[var(--c-text)]',
   'in-review': 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
   approved: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
   verified: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',

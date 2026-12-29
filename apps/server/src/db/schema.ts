@@ -171,6 +171,39 @@ export const apiKeys = sqliteTable(
   ],
 )
 
+// Keys that people make for themselves. `scopes` is a JSON array; `issued_at` is
+// when the current secret was made. Apart from `api_keys` on purpose: a server
+// version that does not know these keys must not take them for role keys.
+export const personalApiKeys = sqliteTable(
+  'personal_api_keys',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    name: text('name').notNull(),
+    keyHash: text('key_hash').notNull().unique(),
+    scopes: text('scopes').notNull(),
+    expiresAt: integer('expires_at'),
+    lastUsedAt: integer('last_used_at'),
+    revokedAt: integer('revoked_at'),
+    issuedAt: integer('issued_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('personal_api_keys_user_idx').on(t.userId)],
+)
+
+// Changes already made for a client-chosen key, so that a repeated request does
+// not repeat them. `result` is null while the change is being made.
+export const idempotencyKeys = sqliteTable(
+  'idempotency_keys',
+  {
+    id: text('id').primaryKey(),
+    requestHash: text('request_hash').notNull(),
+    result: text('result'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('idempotency_keys_created_idx').on(t.createdAt)],
+)
+
 export const groups = sqliteTable('groups', {
   id: text('id').primaryKey(),
   key: text('key').notNull().unique(),

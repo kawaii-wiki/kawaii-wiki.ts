@@ -108,7 +108,7 @@ async function remove(policy: ReviewPolicyView): Promise<void> {
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div class="card overflow-hidden self-start">
         <table class="w-full text-sm">
-          <thead class="border-b border-gray-200 text-left text-[var(--c-text-muted)] dark:border-gray-800">
+          <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
             <tr>
               <th class="p-3 font-medium">{{ t('policyPath') }}</th>
               <th class="p-3 font-medium">{{ t('policyRules') }}</th>
@@ -118,7 +118,7 @@ async function remove(policy: ReviewPolicyView): Promise<void> {
           </thead>
           <tbody>
             <tr v-if="!policies.length"><td class="p-3 text-[var(--c-text-muted)]" colspan="4">{{ t('noReviewPoliciesYet') }}</td></tr>
-            <tr v-for="policy in policies" :key="policy.id" class="border-b border-gray-100 last:border-0 dark:border-gray-800/60">
+            <tr v-for="policy in policies" :key="policy.id" class="border-b border-[var(--c-border)] last:border-0">
               <td class="min-w-32 break-words p-3 font-medium">{{ pathLabel(policy) }}</td>
               <td class="p-3 text-[var(--c-text-muted)]">
                 <p>{{ t('approvalsNeeded', { count: policy.requiredApprovals }) }}</p>
@@ -166,7 +166,7 @@ async function remove(policy: ReviewPolicyView): Promise<void> {
         <FormField :label="t('remindDays')" for-id="policy-remind">
           <input id="policy-remind" v-model.number="form.remindDays" class="input" type="number" min="0" max="365" required />
         </FormField>
-        <p v-if="formError" class="text-sm text-red-600 dark:text-red-400" role="alert">{{ formError }}</p>
+        <p v-if="formError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ formError }}</p>
         <div class="flex flex-wrap gap-2">
           <button class="btn-primary" type="submit" :disabled="saving">{{ t('saveReviewPolicy') }}</button>
           <button v-if="form.id" class="btn-ghost" type="button" :disabled="saving" @click="resetForm">{{ t('cancel') }}</button>

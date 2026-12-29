@@ -457,6 +457,7 @@ export const en = {
   saved: 'Saved',
   saving: 'Saving...',
   search: 'Search...',
+  searchHeading: 'Search',
   searchReady: 'Search-ready',
   searchReadyDescription: 'Pick the tokenizer before content is indexed.',
   searchSyntax: 'Search syntax',
@@ -693,6 +694,28 @@ export const en = {
   profileNotFound: 'Profile not found',
   recentPages: 'Recent pages',
 
+  // API keys for programs that act for a person
+  apiKeyLifetime: 'Valid for',
+  apiKeyScopes: 'What the key allows',
+  apiKeyScopesHint: 'The key never allows more than you may do yourself.',
+  keyNameHint: 'For example the program that will use it.',
+  lifetimeDays: '{count} days',
+  lifetimeUnlimited: 'Until revoked',
+  mcpAddress: 'MCP server address',
+  mcpAddressHint: 'Enter this address in your program and send the secret of a key as a Bearer token.',
+  personalApiKeysDescription: 'With a key, a program that supports MCP can read this wiki for you, and change it if you allow that.',
+  replaceSecret: 'Replace secret',
+  replaceSecretConfirm: 'Replace the secret of "{name}"? Programs that use the current one lose access at once.',
+  scopeAlwaysAllowed: '{scope} (always allowed)',
+  scopeAssetRead: 'Read attachments',
+  scopeCommentRead: 'Read comments',
+  scopeCommentWrite: 'Write comments',
+  scopeMemberRead: 'See the names of authors and page owners',
+  scopePageDelete: 'Move pages to the trash',
+  scopePageRead: 'Read pages',
+  scopePageWrite: 'Create, change and move pages, and read drafts',
+  scopeSearchRead: 'Search pages',
+
   // Editor
   collabConnecting: 'connecting...',
   collabLeft: 'Shared editing ended, so you are now editing on your own. Your text is still here, and saving checks for changes by other people.',
@@ -926,6 +949,7 @@ export const en = {
 
   // Admin: account security
   accountSecurity: 'Account security',
+  adminPersonalApiKeysDescription: 'Keys that members made for programs on their profile page.',
   addLink: 'Add link',
   addPasskey: 'Add passkey',
   apiKeyActive: 'Active',
@@ -962,6 +986,7 @@ export const en = {
   passkeySingleDevice: 'Single device',
   passkeySynced: 'Synced',
   passwordUpdated: 'Password updated',
+  personalApiKeys: 'Personal API keys',
   profile: 'Profile',
   profileBio: 'Profile bio',
   profileBioPlaceholder: 'Profile bio (Markdown)',

@@ -20,7 +20,7 @@ const fileKind = (asset: AssetView): string =>
 </script>
 
 <template>
-  <section id="attachments" v-if="loading || assets.length || props.showEmpty" class="mt-10 border-t border-gray-200 pt-5 dark:border-gray-800">
+  <section id="attachments" v-if="loading || assets.length || props.showEmpty" class="mt-10 border-t border-[var(--c-border)] pt-5">
     <h2 class="text-sm font-semibold uppercase tracking-wide text-[var(--c-text-muted)]">{{ t('attachments') }}</h2>
     <Skeleton v-if="loading" class="mt-3" :label="t('loadingAttachments')" :lines="2" />
     <p v-else-if="!assets.length" class="mt-3 text-sm text-[var(--c-text-muted)]">{{ t('noPageAttachments') }}</p>
@@ -31,17 +31,17 @@ const fileKind = (asset: AssetView): string =>
         :href="asset.url"
         target="_blank"
         rel="noopener noreferrer"
-        class="accent-border-hover group flex min-w-0 items-center gap-3 rounded-md border border-gray-200 p-2 dark:border-gray-800"
+        class="accent-border-hover group flex min-w-0 items-center gap-3 rounded-md border border-[var(--c-border)] p-2"
       >
         <img
           v-if="asset.mime.startsWith('image/')"
           :src="asset.url"
           :alt="asset.filename"
-          class="h-12 w-12 shrink-0 rounded bg-gray-100 object-cover dark:bg-gray-900"
+          class="h-12 w-12 shrink-0 rounded bg-[var(--c-surface-muted)] object-cover"
         />
         <span
           v-else
-          class="flex h-12 w-12 shrink-0 items-center justify-center rounded bg-gray-100 text-xs font-semibold text-[var(--c-text-muted)] dark:bg-gray-900"
+          class="flex h-12 w-12 shrink-0 items-center justify-center rounded bg-[var(--c-surface-muted)] text-xs font-semibold text-[var(--c-text-muted)]"
         >
           {{ fileKind(asset) }}
         </span>

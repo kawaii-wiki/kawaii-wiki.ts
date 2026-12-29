@@ -15,6 +15,7 @@ import type { AutomationEvent } from '../services/webhooks.ts'
 import { createGitSyncHandlers } from '../storage/git-sync.ts'
 import { createApp, type App } from './app.ts'
 import { createSqliteDatabaseAdapter } from './database-adapter.ts'
+import { callTool } from './mcp-test-support.ts'
 import { announceReviewReminder } from './review-events.ts'
 import { testEnv } from './test-support.ts'
 
@@ -89,7 +90,7 @@ const createWiki = async () => {
       .filter(({ kind }: { kind: string }) => kind === 'review')
       .map(({ payload }: { payload: { event: string } }) => payload)
 
-  return { db, services, admin, editor, register, request, send, status, error, addPage, reviewOf, summaryOf, submit, decide, refusal, auditOf, notificationsOf }
+  return { app, db, services, admin, editor, register, request, send, status, error, addPage, reviewOf, summaryOf, submit, decide, refusal, auditOf, notificationsOf }
 }
 
 type Wiki = Awaited<ReturnType<typeof createWiki>>
@@ -180,6 +181,16 @@ describe('review workflow', () => {
   }, TIMEOUT_MS)
 })
 
+/** An MCP client changes `docs/a` with a personal API key of the account. */
+const changeByTool = async (wiki: Wiki, owner: Account, content: string): Promise<void> => {
+  const { secret, apiKey } = await wiki.send('POST', '/api/me/api-keys', owner, { name: 'client', scopes: ['page:read', 'page:write'], expiresAt: null })
+  const { page } = await wiki.send('GET', '/api/page?path=docs/a', owner)
+  const { refusal } = await callTool(wiki, { id: apiKey.id, secret }, 'update_page', {
+    path: 'docs/a', content, expectedUpdatedAt: page.updatedAt, idempotencyKey: crypto.randomUUID(),
+  })
+  expect(refusal).toBeNull()
+}
+
 describe('any change of the text ends the approval', () => {
   const gitSync = (services: Services) => createGitSyncHandlers({ services, bus: createEventBus() })
   const markdown = (content: string): FormData => {
@@ -197,6 +208,7 @@ describe('any change of the text ends the approval', () => {
       const { secret } = await send('POST', '/api/admin/api-keys', admin, { name: 'ci', role: 'editor' })
       return send('PUT', '/api/page?path=docs/a', { id: 'key', token: secret }, { content: 'Changed' })
     },
+    'a tool of the MCP server': (wiki, writer) => changeByTool(wiki, writer, 'Changed'),
     'an autosave of shared editing': async ({ services }) => services.pages.saveContent('docs/a', 'Changed', system),
     'a Markdown import': ({ send }, writer) => send('POST', '/api/import/markdown', writer, { path: 'docs/a', content: 'Changed' }),
     'a bulk import': ({ send }, writer) => send('POST', '/api/import/bulk', writer, markdown('Changed')),
@@ -330,6 +342,16 @@ describe('who may approve', () => {
     expect((await verify(wiki, wiki.admin, wiki.admin, 'docs/a')).state).toBe('verified')
   }, TIMEOUT_MS)
 
+  test('a person who changed the page with a personal API key is an author', async () => {
+    const wiki = await createWiki()
+    const [writer, helper, reviewer] = [await wiki.editor('Writer'), await wiki.editor('Helper'), await wiki.editor('Reviewer')]
+    await wiki.addPage(writer, { path: 'docs/a' })
+    await changeByTool(wiki, helper, 'Better text')
+    await wiki.submit(writer, 'docs/a')
+    expect((await wiki.refusal('approve', helper, 'docs/a')).kind).toBe('forbidden')
+    expect((await wiki.decide('approve', reviewer, 'docs/a')).review.state).toBe('verified')
+  }, TIMEOUT_MS)
+
   test('API keys neither submit nor decide', async () => {
     const wiki = await createWiki()
     const writer = await wiki.editor('Writer')
@@ -341,6 +363,11 @@ describe('who may approve', () => {
     expect((await wiki.refusal('approve', key, 'docs/a')).kind).toBe('forbidden')
     expect((await wiki.send('GET', '/api/reviews/waiting', key)).reviews).toEqual([])
     expect((await wiki.reviewOf('docs/a', key)).actions).toEqual([])
+
+    const reviewer = await wiki.editor('Reviewer')
+    const own = await wiki.send('POST', '/api/me/api-keys', reviewer, { name: 'client', scopes: ['page:read', 'page:write'], expiresAt: null })
+    const { revisionId } = (await wiki.summaryOf('docs/a'))!
+    expect((await wiki.error('POST', '/api/page/review/approve', { id: 'key', token: own.secret }, { path: 'docs/a', revisionId })).kind).toBe('unauthorized')
   }, TIMEOUT_MS)
 
   test('a policy decides on reviewers and approvals, and named groups are asked', async () => {

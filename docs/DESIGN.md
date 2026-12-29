@@ -217,8 +217,9 @@ clear a flag, so a new one cannot forget it.
   `page_review_reminders` decides which one sends it, and is stored together with
   the notifications. If that instance stops before it told the webhooks, another
   one does so after five minutes under the same event id.
-- Changes by API keys, Git sync, and automation have no person behind them. They
-  end an approval like any other change, but exclude nobody from the next review.
+- Changes by the API keys of a site, Git sync, and automation have no person
+  behind them. They end an approval like any other change, but exclude nobody
+  from the next review. A change with a personal API key counts as its owner's.
 - Review policies are part of the administration of a site, like page rules. A
   site export does not contain them; a database backup does.
 

@@ -94,7 +94,7 @@ async function save(): Promise<void> {
 <template>
   <section>
     <h2 class="mb-3 text-lg font-semibold">{{ t('sitePolicy') }}</h2>
-    <p v-if="error" class="mb-3 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" class="mb-3 text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     <p v-if="notice" class="mb-3 text-sm text-emerald-700 dark:text-emerald-300">{{ notice }}</p>
     <Skeleton v-if="loading" class="mb-3" :label="t('loadingSitePolicy')" :lines="4" />
 

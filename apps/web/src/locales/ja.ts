@@ -456,6 +456,7 @@ export const ja = {
   saved: '保存済み',
   saving: '保存中...',
   search: '検索...',
+  searchHeading: '検索',
   searchReady: '検索の準備',
   searchReadyDescription: 'コンテンツを登録する前に検索方式を選びます。',
   searchSyntax: '検索構文',
@@ -692,6 +693,28 @@ export const ja = {
   profileNotFound: 'プロフィールが見つかりません',
   recentPages: '最近のページ',
 
+  // API keys for programs that act for a person
+  apiKeyLifetime: '有効期間',
+  apiKeyScopes: 'このキーで許可すること',
+  apiKeyScopesHint: 'あなた自身の権限を超える操作は、どのキーでもできません。',
+  keyNameHint: '使うプログラムの名前などを付けます。',
+  lifetimeDays: '{count}日',
+  lifetimeUnlimited: '無効にするまで',
+  mcpAddress: 'MCPサーバーのアドレス',
+  mcpAddressHint: 'プログラムにこのアドレスを登録し、キーのシークレットをBearerトークンとして送ります。',
+  personalApiKeysDescription: 'キーを作ると、MCPに対応したプログラムがあなたの代わりにこのWikiを読めます。許可すれば変更もできます。',
+  replaceSecret: 'シークレットを交換',
+  replaceSecretConfirm: '「{name}」のシークレットを交換しますか？ 今のシークレットを使っているプログラムは、すぐに接続できなくなります。',
+  scopeAlwaysAllowed: '{scope}（常に許可）',
+  scopeAssetRead: '添付ファイルを読む',
+  scopeCommentRead: 'コメントを読む',
+  scopeCommentWrite: 'コメントを書く',
+  scopeMemberRead: '作成者とページ担当者の名前を見る',
+  scopePageDelete: 'ページをゴミ箱に移す',
+  scopePageRead: 'ページを読む',
+  scopePageWrite: 'ページを作成・変更・移動し、下書きを読む',
+  scopeSearchRead: 'ページを検索する',
+
   // Editor
   collabConnecting: '接続しています...',
   collabLeft: '共同編集が終了したため、一人での編集に切り替えました。入力した内容は残っています。保存するときに、ほかの人の変更がないか確認します。',
@@ -925,6 +948,7 @@ export const ja = {
 
   // Admin: account security
   accountSecurity: 'アカウントのセキュリティ',
+  adminPersonalApiKeysDescription: 'メンバーが自分のプロフィールページで、プログラム用に作ったキーです。',
   addLink: 'リンクを追加',
   addPasskey: 'パスキーを追加',
   apiKeyActive: '有効',
@@ -961,6 +985,7 @@ export const ja = {
   passkeySingleDevice: 'この端末専用',
   passkeySynced: '同期済み',
   passwordUpdated: 'パスワードを更新しました',
+  personalApiKeys: '個人用APIキー',
   profile: 'プロフィール',
   profileBio: '自己紹介',
   profileBioPlaceholder: '自己紹介（Markdownを使えます）',
