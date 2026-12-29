@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  API_KEY_SCOPES,
+  actionsOfScopes,
   can,
   normalizePath,
   renderMarkdown,
@@ -17,6 +19,8 @@ import {
   isErr,
   parseJsonStringArray,
   requirePermission,
+  type Action,
+  type Principal,
 } from './index.ts'
 
 describe('slug', () => {
@@ -524,6 +528,25 @@ describe('permissions', () => {
       ok: false,
       error: { kind: 'forbidden' },
     })
+  })
+
+  test('a limit takes away and never adds, whatever rules and grants say', () => {
+    const allow = (action: Action) => ({ subjectType: 'user' as const, subjectId: 'a', action, effect: 'allow' as const })
+    const policy = {
+      grants: [allow('admin:access')],
+      pageRules: [{ ...allow('page:delete'), matcher: 'prefix' as const, pattern: 'docs' }],
+    }
+    const admin: Principal = { id: 'a', role: 'admin', policy, limitedTo: actionsOfScopes(['page:read', 'member:read']) }
+    expect(can(admin, 'page:read', { path: 'docs/a' })).toBe(true)
+    for (const action of ['admin:access', 'page:delete', 'page:update', 'comment:read', 'search:read'] as const) {
+      expect(can(admin, action, { path: 'docs/a' })).toBe(false)
+    }
+    const viewer: Principal = { id: 'v', role: 'viewer', limitedTo: actionsOfScopes(API_KEY_SCOPES) }
+    expect(can(viewer, 'comment:write')).toBe(true)
+    expect(can(viewer, 'page:update')).toBe(false)
+    expect(can({ ...viewer, role: 'editor' }, 'page:move')).toBe(true)
+    expect(can({ ...viewer, role: 'admin' }, 'admin:access')).toBe(false)
+    expect(can({ ...viewer, limitedTo: [] }, 'page:read')).toBe(false)
   })
 })
 
