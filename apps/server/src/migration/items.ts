@@ -3,9 +3,8 @@ import type {
   ContentOriginRecord,
   ContentOriginRepository,
   MigrationItemChanges,
-  MigrationItemKind,
+  MigrationItemFilter,
   MigrationItemRecord,
-  MigrationItemState,
   MigrationRepository,
 } from '../repositories/migrations.ts'
 import { errorText } from './errors.ts'
@@ -27,12 +26,11 @@ export interface ItemDeps {
 
 export interface ItemWork {
   /**
-   * Works on all items of these states in the order of the source. When an item
-   * makes the job fail again and again, `giveUp` marks it and the job goes on.
+   * Works on all these items in the order of the source. When an item makes the
+   * job fail again and again, `giveUp` marks it and the job goes on.
    */
   each(
-    kind: MigrationItemKind,
-    states: readonly MigrationItemState[],
+    filter: MigrationItemFilter,
     work: (item: MigrationItemRecord) => Promise<void>,
     giveUp: (item: MigrationItemRecord) => MigrationItemChanges,
   ): Promise<void>
@@ -42,7 +40,7 @@ export interface ItemWork {
   saveOrigin(item: MigrationItemRecord, kind: 'page' | 'asset', targetVersion: number, appliedHash: string): Promise<void>
   removeOrigin(item: MigrationItemRecord): Promise<void>
   /** The same for every attempt, so that a webhook gets the event once. */
-  eventId(item: MigrationItemRecord, phase: 'apply' | 'rollback'): string
+  eventId(item: MigrationItemRecord, change: 'apply' | 'rollback' | `links:${string}`): string
 }
 
 export const createItemWork = (run: JobRun, { jobs, origins }: ItemDeps): ItemWork => {
@@ -63,9 +61,9 @@ export const createItemWork = (run: JobRun, { jobs, origins }: ItemDeps): ItemWo
   }
   return {
     change,
-    async each(kind, states, work, giveUp) {
+    async each(filter, work, giveUp) {
       for (let after = -1; ;) {
-        const items = await jobs.listItems(run.job.id, { kind, states }, { after, limit: BATCH })
+        const items = await jobs.listItems(run.job.id, filter, { after, limit: BATCH })
         for (const { id, position } of items) {
           await run.pause()
           const item = await jobs.findItem(id)
@@ -93,6 +91,6 @@ export const createItemWork = (run: JobRun, { jobs, origins }: ItemDeps): ItemWo
       importedAt: Date.now(),
     }),
     removeOrigin: (item) => origins.remove(originIdOf(source, item.externalId)),
-    eventId: (item, phase) => `migration:${sha256Hex(`${item.id}:${phase}`)}`,
+    eventId: (item, change) => `migration:${sha256Hex(`${item.id}:${change}`)}`,
   }
 }

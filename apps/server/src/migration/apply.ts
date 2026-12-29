@@ -12,7 +12,7 @@ import type { PageRecord } from '../repositories/pages.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { PageContent, PageDecision, Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
-import { parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import { fidelityOf, parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 
 /** How often a page is planned again because someone was faster. */
@@ -20,6 +20,9 @@ const MAX_PLANS = 3
 /** No page has this version: whoever wrote it, it was not this job. */
 const UNKNOWN_VERSION = -1
 const UNFINISHED = ['staged', 'writing', 'written'] as const
+
+/** Noted before a page gets links whose targets came later, and gone afterwards. */
+const LINKS_PENDING = { reason: 'links-pending', message: 'Links to items that came later may be missing on this page.' } as const
 
 const failureOf = (error: AppError): MigrationItemChanges => ({
   state: 'failed',
@@ -109,6 +112,12 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     }
   }
 
+  /** An automation rule may have changed labels or the status by now. That still belongs to the import. */
+  const noteFinalVersion = async (item: MigrationItemRecord, content: PageContent): Promise<void> => {
+    const page = await target.pageById(item.targetId)
+    if (page && hasText(page, content)) await work.saveOrigin(item, 'page', page.updatedAt, content.hash)
+  }
+
   const finishPage = async (item: MigrationItemRecord, repeated: boolean): Promise<void> => {
     const content = await planner.contentOf(item)
     const page = await target.pageById(item.targetId)
@@ -122,9 +131,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
         const { reviews } = parseJson<StagedPage>(item.data)
         if (reviews?.length) await target.addReviews(page, reviews, principal)
       }
-      // An automation rule may have changed labels or the status. That still belongs to the import.
-      const after = await target.pageById(item.targetId)
-      if (after && page.updatedAt === version && hasText(after, content)) await work.saveOrigin(item, 'page', after.updatedAt, content.hash)
+      if (page.updatedAt === version) await noteFinalVersion(item, content)
     }
     await work.change(item, { state: 'applied' })
   }
@@ -163,6 +170,38 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     await deps.files.removeFile(run.job.sourceKey, item.id)
   }
 
-  await work.each('asset', UNFINISHED, applyAsset, giveUp)
-  await work.each('page', UNFINISHED, applyPage, giveUp)
+  /** Another attempt may have brought what a page could not link to when it was written. */
+  const mendLinks = async (start: MigrationItemRecord): Promise<void> => {
+    const content = await planner.contentOf(start)
+    if (content.issues.length >= start.issueCount) return
+    const origin = await work.originOf(start)
+    const page = await target.pageById(start.targetId)
+    if (!page || page.lifecycle !== 'active' || origin?.jobId !== run.job.id || origin.targetId !== page.id) return
+    const { content: text, coverUrl = page.coverUrl } = content.input
+    const isPending = start.reason === LINKS_PENDING.reason
+    const isMended = isPending && page.content === text && page.coverUrl === coverUrl
+    // Whoever has changed the page since then decides about its links, too.
+    if (!isMended && page.updatedAt !== origin.targetVersion) return
+
+    const item = await work.change(start, LINKS_PENDING)
+    let mended = page
+    if (!isMended) {
+      const result = await target.updatePage(page, { content: text, coverUrl }, principal)
+      if (!result.ok) return
+      mended = result.value
+    }
+    await work.saveOrigin(item, 'page', mended.updatedAt, content.hash)
+    await target.announcePage({
+      action: 'updated', path: mended.path, page: mended, jobId: run.job.id, eventId: work.eventId(item, `links:${content.hash}`), repeated: isMended,
+    }, principal)
+    await noteFinalVersion(item, content)
+    await work.change(item, {
+      issues: JSON.stringify(content.issues), issueCount: content.issues.length, fidelity: fidelityOf(content.issues),
+      ...(isPending ? { reason: null, message: null } : { reason: start.reason, message: start.message }),
+    })
+  }
+
+  await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
+  await work.each({ kind: 'page', states: UNFINISHED }, applyPage, giveUp)
+  await work.each({ kind: 'page', states: ['applied'], withIssues: true }, mendLinks, () => LINKS_PENDING)
 }

@@ -3,11 +3,13 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { err, internal } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
 import {
   createTestProcess, createTestWiki, PNG, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess, type TestWiki,
 } from './test-support.ts'
+import type { MigrationTarget } from './target.ts'
 
 const TIMEOUT_MS = 120_000
 const open: Array<{ db: DB; dir: string }> = []
@@ -160,6 +162,86 @@ describe.each(['before', 'after'] as const)('a process that dies %s any of its c
     }
   }, TIMEOUT_MS)
 })
+
+/** Lets a method of the wiki fail, or do more than it should. */
+const withTarget = (change: (target: MigrationTarget) => Partial<MigrationTarget>): ProcessOptions['wrap'] => (part, name) =>
+  (name === 'target' ? { ...part, ...change(part as unknown as MigrationTarget) } : part)
+
+describe('items that came only with another attempt', () => {
+  const LINKED = zipOf({
+    'a.md': '---\ntitle: A\ncoverUrl: x.png\n---\n![x](x.png) [Late](late.md) [Gone](gone.md)', 'edited.md': '![x](x.png)', 'late.md': 'Late', 'x.png': PNG,
+  })
+  const away = err(internal('The storage is away'))
+  /** The file and one page cannot be stored at first, so two pages get links that lead nowhere. */
+  const applyInPart = async (wiki: Wiki): Promise<string> => {
+    const process = createTestProcess(wiki, {
+      wrap: withTarget((target) => ({
+        createAsset: async () => away,
+        createPage: async (id, input, principal) => (input.path === 'late' ? away : await target.createPage(id, input, principal)),
+      })),
+    })
+    // Links to a page that is still to be written count as good, so it has to come first.
+    const { id } = await stageArchive(process, LINKED)
+    wiki.db.$client.exec("UPDATE migration_items SET position = CASE target_path WHEN 'late' THEN 0 ELSE position + 10 END")
+    expect(await run(process, id, 'apply')).toMatchObject({ outcome: 'partial', retryable: 2 })
+    valueOf(await wiki.services.pages.update('edited', { content: 'By a person ![x](x.png)' }, wiki.admin))
+    return id
+  }
+  const textOf = async ({ services }: Wiki, path: string): Promise<string> => valueOf(await services.pages.getByPath(path)).content
+
+  test('get the links of the pages that nobody has changed since', async () => {
+    const wiki = await createWiki()
+    const id = await applyInPart(wiki)
+    expect(await textOf(wiki, 'a')).toBe('![x](x.png) [Late](late.md) [Gone](gone.md)')
+    wiki.announcements.length = 0
+    const process = createTestProcess(wiki)
+    expect(await run(process, id, 'resume')).toMatchObject({ outcome: 'lossy', summary: { pages: { created: 3, lossy: 2 }, assets: { created: 1 } } })
+    expect(await textOf(wiki, 'a')).toMatch(/^!\[x\]\(\/assets\/[\w-]+\.png\) \[Late\]\(\/late\) \[Gone\]\(gone\.md\)$/)
+    expect(valueOf(await wiki.services.pages.getByPath('a')).coverUrl).toStartWith('/assets/')
+    expect(await textOf(wiki, 'edited')).toBe('By a person ![x](x.png)')
+    expect(wiki.announcements.map(({ action, path }) => `${action} ${path}`.trim())).toEqual(['asset.uploaded', 'created late', 'updated a'])
+    const items = valueOf(await process.service.items(id, { withIssues: true }, { limit: 10, offset: 0 }))
+    expect(items.map(({ path, reason, issues }) => [path, reason, issues.map(({ position }) => position)])).toEqual([['a', null, ['gone.md']], ['edited', null, ['x.png']]])
+  }, TIMEOUT_MS)
+
+  test.each(['before', 'after'] as const)('are linked and taken back once when the process dies %s any of its calls', async (when) => {
+    for (let call = 1; ; call += 1) {
+      const wiki = await createWiki()
+      const id = await applyInPart(wiki)
+      wiki.announcements.length = 0
+      const process = createTestProcess(wiki)
+      valueOf(await process.service.resume(id, wiki.admin))
+      const wasKilled = await workUntilKilled(wiki, id, call, when)
+      expect(await textOf(wiki, 'a')).toMatch(/^!\[x\]\(\/assets\/[\w-]+\.png\) \[Late\]\(\/late\) \[Gone\]\(gone\.md\)$/)
+      expect(rows(wiki, "SELECT count(*) AS n FROM page_revisions r JOIN pages p ON p.id = r.page_id WHERE p.path = 'a'")).toEqual([{ n: 2 }])
+      expectOneEventEach(wiki, 3)
+      expect(await run(process, id, 'rollBack')).toMatchObject({ outcome: 'partial', summary: { pages: { withdrawn: 2, kept: 1 }, assets: { withdrawn: 1 } } })
+      expect(rows(wiki, 'SELECT path FROM pages')).toEqual([{ path: 'edited' }])
+      if (!wasKilled) return
+    }
+  }, TIMEOUT_MS)
+})
+
+test('a page that people move while its import is interrupted is theirs', async () => {
+  const wiki = await createWiki()
+  const wrap = withTarget((target) => ({
+    createPage: async (id, input, principal) => {
+      await target.createPage(id, input, principal)
+      valueOf(await wiki.services.pages.move('a', 'theirs', wiki.admin))
+      throw new Error('The connection was lost')
+    },
+  }))
+  const { id } = await stageArchive(createTestProcess(wiki), zipOf({ 'a.md': 'Imported' }))
+  const process = createTestProcess(wiki)
+  valueOf(await process.service.apply(id, true, wiki.admin))
+  await workOff(createTestProcess(wiki, { wrap }))
+  leaseRunsOut(wiki)
+  await workOff(process)
+  expect(valueOf(await process.service.get(id))).toMatchObject({ status: 'done', outcome: 'complete' })
+  expect(rows(wiki, 'SELECT path FROM pages ORDER BY path')).toEqual([{ path: 'a' }, { path: 'theirs' }])
+  await run(process, id, 'rollBack')
+  expect(rows(wiki, 'SELECT path FROM pages')).toEqual([{ path: 'theirs' }])
+}, TIMEOUT_MS)
 
 describe('several processes', () => {
   test('share the jobs and never work on the same one', async () => {

@@ -125,6 +125,6 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   }
 
   // Pages first: a file is only taken back when no page uses it any more.
-  await work.each('page', TO_WITHDRAW, withdrawPage, giveUp)
-  await work.each('asset', TO_WITHDRAW, withdrawAsset, giveUp)
+  await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
+  await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
 }
