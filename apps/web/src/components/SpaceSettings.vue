@@ -37,6 +37,7 @@ const error = ref<string | null>(null)
 const isPersonal = computed(() => props.space.type === 'personal')
 const isDefault = computed(() => props.space.type === 'default')
 const isActive = computed(() => props.space.state === 'active')
+const closes = computed(() => access.value === 'members' && props.space.access !== 'members')
 
 watch(() => props.space, (space) => {
   name.value = space.name
@@ -46,6 +47,9 @@ watch(() => props.space, (space) => {
   publicSharing.value = space.publicSharing
   ownerId.value = space.owner?.id ?? ''
 }, { immediate: true })
+
+// Closing the space turns public links off, unless somebody ticks them again on purpose.
+watch(closes, (value) => { publicSharing.value = value ? false : props.space.publicSharing })
 
 watch(() => props.space.key, async (key) => {
   if (isPersonal.value) return
@@ -71,17 +75,23 @@ async function run(change: () => Promise<unknown>, message: string): Promise<boo
   }
 }
 
+const accessQuestion = (space: SpaceView): string => {
+  if (!closes.value) return t('openSpaceConfirm', { name: space.name })
+  const links = publicSharing.value ? [t('closeSpaceKeepsLinks')] : space.publicSharing ? [t('closeSpaceEndsLinks')] : []
+  return [t('closeSpaceConfirm', { name: space.name }), ...links].join(' ')
+}
+
 async function save(): Promise<void> {
   const { space } = props
   if (access.value !== space.access && !await dialogs.confirm({
     title: t('changeSpaceAccess'),
-    message: t(access.value === 'members' ? 'closeSpaceConfirm' : 'openSpaceConfirm', { name: space.name }),
+    message: accessQuestion(space),
     confirmLabel: t('changeSpaceAccess'),
   })) return
   const changes = isPersonal.value ? {} : {
     ...(access.value === space.access ? {} : { access: access.value }),
     ...(ownerId.value === (space.owner?.id ?? '') ? {} : { ownerId: ownerId.value || null }),
-    publicSharing: publicSharing.value,
+    ...(publicSharing.value === space.publicSharing && !closes.value ? {} : { publicSharing: publicSharing.value }),
   }
   if (await run(() => Api.updateSpace(space.key, { name: name.value, icon: icon.value, description: description.value, ...changes }), t('spaceSaved'))) emit('changed')
 }

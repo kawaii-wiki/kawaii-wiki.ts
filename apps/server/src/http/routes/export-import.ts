@@ -3,6 +3,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import {
   can,
   cleanSpaceSettings,
+  DEFAULT_SPACE_SETTINGS,
   forbidden,
   isPersonalPath,
   isPersonalSpaceKey,
@@ -289,7 +290,8 @@ export const createExportImportRoutes = ({
       const backups = (body.spaces ?? []).filter(({ key }) => body.conflictPolicy !== 'skip' || !known.has(key))
       const spaces: Array<{ key: string; restored: boolean; skippedMembers: string[] }> = []
       for (const space of backups) {
-        spaces.push({ key: space.key, ...await services.spaces.restoreBackup({ ...space, settings: cleanSpaceSettings(space.settings) }) })
+        const settings = cleanSpaceSettings(space.settings, { ...DEFAULT_SPACE_SETTINGS, publicSharing: space.access === 'site' })
+        spaces.push({ key: space.key, ...await services.spaces.restoreBackup({ ...space, settings }) })
       }
       const restored = new Set(spaces.filter((space) => space.restored).map(({ key }) => key))
       const writer = principal && await services.spaces.asRestorer(principal, [...restored].filter(isPersonalSpaceKey))

@@ -529,7 +529,14 @@ export const createSpaceService = ({
       if (input.ownerId && !isUserActive(await accountOf(input.ownerId))) return err(validationError('User not found', 'ownerId'))
 
       const changed = await change(key, async (space, members) => {
-        const settings = { ...settingsOf(space), ...(aiPolicy ? { aiPolicy: aiPolicy.value } : {}), ...(input.publicSharing === undefined ? {} : { publicSharing: input.publicSharing }) }
+        // Whoever closes a space does not expect public links to stay open, so that takes a decision of its own.
+        const closes = wantedAccess?.value === 'members' && space.access !== 'members'
+        const publicSharing = input.publicSharing ?? (closes ? false : undefined)
+        const settings = {
+          ...settingsOf(space),
+          ...(aiPolicy ? { aiPolicy: aiPolicy.value } : {}),
+          ...(publicSharing === undefined ? {} : { publicSharing }),
+        }
         const withOwner = input.ownerId ? withFullMember(members, key, input.ownerId, allowed.value.id) : members
         // Whoever closes a space stays in it, unless somebody else can already manage it.
         const needsAdmin = wantedAccess?.value === 'members' && (await loadAdmins())(withOwner).size === 0

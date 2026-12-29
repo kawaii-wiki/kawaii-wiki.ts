@@ -177,6 +177,28 @@ describe('spaces', () => {
     expect(await statusOf(wiki, `/api/shared/${share.token}`)).toBe(200)
   }, TIMEOUT_MS)
 
+  test('closing a space ends its public links, unless the same change keeps them on purpose', async () => {
+    const { wiki, admin, editor, addPage, setRole } = await setUp()
+    const share = async (path: string) =>
+      `/api/shared/${((await wiki.must('POST', '/api/page/share', admin.token, { path })).share as Json).token}`
+    for (const path of ['docs/a', 'open/a']) await addPage(path)
+    const [ended, kept] = [await share('docs/a'), await share('open/a')]
+
+    expect((await wiki.must('PATCH', '/api/spaces/docs', admin.token, { access: 'members' })).space).toMatchObject({ access: 'members', publicSharing: false })
+    expect(await statusOf(wiki, ended)).toBe(404)
+    expect((await auditOf(wiki, admin)).find(({ action }) => action === 'space.update')).toMatchObject({
+      data: expect.objectContaining({ access: 'members', publicSharing: false }),
+    })
+    await setRole('docs', editor, 'editor')
+    expect(reasonOf(await wiki.request('POST', '/api/page/share', editor.token, { path: 'docs/a' }))).toEqual([403, 'Public links are turned off in this space'])
+
+    await wiki.must('PATCH', '/api/spaces/open', admin.token, { access: 'members', publicSharing: true })
+    expect(await statusOf(wiki, kept)).toBe(200)
+    // Saying again that a closed space is closed decides nothing new.
+    await wiki.must('PATCH', '/api/spaces/open', admin.token, { access: 'members', name: 'Open' })
+    expect(await statusOf(wiki, kept)).toBe(200)
+  }, TIMEOUT_MS)
+
   test('the AI policy is stored and starts at off', async () => {
     const { wiki, admin, addSpace } = await setUp()
     expect(await addSpace('team')).toMatchObject({ aiPolicy: 'off' })
