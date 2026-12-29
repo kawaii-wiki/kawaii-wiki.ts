@@ -253,15 +253,16 @@ watch(() => [props.page.path, props.canEdit] as const, () => {
     ></div>
     <WikiBreadcrumbs :path="page.path" :home-path="homePath" :current-icon="page.icon" />
 
-    <div class="mt-3 flex min-w-0 flex-wrap items-start justify-between gap-4">
-      <div class="min-w-0 flex-1">
-        <h1 class="page-title flex min-w-0 items-center gap-3">
-          <span v-if="page.icon" class="shrink-0 text-4xl leading-none" aria-hidden="true">{{ page.icon }}</span>
-          <span class="min-w-0 break-words">{{ page.title }}</span>
-        </h1>
-        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
+    <h1 class="page-title mt-3 flex min-w-0 items-center gap-3">
+      <span v-if="page.icon" class="shrink-0 text-4xl leading-none" aria-hidden="true">{{ page.icon }}</span>
+      <span class="min-w-0 break-words">{{ page.title }}</span>
+    </h1>
+    <!-- Below the title, so that a long title has the whole width. -->
+    <div class="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
+      <div class="min-w-0">
+        <div class="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
           <StatusBadge :status="page.status" />
-          <span>{{ t('updated', { date: updated }) }}</span>
+          <time :datetime="new Date(page.updatedAt).toISOString()">{{ t('updated', { date: updated }) }}</time>
           <span v-if="reviewDate">{{ t('review', { date: reviewDate }) }}</span>
         </div>
         <div v-if="labels.length" class="mt-3 flex flex-wrap gap-1.5">

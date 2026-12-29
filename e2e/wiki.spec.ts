@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 // This flow owns a fresh database and cannot be replayed against the same
 // server after setup has completed. The structural assertions below remain
 // deterministic; visual pixels allow only minor host font/glow differences.
-test.describe.configure({ mode: 'serial', retries: 0 })
+test.describe.configure({ retries: 0 })
 
 test('owner setup, page creation, and search work through the production app', async ({ page }) => {
   await page.goto('/setup')
@@ -202,7 +202,6 @@ const japanesePage = `# 攻略チャートの読み方と、はじめて遊ぶ�
 1. 港町で釣り竿を受け取る
 2. 市場で素材を売り、かばんを広げる
 
-> [!NOTE]
 > 雨の日だけ現れる魚がいます。
 
 | 場所 | 出現する時間 | 備考 |

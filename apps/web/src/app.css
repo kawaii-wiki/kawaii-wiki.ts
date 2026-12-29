@@ -844,6 +844,21 @@ main:focus {
 .prose h3 {
   scroll-margin-top: 5rem;
 }
+/* A heading in the text is not larger than the title of the page. */
+.prose h1 {
+  font-size: var(--fs-title);
+  line-height: 1.3;
+}
+/* No marks that the author did not write, and no slanted Japanese, for which fonts have no italics. */
+.prose :not(pre) > code::before,
+.prose :not(pre) > code::after,
+.prose blockquote p::before,
+.prose blockquote p::after {
+  content: none;
+}
+.prose blockquote {
+  font-style: normal;
+}
 
 .visual-editor {
   overflow: auto;

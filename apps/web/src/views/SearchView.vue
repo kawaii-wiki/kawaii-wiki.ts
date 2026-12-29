@@ -159,6 +159,7 @@ onMounted(async () => {
 
 <template>
   <div class="max-w-4xl">
+    <h1 class="page-title mb-4">{{ t('searchHeading') }}</h1>
     <div class="mb-6 space-y-3">
       <div class="flex flex-col gap-2 sm:flex-row">
         <input
