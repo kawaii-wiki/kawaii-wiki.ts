@@ -5,7 +5,10 @@ import type { PostgresDb } from '../client.ts'
 import {
   pageAnalytics,
   pageAssetRefs,
+  pageCommentAnchors,
+  pageCommentReplies,
   pageComments,
+  pageCommentSources,
   pageExternalReviews,
   pageRedirects,
   pageReviewDecisions,
@@ -298,6 +301,9 @@ export const createPostgresPageWriteRepository = (
       }
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
+      await tx.delete(pageCommentAnchors).where(eq(pageCommentAnchors.pageId, pageId))
+      await tx.delete(pageCommentReplies).where(eq(pageCommentReplies.pageId, pageId))
+      await tx.delete(pageCommentSources).where(eq(pageCommentSources.pageId, pageId))
       for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) {
         await tx.delete(pageReviewPeople).where(eq(pageReviewPeople.reviewId, id))
         await tx.delete(pageReviewDecisions).where(eq(pageReviewDecisions.reviewId, id))

@@ -77,3 +77,6 @@ export const ASSET_TEXT_REASONS = [
   'file-size', 'entry-count', 'expanded-size', 'expansion-ratio', 'memory',
   'timeout', 'crash', 'missing-file', 'storage',
 ] as const
+
+/** page_comment_anchors.kind */
+export { BLOCK_KINDS } from '@kawaii-wiki/core'

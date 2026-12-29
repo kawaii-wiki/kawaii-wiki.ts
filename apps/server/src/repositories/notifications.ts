@@ -1,4 +1,4 @@
-import type { PageStatus } from './pages.ts'
+import type { PageLifecycle, PageStatus } from './pages.ts'
 
 export interface NotificationRecord {
   readonly id: string
@@ -20,6 +20,15 @@ export interface NotificationPageRecord {
   readonly authorId: string | null
 }
 
+/** Where a page is now, for a notification that names it by its id. */
+export interface NotificationTargetRecord {
+  readonly path: string
+  readonly title: string
+  readonly status: PageStatus
+  readonly publishAt: number | null
+  readonly lifecycle: PageLifecycle
+}
+
 export interface NotificationUserRecord {
   readonly id: string
   readonly email: string
@@ -37,7 +46,12 @@ export interface NotificationRepository {
   markRead(userId: string, id: string | undefined, readAt: number): Promise<void>
   findPage(path: string): Promise<NotificationPageRecord | undefined>
   listUsers(): Promise<NotificationUserRecord[]>
+  /** The pages that these comments are on now. Comments that are gone are left out. */
+  findCommentPages(commentIds: readonly string[]): Promise<Array<NotificationTargetRecord & { readonly commentId: string }>>
+  findPagesById(pageIds: readonly string[]): Promise<Array<NotificationTargetRecord & { readonly pageId: string }>>
   insert(notification: NotificationRecord): Promise<void>
+  /** Does nothing when there is a notification with this id. */
+  insertOnce(notification: NotificationRecord): Promise<void>
   setWatching(userId: string, path: string, watching: boolean, createdAt: number): Promise<void>
   isWatching(userId: string, path: string): Promise<boolean>
   listWatchers(path: string): Promise<PageWatcherRecord[]>

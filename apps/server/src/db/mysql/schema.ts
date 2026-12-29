@@ -49,6 +49,7 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  BLOCK_KINDS,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -450,6 +451,53 @@ export const pageComments = mysqlTable(
     updatedAt: millis('updated_at').notNull(),
   },
   (t) => [index('comments_page_idx').on(t.pageId), index('comments_path_idx').on(t.path)],
+)
+
+/** The place on the page that a thread is about. Threads about the whole page have none. */
+export const pageCommentAnchors = mysqlTable(
+  'page_comment_anchors',
+  {
+    commentId: varchar('comment_id', { length: 255 }).primaryKey(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    blockId: varchar('anchor_id', { length: 255 }).notNull(),
+    kind: varchar('kind', { length: 32, enum: BLOCK_KINDS }).notNull(),
+    quote: text('quote').notNull(),
+    exact: text('exact').notNull(),
+    prefix: text('prefix').notNull(),
+    suffix: text('suffix').notNull(),
+    blockText: text('block_text').notNull(),
+    position: millis('position').notNull(),
+    lost: boolean('lost').notNull(),
+    /** Goes up with every change, so that two servers do not undo each other's. */
+    version: millis('version').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('page_comment_anchors_page_idx').on(t.pageId)],
+)
+
+/** Comments that answer another one. All others begin a thread. */
+export const pageCommentReplies = mysqlTable(
+  'page_comment_replies',
+  {
+    commentId: varchar('comment_id', { length: 255 }).primaryKey(),
+    threadId: varchar('thread_id', { length: 255 }).notNull(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+  },
+  (t) => [index('page_comment_replies_thread_idx').on(t.threadId), index('page_comment_replies_page_idx').on(t.pageId)],
+)
+
+/** Comments that came from another wiki, whose author may have no account here. */
+export const pageCommentSources = mysqlTable(
+  'page_comment_sources',
+  {
+    commentId: varchar('comment_id', { length: 255 }).primaryKey(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+    authorName: text('author_name'),
+    importedBy: varchar('imported_by', { length: 255 }),
+    importedAt: millis('imported_at').notNull(),
+  },
+  (t) => [index('page_comment_sources_page_idx').on(t.pageId)],
 )
 
 export const pageWatchers = mysqlTable(

@@ -31,6 +31,7 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  BLOCK_KINDS,
 } from './schema-enums'
 
 export const schemaMigrations = sqliteTable('schema_migrations', {
@@ -429,6 +430,53 @@ export const pageComments = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (t) => [index('comments_page_idx').on(t.pageId), index('comments_path_idx').on(t.path)],
+)
+
+/** The place on the page that a thread is about. Threads about the whole page have none. */
+export const pageCommentAnchors = sqliteTable(
+  'page_comment_anchors',
+  {
+    commentId: text('comment_id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    blockId: text('anchor_id').notNull(),
+    kind: text('kind', { enum: BLOCK_KINDS }).notNull(),
+    quote: text('quote').notNull(),
+    exact: text('exact').notNull(),
+    prefix: text('prefix').notNull(),
+    suffix: text('suffix').notNull(),
+    blockText: text('block_text').notNull(),
+    position: integer('position').notNull(),
+    lost: integer('lost', { mode: 'boolean' }).notNull(),
+    /** Goes up with every change, so that two servers do not undo each other's. */
+    version: integer('version').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('page_comment_anchors_page_idx').on(t.pageId)],
+)
+
+/** Comments that answer another one. All others begin a thread. */
+export const pageCommentReplies = sqliteTable(
+  'page_comment_replies',
+  {
+    commentId: text('comment_id').primaryKey(),
+    threadId: text('thread_id').notNull(),
+    pageId: text('page_id').notNull(),
+  },
+  (t) => [index('page_comment_replies_thread_idx').on(t.threadId), index('page_comment_replies_page_idx').on(t.pageId)],
+)
+
+/** Comments that came from another wiki, whose author may have no account here. */
+export const pageCommentSources = sqliteTable(
+  'page_comment_sources',
+  {
+    commentId: text('comment_id').primaryKey(),
+    pageId: text('page_id').notNull(),
+    authorName: text('author_name'),
+    importedBy: text('imported_by'),
+    importedAt: integer('imported_at').notNull(),
+  },
+  (t) => [index('page_comment_sources_page_idx').on(t.pageId)],
 )
 
 export const pageWatchers = sqliteTable(
