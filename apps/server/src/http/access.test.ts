@@ -18,7 +18,7 @@ afterEach(() => {
   }
 })
 
-type Answer = { readonly status: number; readonly body: any }
+type Answer = { readonly status: number; readonly body: any; readonly disposition?: string | null }
 
 const start = async () => {
   const dir = mkdtempSync(join(tmpdir(), 'access-http-'))
@@ -35,7 +35,8 @@ const start = async () => {
       ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body) }),
     }))
     const text = await response.text()
-    return { status: response.status, body: response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text }
+    const disposition = response.headers.get('content-disposition')
+    return { status: response.status, body: response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text, disposition }
   }
   const register = async (name: string) => {
     const { body } = await as()('POST', '/api/auth/register', { email: `${name}@example.com`, name, password: 'password' })
@@ -106,11 +107,14 @@ test('a file in the trash is opened only by those who can bring it back', async 
   const { admin, register, must } = await start()
   const reader = await register('reader')
   const form = new FormData()
-  form.set('file', new File(['notes'], 'notes.txt', { type: 'text/plain' }))
+  form.set('file', new File(['notes'], 'メモ.txt', { type: 'text/plain' }))
   const uploaded = await must(admin.send('POST', '/api/assets', form))
   const asset = uploaded.asset ?? uploaded
   const url = new URL(asset.url, 'http://localhost').pathname
-  expect((await reader.send('GET', url)).status).toBe(200)
+  const opened = await reader.send('GET', url)
+  expect(opened.status).toBe(200)
+  // The download is saved under the name the file was uploaded with.
+  expect(opened.disposition).toContain(`filename*=UTF-8''${encodeURIComponent('メモ.txt')}`)
   await must(admin.send('DELETE', `/api/assets/${asset.id}`))
   expect((await reader.send('GET', url)).status).toBe(404)
   expect((await admin.send('GET', url)).status).toBe(200)

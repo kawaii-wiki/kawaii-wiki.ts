@@ -22,6 +22,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - On MySQL, pages longer than 64 KiB (about 20,000 Japanese characters) can be
   saved. Existing databases are widened when the server starts.
+- A file with a name in Japanese, or in another script, is downloaded under that
+  name.
 
 ## [1.2.0] - 2026-12-30
 

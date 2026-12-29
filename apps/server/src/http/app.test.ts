@@ -3378,7 +3378,7 @@ describe('http app assets', () => {
     const assetResponse = await app.handle(new Request(`http://localhost${body.url}`))
     expect(assetResponse.status).toBe(200)
     expect(assetResponse.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(assetResponse.headers.get('content-disposition')).toBe('inline')
+    expect(assetResponse.headers.get('content-disposition')).toBe(`inline; filename="avatar.png"; filename*=UTF-8''avatar.png`)
     expect((await assetResponse.arrayBuffer()).byteLength).toBe(png1x1.byteLength)
 
     const assets = await app.handle(
@@ -3769,7 +3769,7 @@ describe('http app assets', () => {
     })
     const served = await app.handle(new Request(`http://localhost${body.url}`))
     expect(served.status).toBe(200)
-    expect(served.headers.get('content-disposition')).toBe('attachment')
+    expect(served.headers.get('content-disposition')).toBe(`attachment; filename="runbook.pdf"; filename*=UTF-8''runbook.pdf`)
   }, HTTP_TEST_TIMEOUT_MS)
 
   test('rejects asset uploads whose bytes do not match the declared MIME', async () => {
