@@ -8,7 +8,6 @@ import type { ElasticsearchHealth } from '../../search/elasticsearch/search.ts'
 import type { AssetStorageType } from '../../storage/assets.ts'
 import { unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
-import { ASSET_TEXT_STATES } from '../../db/schema-enums.ts'
 import { describeSystemBackends } from '../system-backends.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { publicUser } from '../representations.ts'
@@ -76,7 +75,15 @@ const legacyAutomationConfigSchema = t.Object({
 
 const automationConfigSchema = t.Union([eventAutomationConfigSchema, legacyAutomationConfigSchema])
 
-const attachmentTextStateSchema = t.Union(ASSET_TEXT_STATES.map((state) => t.Literal(state)))
+const attachmentTextStateSchema = t.Union([
+  t.Literal('pending'),
+  t.Literal('done'),
+  t.Literal('no-text'),
+  t.Literal('encrypted'),
+  t.Literal('corrupt'),
+  t.Literal('too-large'),
+  t.Literal('failed'),
+])
 
 export interface AdminRoutesContext {
   readonly logger: StructuredLogger
@@ -146,7 +153,7 @@ export const createAdminRoutes = ({
     }, {
       body: t.Union([
         t.Object({ assetIds: t.Array(t.String(), { minItems: 1, maxItems: 100 }) }),
-        t.Object({ states: t.Array(attachmentTextStateSchema, { minItems: 1, maxItems: ASSET_TEXT_STATES.length }) }),
+        t.Object({ states: t.Array(attachmentTextStateSchema, { minItems: 1, maxItems: 7 }) }),
       ]),
     })
     .get('/api/admin/history', async ({ services, principal }) => unwrap(await services.admin.historyStats(principal)))
