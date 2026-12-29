@@ -66,7 +66,7 @@ export interface PdfFixture {
 const utf16 = (text: string): string => Buffer.from(text, 'utf16le').swap16().toString('hex')
 
 /** Text is written with a Japanese character map that is not part of the file, as many office programs do. */
-export const pdfFile = ({ pages, title, password, rawContent }: PdfFixture): Uint8Array => {
+export const pdfFile = ({ pages, title, password, rawContent }: PdfFixture): Uint8Array<ArrayBuffer> => {
   const encryption = password === undefined ? null : pdfEncryption(password)
   const objects: Buffer[] = []
   const add = (body: string | Buffer): number => objects.push(Buffer.from(body))
@@ -128,7 +128,7 @@ export interface ZipEntry {
   readonly encrypted?: boolean
 }
 
-export const zipFile = (entries: readonly ZipEntry[]): Uint8Array => {
+export const zipFile = (entries: readonly ZipEntry[]): Uint8Array<ArrayBuffer> => {
   const files: Buffer[] = []
   const directory: Buffer[] = []
   let offset = 0
@@ -172,7 +172,7 @@ export interface DocxFixture {
   readonly extraEntries?: readonly ZipEntry[]
 }
 
-export const docxFile = ({ paragraphs, title, documentXml, extraEntries = [] }: DocxFixture): Uint8Array => zipFile([
+export const docxFile = ({ paragraphs, title, documentXml, extraEntries = [] }: DocxFixture): Uint8Array<ArrayBuffer> => zipFile([
   {
     name: '[Content_Types].xml',
     data: '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -201,7 +201,7 @@ export const docxFile = ({ paragraphs, title, documentXml, extraEntries = [] }: 
 ])
 
 /** What Word writes for a document with a password: an OLE container, not a ZIP. */
-export const encryptedDocx = (): Uint8Array => {
+export const encryptedDocx = (): Uint8Array<ArrayBuffer> => {
   const bytes = new Uint8Array(2_048)
   bytes.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
   bytes.set(Buffer.from('EncryptedPackage', 'utf16le'), 1_024)

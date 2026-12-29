@@ -69,7 +69,7 @@ const send = async <T = unknown>(app: App, method: string, path: string, token: 
 const register = async (app: App, name: string): Promise<{ token: string; user: { id: string } }> =>
   await send(app, 'POST', '/api/auth/register', undefined, { email: `${name}@example.com`, name, password: 'password' })
 
-const upload = async (app: App, token: string, name: string, bytes: Uint8Array, mime: string): Promise<{ id: string; url: string }> => {
+const upload = async (app: App, token: string, name: string, bytes: Uint8Array<ArrayBuffer>, mime: string): Promise<{ id: string; url: string }> => {
   const form = new FormData()
   form.set('file', new File([bytes], name, { type: mime }))
   const response = await app.handle(new Request('http://localhost/api/assets', {
