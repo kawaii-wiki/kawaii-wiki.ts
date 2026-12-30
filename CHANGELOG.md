@@ -40,6 +40,17 @@ Versioning; API compatibility details are in `docs/API.md`.
 - With formulas turned on, saving a page from the visual editor no longer
   rewrites them.
 
+## [1.6.2] - 2026-12-30
+
+### Security
+
+- Shared editing checked the rules against the name of a page as it was written
+  in the request, but found the page by other spellings of it too. Somebody with
+  the editor role could read, in shared editing, a page that a page rule keeps
+  from them, or one in a members-only space, by writing its path with capital
+  letters. All releases with shared editing and page rules are affected, and with
+  spaces since 1.5.0. Upgrade to this release.
+
 ## [1.6.1] - 2026-12-30
 
 ### Security

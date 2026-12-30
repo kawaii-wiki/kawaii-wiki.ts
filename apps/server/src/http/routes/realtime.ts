@@ -56,8 +56,12 @@ export const createRealtimeRoutes = ({
       : await services.pageAccess.canReadPath(principal, path)
   }
 
-  const canEdit = async (principal: Principal, path: string): Promise<boolean> =>
-    (await services.pages.getByPath(path)).ok && can(principal, 'page:update', { path })
+  // The page is found by many spellings of its path, and the rules know only one.
+  // So a room is the path as the page has it, and nothing else.
+  const canEdit = async (principal: Principal, room: string): Promise<boolean> => {
+    const found = await services.pages.getByPath(room)
+    return found.ok && found.value.path === room && can(principal, 'page:update', { path: room })
+  }
 
   // Connections outlive a request, so somebody who loses access is sent away.
   bus.subscribe((event) => {
