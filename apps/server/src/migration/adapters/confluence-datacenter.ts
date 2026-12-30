@@ -131,6 +131,11 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
           restricted = restrictedIn(answer)
           if (restricted === undefined) unknownRestrictions += 1
         }
+        // Without the list of its ancestors, a page may lie below a restricted one.
+        if (type === 'page' && restricted === false && !Array.isArray(result.ancestors)) {
+          restricted = undefined
+          unknownRestrictions += 1
+        }
         // What cannot be known is treated as restricted.
         nodes.set(node.id, { ...node, restricted: restricted ?? true })
         above.set(node.id, listOf(result.ancestors).map((ancestor) => textOr(ancestor.id) ?? ''))

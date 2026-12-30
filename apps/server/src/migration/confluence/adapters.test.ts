@@ -225,6 +225,12 @@ describe('the REST sources', () => {
       } }))
       expect([pages(reading)['page:100']!.restricted, pages(reading)['page:101']!.restricted]).toEqual([undefined, true])
     }
+    // Nor can a page be read of which the server does not say what is above it.
+    const { ancestors: _ancestors, ...silent } = written([])
+    const unsaid = await checkMigrationAdapter(dataCenter({ answers: { '/rest/api/content/scan': () => ({ results: [silent], _links: {} }) } }))
+    expect(pages(unsaid)['page:101']!.restricted).toBe(true)
+    expect(unsaid.inventory.findings).toContainEqual(expect.objectContaining({ code: 'restrictions-unknown', count: 1 }))
+
     const orphan = zipOf({
       'exportDescriptor.properties': 'source=server\ncreatedByVersionNumber=9.2.4\n',
       'entities.xml': entitiesXml().replace(/(<id name="id">101<\/id><property name="title">[\s\S]*?<property name="parent" class="Page" package="x"><id name="id">)100</, '$1999<'),
