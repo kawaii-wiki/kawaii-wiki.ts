@@ -3399,6 +3399,13 @@ describe('http app assets', () => {
     expect(thumbResponse.headers.get('x-content-type-options')).toBe('nosniff')
     expect((await thumbResponse.arrayBuffer()).byteLength).toBeGreaterThan(0)
 
+    // The file beside it has no access of its own, so its name is not an address.
+    const beside = body.url.replace(/\.png$/, '.thumb.webp')
+    for (const address of [beside, beside.replace('thumb.webp', 'THUMB.WEBP')]) {
+      expect((await app.handle(new Request(`http://localhost${address}`))).status).toBe(404)
+    }
+    expect(existsSync(join(dataDir, beside))).toBe(true)
+
     const renamed = await app.handle(
       new Request(`http://localhost/api/assets/${listedAsset!.id}`, {
         method: 'PATCH',

@@ -5,6 +5,15 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
+### Security
+
+- The small picture of an image could be opened by its own file name by anyone who
+  may read files and knows the random name, whatever the access to the image, also
+  when the image was in the trash or in a space closed to them. It is now reached
+  only through its image.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added
