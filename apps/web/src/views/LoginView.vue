@@ -120,7 +120,7 @@ async function suggestProviders(): Promise<void> {
     suggested.value = []
     return
   }
-  const ids = await Api.authDiscovery(address).catch(() => [])
+  const ids = await Api.authDiscovery(address).catch((): string[] => [])
   if (email.value.trim() === address) suggested.value = external.filter(({ id }) => ids.includes(id))
 }
 

@@ -43,6 +43,8 @@ const providerName = (source: string): string => {
   const id = source.slice(source.indexOf(':') + 1)
   return overview.value?.providers.find((provider) => provider.id === id)?.label ?? source
 }
+const signedInAs = ({ name, email, provider }: IdentityLinkRequestView): string =>
+  [...new Set([name, email]), providerName(provider)].join(' · ')
 const reasonText = (reason: string): string => {
   const key = REASONS[reason as keyof typeof REASONS]
   return key ? t(key) : reason
@@ -111,7 +113,7 @@ const dismiss = (request: IdentityLinkRequestView) => act(request.id, async () =
           <li v-for="provider in overview.providers" :key="provider.id" class="space-y-2 p-4">
             <div class="break-words">
               <span class="font-medium">{{ provider.label }}</span>
-              <span class="text-sm text-[var(--c-text-muted)]"> {{ provider.kind.toUpperCase() }} · {{ provider.id }}</span>
+              <span class="ml-2 text-sm text-[var(--c-text-muted)]">{{ provider.kind.toUpperCase() }} · {{ provider.id }}</span>
             </div>
             <p v-for="warning in provider.warnings" :key="warning" class="text-sm text-amber-700 dark:text-amber-400">
               {{ t(WARNINGS[warning]) }}
@@ -131,7 +133,7 @@ const dismiss = (request: IdentityLinkRequestView) => act(request.id, async () =
               </template>
               <button class="btn-danger" type="button" :disabled="busy[provider.id]" @click="endSessions(provider)">{{ t('ssoEndSessions') }}</button>
             </div>
-            <p role="status" class="text-sm" :class="outcomes[provider.id]?.failed ? 'text-red-700 dark:text-red-400' : ''">
+            <p role="status" class="text-sm empty:!m-0" :class="outcomes[provider.id]?.failed ? 'text-red-700 dark:text-red-400' : ''">
               {{ outcomes[provider.id]?.text }}
             </p>
           </li>
@@ -156,13 +158,20 @@ const dismiss = (request: IdentityLinkRequestView) => act(request.id, async () =
         <p v-if="!overview.linkRequests.length" class="text-sm text-[var(--c-text-muted)]">{{ t('ssoNoLinkRequests') }}</p>
         <ul v-else class="card divide-y divide-[var(--c-border)]">
           <li v-for="request in overview.linkRequests" :key="request.id" class="space-y-2 p-4">
-            <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[12rem_minmax(0,1fr)]">
-              <dt class="text-[var(--c-text-muted)]">{{ t('ssoAccount') }}</dt>
-              <dd class="break-words font-medium">{{ request.userName }} · {{ request.userEmail }}</dd>
-              <dt class="text-[var(--c-text-muted)]">{{ t('ssoSignedInAs') }}</dt>
-              <dd class="break-words">{{ request.name }} · {{ request.email }} · {{ providerName(request.provider) }}</dd>
-              <dt class="text-[var(--c-text-muted)]">{{ t('ssoReason') }}</dt>
-              <dd>{{ reasonText(request.reason) }}</dd>
+            <!-- The value goes below its name when there is no room beside it, also with larger text. -->
+            <dl class="space-y-1 text-sm">
+              <div class="flex flex-wrap gap-x-4">
+                <dt class="w-40 text-[var(--c-text-muted)]">{{ t('ssoAccount') }}</dt>
+                <dd class="min-w-[min(100%,16rem)] flex-1 break-words font-medium">{{ request.userName }} · {{ request.userEmail }}</dd>
+              </div>
+              <div class="flex flex-wrap gap-x-4">
+                <dt class="w-40 text-[var(--c-text-muted)]">{{ t('ssoSignedInAs') }}</dt>
+                <dd class="min-w-[min(100%,16rem)] flex-1 break-words">{{ signedInAs(request) }}</dd>
+              </div>
+              <div class="flex flex-wrap gap-x-4">
+                <dt class="w-40 text-[var(--c-text-muted)]">{{ t('ssoReason') }}</dt>
+                <dd class="min-w-[min(100%,16rem)] flex-1 break-words">{{ reasonText(request.reason) }}</dd>
+              </div>
             </dl>
             <div class="flex flex-wrap gap-2">
               <button class="btn-primary" type="button" :disabled="busy[request.id]" @click="approve(request)">{{ t('ssoApproveLink') }}</button>
