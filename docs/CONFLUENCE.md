@@ -138,8 +138,10 @@ The limits for archives are those of [import jobs](CONFIGURATION.md#import-jobs)
 | Page templates, drafts, pages in the trash | No | No | No | No |
 
 The admin screen shows the same for the source you choose, under **What comes
-along**, and the check lists what was found in your source. Whatever does not
-come is named in the check, in the preview or in the report.
+along**, and the check lists what was found in your source. Whatever was found
+and does not come is named in the check, in the preview or in the report. The
+REST APIs are not asked for page templates, drafts or the trash, so these are not
+counted there.
 
 A **page in the place** of a whiteboard, database, smart link or app content says
 what it was and links to the original, so that the tree keeps its shape and links
