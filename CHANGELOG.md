@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-30
+
 ### Added
 
 - Tables with merged cells, header rows and columns, column widths and cell
