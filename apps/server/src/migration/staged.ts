@@ -74,7 +74,8 @@ export interface PreviousPage {
 
 /** Where the stage phase continues. */
 export type StageCheckpoint =
-  | { readonly step: 'read'; readonly cursor: string; readonly position: number }
+  /** `cursor` is null until a batch has come along. */
+  | { readonly step: 'read'; readonly cursor: string | null; readonly position: number }
   | { readonly step: 'place' | 'plan'; readonly after: number }
 
 interface SourceName {

@@ -231,7 +231,7 @@ describe('files', () => {
     }, server.wiki.admin))
     await run(server, id, 'check')
     await run(server, id, 'prepare')
-    server.db.$client.run('UPDATE migration_jobs SET next_attempt_at = 0')
+    server.db.$client.exec('UPDATE migration_jobs SET next_attempt_at = 0')
     await workOff(server)
     expect(isDying).toBe(false)
     expect(valueOf(await server.service.get(id))).toMatchObject({ status: 'waiting', summary: { assets: { created: 1 } } })
@@ -243,7 +243,7 @@ describe('who wrote what, and when', () => {
   test('the page keeps the dates of the source, and no account here is taken for a person there', async () => {
     const server = await setup()
     // An account of the same name does not become the author.
-    server.db.$client.run("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u1', 'aoi@example.com', 'Aoi', 'x', 'editor', 1)")
+    server.db.$client.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u1', 'aoi@example.com', 'Aoi', 'x', 'editor', 1)")
     await imported(server)
     const guide = await page(server, 'docs/guide')
     expect(guide).toMatchObject({ createdAt: AT('2026-12-01T09:00:00Z'), updatedAt: AT('2026-12-02T10:30:00Z'), authorId: null, ownerId: null })
@@ -257,7 +257,7 @@ describe('who wrote what, and when', () => {
 
     // Mapping later moves what this person wrote to the account, and taking the mapping back undoes it.
     const ren = identities.find(({ name }) => name === 'Ren')!
-    server.db.$client.run("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u2', 'ren@here.example', 'Ren Here', 'x', 'editor', 1)")
+    server.db.$client.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('u2', 'ren@here.example', 'Ren Here', 'x', 'editor', 1)")
     valueOf(await server.service.mapIdentity(ren.id, 'u2', server.wiki.admin))
     expect((await history(server, 'docs/guide'))[0]).toMatchObject({ authorId: 'u2', authorName: 'Ren Here' })
     expect((await comments(server, 'docs/guide')).filter(({ authorId }) => authorId === 'u2')).toHaveLength(1)
@@ -363,8 +363,8 @@ describe('what is private', () => {
 
   test('only administrators may be in the space for restricted content', async () => {
     const server = await setup()
-    server.db.$client.run("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('a1', 'admin@example.com', 'Admin', 'x', 'admin', 1)")
-    server.db.$client.run("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('e1', 'editor@example.com', 'Editor', 'x', 'editor', 1)")
+    server.db.$client.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('a1', 'admin@example.com', 'Admin', 'x', 'admin', 1)")
+    server.db.$client.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('e1', 'editor@example.com', 'Editor', 'x', 'editor', 1)")
     const { spaces, authz } = server.wiki.services
     const admin = await authz.renewed({ id: 'a1', role: 'admin' }, null)
     const usable = async () => (await server.service.create({ adapter: 'confluence-xml', target: { restrictedSpace: 'vault' } }, server.wiki.admin)).ok

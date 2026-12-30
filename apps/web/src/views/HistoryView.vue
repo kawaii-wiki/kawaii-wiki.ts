@@ -38,8 +38,8 @@ const selectedIndex = computed(() =>
 const selectedRevision = computed(() =>
   selectedIndex.value >= 0 ? revisions.value[selectedIndex.value] : null,
 )
-const authorOf = ({ authorName, imported }: PageRevision): string | null =>
-  imported && authorName ? t('nameFromSource', { name: authorName }) : authorName
+const authorOf = ({ authorName, imported }: PageRevision): string =>
+  imported && authorName ? t('nameFromSource', { name: authorName }) : authorName ?? ''
 const contentFor = (id: string | null): string =>
   id === 'current'
     ? page.value?.content ?? ''
