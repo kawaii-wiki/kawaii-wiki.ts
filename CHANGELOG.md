@@ -5,6 +5,21 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- AI writing help in the editor, "Ask the wiki" with follow-up questions and
+  cited pages and versions, and search by meaning, with OpenAI-compatible,
+  Gemini and Ollama providers. Off until a provider is configured, an
+  administrator turns AI on and a space allows it. Pages are used only for
+  people who may read them. The adapters have been tested against stand-in
+  servers only; no real provider was called. See `docs/AI.md`.
+
+### Fixed
+
+- Webhooks, link previews and imports over HTTP from a host name failed with
+  "Invalid IP address: undefined", because the check of the address answered
+  Bun's lookup in the wrong form.
+
 ## [1.14.0] - 2026-12-30
 
 ### Added

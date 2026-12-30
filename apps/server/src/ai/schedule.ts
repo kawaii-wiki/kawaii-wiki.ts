@@ -5,6 +5,8 @@ import type { AiEnv } from './env.ts'
 import type { AiService } from './service.ts'
 
 const SWEEP_INTERVAL_MS = 60 * 60_000
+/** So that a server that restarts often removes old chats too. */
+const FIRST_SWEEP_MS = 60_000
 
 export const scheduleAiWork = ({ ai, env, logger, stopping }: {
   readonly ai: AiService
@@ -15,8 +17,11 @@ export const scheduleAiWork = ({ ai, env, logger, stopping }: {
   const report = (action: string) => (error: unknown): void => {
     logger.warn({ type: 'ai', action, error: error instanceof Error ? error.message : String(error) })
   }
-  const sweeper = setInterval(() => void ai.sweep().catch(report('sweep_failed')), SWEEP_INTERVAL_MS)
+  const sweep = (): void => void ai.sweep().catch(report('sweep_failed'))
+  const sweeper = setInterval(sweep, SWEEP_INTERVAL_MS)
   unrefTimer(sweeper)
+  const firstSweep = setTimeout(sweep, FIRST_SWEEP_MS)
+  unrefTimer(firstSweep)
 
   let pending: ReturnType<typeof setTimeout> | null = null
   const index = (): void => void ai.updateIndex().catch(report('index_failed'))
@@ -25,6 +30,7 @@ export const scheduleAiWork = ({ ai, env, logger, stopping }: {
 
   stopping?.addEventListener('abort', () => {
     clearInterval(sweeper)
+    clearTimeout(firstSweep)
     if (indexes) clearInterval(indexes)
     if (pending) clearTimeout(pending)
   }, { once: true })
