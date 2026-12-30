@@ -5,6 +5,33 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Tables with merged cells, header rows and columns, column widths and cell
+  colours; columns; status labels and dates; emoji and mention tools; link cards
+  that readers can load into a frame; Draw.io and Excalidraw diagrams. All are
+  Markdown, described in `docs/BLOCKS.md`, and the visual editor changes them
+  with the keyboard as well as the pointer.
+- The visual editor keeps headings, lists, links and tables of what is pasted
+  from web pages, documents and spreadsheets, and says what it left out. It can
+  undo and redo its own changes.
+- Settings for the Draw.io editor (off by default) and for the sites that pages
+  may show in a frame (none by default).
+
+### Changed
+
+- The server limits what the pages of the web app may frame with a
+  `Content-Security-Policy` header. It is not sent while custom head HTML is in
+  use.
+- The visual editor shows a part that it cannot write back unchanged as its
+  Markdown source, and says so.
+- Unused-file clean-up keeps diagram files that the history of a page shows.
+
+### Fixed
+
+- In shared editing, undo takes back your own changes only, not what others
+  typed.
+
 ## [1.4.0] - 2026-12-30
 
 ### Added
