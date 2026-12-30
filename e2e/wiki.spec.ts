@@ -976,7 +976,6 @@ test('tables, columns, labels, cards and diagrams are read, printed and changed 
   await page.mouse.down()
   await page.mouse.move(x + 160, y + 100, { steps: 5 })
   await page.mouse.up()
-  await page.screenshot({ path: '/var/tmp/hsugi/tmp/claude-1000/s/096917192928/scratchpad/editor478/excal.png' })
   problems.push(...await violations(page, ['wcag2a'], '[role="dialog"] > div:first-child'))
   await dialog.getByRole('button', { name: 'Save diagram' }).click()
   await expect(dialog).toHaveCount(0)
@@ -1010,4 +1009,92 @@ test('tables, columns, labels, cards and diagrams are read, printed and changed 
   expect([...new Set(problems)]).toEqual([])
   expect(outside).toEqual([])
   expect(refused).toEqual([])
+})
+
+test('HTML that is pasted and a sketch that is opened in the editor run nothing', async ({ page, request }) => {
+  test.setTimeout(150_000)
+  let token = ''
+  await expect.poll(async () => {
+    const response = await request.post('/api/auth/login', { data: { email: 'owner@example.com', password: 'correct horse battery staple' } })
+    if (response.ok()) ({ token } = await response.json() as { token: string })
+    return response.status()
+  }, { timeout: 75_000, intervals: [5_000] }).toBe(200)
+  await page.goto('/_login')
+  await page.evaluate((value) => localStorage.setItem('token', value), token)
+
+  // A sketch whose file holds an element that Excalidraw would draw as a frame that runs its HTML.
+  const sketch = await page.evaluate(async () => {
+    const scene = JSON.stringify({ type: 'excalidraw', version: 2, source: 'e2e', appState: {}, files: {}, elements: [{
+      id: 'frame', type: 'iframe', x: 0, y: 0, width: 400, height: 300, angle: 0, version: 1, versionNonce: 1, isDeleted: false,
+      customData: { generationData: { status: 'done', html: '<p>from the file</p>' } },
+    }] })
+    const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 })
+    canvas.getContext('2d')!.fillRect(0, 0, 8, 8)
+    const picture = new Uint8Array(await (await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'))).arrayBuffer())
+    // The scene goes into a text chunk, after the signature and the header chunk of 33 bytes together.
+    const text = new TextEncoder().encode(`tEXtapplication/vnd.excalidraw+json\0${scene}`)
+    let crc = 0xffffffff
+    for (const byte of text) {
+      crc ^= byte
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+    }
+    const number = (value: number) => new Uint8Array([value >>> 24, value >>> 16, value >>> 8, value])
+    const form = new FormData()
+    form.set('file', new File([picture.slice(0, 33), number(text.length - 4), text, number(~crc >>> 0), picture.slice(33)], 'framed.excalidraw.png', { type: 'image/png' }))
+    const response = await fetch('/api/assets', { method: 'POST', headers: { authorization: `Bearer ${localStorage.getItem('token')}` }, body: form })
+    return (await response.json() as { url: string }).url
+  })
+  const created = await request.post('/api/pages', {
+    headers: { authorization: `Bearer ${token}` },
+    data: { path: 'pasted', title: 'Pasted', content: `Safe\n\n![Framed](${sketch} "kw:excalidraw v=1")\n`, status: 'verified' },
+  })
+  expect(created.ok()).toBe(true)
+
+  await page.goto('/_edit/pasted')
+  const editor = page.locator('.visual-editor')
+  await editor.getByText('Safe').click()
+  await page.keyboard.press('End')
+  // Pictures that cannot load, in wrappers that the editor writes itself. Their handlers must not run.
+  await editor.evaluate(async (element) => {
+    const picture = (mark: string) => `<img src="x:" onerror="document.documentElement.dataset.ran = '${mark}'">`
+    const data = new DataTransfer()
+    data.setData('text/html', `<div data-md-block="embed" data-md-source="kept">${picture('block')}</div><div data-md-columns="1"><div data-md-column="1">${picture('columns')}</div></div>`)
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    // Another picture that cannot load, to wait as long as those would have needed.
+    await new Promise((resolve) => Object.assign(new Image(), { onerror: resolve, src: 'x:' }))
+  })
+  await expect(editor).toContainText('kept')
+  expect(await page.locator('html').getAttribute('data-ran')).toBeNull()
+
+  await editor.locator('img[data-kw-diagram="excalidraw"]').click()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.diagram-host canvas').last()).toBeVisible({ timeout: 30_000 })
+  // The drawing is scrolled into view some moments after it has opened.
+  await page.waitForTimeout(1_500)
+  await expect(dialog.locator('iframe')).toHaveCount(0)
+
+  // Nor does a frame come in with what is pasted or dropped onto the canvas. One that did would say so.
+  await page.evaluate(() => window.addEventListener('message', (event) => {
+    if (event.data === 'frame ran') document.documentElement.dataset.ran = 'frame'
+  }))
+  const framed = (type: 'excalidraw' | 'excalidraw/clipboard'): string => JSON.stringify({ type, version: 2, source: 'e2e', appState: {}, files: {}, elements: [{
+    id: type, type: 'iframe', x: 0, y: 0, width: 400, height: 300, angle: 0, version: 1, versionNonce: 1, isDeleted: false,
+    customData: { generationData: { status: 'done', html: '<script>parent.postMessage("frame ran", "*")</script>' } },
+  }] })
+  const canvas = (await dialog.locator('.diagram-host canvas').last().boundingBox())!
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
+  await page.evaluate((text) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', text)
+    document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, framed('excalidraw/clipboard'))
+  await dialog.locator('.diagram-host .excalidraw').first().evaluate((element, text) => {
+    const data = new DataTransfer()
+    data.items.add(new File([text], 'dropped.excalidraw', { type: 'application/vnd.excalidraw+json' }))
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
+  }, framed('excalidraw'))
+  await page.waitForTimeout(1_500)
+  await expect(dialog.locator('iframe')).toHaveCount(0)
+  expect(await page.locator('html').getAttribute('data-ran')).toBeNull()
 })
