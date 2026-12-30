@@ -94,6 +94,12 @@ test('a locked Base keeps its properties and shared views, also through the API'
   expect(await failure(create(other.id, 'Tasks', 'relation', { relation: { base: tasks.id, twoWay: true } })))
     .toBe('conflict: The other Base is locked; unlock it to make a two-way relation with it')
   expect(await failure(create(other.id, 'Tasks', 'relation', { relation: { base: tasks.id } }))).toBe('ok')
+  // Nor is one that is there taken apart from the other side, which would change a property of it.
+  value(await bases.update(editor, tasks.id, { locked: false }))
+  const both = value(await create(other.id, 'Both', 'relation', { relation: { base: tasks.id, twoWay: true } })).property
+  value(await bases.update(editor, tasks.id, { locked: true }))
+  expect(await failure(bases.removeProperty(editor, other.id, both.id, (await detail(other.id)).schemaVersion)))
+    .toBe('conflict: The other Base is locked; unlock it to remove this relation')
 
   // Rows stay as open as before, and a view in the text of a page is that page's own.
   expect(await failure(set(tasks.id, row.id, { Notes: 'soon' }))).toBe('ok')

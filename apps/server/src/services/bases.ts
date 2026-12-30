@@ -1465,6 +1465,10 @@ export const createBaseService = ({
       let turn: { from: string; to: string } | undefined
       if (other) {
         const { record, property: { config } } = other
+        // The other side changes with it, which a lock on its Base stops.
+        if (record.baseId !== id && (await repository.findSettings(record.baseId))?.locked) {
+          refuse(conflict('The other Base is locked; unlock it to remove this relation'))
+        }
         // Without its other side, a relation is no longer used for sub-items or dependencies.
         const { inverse: _, inverseOf, role: __, ...alone } = config.relation!
         // The side that stays goes on showing the same links, and takes over storing them.

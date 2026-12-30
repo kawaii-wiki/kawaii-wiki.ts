@@ -210,6 +210,7 @@ export const en = [
   'This Base is locked; unlock it before you change its properties or views',
   'This Base is locked; unlock it before you restore it',
   'The other Base is locked; unlock it to make a two-way relation with it',
+  'The other Base is locked; unlock it to remove this relation',
   'Only a two-way relation of a Base with itself can be used for sub-items or dependencies',
   'A Base has one relation for sub-items and one for dependencies',
   'The sides of sub-items and dependencies keep their settings',

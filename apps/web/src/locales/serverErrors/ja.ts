@@ -204,6 +204,7 @@ export const ja: LocaleServerErrors = {
   'This Base is locked; unlock it before you change its properties or views': 'このデータベースはロックされています。プロパティやビューを変更するには、ロックを解除してください。',
   'This Base is locked; unlock it before you restore it': 'このデータベースはロックされています。復元するには、ロックを解除してください。',
   'The other Base is locked; unlock it to make a two-way relation with it': '相手のデータベースはロックされています。双方向のリレーションを作るには、ロックを解除してください。',
+  'The other Base is locked; unlock it to remove this relation': '相手のデータベースはロックされています。このリレーションを削除するには、ロックを解除してください。',
   'Only a two-way relation of a Base with itself can be used for sub-items or dependencies': 'サブアイテムと依存関係に使えるのは、同じデータベース内の双方向リレーションだけです。',
   'A Base has one relation for sub-items and one for dependencies': 'サブアイテム用と依存関係用のリレーションは、データベースごとに1つずつです。',
   'The sides of sub-items and dependencies keep their settings': 'サブアイテムと依存関係のリレーションは、設定を変更できません。',

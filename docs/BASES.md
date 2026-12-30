@@ -178,8 +178,8 @@ Presses are limited to 120 a minute for each person, and are in the audit log as
 Whoever may edit the page of a Base can lock it (`PATCH /api/bases/:id` with
 `{"locked": true}`), and unlock it again. While it is locked, the server refuses
 to add, change or delete properties and shared views, to rename or delete the
-Base, and to make a two-way relation into it, over the API as much as in the web
-interface. Rows, their values, templates and views on other pages stay open. A
+Base, and to make a two-way relation into it or take one apart from the other
+side, over the API as much as in the web interface. Rows, their values, templates and views on other pages stay open. A
 restore of one space does not replace a locked Base; the restore of the whole
 site does.
 
