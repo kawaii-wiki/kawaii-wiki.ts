@@ -64,6 +64,17 @@ jobs:
       - name: Build image
         run: docker build -t kawaii-wiki-ci .
 
+      - name: Check the fonts in the image
+        run: |
+          docker run --rm --user 0 --entrypoint sh kawaii-wiki-ci -c '
+            set -e
+            cd /app/apps/web/dist/excalidraw/fonts
+            test -s LICENSE.txt
+            cmp Liberation/LiberationSans-Regular.woff2 Assistant/Assistant-Regular.woff2
+            found=$(find / -xdev -path "*@excalidraw*" -print -quit)
+            if [ -n "$found" ]; then echo "The image still holds $found"; exit 1; fi
+          '
+
       - name: Start image
         run: |
           docker run -d --name kawaii-wiki-ci -p 4000:4000 \

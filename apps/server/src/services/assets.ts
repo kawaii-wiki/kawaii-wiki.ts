@@ -14,6 +14,7 @@ import {
   err,
   forbidden,
   isClosedSpace,
+  isDiagramAssetName,
   isHidden,
   isHiddenByRestriction,
   isHiddenBySpace,
@@ -535,7 +536,12 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       const used = new Set((await repository.listReferences(pageIds)).map((reference) => reference.assetId))
       const unused = (await activeRecords()).filter((asset) => !used.has(asset.id))
       const manageable = await Promise.all(unused.map((asset) => mayManageUnused(principal, asset)))
-      return ok(unused.filter((_, index) => manageable[index]).map((asset) => toView(asset, urlForStorageName)))
+      const listed = unused.filter((_, index) => manageable[index])
+      // Editing a diagram uploads a new picture. The older one stays for the versions in the history that show it.
+      const history = listed.some((asset) => isDiagramAssetName(asset.storageName)) ? await repository.listDiagramRevisions() : []
+      return ok(listed
+        .filter((asset) => !isDiagramAssetName(asset.storageName) || !history.some((content) => content.includes(asset.storageName)))
+        .map((asset) => toView(asset, urlForStorageName)))
     },
     async findById(id, principal) {
       const allowed = requireAssetPermission(principal, 'asset:read')

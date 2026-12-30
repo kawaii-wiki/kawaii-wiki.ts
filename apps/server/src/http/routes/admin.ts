@@ -271,6 +271,8 @@ export const createAdminRoutes = ({
           enableMath: t.Optional(t.Boolean()),
           enableEmoji: t.Optional(t.Boolean()),
           enableMermaid: t.Optional(t.Boolean()),
+          drawioUrl: t.Optional(t.String({ maxLength: 500 })),
+          embedFrameHosts: t.Optional(t.Array(t.String({ maxLength: 260 }), { maxItems: 200 })),
           personalSpaces: t.Optional(t.Boolean()),
           publicSharing: t.Optional(t.Boolean()),
         }),

@@ -355,6 +355,42 @@ describe('a restriction', () => {
     expect((await wiki.request('DELETE', `/api/assets/${inUse.id}`, editor.token)).status).toBe(200)
   }, TIMEOUT_MS)
 
+  test('keeps the diagrams of its page, the current one and those of its history', async () => {
+    const { wiki, admin, other, addPage, restrict } = await setUp()
+    await addPage('docs')
+    await addPage('docs/net')
+    const upload = async (): Promise<Json> => {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+      const form = new FormData()
+      form.set('file', new File([png], 'net.drawio.png', { type: 'image/png' }))
+      form.set('path', 'docs/net')
+      const headers = { authorization: `Bearer ${admin.token}` }
+      return await (await wiki.app.handle(new Request('http://localhost/api/assets', { method: 'POST', headers, body: form }))).json() as Json
+    }
+    const older = await upload()
+    const newer = await upload()
+    for (const { url } of [older, newer]) await wiki.must('PUT', '/api/page?path=docs/net', admin.token, { content: `![Net](${url} "kw:drawio v=1")` })
+    const link = (await wiki.must('POST', '/api/page/share', admin.token, { path: 'docs', includeSubpages: true })).share as Json
+    const opened = async (url: string, account?: Account): Promise<number> =>
+      (await wiki.app.handle(new Request(`http://localhost${url}`, { headers: account ? { authorization: `Bearer ${account.token}` } : {} }))).status
+    const answers = async (account?: Account): Promise<number[]> =>
+      await Promise.all([older, newer].flatMap(({ url }) => [opened(url as string, account), opened(`${url}?size=thumb`, account)]))
+    const through = async (): Promise<number[]> => await Promise.all([older, newer].map(({ url }) => opened(`/api/shared/${link.token}${url}`)))
+
+    expect(await through()).toEqual([404, 200])
+    expect(await answers(other)).toEqual([200, 200, 200, 200])
+    expect(JSON.stringify(await wiki.must('GET', '/api/assets', other.token))).toContain('net.drawio')
+    expect((await restrict('docs/net', [user(admin, 'full')])).status).toBe(200)
+    expect(await answers(admin)).toEqual([200, 200, 200, 200])
+    expect(await answers(other)).toEqual([404, 404, 404, 404])
+    expect(await answers()).toEqual([404, 404, 404, 404])
+    expect(await through()).toEqual([404, 404])
+    for (const path of ['/api/assets', '/api/assets/usage']) {
+      const listed = JSON.stringify(await wiki.must('GET', path, other.token))
+      expect([path, listed.includes('net.drawio')]).toEqual([path, false])
+    }
+  }, TIMEOUT_MS)
+
   test('ends with its page when that is deleted for good', async () => {
     const { wiki, admin, editor, other, addPage, restrict, readStatus } = await setUp()
     await addPage('docs/plan')

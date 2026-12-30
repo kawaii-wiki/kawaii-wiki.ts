@@ -3694,6 +3694,27 @@ describe('http app assets', () => {
     }))).status).toBe(200)
   }, HTTP_TEST_TIMEOUT_MS)
 
+  test('keeps the diagrams that older versions of a page show', async () => {
+    const { app } = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const older = await uploadPngAsset(app, admin.token, 'net.drawio.png')
+    const newer = await uploadPngAsset(app, admin.token, 'net.drawio.png')
+    const never = await uploadPngAsset(app, admin.token, 'never.excalidraw.png')
+
+    await createPage(app, admin.token, 'docs/diagram', `![Net](${older.url} "kw:drawio v=1")`)
+    const edited = await app.handle(new Request('http://localhost/api/page?path=docs/diagram', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({ content: `![Net](${newer.url} "kw:drawio v=1")` }),
+    }))
+    expect(edited.status).toBe(200)
+
+    const orphans = await app.handle(new Request('http://localhost/api/assets/orphans', {
+      headers: { authorization: `Bearer ${admin.token}` },
+    }))
+    expect(((await orphans.json()) as { assets: Array<{ id: string }> }).assets.map((asset) => asset.id)).toEqual([never.id])
+  }, HTTP_TEST_TIMEOUT_MS)
+
   test('lists orphaned assets and bulk-deletes only assets that are still orphaned', async () => {
     const { app, dataDir } = createFixture()
     const admin = await register(app, 'admin@example.com')
@@ -3928,6 +3949,30 @@ describe('http app web serving', () => {
 
     const missingFile = await app.handle(new Request('http://localhost/ui/assets/missing.js'))
     expect(missingFile.status).toBe(404)
+  }, HTTP_TEST_TIMEOUT_MS)
+
+  test('limits what the wiki pages may frame to what an administrator set', async () => {
+    const { app } = createFixture(undefined, { webDist: true })
+    const { token } = await register(app, 'admin@example.com')
+    const save = (body: unknown): Promise<Response> => app.handle(new Request('http://localhost/api/admin/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    }))
+
+    const before = await app.handle(new Request('http://localhost/'))
+    expect(before.headers.get('content-security-policy')).toContain("object-src 'none'")
+    expect(before.headers.get('content-security-policy')).not.toContain('vimeo')
+
+    expect((await save({ drawioUrl: 'javascript:alert(1)' })).status).toBe(422)
+    expect((await save({ drawioUrl: 'https://user:pass@draw.example.com' })).status).toBe(422)
+    expect((await save({ embedFrameHosts: ['https://vimeo.com/'] })).status).toBe(422)
+    expect((await save({ drawioUrl: 'https://draw.example.com/', embedFrameHosts: ['Player.Vimeo.com'] })).status).toBe(200)
+
+    const after = await app.handle(new Request('http://localhost/'))
+    expect(after.headers.get('content-security-policy')).toContain('https://player.vimeo.com https://draw.example.com')
+    const settings = await (await app.handle(new Request('http://localhost/api/settings/public'))).json()
+    expect(settings).toMatchObject({ drawioUrl: 'https://draw.example.com/', embedFrameHosts: ['player.vimeo.com'] })
   }, HTTP_TEST_TIMEOUT_MS)
 
   test('uses the configured home page for root shell metadata', async () => {

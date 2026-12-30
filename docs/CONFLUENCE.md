@@ -161,7 +161,7 @@ version of**.
 
 ## Conversion
 
-The converter has version `1`. The report notes it on every page (`converter`).
+The converter has version `2`. The report notes it on every page (`converter`).
 When a later version of the wiki converts differently, this number changes.
 
 The storage format (XHTML with `ac:` and `ri:` elements), ADF (version 1) and
@@ -177,12 +177,12 @@ Text is escaped, so that characters of the source do not turn into formatting.
 | Underline, superscript, subscript, colours, fonts, alignment | Plain text, noted in the report |
 | Bulleted, numbered and task lists | The same, nested ones as well |
 | Decision lists | Bulleted lists |
-| Tables | Tables. Merged cells are split, lists and line breaks in cells put on one line |
-| Layouts, sections and columns | One below the other |
+| Tables | [Tables](BLOCKS.md) with their merged cells and cell colours. Heading cells outside the first row and column become ordinary cells; lists and line breaks in cells are put on one line |
+| Layouts, sections and columns | [Columns](BLOCKS.md); inside a list or a box, one below the other |
 | Info, note, tip, warning, success and error panels | Callouts (error: danger) |
 | Expand | A callout that is always open |
-| Status | Inline code with its text; the colour is dropped |
-| Date | `yyyy-mm-dd` |
+| Status | A status label with its colour. From an HTML export, a colour that cannot be told is grey |
+| Date | A date of the wiki |
 | Emoji and emoticons | The character |
 | Mentions | `@Name`; the account id is in the report |
 | Links to pages, blog posts and attachments | Links to the imported page or file |
@@ -203,8 +203,8 @@ Text is escaped, so that characters of the source do not turn into formatting.
 | `expand` | An open callout with the title |
 | `excerpt`, `details` | Its content |
 | `excerpt-include`, `include` | A link to the page |
-| `section`, `column` | Its content in the same order, one column below the other |
-| `status` | Inline code |
+| `section`, `column` | Columns, in the same order |
+| `status` | A status label |
 | `anchor` | Dropped |
 | `toc`, `toc-zone` | The table of contents of the page, with the same depth |
 | `jira`, `jiraissues` | A link to the issue, when it names one issue and the address of Jira is known |

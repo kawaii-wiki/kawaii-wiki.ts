@@ -6,7 +6,6 @@ import { t, type MessageKey } from '@/lib/i18n'
 import { mentionQueryAt } from '@/lib/mentionDraft'
 import {
   calloutSnippet,
-  embedSnippet,
   eventSnippet,
   infoboxSnippet,
   linksSnippet,
@@ -37,7 +36,6 @@ export const blockActions = (insert: (markdown: string) => void): EditorAction[]
   { id: 'twitch', group: 'insert', label: 'toolbarTwitch', icon: 'Tw', detail: 'toolbarTwitchDetail', keywords: ['twitch', 'stream', 'clip'], run: () => insert(twitchSnippet()) },
   { id: 'callout', group: 'insert', label: 'toolbarCallout', icon: '!', detail: 'toolbarCalloutDetail', keywords: ['callout', 'note', '注意', 'メモ'], run: () => insert(calloutSnippet()) },
   { id: 'infobox', group: 'insert', label: 'toolbarInfobox', icon: 'ID', detail: 'toolbarInfoboxDetail', keywords: ['infobox', 'profile', 'プロフィール'], run: () => insert(infoboxSnippet()) },
-  { id: 'embed', group: 'insert', label: 'toolbarEmbed', icon: '<>', detail: 'toolbarEmbedDetail', keywords: ['embed', 'bookmark', 'card', '埋め込み'], run: () => insert(embedSnippet()) },
   { id: 'links', group: 'insert', label: 'toolbarLinks', icon: '@', detail: 'toolbarLinksDetail', keywords: ['links', 'social', 'sns', 'リンク集'], run: () => insert(linksSnippet()) },
 ]
 

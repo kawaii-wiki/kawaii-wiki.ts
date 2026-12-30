@@ -20,7 +20,8 @@ import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
 import { useImageUpload } from '@/composables/useImageUpload'
-import { markdownEditorExtensions, useCodeMirrorCommands } from '@/composables/useCodeMirrorEditor'
+import { markdownEditorExtensions, useCodeMirrorCommands, useCodeMirrorRichBlocks } from '@/composables/useCodeMirrorEditor'
+import RichBlockDialogs from '@/components/RichBlockDialogs.vue'
 
 const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; openThread: [threadId: string] }>()
@@ -35,6 +36,7 @@ const mode = ref<'write' | 'preview'>('write')
 let view: EditorView | null = null
 const { replaceSelection, insertSnippet, insertPendingLinkPreview, surround, insertLinePrefix } =
   useCodeMirrorCommands(() => view)
+const rich = useCodeMirrorRichBlocks(() => view, { insertSnippet, replaceSelection })
 const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
 const { t } = useI18n()
 const {
@@ -49,6 +51,7 @@ const {
 } = useImageUpload({
   folder: () => props.assetFolder,
   insert: (asset, alt) => insertSnippet(`![${alt}](${asset.url})\n`),
+  diagram: (markdown) => insertSnippet(`${markdown}\n`),
 })
 
 // Live preview shares the EXACT renderer the server uses on save.
@@ -60,10 +63,12 @@ const preview = usePreviewComments(
 )
 const icsEvents = computed(() => parseIcsEvents(icsText.value))
 
-const editorActions: readonly EditorAction[] = [
+const baseEditorActions = baseActions(insertSnippet)
+const editorActions = computed<readonly EditorAction[]>(() => [
   ...markdownTextActions({ insertSnippet, surround, insertLinePrefix }),
   ...blockActions(insertSnippet),
-  ...baseActions(insertSnippet),
+  ...rich.actions.value,
+  ...baseEditorActions,
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
   {
     id: 'ics',
@@ -74,9 +79,9 @@ const editorActions: readonly EditorAction[] = [
     keywords: ['ics', 'calendar', '予定'],
     run: chooseIcs,
   },
-]
+])
 
-const slashCompletions = slashCompletionSource(() => editorActions)
+const slashCompletions = slashCompletionSource(() => editorActions.value)
 
 function chooseImage(): void {
   uploadInput.value?.click()
@@ -224,6 +229,7 @@ onBeforeUnmount(() => view?.destroy())
         </div>
         <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('noEventsFound') }}</p>
     </ModalDialog>
+    <RichBlockDialogs :request="rich.request.value" :folder="props.assetFolder" :drawio-url="rich.markdownFeatures.value.drawioUrl" @close="rich.request.value = null" />
     <AssetPicker :open="showAssets" :folder="props.assetFolder" @close="showAssets = false" @insert="insertAsset" />
     <ImageUploadDialog
       :open="pendingImageFiles.length > 0"

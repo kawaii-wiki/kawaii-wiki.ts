@@ -5,6 +5,8 @@
  * one place. Addresses in here were already checked.
  */
 
+import { nearestRichColor, type RichColor } from '@kawaii-wiki/core'
+
 export type Mark = 'strong' | 'em' | 'strike' | 'code'
 
 export type Inline =
@@ -13,6 +15,9 @@ export type Inline =
   | { readonly t: 'link'; readonly href: string; readonly c: readonly Inline[] }
   | { readonly t: 'image'; readonly src: string; readonly alt: string }
   | { readonly t: 'break' }
+  | { readonly t: 'status'; readonly v: string; readonly color: RichColor }
+  /** A day as `2026-12-30`, or whatever the source wrote where a day belongs. */
+  | { readonly t: 'date'; readonly v: string }
 
 export interface ListItem {
   /** Left out: not a task. */
@@ -25,6 +30,8 @@ export interface Cell {
   readonly colspan: number
   readonly rowspan: number
   readonly blocks: readonly Block[]
+  /** The colour behind the cell. */
+  readonly color?: RichColor | null
 }
 
 export type Block =
@@ -43,7 +50,21 @@ export type Block =
 /** What a reader makes of an element: part of a line, or blocks of their own. */
 export type Node = Inline | Block
 
-const INLINE = new Set(['text', 'mark', 'link', 'image', 'break'])
+const INLINE = new Set(['text', 'mark', 'link', 'image', 'break', 'status', 'date'])
+
+const COLOURS = new Map<string, RichColor>([
+  ['grey', 'gray'], ['gray', 'gray'], ['neutral', 'gray'], ['blue', 'blue'], ['green', 'green'],
+  ['yellow', 'yellow'], ['red', 'red'], ['purple', 'purple'],
+])
+
+/** The colour of the wiki for a name or a hex value of a source, or null when it says none. */
+export const colourOf = (value: unknown): RichColor | null => {
+  if (typeof value !== 'string') return null
+  const written = value.trim().toLowerCase()
+  return COLOURS.get(written) ?? (written.startsWith('#') ? nearestRichColor(written) : null)
+}
+
+export const status = (v: string, colour: unknown): Inline => ({ t: 'status', v, color: colourOf(colour) ?? 'gray' })
 
 export const isInline = (node: Node): node is Inline => INLINE.has(node.t)
 
@@ -54,7 +75,11 @@ export const link = (href: string, c: readonly Inline[]): Inline => ({ t: 'link'
 export const paragraph = (c: readonly Inline[]): Block => ({ t: 'paragraph', c })
 
 const hasWords = (inlines: readonly Inline[]): boolean =>
-  inlines.some((inline) => inline.t === 'image' || (inline.t === 'text' ? inline.v.trim() !== '' : inline.t !== 'break' && hasWords(inline.c)))
+  inlines.some((inline) => {
+    if (inline.t === 'image') return true
+    if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date') return inline.v.trim() !== ''
+    return inline.t !== 'break' && hasWords(inline.c)
+  })
 
 /** Runs of words between blocks become paragraphs of their own. */
 export const toBlocks = (nodes: readonly Node[]): Block[] => {

@@ -3,6 +3,7 @@ import {
   BUILT_IN_NAV_KEYS,
   DEFAULT_NAV_ITEMS,
   SITE_SETTING_KEYS,
+  cleanFrameHost,
   defaultSiteSettings,
   type BuiltInNavItem,
   type BuiltInNavKey,
@@ -82,6 +83,25 @@ const cleanUrl = (value: string): string => {
   return clean && (/^https?:\/\//i.test(clean) || clean.startsWith('/')) ? clean : ''
 }
 
+const MAX_FRAME_HOSTS = 100
+
+/** The address of the Draw.io editor, '' for none, or null when it is not one. */
+const cleanDrawioUrl = (value: string): string | null => {
+  const clean = value.trim()
+  if (!clean) return ''
+  if (clean.length > 500 || !URL.canParse(clean)) return null
+  const url = new URL(clean)
+  // The wiki adds its own query, and a password here would reach every reader.
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return null
+  return url.href
+}
+
+/** The hosts without repeats, or null when one of them is not a host name. */
+const cleanFrameHosts = (values: readonly unknown[]): string[] | null => {
+  const hosts = values.map((value) => String(value).trim()).filter(Boolean).map(cleanFrameHost)
+  return hosts.length <= MAX_FRAME_HOSTS && hosts.every((host) => host !== null) ? [...new Set(hosts as string[])] : null
+}
+
 const cleanBackground = (value: SiteBackground | undefined, fallback: SiteBackground): SiteBackground => {
   if (!value || typeof value !== 'object') return fallback
   const type = value.type
@@ -146,6 +166,15 @@ const parseStoredValue = (key: SiteSettingKey, value: string): unknown => {
       return Array.isArray(parsed) ? cleanNavItems(parsed as BuiltInNavItem[]) : DEFAULT_NAV_ITEMS
     } catch {
       return DEFAULT_NAV_ITEMS
+    }
+  }
+  if (key === 'drawioUrl') return cleanDrawioUrl(value) ?? ''
+  if (key === 'embedFrameHosts') {
+    try {
+      const parsed = JSON.parse(value) as unknown
+      return Array.isArray(parsed) ? cleanFrameHosts(parsed) ?? [] : []
+    } catch {
+      return []
     }
   }
   if (key === 'homePath') return cleanHomePath(value)
@@ -219,6 +248,15 @@ const validatePatch = (
   const timezone = patch.timezone === undefined ? current.timezone : patch.timezone.trim() || 'UTC'
   if (!validTimezone(timezone)) return err(validationError('Unknown timezone', 'timezone'))
 
+  const drawioUrl = patch.drawioUrl === undefined ? current.drawioUrl : cleanDrawioUrl(patch.drawioUrl)
+  if (drawioUrl === null) {
+    return err(validationError('The Draw.io address must be an http or https URL without a user name, query or fragment', 'drawioUrl'))
+  }
+  const embedFrameHosts = patch.embedFrameHosts === undefined ? current.embedFrameHosts : cleanFrameHosts(patch.embedFrameHosts)
+  if (embedFrameHosts === null) {
+    return err(validationError('Frame hosts must be host names, such as player.vimeo.com or *.example.com, at most 100', 'embedFrameHosts'))
+  }
+
   const customCss = patch.customCss === undefined ? current.customCss : patch.customCss.slice(0, 20_000)
   const customHeadHtml = !allowHeadInjection
     ? ''
@@ -256,6 +294,8 @@ const validatePatch = (
     enableMath: patch.enableMath ?? current.enableMath,
     enableEmoji: patch.enableEmoji ?? current.enableEmoji,
     enableMermaid: patch.enableMermaid ?? current.enableMermaid,
+    drawioUrl,
+    embedFrameHosts,
     personalSpaces: patch.personalSpaces ?? current.personalSpaces,
     publicSharing: patch.publicSharing ?? current.publicSharing,
   })
@@ -323,6 +363,8 @@ export const createSettingsService = (repository: SettingsRepository, options: S
       { key: 'enableMath', value: String(settings.enableMath), updatedAt: now },
       { key: 'enableEmoji', value: String(settings.enableEmoji), updatedAt: now },
       { key: 'enableMermaid', value: String(settings.enableMermaid), updatedAt: now },
+      { key: 'drawioUrl', value: settings.drawioUrl, updatedAt: now },
+      { key: 'embedFrameHosts', value: JSON.stringify(settings.embedFrameHosts), updatedAt: now },
       { key: 'personalSpaces', value: String(settings.personalSpaces), updatedAt: now },
       { key: 'publicSharing', value: String(settings.publicSharing), updatedAt: now },
     ]

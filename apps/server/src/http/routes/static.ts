@@ -5,6 +5,7 @@ import type { Env } from '../../env.ts'
 import type { Services } from '../../services/index.ts'
 import type { Page } from '../../db/schema.ts'
 import type { BaseApp } from '../base.ts'
+import { shellSecurityPolicy } from '../security-policy.ts'
 
 const xmlEscape = (value: string): string =>
   value
@@ -138,9 +139,11 @@ export const createStaticRoutes = ({
     // Search engines stay away from public links unless somebody has asked for them.
     const isHiddenFromSearch = Boolean(link) && !(shared?.ok && shared.value.share.allowIndexing)
     const html = injectSeoIntoHtml(await webIndexHtml(), link ? { ...seo, image } : seo)
+    const policy = shellSecurityPolicy(services.settings.public())
     return new Response(isHiddenFromSearch ? html.replace('</head>', '    <meta name="robots" content="noindex" />\n  </head>') : html, {
       headers: {
         'content-type': 'text/html; charset=utf-8',
+        ...(policy ? { 'content-security-policy': policy } : {}),
         ...(isHiddenFromSearch ? { 'x-robots-tag': 'noindex' } : {}),
       },
     })

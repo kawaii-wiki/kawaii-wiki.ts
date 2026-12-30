@@ -78,6 +78,23 @@ describe('golden corpus', () => {
     })
   }
 
+  test('merged and coloured cells, labels and dates keep their meaning, and text cannot pose as them', () => {
+    const { content, issues } = convert('storage', [
+      '<table><tbody><tr><th colspan="2">Plan</th></tr>',
+      '<tr><td data-highlight-colour="#deebff">^</td><th class="highlight-red">:date[2026-01-01]</th></tr></tbody></table>',
+      '<p><ac:structured-macro ac:name="status"><ac:parameter ac:name="title">On [hold]</ac:parameter><ac:parameter ac:name="colour">Red</ac:parameter></ac:structured-macro>',
+      ' since <time datetime="2026-12-30" /> or <time datetime="soon" />, not :status[typed]</p>',
+    ].join(''))
+    const { html } = renderMarkdown(content)
+    expect(html).toContain('colspan="2"')
+    expect(html).toContain('<td class="kw-cell-blue">^</td>')
+    expect(html).toContain('<td class="kw-cell-red">:date[2026-01-01]</td>')
+    expect(html).toContain('<span class="kw-status kw-status-red">On [hold]</span>')
+    expect(html).toContain('datetime="2026-12-30"')
+    expect(html).toContain('or soon, not :status[typed]')
+    expect(issues.map(({ code }) => code)).toEqual(['table-header-cells'])
+  })
+
   test('the storage format and ADF of the same content give the same Markdown', () => {
     const storage = convert('storage', '<h2>Plan</h2><p><strong>Ship</strong> it</p><ac:task-list><ac:task><ac:task-status>complete</ac:task-status><ac:task-body>Done</ac:task-body></ac:task></ac:task-list><ac:structured-macro ac:name="info"><ac:rich-text-body><p>Note</p></ac:rich-text-body></ac:structured-macro>')
     const adf = convert('adf', JSON.stringify({ version: 1, type: 'doc', content: [
@@ -308,7 +325,7 @@ describe('hostile input', () => {
   test('a section keeps what stands between and after its columns, in order', () => {
     const column = (words: string) => `<ac:structured-macro ac:name="column"><ac:rich-text-body><p>${words}</p></ac:rich-text-body></ac:structured-macro>`
     const { content } = convert('storage', `<ac:structured-macro ac:name="section"><ac:rich-text-body><p>one</p>${column('two')}<p>three</p>${column('four')}${column('five')}<p>six</p></ac:rich-text-body></ac:structured-macro>`)
-    expect(content).toBe('one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix')
+    expect(content).toBe('one\n\ntwo\n\nthree\n\n<!-- kw:columns v=1 -->\n\nfour\n\n<!-- kw:column -->\n\nfive\n\n<!-- /kw:columns -->\n\nsix')
   })
 })
 

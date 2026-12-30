@@ -1,9 +1,11 @@
 import { basicSetup } from 'codemirror'
 import { markdown } from '@codemirror/lang-markdown'
-import { autocompletion, type CompletionSource } from '@codemirror/autocomplete'
-import type { Extension } from '@codemirror/state'
+import { autocompletion, startCompletion, type CompletionSource } from '@codemirror/autocomplete'
+import { StateEffect, StateField, type Extension } from '@codemirror/state'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { EditorView } from '@codemirror/view'
+import { diagramsIn, type DiagramKind } from '@kawaii-wiki/core'
+import { useRichBlocks } from './useRichBlocks'
 import { Api } from '@/lib/api'
 import { linkPreviewToEmbedFence, markdownLinkForUrl } from '@/lib/linkPreview'
 
@@ -73,6 +75,95 @@ export const useCodeMirrorCommands = (currentView: () => EditorView | null) => {
   }
 
   return { replaceSelection, insertSnippet, insertPendingLinkPreview, surround, insertLinePrefix }
+}
+
+interface Place {
+  readonly from: number
+  readonly to: number
+}
+
+const followPlace = StateEffect.define<Place>()
+
+/** Where the diagram that a dialog is changing stands, moved along as the text around it changes. */
+const followedPlace = StateField.define<Place | null>({
+  create: () => null,
+  update(place, transaction) {
+    const chosen = transaction.effects.find((effect) => effect.is(followPlace))
+    if (chosen) return chosen.value
+    return place && { from: transaction.changes.mapPos(place.from, 1), to: transaction.changes.mapPos(place.to, -1) }
+  },
+})
+
+/** The place of words that the source says exactly once, or null. */
+const onlyPlace = (view: EditorView, words: string): Place | null => {
+  const text = view.state.doc.toString()
+  const from = text.indexOf(words)
+  return from >= 0 && text.indexOf(words, from + 1) < 0 ? { from, to: from + words.length } : null
+}
+
+/**
+ * Where a picture that was chosen earlier is now: where it was followed to. If
+ * that was lost, as when the whole source is set anew, a picture that was the
+ * only one of its kind is found again. Null when it cannot be told.
+ */
+const placeOf = (view: EditorView, written: string, wasOnly: boolean): Place | null => {
+  const followed = view.state.field(followedPlace, false)
+  if (followed && view.state.sliceDoc(followed.from, followed.to) === written) return followed
+  return wasOnly ? onlyPlace(view, written) : null
+}
+
+/** The blocks of the dialogs, for an editor of Markdown source. */
+export const useCodeMirrorRichBlocks = (
+  currentView: () => EditorView | null,
+  commands: Pick<ReturnType<typeof useCodeMirrorCommands>, 'insertSnippet' | 'replaceSelection'>,
+) => {
+  const mention = (): void => {
+    const view = currentView()
+    if (!view) return
+    const { from } = view.state.selection.main
+    const space = from > 0 && !/\s/.test(view.state.sliceDoc(from - 1, from)) ? ' ' : ''
+    commands.replaceSelection(`${space}@`)
+    startCompletion(view)
+  }
+  /** Changes the diagram on the line of the cursor, or draws a new one. */
+  const diagram = (kind: DiagramKind): void => {
+    const view = currentView()
+    if (!view) return
+    const { head } = view.state.selection.main
+    const line = view.state.doc.lineAt(head)
+    const here = diagramsIn(line.text).filter((found) => found.kind === kind)
+    const found = here.find(({ from, to }) => head >= line.from + from && head <= line.from + to) ?? here[0]
+    if (!found) {
+      rich.open({ kind: 'diagram', diagram: kind, url: '', title: '', apply: (markdown) => commands.insertSnippet(`${markdown}\n`) })
+      return
+    }
+    const [from, to] = [line.from + found.from, line.from + found.to]
+    const written = view.state.sliceDoc(from, to)
+    const wasOnly = onlyPlace(view, written) !== null
+    // The same picture can stand in several places: the chosen one is followed by its place.
+    view.dispatch({
+      effects: [
+        ...(view.state.field(followedPlace, false) === undefined ? [StateEffect.appendConfig.of(followedPlace)] : []),
+        followPlace.of({ from, to }),
+      ],
+    })
+    rich.open({
+      kind: 'diagram',
+      diagram: kind,
+      url: found.url,
+      title: found.title,
+      apply: (markdown) => {
+        const active = currentView()
+        if (!active) return
+        // Others may have edited while the diagram was drawn.
+        const place = placeOf(active, written, wasOnly)
+        if (!place) commands.insertSnippet(`${markdown}\n`)
+        else active.dispatch({ changes: { ...place, insert: markdown }, selection: { anchor: place.from + markdown.length } })
+      },
+    })
+  }
+  const rich = useRichBlocks({ block: () => (markdown) => commands.insertSnippet(`${markdown.trimEnd()}\n`), inline: () => commands.replaceSelection, mention, diagram })
+  return rich
 }
 
 export interface MarkdownEditorExtensionOptions {

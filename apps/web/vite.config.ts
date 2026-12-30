@@ -3,10 +3,11 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
 import unoConfig from './uno.config.ts'
+import { excalidrawFonts } from './plugins/excalidrawFonts.ts'
 
 export default defineConfig({
   base: '/ui/',
-  plugins: [vue(), UnoCSS({ ...unoConfig, configFile: false })],
+  plugins: [vue(), UnoCSS({ ...unoConfig, configFile: false }), excalidrawFonts()],
   resolve: {
     dedupe: [
       '@codemirror/state',

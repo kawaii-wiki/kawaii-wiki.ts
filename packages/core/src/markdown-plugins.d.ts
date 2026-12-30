@@ -42,3 +42,8 @@ declare module 'markdown-it-emoji' {
   export const light: (md: MarkdownIt) => void
   export const full: (md: MarkdownIt) => void
 }
+
+declare module 'markdown-it-emoji/lib/data/full.mjs' {
+  const emoji: Readonly<Record<string, string>>
+  export default emoji
+}

@@ -770,3 +770,331 @@ test('comments stay with their text, are answered on a phone, and are attached a
   await list.getByRole('button', { name: 'Resolve' }).first().click()
   await expect(list.getByRole('button', { name: 'Resolved (1)' })).toBeVisible()
 })
+
+/** A stand-in for a Draw.io editor: it speaks the same protocol, and draws nothing. */
+const drawioStandIn = `<!doctype html><button type="button">Save</button><script>
+const reply = (message) => parent.postMessage(JSON.stringify(message), '*')
+addEventListener('message', (event) => {
+  const message = JSON.parse(event.data)
+  if (message.action === 'export') reply({ event: 'export', data: 'data:image/png;base64,${Buffer.from(PNG).toString('base64')}' })
+})
+document.querySelector('button').onclick = () => reply({ event: 'save', xml: '<mxfile/>', exit: true })
+reply({ event: 'init' })
+</script>`
+
+test('tables, columns, labels, cards and diagrams are read, printed and changed by keyboard', async ({ page, context, request }) => {
+  test.setTimeout(180_000)
+  // Nothing outside the wiki is asked for anything, except the two services an administrator names below.
+  const outside: string[] = []
+  const refused: string[] = []
+  await context.route((url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && url.hostname !== '127.0.0.1', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.hostname === 'draw.test') return route.fulfill({ contentType: 'text/html', body: drawioStandIn })
+    if (url.hostname === 'player.vimeo.com') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>player</p>' })
+    outside.push(url.href)
+    return route.abort()
+  })
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) refused.push(message.text())
+  })
+
+  // The tests before this one can use up the sign-ins that a minute allows.
+  let token = ''
+  await expect.poll(async () => {
+    const response = await request.post('/api/auth/login', { data: { email: 'owner@example.com', password: 'correct horse battery staple' } })
+    if (response.ok()) ({ token } = await response.json() as { token: string })
+    return response.status()
+  }, { timeout: 75_000, intervals: [5_000] }).toBe(200)
+  await page.goto('/_login')
+  await page.evaluate((value) => localStorage.setItem('token', value), token)
+
+  const picture = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 160 })
+    const draw = canvas.getContext('2d')!
+    draw.fillStyle = '#ffffff'
+    draw.fillRect(0, 0, 320, 160)
+    draw.strokeStyle = '#1e1e1e'
+    draw.lineWidth = 3
+    draw.strokeRect(20, 50, 110, 60)
+    draw.strokeRect(190, 50, 110, 60)
+    draw.beginPath()
+    draw.moveTo(130, 80)
+    draw.lineTo(190, 80)
+    draw.stroke()
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((value) => resolve(value!), 'image/png'))
+    const form = new FormData()
+    form.set('file', new File([blob], 'flow.excalidraw.png', { type: 'image/png' }))
+    const response = await fetch('/api/assets', { method: 'POST', headers: { authorization: `Bearer ${localStorage.getItem('token')}` }, body: form })
+    return (await response.json() as { url: string }).url
+  })
+  const content = [
+    '## Plan',
+    '',
+    '<!-- kw:table v=1 widths=40,30,30 header=row,column bg=B3:yellow -->',
+    '| Task | Owner | State |',
+    '| --- | --- | --- |',
+    '| Alpha | Rita | :status[Done]{color=green} |',
+    '| Beta | Sam | < |',
+    '',
+    '<!-- kw:columns v=1 widths=2,1 -->',
+    '',
+    'Due on :date[2026-12-30].',
+    '',
+    '<!-- kw:column -->',
+    '',
+    `![Flow](${picture} "kw:excalidraw v=1")`,
+    '',
+    '<!-- /kw:columns -->',
+    '',
+    '```embed',
+    'url: https://vimeo.com/76979871',
+    'title: The talk',
+    'display: frame',
+    '```',
+    '',
+    '```embed',
+    'url: https://unlisted.example/thing',
+    'title: Somewhere else',
+    'display: frame',
+    '```',
+    '',
+  ].join('\n')
+  const send = (method: string, url: string, body?: unknown): Promise<unknown> => page.evaluate(async ([method, url, body]) => {
+    const headers = { authorization: `Bearer ${localStorage.getItem('token')}`, 'content-type': 'application/json' }
+    const response = await fetch(url!, { method, headers, body })
+    if (!response.ok) throw new Error(`${method} ${url}: ${response.status}`)
+    return response.json()
+  }, [method, url, body === undefined ? undefined : JSON.stringify(body)] as const)
+  await send('PUT', '/api/admin/settings', { themePreset: 'classic', drawioUrl: 'https://draw.test/', embedFrameHosts: ['player.vimeo.com'] })
+  await send('POST', '/api/pages', { path: 'blocks', title: 'Blocks', content, status: 'verified' })
+
+  const text = page.locator('.page-text .prose')
+  const barriers = async (): Promise<string[]> => {
+    // Colours that are still fading in are not yet what a reader sees.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    return await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main, [role="dialog"]')
+  }
+  const problems: string[] = []
+  const fits = (): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
+  const show = async (mode: 'light' | 'dark', width: number): Promise<void> => {
+    await page.evaluate((mode) => localStorage.setItem('kawaii-wiki.ts:theme', mode), mode)
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/blocks')
+    await expect(text.getByRole('table')).toBeVisible()
+    await expect.poll(() => text.locator('img.kw-diagram').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(320)
+    await page.evaluate(() => document.fonts.ready)
+  }
+  const snapshot = (name: string) => expect.soft(text).toHaveScreenshot(name, { animations: 'disabled', maxDiffPixelRatio: 0.02 })
+
+  await show('light', 1280)
+  await expect(text.getByRole('rowheader', { name: 'Alpha' })).toBeVisible()
+  await expect(text.getByRole('columnheader', { name: 'Owner' })).toBeVisible()
+  await expect(text.locator('td[colspan="2"]')).toHaveText('Sam')
+  const columns = await text.locator('.kw-column').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(columns[0]).toBe(columns[1])
+  // Only the allowed host is offered, and it is not asked for anything before the reader does.
+  const load = text.getByRole('button', { name: 'Show player.vimeo.com here' })
+  await expect(load).toBeVisible()
+  await expect(text.getByRole('button', { name: /^Show .* here$/ })).toHaveCount(1)
+  await expect(text.locator('iframe')).toHaveCount(0)
+  problems.push(...await barriers())
+  await snapshot('blocks-light.png')
+  await load.press('Enter')
+  await expect(text.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation')
+  await expect(page.frameLocator('.page-text iframe').getByText('player')).toBeVisible()
+
+  await show('dark', 1280)
+  problems.push(...await barriers())
+  await snapshot('blocks-dark.png')
+
+  await show('light', 320)
+  const stacked = await text.locator('.kw-column').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(stacked[1]).toBeGreaterThan(stacked[0]!)
+  expect(await fits()).toBe(true)
+  await snapshot('blocks-mobile.png')
+
+  await show('light', 794)
+  await page.emulateMedia({ media: 'print' })
+  await expect(load).toBeHidden()
+  await snapshot('blocks-print.png')
+  await page.emulateMedia({ media: 'screen' })
+
+  // The editor shows every block, and leaves the text as it was.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/_edit/blocks')
+  const editor = page.locator('.visual-editor')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(editor.getByRole('table')).toBeVisible()
+  await expect(page.getByText(/shown as Markdown source/)).toHaveCount(0)
+  await editor.getByText('Due on').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('x')
+  await expect(save).toBeEnabled()
+  await page.keyboard.press('Backspace')
+  await expect(save).toBeDisabled()
+
+  // A table by keyboard: to the next cell, to the tools, a row, and back.
+  await editor.getByRole('cell', { name: 'Rita' }).click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Alt+F10')
+  const tools = page.getByRole('toolbar', { name: 'Table tools' })
+  await expect(tools.getByRole('button', { name: 'Add row above' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(editor.getByRole('row')).toHaveCount(4)
+  problems.push(...await barriers())
+  await page.keyboard.press('Escape')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Control+z')
+  await expect(editor.getByRole('row')).toHaveCount(3)
+  await page.keyboard.press('Control+Shift+z')
+  await expect(editor.getByRole('row')).toHaveCount(4)
+
+  // A label from the "/" menu, on a new line.
+  await editor.getByText('Due on').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/status')
+  await expect(page.getByRole('option', { name: /Status label/ })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Label').fill('Review')
+  problems.push(...await barriers())
+  await dialog.getByLabel('Label').press('Enter')
+  await expect(editor.locator('.kw-status', { hasText: 'Review' })).toBeVisible()
+
+  // Excalidraw is loaded from the wiki itself, with its fonts.
+  await page.getByRole('button', { name: 'Sketch (Excalidraw)' }).click()
+  const canvas = dialog.locator('.diagram-host canvas').last()
+  await expect(canvas).toBeVisible({ timeout: 30_000 })
+  // The middle of the canvas, clear of the panels of the tools.
+  const area = (await canvas.boundingBox())!
+  const [x, y] = [area.x + area.width / 2, area.y + area.height / 2]
+  await canvas.click({ position: { x: area.width / 2, y: area.height / 2 } })
+  await page.keyboard.press('r')
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 160, y + 100, { steps: 5 })
+  await page.mouse.up()
+  problems.push(...await violations(page, ['wcag2a'], '[role="dialog"] > div:first-child'))
+  await dialog.getByRole('button', { name: 'Save diagram' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor.locator('img[data-kw-diagram="excalidraw"]')).toHaveCount(2)
+
+  // The sketch that was made can be opened again.
+  const sketch = editor.locator('img[data-kw-diagram="excalidraw"][alt="Sketch"]')
+  await sketch.click()
+  await page.keyboard.press('Enter')
+  await expect(canvas).toBeVisible({ timeout: 30_000 })
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Cancel' }).first().click()
+  await expect(dialog).toHaveCount(0)
+
+  // Draw.io runs on the host that the administrator named.
+  await page.getByRole('button', { name: 'Diagram (Draw.io)' }).click()
+  await page.frameLocator('.diagram-host iframe').getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor.locator('img[data-kw-diagram="drawio"]')).toHaveCount(1)
+
+  await save.click()
+  await expect.poll(async () => ((await send('GET', '/api/page?path=blocks')) as { page: { content: string } }).page.content).toContain('"kw:drawio v=1"')
+  const saved = ((await send('GET', '/api/page?path=blocks')) as { page: { content: string } }).page.content
+  // What was not touched is written as it was.
+  for (const part of ['<!-- kw:table v=1 widths=40,30,30 header=row,column', '| Beta | Sam | < |', '<!-- kw:columns v=1 widths=2,1 -->', `![Flow](${picture} "kw:excalidraw v=1")`, 'url: https://unlisted.example/thing\ntitle: Somewhere else\ndisplay: frame']) {
+    expect(saved).toContain(part)
+  }
+  expect(saved).toContain(':status[Review]')
+  expect(saved).toMatch(/!\[Sketch\]\(\/assets\/[^ )]+\.excalidraw\.png "kw:excalidraw v=1"\)/)
+
+  expect([...new Set(problems)]).toEqual([])
+  expect(outside).toEqual([])
+  expect(refused).toEqual([])
+})
+
+test('HTML that is pasted and a sketch that is opened in the editor run nothing', async ({ page, request }) => {
+  test.setTimeout(150_000)
+  let token = ''
+  await expect.poll(async () => {
+    const response = await request.post('/api/auth/login', { data: { email: 'owner@example.com', password: 'correct horse battery staple' } })
+    if (response.ok()) ({ token } = await response.json() as { token: string })
+    return response.status()
+  }, { timeout: 75_000, intervals: [5_000] }).toBe(200)
+  await page.goto('/_login')
+  await page.evaluate((value) => localStorage.setItem('token', value), token)
+
+  // A sketch whose file holds an element that Excalidraw would draw as a frame that runs its HTML.
+  const sketch = await page.evaluate(async () => {
+    const scene = JSON.stringify({ type: 'excalidraw', version: 2, source: 'e2e', appState: {}, files: {}, elements: [{
+      id: 'frame', type: 'iframe', x: 0, y: 0, width: 400, height: 300, angle: 0, version: 1, versionNonce: 1, isDeleted: false,
+      customData: { generationData: { status: 'done', html: '<p>from the file</p>' } },
+    }] })
+    const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 })
+    canvas.getContext('2d')!.fillRect(0, 0, 8, 8)
+    const picture = new Uint8Array(await (await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'))).arrayBuffer())
+    // The scene goes into a text chunk, after the signature and the header chunk of 33 bytes together.
+    const text = new TextEncoder().encode(`tEXtapplication/vnd.excalidraw+json\0${scene}`)
+    let crc = 0xffffffff
+    for (const byte of text) {
+      crc ^= byte
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+    }
+    const number = (value: number) => new Uint8Array([value >>> 24, value >>> 16, value >>> 8, value])
+    const form = new FormData()
+    form.set('file', new File([picture.slice(0, 33), number(text.length - 4), text, number(~crc >>> 0), picture.slice(33)], 'framed.excalidraw.png', { type: 'image/png' }))
+    const response = await fetch('/api/assets', { method: 'POST', headers: { authorization: `Bearer ${localStorage.getItem('token')}` }, body: form })
+    return (await response.json() as { url: string }).url
+  })
+  const created = await request.post('/api/pages', {
+    headers: { authorization: `Bearer ${token}` },
+    data: { path: 'pasted', title: 'Pasted', content: `Safe\n\n![Framed](${sketch} "kw:excalidraw v=1")\n`, status: 'verified' },
+  })
+  expect(created.ok()).toBe(true)
+
+  await page.goto('/_edit/pasted')
+  const editor = page.locator('.visual-editor')
+  await editor.getByText('Safe').click()
+  await page.keyboard.press('End')
+  // Pictures that cannot load, in wrappers that the editor writes itself. Their handlers must not run.
+  await editor.evaluate(async (element) => {
+    const picture = (mark: string) => `<img src="x:" onerror="document.documentElement.dataset.ran = '${mark}'">`
+    const data = new DataTransfer()
+    data.setData('text/html', `<div data-md-block="embed" data-md-source="kept">${picture('block')}</div><div data-md-columns="1"><div data-md-column="1">${picture('columns')}</div></div>`)
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    // Another picture that cannot load, to wait as long as those would have needed.
+    await new Promise((resolve) => Object.assign(new Image(), { onerror: resolve, src: 'x:' }))
+  })
+  await expect(editor).toContainText('kept')
+  expect(await page.locator('html').getAttribute('data-ran')).toBeNull()
+
+  await editor.locator('img[data-kw-diagram="excalidraw"]').click()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.diagram-host canvas').last()).toBeVisible({ timeout: 30_000 })
+  // The drawing is scrolled into view some moments after it has opened.
+  await page.waitForTimeout(1_500)
+  await expect(dialog.locator('iframe')).toHaveCount(0)
+
+  // Nor does a frame come in with what is pasted or dropped onto the canvas. One that did would say so.
+  await page.evaluate(() => window.addEventListener('message', (event) => {
+    if (event.data === 'frame ran') document.documentElement.dataset.ran = 'frame'
+  }))
+  const framed = (type: 'excalidraw' | 'excalidraw/clipboard'): string => JSON.stringify({ type, version: 2, source: 'e2e', appState: {}, files: {}, elements: [{
+    id: type, type: 'iframe', x: 0, y: 0, width: 400, height: 300, angle: 0, version: 1, versionNonce: 1, isDeleted: false,
+    customData: { generationData: { status: 'done', html: '<script>parent.postMessage("frame ran", "*")</script>' } },
+  }] })
+  const canvas = (await dialog.locator('.diagram-host canvas').last().boundingBox())!
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
+  await page.evaluate((text) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', text)
+    document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, framed('excalidraw/clipboard'))
+  await dialog.locator('.diagram-host .excalidraw').first().evaluate((element, text) => {
+    const data = new DataTransfer()
+    data.items.add(new File([text], 'dropped.excalidraw', { type: 'application/vnd.excalidraw+json' }))
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
+  }, framed('excalidraw'))
+  await page.waitForTimeout(1_500)
+  await expect(dialog.locator('iframe')).toHaveCount(0)
+  expect(await page.locator('html').getAttribute('data-ran')).toBeNull()
+})
