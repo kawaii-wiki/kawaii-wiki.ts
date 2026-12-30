@@ -4,7 +4,7 @@
  * written here, so this is the dry run; the apply phase asks again right before
  * it writes, because the wiki may have changed since.
  */
-import { normalizePath, validatePageInput, type PageInput } from '@kawaii-wiki/core'
+import { normalizePath, renderMarkdown, spaceKeyOf, validatePageInput, type PageInput } from '@kawaii-wiki/core'
 import type {
   ContentOriginRecord,
   ContentOriginRepository,
@@ -17,7 +17,7 @@ import type {
 import type { PageRecord } from '../repositories/pages.ts'
 import type { MigrationIssue } from './adapter.ts'
 import { sha256Hex } from './files.ts'
-import { referencesIn, replaceReferences, type MigrationReference } from './references.ts'
+import { anchoredReferencesIn, type MigrationReference, referencesIn, replaceReferences } from './references.ts'
 import {
   fidelityOf,
   itemIdOf,
@@ -32,11 +32,29 @@ import type { MigrationTarget } from './target.ts'
 
 const MAX_PATH = 500
 const NUMBERED_PATHS = 20
-const BROKEN_LINK = 'broken-link'
 /** For pages and files of a space in which an import cannot write. */
 const SPACE_CLOSED = 'space-closed'
-/** The plan leaves an item alone for one of these reasons, although a page of this name is in the wiki. */
-const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken'])
+/** The plan leaves an item alone for one of these reasons, although a page or file for it is in the wiki. */
+const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken', 'duplicate'])
+
+/** What only some people may see and goes into the restricted space without being asked. */
+export const STAGED_RESTRICTED = 'restricted-staging'
+/** It would go there, but that space is not open to administrators alone. */
+const SPACE_OPEN = 'restricted-space-open'
+/** An earlier import put it where more than administrators may read. */
+const TARGET_OPEN = 'restricted-target-open'
+
+/** Why a link to something of the source leads nowhere in the wiki. */
+const UNRESOLVED = {
+  'broken-link': 'The target of a link did not come with this import',
+  'link-restricted': 'The target of a link is held back because only some people may see it in the source',
+  'link-failed': 'The target of a link could not be imported',
+  'link-excluded': 'The target of a link is left out of this import',
+  'link-removed': 'The target of a link was imported earlier and is not in the wiki any more',
+} as const
+type Unresolved = keyof typeof UNRESOLVED
+type Address = { readonly address: string } | { readonly why: Unresolved }
+const LINK_CODES: ReadonlySet<string> = new Set([...Object.keys(UNRESOLVED), 'link-anchor'])
 
 export interface PlannedPage {
   readonly input: PageInput
@@ -63,13 +81,18 @@ export interface Planner {
   decideAsset(item: MigrationItemRecord): Promise<MigrationItemChanges>
   /** The page as it would be written, with all links resolved. */
   contentOf(item: MigrationItemRecord): Promise<PageContent>
+  /** The path whose space a file belongs to: that of the page that holds it, so that both have the same readers. */
+  folderPathOf(item: MigrationItemRecord): Promise<string>
+  /** Other texts of the source, such as comments and earlier versions, with their links resolved. */
+  resolve(texts: readonly string[]): Promise<string[]>
 }
 
 export interface PlannerDeps {
-  readonly jobs: Pick<MigrationRepository, 'findItems' | 'isPathTaken'>
+  readonly jobs: Pick<MigrationRepository, 'findItem' | 'findItems' | 'isPathTaken' | 'listItems'>
   readonly origins: Pick<ContentOriginRepository, 'find'>
   readonly target: Pick<
-    MigrationTarget, 'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
+    MigrationTarget,
+    'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
   >
 }
 
@@ -80,17 +103,27 @@ const defined = <T extends object>(value: T): Partial<T> =>
 const shortened = (path: string, externalId: string): string =>
   path.length <= MAX_PATH ? path : `${path.slice(0, MAX_PATH - 9).replace(/[-/]+$/, '')}-${sha256Hex(externalId).slice(0, 8)}`
 
+const SINCE_IMPORT: MigrationIssue = {
+  severity: 'lossy', code: 'restricted-since-import',
+  message: 'The source now shows this to some people only, but an earlier import made it readable here. Check who can open it.',
+}
+
 export const createPlanner = (
   { jobs, origins, target }: PlannerDeps,
   job: Pick<MigrationJobRecord, 'id' | 'source' | 'options'>,
 ): Planner => {
   const source = job.source ?? ''
-  const { pathPrefix, conflicts, defaultStatus } = parseJson<JobOptions>(job.options).target
+  const { pathPrefix, conflicts, defaultStatus, restrictedSpace } = parseJson<JobOptions>(job.options).target
+  const isStaging = (path: string): boolean => Boolean(restrictedSpace) && spaceKeyOf(path) === restrictedSpace
+  /** Whether the job puts it into the restricted space by itself: nobody has decided about it. */
+  const goesToStaging = (item: MigrationItemRecord, restricted: boolean | undefined): boolean =>
+    Boolean(restrictedSpace && restricted)
+    && (item.included ? item.reason === STAGED_RESTRICTED || item.reason === SPACE_OPEN || item.reason === TARGET_OPEN : item.reason === 'restricted')
   const originOf = async (externalId: string): Promise<ContentOriginRecord | undefined> =>
     (await origins.find([originIdOf(source, externalId)]))[0]
 
   const freePath = async (item: MigrationItemRecord, wanted: string): Promise<string> => {
-    const isFree = async (path: string) => !await jobs.isPathTaken(job.id, path, item.position)
+    const isFree = async (path: string) => !await jobs.isPathTaken(job.id, path, item.id)
     if (await isFree(wanted)) return wanted
     for (let number = 2; number <= NUMBERED_PATHS; number += 1) {
       if (await isFree(`${wanted}-${number}`)) return `${wanted}-${number}`
@@ -98,13 +131,24 @@ export const createPlanner = (
     return `${wanted}-${sha256Hex(item.externalId).slice(0, 12)}`
   }
 
+  /** Below the page that it stands below in the source, when that one is in this job, also if it got another path. */
+  const wantedPath = async ({ title, externalId, data }: MigrationItemRecord): Promise<string> => {
+    const { path, parent, restricted } = parseJson<StagedPage>(data)
+    const [above] = parent ? await jobs.findItems([itemIdOf(job.id, parent.externalId)]) : []
+    const isRestricted = Boolean(restrictedSpace && restricted)
+    if (parent && above?.kind === 'page' && above.targetPath && (!isRestricted || isStaging(above.targetPath))) {
+      const rest = normalizePath(parent.rest)
+      if (rest) return `${above.targetPath}/${rest}`
+    }
+    const wanted = normalizePath(path) || normalizePath(title) || `page-${sha256Hex(externalId).slice(0, 8)}`
+    return [isRestricted ? restrictedSpace : '', pathPrefix, wanted].filter(Boolean).join('/')
+  }
+
   const placePage = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
     const origin = await originOf(item.externalId)
     const imported = origin && await target.pageById(origin.targetId)
     if (imported) return { targetId: imported.id, targetPath: imported.path }
-    const { path } = parseJson<StagedPage>(item.data)
-    const wanted = normalizePath(path) || normalizePath(item.title) || `page-${sha256Hex(item.externalId).slice(0, 8)}`
-    return { targetPath: await freePath(item, shortened(normalizePath(`${pathPrefix}/${wanted}`), item.externalId)) }
+    return { targetPath: await freePath(item, shortened(normalizePath(await wantedPath(item)), item.externalId)) }
   }
 
   const placeAsset = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
@@ -120,25 +164,36 @@ export const createPlanner = (
       ? item.included && (item.action !== 'none' || PAGE_EXISTS.has(item.reason ?? ''))
       : item.state !== 'failed'
 
+  const unresolvedBecause = (item: MigrationItemSummary | undefined, origin: ContentOriginRecord | undefined): Unresolved => {
+    if (item?.state === 'failed') return 'link-failed'
+    if (item?.reason?.startsWith('restricted')) return 'link-restricted'
+    if (item) return 'link-excluded'
+    return origin ? 'link-removed' : 'broken-link'
+  }
+
   const addressOf = async (
     reference: MigrationReference,
     item: MigrationItemSummary | undefined,
     origin: ContentOriginRecord | undefined,
-  ): Promise<string | null> => {
+  ): Promise<Address> => {
     if (item?.kind === reference.kind && item.targetPath && comesFromThisJob(item)) {
-      return reference.kind === 'page' ? `/${item.targetPath}` : target.assetUrl(item.targetPath)
+      return { address: reference.kind === 'page' ? `/${item.targetPath}` : target.assetUrl(item.targetPath) }
     }
-    if (origin?.kind !== reference.kind) return null
-    if (reference.kind === 'asset') return (await target.assetById(origin.targetId))?.url ?? null
+    const why = { why: unresolvedBecause(item?.kind === reference.kind ? item : undefined, origin) }
+    if (origin?.kind !== reference.kind) return why
+    if (reference.kind === 'asset') {
+      const asset = await target.assetById(origin.targetId)
+      return asset ? { address: asset.url } : why
+    }
     const page = await target.pageById(origin.targetId)
-    return page?.lifecycle === 'active' && !await target.hides(page.path) ? `/${page.path}` : null
+    return page?.lifecycle === 'active' && !await target.hides(page.path) ? { address: `/${page.path}` } : why
   }
 
-  const addressesOf = async (references: readonly MigrationReference[]): Promise<Map<string, string | null>> => {
+  const addressesOf = async (references: readonly MigrationReference[]): Promise<Map<string, Address>> => {
     const ids = [...new Set(references.map(({ externalId }) => externalId))]
     const items = new Map((await jobs.findItems(ids.map((id) => itemIdOf(job.id, id)))).map((item) => [item.externalId, item]))
     const known = new Map((await origins.find(ids.map((id) => originIdOf(source, id)))).map((origin) => [origin.externalId, origin]))
-    const addresses = new Map<string, string | null>()
+    const addresses = new Map<string, Address>()
     for (const reference of references) {
       const { kind, externalId } = reference
       addresses.set(`${kind}:${externalId}`, await addressOf(reference, items.get(externalId), known.get(externalId)))
@@ -146,22 +201,51 @@ export const createPlanner = (
     return addresses
   }
 
+  /** The anchors of the headings of a page of this job, or null when it is not known. */
+  const anchors = new Map<string, ReadonlySet<string> | null>()
+  const anchorsOf = async (externalId: string): Promise<ReadonlySet<string> | null> => {
+    if (!anchors.has(externalId)) {
+      const item = await jobs.findItem(itemIdOf(job.id, externalId))
+      anchors.set(externalId, item?.kind === 'page' && item.data
+        ? new Set([...renderMarkdown(parseJson<StagedPage>(item.data).content).html.matchAll(/ id="([^"]+)"/g)].map(([, id = '']) => id))
+        : null)
+    }
+    return anchors.get(externalId) ?? null
+  }
+
+  const resolved = (
+    text: string, addresses: ReadonlyMap<string, Address>, onUnresolved: (reference: MigrationReference, why: Unresolved) => void,
+  ): string => replaceReferences(text, (reference) => {
+    const found = addresses.get(`${reference.kind}:${reference.externalId}`)
+    if (found && 'address' in found) {
+      // A link that is right as it stands keeps its spelling.
+      return found.address === `/${reference.fallback}` ? reference.fallback : found.address + (reference.suffix ?? '')
+    }
+    onUnresolved(reference, found?.why ?? 'broken-link')
+    return reference.fallback
+  })
+
   const contentOf = async (item: MigrationItemRecord): Promise<PageContent> => {
-    const { metadata: _metadata, reviews: _reviews, path: _path, ...page } = parseJson<StagedPage>(item.data)
+    const {
+      metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
+      provenance: _provenance, comments: _comments, times: _times, revisions: _revisions, ...page
+    } = parseJson<StagedPage>(item.data)
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references)
-    const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => code !== BROKEN_LINK)
-    const resolve = (text: string): string => replaceReferences(text, (reference) => {
-      const address = addresses.get(`${reference.kind}:${reference.externalId}`)
-      // A link that is right as it stands keeps its spelling.
-      if (address === `/${reference.fallback}`) return reference.fallback
-      if (address) return address + (reference.suffix ?? '')
-      issues.push({
-        severity: 'lossy', code: BROKEN_LINK, position: reference.fallback.slice(0, 300),
-        message: `The target of a link did not come with this import: ${reference.fallback.slice(0, 300)}`,
-      })
-      return reference.fallback
-    })
+    const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
+    const remark = (code: string, message: string, { fallback }: MigrationReference): void => {
+      const position = fallback.slice(0, 300)
+      issues.push({ severity: 'lossy', code, position, message: `${message}: ${position}` })
+    }
+    for (const reference of anchoredReferencesIn(page.content)) {
+      const found = addresses.get(`${reference.kind}:${reference.externalId}`)
+      if (reference.kind !== 'page' || !found || !('address' in found)) continue
+      const known = await anchorsOf(reference.externalId)
+      if (known && !known.has(reference.anchor)) {
+        remark('link-anchor', 'A link names a section that its target does not have', { ...reference, fallback: `${reference.fallback}#${reference.anchor}` })
+      }
+    }
+    const resolve = (text: string): string => resolved(text, addresses, (reference, why) => remark(why, UNRESOLVED[why], reference))
     const input = {
       ...page,
       title: item.title,
@@ -190,6 +274,13 @@ export const createPlanner = (
 
   const isPage = (place: PageRecord | null | MigrationItemChanges): place is PageRecord | null => place === null || 'path' in place
 
+  /** Whether an earlier import of the item stands where more than administrators may read. */
+  const isImportedInTheOpen = async (item: MigrationItemRecord): Promise<boolean> => {
+    const origin = await originOf(item.externalId)
+    const page = origin && await target.pageById(origin.targetId)
+    return Boolean(page) && !await target.isPrivateSpace(spaceKeyOf(page!.path))
+  }
+
   /**
    * An earlier plan may have given the item the id of a page or file that is in
    * the wiki already. What the item adds then needs an id of its own: a rollback
@@ -207,26 +298,61 @@ export const createPlanner = (
     return { targetId, targetPath: target.storageNameFor(targetId, filename, mime) }
   }
 
+  const holderPathOf = async ({ pageExternalId }: StagedAsset): Promise<string | null> => {
+    const [holder] = pageExternalId ? await jobs.findItems([itemIdOf(job.id, pageExternalId)]) : []
+    return holder?.kind === 'page' ? holder.targetPath : null
+  }
+  const folderPathFor = async (staged: StagedAsset): Promise<string> =>
+    await holderPathOf(staged) ?? ((restrictedSpace && staged.restricted ? restrictedSpace : pathPrefix) || '')
+
+  /** The first file of this job with the same name and content, when one copy does for both. */
+  const sameFile = async (item: MigrationItemRecord, staged: StagedAsset, holder: string): Promise<MigrationItemSummary | null> => {
+    const [first] = await jobs.listItems(job.id, { kind: 'asset', sourceHash: item.sourceHash }, { limit: 1 })
+    if (!first || first.id === item.id || !first.included || !comesFromThisJob(first)) return null
+    const other = await jobs.findItem(first.id)
+    if (!other) return null
+    const others = parseJson<StagedAsset>(other.data)
+    // Readers of one space must not get a file that is kept in another.
+    return !others.restricted && others.folder === staged.folder && spaceKeyOf(await folderPathFor(others)) === spaceKeyOf(holder) ? first : null
+  }
+
   return {
     contentOf,
+    folderPathOf: async (item) => await folderPathFor(parseJson<StagedAsset>(item.data)),
+    async resolve(texts) {
+      const addresses = await addressesOf(texts.flatMap(referencesIn))
+      return texts.map((text) => resolved(text, addresses, () => undefined))
+    },
     place: (item) => (item.kind === 'page' ? placePage(item) : placeAsset(item)),
 
     async decidePage(item) {
-      if (!item.included) return { changes: leave(item.reason === 'restricted' ? 'restricted' : 'excluded'), write: null }
+      const toStaging = goesToStaging(item, parseJson<StagedPage>(item.data).restricted)
+      if (!item.included && !toStaging) {
+        const reason = item.reason === 'restricted' ? 'restricted' : 'excluded'
+        const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => code !== SINCE_IMPORT.code)
+        if (reason === 'restricted' && await isImportedInTheOpen(item)) issues.push(SINCE_IMPORT)
+        return { changes: { ...leave(reason), issues: JSON.stringify(issues), issueCount: issues.length }, write: null }
+      }
       const content = await contentOf(item)
       const remarks: MigrationItemChanges = {
         issues: JSON.stringify(content.issues), issueCount: content.issues.length, fidelity: fidelityOf(content.issues),
+        // Nobody had to say so: the restricted space is for this.
+        ...(toStaging ? { included: true } : {}),
       }
+      const stay = (changes: MigrationItemChanges) => ({ changes: { ...remarks, ...changes }, write: null })
       const valid = validatePageInput(content.input)
-      if (!valid.ok) return { changes: { ...remarks, ...leave('invalid', valid.error.message) }, write: null }
+      if (!valid.ok) return stay(leave('invalid', valid.error.message))
+      const { restricted } = parseJson<StagedPage>(item.data)
+      if (restricted && isStaging(item.targetPath ?? '') && !await target.isPrivateSpace(restrictedSpace!)) return stay(leave(SPACE_OPEN))
       const found = await findPlace(item, content)
       const place = !isPage(found) || await target.accepts(found?.path ?? item.targetPath ?? '') ? found : leave(SPACE_CLOSED)
-      if (!isPage(place)) return { changes: { ...remarks, ...place }, write: null }
+      if (!isPage(place)) return stay(place)
+      if (toStaging && place && !await target.isPrivateSpace(spaceKeyOf(place.path))) return stay(leave(TARGET_OPEN))
       const goal: MigrationItemChanges = place
         ? { action: 'update', targetId: place.id, targetPath: place.path }
         : { action: 'create', targetId: await newPageId(item) }
       return {
-        changes: { ...remarks, ...goal, reason: null, message: null },
+        changes: { ...remarks, ...goal, reason: toStaging ? STAGED_RESTRICTED : null, message: null },
         write: {
           existing: place,
           input: place ? content.input : { ...content.input, status: content.input.status ?? defaultStatus },
@@ -235,12 +361,21 @@ export const createPlanner = (
     },
 
     async decideAsset(item) {
-      if (!item.included) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
+      const staged = parseJson<StagedAsset>(item.data)
+      const toStaging = goesToStaging(item, staged.restricted)
+      if (!item.included && !toStaging) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
+      const included: MigrationItemChanges = toStaging ? { included: true } : {}
       const origin = await originOf(item.externalId)
-      if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return leave('unchanged')
-      const place = pathPrefix || normalizePath(parseJson<StagedAsset>(item.data).folder)
-      if (place && !await target.accepts(place)) return leave(SPACE_CLOSED)
-      return { action: 'create', reason: null, message: null, ...await newAsset(item, origin) }
+      if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
+      const holder = await holderPathOf(staged)
+      if (toStaging && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
+      // Its page is where an earlier import put it, which more than administrators may read.
+      if (toStaging && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
+      const place = holder ?? (toStaging ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
+      if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
+      const first = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
+      if (first) return { ...leave('duplicate'), targetId: first.targetId, targetPath: first.targetPath }
+      return { ...included, action: 'create', reason: toStaging ? STAGED_RESTRICTED : null, message: null, ...await newAsset(item, origin) }
     },
   }
 }

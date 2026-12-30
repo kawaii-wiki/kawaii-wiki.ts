@@ -42,6 +42,7 @@ const matching = (jobId: string, filter: MigrationItemFilter): SQL | undefined =
     filter.action ? eq(migrationItems.action, filter.action) : undefined,
     filter.reason ? eq(migrationItems.reason, filter.reason) : undefined,
     filter.targetPath ? eq(migrationItems.targetPath, filter.targetPath) : undefined,
+    filter.sourceHash ? eq(migrationItems.sourceHash, filter.sourceHash) : undefined,
     filter.withIssues ? gt(migrationItems.issueCount, 0) : undefined,
   )
 
@@ -148,12 +149,12 @@ export const createMysqlMigrationRepository = (db: MysqlDb): MigrationRepository
     async findItems(ids) {
       return ids.length ? db.select(itemSummary).from(migrationItems).where(inArray(migrationItems.id, [...ids])) : []
     },
-    async isPathTaken(jobId, path, beforePosition) {
+    async isPathTaken(jobId, path, exceptItemId) {
       const taken = await db.select({ id: migrationItems.id }).from(migrationItems).where(and(
         eq(migrationItems.jobId, jobId),
         eq(migrationItems.targetPath, path),
         eq(migrationItems.kind, 'page'),
-        lt(migrationItems.position, beforePosition),
+        ne(migrationItems.id, exceptItemId),
       )).limit(1)
       return taken.length > 0
     },
@@ -216,6 +217,10 @@ export const createMysqlContentOriginRepository = (db: MysqlDb): ContentOriginRe
     const { source, kind, importedAt } = contentOrigins
     const rows = await db.select({ source, kind, items: count(), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind)
     return rows.map((row) => ({ ...row, importedAt: Number(row.importedAt) }))
+  },
+  async listBySource(source, kind) {
+    return db.select().from(contentOrigins).where(and(eq(contentOrigins.source, source), eq(contentOrigins.kind, kind)))
+      .orderBy(asc(contentOrigins.id))
   },
   async save(record) {
     const { id: _id, ...changes } = record

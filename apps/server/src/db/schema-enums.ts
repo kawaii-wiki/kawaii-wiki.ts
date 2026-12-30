@@ -113,6 +113,9 @@ export const MIGRATION_FIDELITIES = ['exact', 'lossy', 'unsupported'] as const
 /** migration_log.level */
 export const MIGRATION_LOG_LEVELS = ['info', 'warning', 'error'] as const
 
+/** content_attributions.kind: what of an imported page is attributed to somebody in the source. */
+export const ATTRIBUTION_KINDS = ['author', 'owner', 'revision', 'comment'] as const
+
 /** content_origins.kind */
 export const CONTENT_ORIGIN_KINDS = ['page', 'asset'] as const
 

@@ -11,9 +11,11 @@ import { assetSnapshot } from '../http/representations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { normalizeAssetFolder, thumbnailStorageName, type AssetView } from '../services/assets.ts'
 import type { Services } from '../services/index.ts'
-import type { UpdatePagePatch } from '../services/pages.ts'
+import type { ImportedAuthorship, UpdatePagePatch } from '../services/pages.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
 import type { AssetStorage } from '../storage/assets.ts'
+import type { CommentState } from '../services/comments.ts'
+import type { TransferredComment } from '../services/comment-transfer.ts'
 import { generateImageThumbnail } from '../storage/thumbnails.ts'
 
 export interface PageAnnouncement {
@@ -54,14 +56,22 @@ export interface MigrationTarget {
   hides(path: string): Promise<boolean>
   /** Whether an import can write there. It cannot in a personal, archived or deleted space. */
   accepts(path: string): Promise<boolean>
-  createPage(id: string, input: PageInput, principal: Principal): Promise<Result<PageRecord, AppError>>
-  /** Only while the page is as it was passed in. */
-  updatePage(page: PageRecord, patch: UpdatePagePatch, principal: Principal): Promise<Result<PageRecord, AppError>>
+  /** Whether there is an account with this id that a person of a source can be. */
+  isAccount(userId: string): Promise<boolean>
+  /** Whether only administrators can open anything in the space of this key. */
+  isPrivateSpace(key: string): Promise<boolean>
+  createPage(id: string, input: PageInput, principal: Principal, authorship?: ImportedAuthorship): Promise<Result<PageRecord, AppError>>
+  /** Only while the page is as it was passed in. `updatedAt` is that of the imported text. */
+  updatePage(page: PageRecord, patch: UpdatePagePatch, principal: Principal, updatedAt?: number): Promise<Result<PageRecord, AppError>>
   /** Deletes the page for good, only while it is as it was passed in. */
   deletePage(page: PageRecord, principal: Principal): Promise<Result<unknown, AppError>>
   /** Notifications, realtime events, git mirror and webhooks. */
   announcePage(announcement: PageAnnouncement, principal: Principal): Promise<void>
   addReviews(page: PageRecord, reviews: readonly unknown[], principal: Principal): Promise<void>
+  commentsOf(pageId: string): Promise<CommentState[]>
+  /** Adds comments that are not there yet, under their own ids. */
+  addComments(page: PageRecord, comments: readonly TransferredComment[], principal: Principal): Promise<void>
+  removeComment(id: string, principal: Principal): Promise<Result<unknown, AppError>>
 
   assetMaxBytes(): number
   assetById(id: string): Promise<AssetView | null>
@@ -108,8 +118,14 @@ export const createMigrationTarget = ({
     isPageId: async (id) => await services.pages.findById(id) !== undefined,
     hides: async (path) => await services.pageAccess.hides(await services.authz.systemPrincipal(READER.id), path),
     accepts: async (path) => can(await services.authz.systemPrincipal(READER.id), 'page:create', { path }),
-    createPage: (id, input, principal) => services.pages.create(input, principal, undefined, id),
-    updatePage: (page, patch, principal) => services.pages.update(page.path, { ...patch, expectedUpdatedAt: page.updatedAt }, principal),
+    isAccount: async (userId) => await services.users.findById(userId) !== undefined,
+    async isPrivateSpace(key) {
+      const space = (await services.authz.policy()).spaces?.get(key)
+      return space?.type === 'team' && space.access === 'members' && space.state === 'active' && space.members.length === 0
+    },
+    createPage: (id, input, principal, authorship) => services.pages.create(input, principal, undefined, id, authorship),
+    updatePage: (page, patch, principal, updatedAt) =>
+      services.pages.update(page.path, { ...patch, expectedUpdatedAt: page.updatedAt }, principal, updatedAt),
     deletePage: (page, principal) => services.pages.purge(page.path, principal, page.updatedAt),
 
     async announcePage({ action, path, page, jobId, eventId, repeated }, principal) {
@@ -129,6 +145,11 @@ export const createMigrationTarget = ({
       })
     },
     addReviews: (page, reviews, principal) => services.reviews.addImported(page, reviews, principal.id),
+    commentsOf: (pageId) => services.comments.statesOf(pageId),
+    addComments: async (page, comments, principal) => {
+      await services.comments.importInto(page, comments, principal.id)
+    },
+    removeComment: (id, principal) => services.comments.remove(id, principal),
 
     assetMaxBytes: () => services.settings.public().assetMaxBytes,
     async assetById(id) {

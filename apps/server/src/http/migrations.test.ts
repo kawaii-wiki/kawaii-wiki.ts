@@ -440,7 +440,7 @@ describe('import jobs and spaces', () => {
 
     // An archive without the page cannot link to it any more.
     const without = await applyJob(fixture, zipOf({ 'guide/start.md': '# Start 1\n\nBack [home](../home.md).\n' }), { conflicts: 'replace' }, source!.id)
-    expect((await itemsOf(fixture, without.id)).map(({ path, issues }) => [path, issues.map(({ code }) => code)])).toEqual([['guide/start', ['broken-link']]])
+    expect((await itemsOf(fixture, without.id)).map(({ path, issues }) => [path, issues.map(({ code }) => code)])).toEqual([['guide/start', ['link-removed']]])
     expect(await contentOf(fixture, 'guide/start')).toContain('[home](../home.md)')
 
     const second = await act(fixture, staged.id, 'apply', { backupConfirmed: true })

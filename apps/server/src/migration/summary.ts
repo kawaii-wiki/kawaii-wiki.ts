@@ -32,7 +32,7 @@ export interface MigrationSummary {
 }
 
 const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted'])
-const LEFT_OUT = new Set(['restricted', 'excluded'])
+const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open'])
 const PLACED = new Set(['applied', 'written', 'staged', 'writing'])
 
 /** What happened to an item, or would happen to it. */
@@ -41,7 +41,8 @@ export type MigrationResult = Exclude<keyof MigrationTotals, 'total' | 'bytes' |
 export const resultOf = ({ state, action, reason }: Pick<MigrationItemCount, 'state' | 'action' | 'reason'>): MigrationResult => {
   if (state === 'withdrawn' || state === 'kept' || state === 'failed') return state
   if (action === 'none') {
-    if (reason === 'unchanged') return 'unchanged'
+    // A second copy of a file is not needed: links lead to the first one.
+    if (reason === 'unchanged' || reason === 'duplicate') return 'unchanged'
     if (CONFLICTS.has(reason ?? '')) return 'conflicts'
     return LEFT_OUT.has(reason ?? '') ? 'leftOut' : 'failed'
   }

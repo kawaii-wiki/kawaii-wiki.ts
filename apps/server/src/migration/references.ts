@@ -34,6 +34,15 @@ const parseReference = (encoded: string): MigrationReference | null => {
 export const referencesIn = (text: string): MigrationReference[] =>
   [...text.matchAll(PLACEHOLDER)].flatMap((match) => parseReference(match[1] ?? '') ?? [])
 
+const ANCHORED = /kwref:([A-Za-z0-9_-]+)~#([^\s)\]|"'<>]+)/g
+
+/** Links to a section: the reference, and the anchor that stands after it in the text. */
+export const anchoredReferencesIn = (text: string): Array<MigrationReference & { readonly anchor: string }> =>
+  [...text.matchAll(ANCHORED)].flatMap(([, encoded = '', anchor = '']) => {
+    const reference = parseReference(encoded)
+    return reference ? [{ ...reference, anchor }] : []
+  })
+
 /** Text that only looks like a placeholder stays as it is. */
 const replacePlaceholders = (text: string, addressOf: (reference: MigrationReference) => string): string =>
   text.replace(PLACEHOLDER, (match, encoded: string) => {

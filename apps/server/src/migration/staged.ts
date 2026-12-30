@@ -14,6 +14,11 @@ export interface TargetOptions {
   readonly conflicts: ConflictPolicy
   /** For pages whose source names no status. */
   readonly defaultStatus: PageStatus
+  /**
+   * Key of a space that only administrators can open. What only some people may
+   * see in the source goes there instead of being held back.
+   */
+  readonly restrictedSpace?: string
 }
 
 /** An earlier import whose pages and files a job updates. */
@@ -34,8 +39,16 @@ export interface JobOptions {
 
 type Metadata = NonNullable<SourceItem['metadata']>
 
-export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url' | 'issues' | 'restricted'>
-export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata'> & { readonly folder: string; readonly mime: string }
+export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url' | 'issues' | 'history'> & {
+  /** When the source wrote the version that is imported, never later than it was read. */
+  readonly times?: { readonly createdAt: number; readonly updatedAt: number }
+  /** How many earlier versions were read. They are in a file of their own. */
+  readonly revisions?: number
+}
+export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricted' | 'pageExternalId'> & {
+  readonly folder: string
+  readonly mime: string
+}
 
 /** What an updated page was before, and what was known about where it came from. */
 export interface PreviousPage {
@@ -87,6 +100,32 @@ export const readSource = (source: string): SourceName | null => {
   } catch {
     return null
   }
+}
+
+/**
+ * Where an id of a person means them: the address of the site when the source
+ * names one, else this source alone. Ids from different places are never taken
+ * to be the same person.
+ */
+export const siteOf = (source: string): string => {
+  const parts = parseJson<unknown[]>(source || '[]')
+  return typeof parts[1] === 'string' ? parts[1] : source
+}
+
+export const identityIdOf = (source: string, key: string): string => sha256Hex(`${siteOf(source)}\n${key}`)
+
+/** An id of the wiki that is the same every time for the same thing. */
+export const stableId = (name: string): string =>
+  sha256Hex(name).replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5')
+
+export const historyFileOf = (itemId: string): string => `${itemId}.history`
+
+/** A time of the source in milliseconds. One without a zone is read as UTC, and none lies after `now`. */
+export const sourceTime = (value: string | undefined, now: number): number | undefined => {
+  if (!value) return undefined
+  const text = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value
+  const time = Date.parse(text)
+  return Number.isSafeInteger(time) && time >= 0 ? Math.min(time, now) : undefined
 }
 
 export const itemIdOf = (jobId: string, externalId: string): string => sha256Hex(`${jobId}\n${externalId}`)

@@ -166,6 +166,7 @@ export interface MigrationItemFilter {
   readonly states?: readonly MigrationItemState[]
   readonly kind?: MigrationItemKind
   readonly action?: MigrationItemAction
+  readonly sourceHash?: string
   /** Only items with a remark. */
   readonly withIssues?: boolean
   readonly reason?: string
@@ -230,8 +231,8 @@ export interface MigrationRepository {
   removeItems(jobId: string, claimId: string): Promise<boolean>
   findItem(id: string): Promise<MigrationItemRecord | undefined>
   findItems(ids: readonly string[]): Promise<MigrationItemSummary[]>
-  /** Whether an earlier page of this job goes to the path. */
-  isPathTaken(jobId: string, path: string, beforePosition: number): Promise<boolean>
+  /** Whether another page of this job goes to the path already. */
+  isPathTaken(jobId: string, path: string, exceptItemId: string): Promise<boolean>
   /** In the order of the source. */
   listItems(jobId: string, filter: MigrationItemFilter, page: MigrationItemPage): Promise<MigrationItemSummary[]>
   countItems(jobId: string): Promise<MigrationItemCount[]>
@@ -253,6 +254,7 @@ export interface ContentOriginRepository {
   find(ids: readonly string[]): Promise<ContentOriginRecord[]>
   listByTargets(targetIds: readonly string[]): Promise<ContentOriginRecord[]>
   listSources(): Promise<ContentSourceCount[]>
+  listBySource(source: string, kind: ContentOriginKind): Promise<ContentOriginRecord[]>
   save(record: ContentOriginRecord): Promise<void>
   remove(id: string): Promise<void>
 }

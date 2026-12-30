@@ -47,6 +47,8 @@ export interface RestClient {
   /** The answer to a GET below the API, or null for one of the statuses in `missing`. */
   get(path: string, query?: Readonly<Record<string, string | readonly string[] | undefined>>, missing?: readonly number[]): Promise<Json | null>
   bytes(path: string, maxBytes: number): Promise<Uint8Array>
+  /** For the few answers that are a list on their own; null for one of the statuses in `missing`. */
+  list(path: string, missing?: readonly number[]): Promise<Json[] | null>
   /** An answer announced that what was asked for will be removed. */
   readonly deprecated: boolean
 }
@@ -83,6 +85,14 @@ export const createRestClient = (http: MigrationHttp, base: string, auth: Auth):
       const value = response.json()
       if (!isJson(value)) throw unknownAnswer()
       return value
+    },
+    async list(path, missing = []) {
+      const response = await http.get(within(path), { headers, maxBytes: MAX_ANSWER })
+      if (missing.includes(response.status)) return null
+      if (response.status !== 200) throw failure(response.status)
+      const value = response.json()
+      if (!Array.isArray(value)) throw unknownAnswer()
+      return listOf(value)
     },
     async bytes(path, maxBytes) {
       const response = await http.get(within(path), { headers: { authorization: headers.authorization }, maxBytes })

@@ -36,8 +36,12 @@ const SETTINGS: EmitSettings = {
   userName: (id) => (({ '712020:aoi': 'Aoi', '8a7f80897523097801753189db971e45': 'Ren' }) as Record<string, string>)[id],
 }
 
-const itemsFor = (body: PageData['body'], settings = SETTINGS): MigrationItem[] =>
-  contentItems(TREE.byId('101')!, { body, attachments: [ATTACHMENT] }, settings)
+/** The page has a file only where its text names it, so that no other test gets a list of files below its text. */
+const filesFor = (body: PageData['body']): Attachment[] =>
+  body && body.format !== 'html' && body.value.includes(ATTACHMENT.title) ? [ATTACHMENT] : []
+
+const itemsFor = (body: PageData['body'], settings = SETTINGS, attachments = filesFor(body)): MigrationItem[] =>
+  contentItems(TREE.byId('101')!, { body, createdAt: '2026-12-01T00:00:00Z', attachments }, settings)
 
 interface Converted {
   readonly content: string
@@ -48,8 +52,8 @@ interface Converted {
 /** References in a readable form, so that the expected files can be read. */
 const readable = (content: string): string => replaceReferences(content, ({ kind, externalId }) => `ref:${kind}:${externalId}`)
 
-const convert = (format: 'storage' | 'adf', value: string, settings = SETTINGS): Converted => {
-  const item = itemsFor({ format, value }, settings)[0]!
+const convert = (format: 'storage' | 'adf', value: string, settings = SETTINGS, attachments?: Attachment[]): Converted => {
+  const item = itemsFor({ format, value }, settings, attachments)[0]!
   if (item.kind !== 'page') throw new Error(`not a page: ${JSON.stringify(item)}`)
   return { content: readable(item.content), issues: item.issues ?? [], metadata: item.metadata ?? {} }
 }
@@ -338,8 +342,10 @@ describe('what only some may see', () => {
     if (open.kind !== 'page') throw new Error('not a page')
     expect(readable(open.content)).toContain('[Guide](ref:page:page:101)')
     expect(readable(open.content)).not.toMatch(/Salaries|Bonus/)
-    expect(readable(open.content)).toContain('[page](ref:page:page:102)')
-    // Nor in the address that stands where the page did not come along.
+    // Its path in this wiki would tell the title, so the link stays an address of the source.
+    expect(readable(open.content)).toContain('[page](https://example.atlassian.net/wiki/pages/viewpage.action?pageId=102)')
+    expect(open.issues).toContainEqual(expect.objectContaining({ code: 'link-restricted-source' }))
+    // Nor in the address that stands where a page did not come along.
     replaceReferences(open.content, ({ fallback }) => {
       expect(fallback).not.toMatch(/Salaries|Bonus/)
       return ''

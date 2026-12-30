@@ -137,6 +137,16 @@ export interface PageRedirectView {
   readonly createdAt: number
 }
 
+/** When and by whom something that is imported was written. Only the server passes this, never a request. */
+export interface ImportedAuthorship {
+  /** Who made the page, as far as an account is known. */
+  readonly authorId: string | null
+  readonly createdAt: number
+  readonly updatedAt: number
+  /** For the version that a new page begins with. */
+  readonly revision: { readonly id: string; readonly action: 'created' | 'updated'; readonly authorId: string | null }
+}
+
 export interface PageRevisionSummary {
   readonly id: string
   readonly path: string
@@ -148,11 +158,15 @@ export interface PageRevisionSummary {
   readonly authorName: string | null
   readonly action: PageRevisionRecord['action']
   readonly createdAt: number
+  /** `authorName` is the name in the system that the page came from. No account here is that person. */
+  readonly imported?: boolean
 }
 
 export interface PageInsightContributor {
   readonly authorId: string | null
   readonly authorName: string
+  /** As in `PageRevisionSummary`. */
+  readonly imported?: boolean
   readonly revisions: number
   readonly lastContributionAt: number
 }
@@ -281,12 +295,15 @@ export interface PageService {
    * `asRow` makes the page a row of a Base. The page and the row appear together or not at all.
    * With an `id` of the caller's choice, a caller that was interrupted can tell whether the page exists already.
    */
-  create(input: PageInput, principal: Principal | null, asRow?: (page: PageRecord) => BaseRowWrite, id?: string): Promise<Result<PageRecord, AppError>>
+  create(
+    input: PageInput, principal: Principal | null, asRow?: (page: PageRecord) => BaseRowWrite, id?: string, imported?: ImportedAuthorship,
+  ): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
   planCopy(fromPath: string, newPath: string, principal: Principal | null, options?: PageTreeOptions): Promise<Result<PageCopyPlan, AppError>>
   /** Copy a page and the pages below it, all or none. Links between them lead to the copies. */
   copyTree(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord[], AppError>>
-  update(path: string, patch: UpdatePagePatch, principal: Principal | null): Promise<Result<PageRecord, AppError>>
+  /** `updatedAt` is that of an imported text. It is used only when it is later than the version of the page. */
+  update(path: string, patch: UpdatePagePatch, principal: Principal | null, updatedAt?: number): Promise<Result<PageRecord, AppError>>
   upsertFromFile(
     path: string,
     file: PageFileData,
@@ -331,16 +348,21 @@ export interface PageServiceOptions {
   readonly partedRows?: (moves: readonly PageMove[]) => Promise<readonly BaseRowEntry[]>
   /** Told of every change of a page's text, whoever or whatever made it, before the change is returned. */
   readonly onTextChange?: (edit: { readonly pageId: string; readonly before: string; readonly after: string }) => Promise<void>
+  /** The names that imported versions of a page were written under, by the id of the version. */
+  readonly importedAuthors?: (pageId: string) => Promise<ReadonlyMap<string, string>>
 }
 
 const isInTree = (path: string, root: string): boolean => path === root || path.startsWith(`${root}/`)
 
+type AttributedRevision = PageRevisionWithAuthorRecord & { readonly imported?: boolean }
+
 /** The same as the repository counts for all revisions, for the ones a reader may know of. */
-const contributorsOf = (revisions: readonly PageRevisionWithAuthorRecord[]): PageRevisionContributorRecord[] =>
-  [...Map.groupBy(revisions, ({ authorId }) => authorId)]
-    .map(([authorId, own]) => ({
-      authorId,
+const contributorsOf = (revisions: readonly AttributedRevision[]): Array<PageRevisionContributorRecord & { readonly imported?: boolean }> =>
+  [...Map.groupBy(revisions, ({ authorId, authorName }) => authorId ?? `\n${authorName ?? ''}`)]
+    .map(([, own]) => ({
+      authorId: own[0]?.authorId ?? null,
       authorName: own[0]?.authorName ?? null,
+      ...(own[0]?.imported ? { imported: true } : {}),
       revisions: own.length,
       lastContributionAt: Math.max(...own.map(({ createdAt }) => createdAt)),
     }))
@@ -441,11 +463,22 @@ export const createPageService = (
     action, createdAt: now,
   })
 
+  /** With the names of the source where no account is known to be the author. */
+  const listRevisions = async (pageId: string): Promise<AttributedRevision[]> => {
+    const revisions = await pageReads.listRevisions(pageId)
+    if (!options.importedAuthors || revisions.every(({ authorId }) => authorId)) return revisions
+    const names = await options.importedAuthors(pageId)
+    return revisions.map((revision) => {
+      const name = revision.authorId ? undefined : names.get(revision.id)
+      return name ? { ...revision, authorName: name, imported: true } : revision
+    })
+  }
+
   const revisionsOf = async (
     pageId: string,
     include: (path: string) => Promise<boolean> = async () => true,
-  ): Promise<PageRevisionWithAuthorRecord[]> => {
-    const revisions = await pageReads.listRevisions(pageId)
+  ): Promise<AttributedRevision[]> => {
+    const revisions = await listRevisions(pageId)
     const included = new Map(await Promise.all([...new Set(revisions.map(({ path }) => path))]
       .map(async (path) => [path, await include(path)] as const)))
     return revisions.filter(({ path }) => included.get(path))
@@ -476,9 +509,11 @@ export const createPageService = (
     revisionAction: 'updated' | null,
     onlyIfUnchanged = false,
     textAuthorIds: readonly string[] = [],
+    updatedAt?: number,
   ): Promise<PageRecord | undefined> => {
     const { html, toc } = renderPageMarkdown(next.content)
     const now = nextVersion(current)
+    const version = updatedAt !== undefined && updatedAt > current.updatedAt ? updatedAt : now
 
     const page = await pageWrites.writeExisting({
       pageId: current.id,
@@ -504,7 +539,7 @@ export const createPageService = (
           locale: next.locale,
           navOrder: next.navOrder,
           pinned: next.pinned,
-          updatedAt: now,
+          updatedAt: version,
       },
     })
     if (page) {
@@ -893,12 +928,15 @@ export const createPageService = (
     async revisionInsights(path, include) {
       const page = await findByPath(path)
       if (page?.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
-      const all = await pageReads.listRevisions(page.id)
+      const all = await listRevisions(page.id)
       const revisions = include ? await revisionsOf(page.id, include) : all
-      const contributed = revisions.length === all.length ? await pageReads.revisionContributors(page.id) : contributorsOf(revisions)
+      const isAsCounted = revisions.length === all.length && !all.some(({ imported }) => imported)
+      const contributed: ReturnType<typeof contributorsOf> = isAsCounted
+        ? await pageReads.revisionContributors(page.id) : contributorsOf(revisions)
       const contributors = contributed.map((row) => ({
           authorId: row.authorId,
           authorName: row.authorName ?? (row.authorId ? 'Unknown user' : 'Unknown'),
+          ...(row.imported ? { imported: true } : {}),
           revisions: row.revisions,
           lastContributionAt: row.lastContributionAt,
         }))
@@ -923,12 +961,18 @@ export const createPageService = (
       return await resolvePath(path)
     },
 
-    async create(input, principal, asRow, id) {
-      const candidate = await candidateFor(input, principal, id)
-      if (!candidate.ok) return candidate
+    async create(input, principal, asRow, id, imported) {
+      const made = await candidateFor(input, principal, id)
+      if (!made.ok) return made
+      const candidate = imported
+        ? ok({ ...made.value, authorId: imported.authorId, createdAt: imported.createdAt, updatedAt: imported.updatedAt })
+        : made
+      const revision = imported
+        ? { ...revisionFor(candidate.value, null, imported.revision.action, imported.updatedAt), id: imported.revision.id, authorId: imported.revision.authorId }
+        : revisionFor(candidate.value, principal, 'created', candidate.value.createdAt)
       let page: PageRecord | undefined
       try {
-        page = await pageWrites.create(candidate.value, revisionFor(candidate.value, principal, 'created', candidate.value.createdAt), asRow?.(candidate.value))
+        page = await pageWrites.create(candidate.value, revision, asRow?.(candidate.value))
       } catch (error) {
         if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${candidate.value.path}"`))
         throw error
@@ -975,7 +1019,7 @@ export const createPageService = (
       }
     },
 
-    async update(path, patch, principal) {
+    async update(path, patch, principal, updatedAt) {
       const current = await findByPath(path)
       if (!current || current.lifecycle !== 'active') return err(notFound(`No page at "${path}"`))
       const allowed = await requirePagePermission(principal, 'page:update', current.path, path)
@@ -1006,7 +1050,7 @@ export const createPageService = (
       const v = validated.value
 
       try {
-        const page = await writeExistingPage(current, v, principal, 'updated', patch.expectedUpdatedAt != null)
+        const page = await writeExistingPage(current, v, principal, 'updated', patch.expectedUpdatedAt != null, [], updatedAt)
         return page ? ok(page) : err(notFound(`Page "${path}" disappeared while it was being updated`))
       } catch (error) {
         if (error instanceof StalePageWriteError) return err(changedMeanwhile)

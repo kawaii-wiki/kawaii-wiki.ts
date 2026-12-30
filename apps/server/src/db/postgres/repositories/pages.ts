@@ -8,6 +8,7 @@ import {
   pageAssetRefs,
   pageCommentAnchors,
   pageCommentReplies,
+  contentAttributions,
   pageComments,
   pageCommentSources,
   pageExternalReviews,
@@ -324,6 +325,7 @@ export const createPostgresPageWriteRepository = (
       await tx.delete(pageCommentAnchors).where(eq(pageCommentAnchors.pageId, pageId))
       await tx.delete(pageCommentReplies).where(eq(pageCommentReplies.pageId, pageId))
       await tx.delete(pageCommentSources).where(eq(pageCommentSources.pageId, pageId))
+      await tx.delete(contentAttributions).where(eq(contentAttributions.pageId, pageId))
       for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) await deleteReview(tx, id)
       await tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId))
       await tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId))

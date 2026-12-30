@@ -6,7 +6,7 @@ import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
 import type { AssetUploadEnv, AttachmentTextEnv, AuthEnv, BrandingEnv, LocalizationEnv, MailEnv, SearchEnv, WebhookEnv } from '../env.ts'
 import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
-import { createPageService, type PageService } from './pages.ts'
+import { createPageService, type PageService, type PageServiceOptions } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
 import { createUserService, type UserService } from './users.ts'
 import { createAssetService, defaultAssetUrl, type AssetService } from './assets.ts'
@@ -61,6 +61,8 @@ export interface ServiceOptions {
   readonly mail?: MailEnv
   readonly mailSender?: MailSender
   readonly logger?: StructuredLogger
+  /** The names that imported versions of a page were written under, by the id of the version. */
+  readonly importedAuthors?: PageServiceOptions['importedAuthors']
   readonly webhookFetcher?: WebhookFetcher
   readonly webhookResolver?: WebhookHostnameResolver
   readonly allowPrivateWebhookTargets?: boolean
@@ -207,6 +209,7 @@ export const createServiceLayer = (
     hides: authz.hides,
     policy: authz.policy,
     partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
+    importedAuthors: options.importedAuthors,
     // The page is saved by now. An anchor that did not follow is still found by its words when it is read.
     onTextChange: (edit) => followEdit(repositories.comments, edit).catch((error: unknown) => {
       options.logger?.warn({ type: 'comments', action: 'follow_failed', pageId: edit.pageId, error: error instanceof Error ? error.message : String(error) })

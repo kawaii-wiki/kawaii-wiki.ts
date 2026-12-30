@@ -7,13 +7,16 @@ import { err, ok, validationError } from '@kawaii-wiki/core'
 import type { ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
-import { contentItems, type EmitSettings } from '../confluence/emit.ts'
-import type { Attachment, Comment, ContentNode, PageData, Space } from '../confluence/model.ts'
+import { contentItems, namedAttachments, textSize, type EmitSettings } from '../confluence/emit.ts'
+import { MAX_COMMENTS, type Attachment, type Comment, type ContentNode, type PageData, type PageVersion, type Restriction, type Space } from '../confluence/model.ts'
 import {
   after, createRestClient, cursorPages, decodeCursor, encodeCursor, jsonOf, listOf, numberOr, offsetPages, parseSiteUrl,
   textOr, unknownAnswer, type Auth, type Json, type ListPage, type RestClient,
 } from '../confluence/rest.ts'
-import { capabilities, countFinding, countNodes, inventory, parseJiraUrl, parseSpaceKeys } from '../confluence/shared.ts'
+import {
+  capabilities, countFinding, countNodes, inventory, MAX_HISTORY_CHARS, MAX_VERSIONS, parseJiraUrl, parseSpaceKeys, readersFinding,
+  type SpaceReaders,
+} from '../confluence/shared.ts'
 import { createContentTree, type ContentTree } from '../confluence/tree.ts'
 import { dataCenterSupport, versionFindings } from '../confluence/versions.ts'
 
@@ -32,6 +35,7 @@ interface Options {
   readonly username?: string
   readonly allowUntested: boolean
   readonly jiraUrl?: string
+  readonly history: boolean
 }
 
 type Context = ConnectionContext<Options>
@@ -94,6 +98,17 @@ const nodeOf = (result: Json, type: (typeof TYPES)[number], spaceKey: string, ba
   }
 }
 
+/** A person as answers of this API describe one. */
+const personId = (user: unknown): string | undefined => textOr(jsonOf(user).userKey) ?? textOr(jsonOf(user).username)
+
+/** Who the view restrictions of a page name; nothing when it has none. */
+const principalsOf = (restrictions: unknown): Restriction | undefined => {
+  const lists = jsonOf(jsonOf(jsonOf(restrictions).read).restrictions)
+  const users = listOf(jsonOf(lists.user).results).flatMap((user) => textOr(user.displayName) ?? textOr(user.username) ?? textOr(user.userKey) ?? [])
+  const groups = listOf(jsonOf(lists.group).results).flatMap((group) => textOr(group.name) ?? [])
+  return users.length || groups.length ? { users, groups } : undefined
+}
+
 const typeOf = (result: Json): (typeof TYPES)[number] | null => (result.type === 'page' || result.type === 'blogpost' ? result.type : null)
 
 interface Site {
@@ -102,6 +117,8 @@ interface Site {
   readonly missing: readonly string[]
   /** Pages whose restrictions could not be read, and count as restricted. */
   readonly unknownRestrictions: number
+  /** Whom the restrictions of each page name. */
+  readonly principals: ReadonlyMap<string, Restriction>
 }
 
 const readSite = async (client: RestClient, context: Context): Promise<Site> => {
@@ -116,6 +133,7 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
   const listings = await listingsOf(client, spaces)
   const nodes = new Map<string, ContentNode>()
   const above = new Map<string, readonly string[]>()
+  const principals = new Map<string, Restriction>()
   let unknownRestrictions = 0
   for (const listing of listings) {
     const expand = `ancestors,extensions.position,history,${RESTRICTIONS}`
@@ -126,9 +144,11 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
         if (!type) continue
         const node = nodeOf(result, type, listing.space.key, options.base)
         let restricted = restrictedIn(result.restrictions)
+        let named = principalsOf(result.restrictions)
         if (restricted === undefined) {
           const answer = await client.get(`${CONTENT}/${encodeURIComponent(node.id)}/restriction/byOperation`, { expand: RESTRICTIONS }, [403, 404])
           restricted = restrictedIn(answer)
+          named = principalsOf(answer)
           if (restricted === undefined) unknownRestrictions += 1
         }
         // Without the list of its ancestors, a page may lie below a restricted one.
@@ -138,6 +158,7 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
         }
         // What cannot be known is treated as restricted.
         nodes.set(node.id, { ...node, restricted: restricted ?? true })
+        if (named) principals.set(node.id, named)
         above.set(node.id, listOf(result.ancestors).map((ancestor) => textOr(ancestor.id) ?? ''))
       }
     }
@@ -147,7 +168,7 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
     const node = nodes.get(id)!
     if (!node.restricted && ancestors.some((ancestor) => nodes.get(ancestor)?.restricted !== false)) nodes.set(id, { ...node, restricted: true })
   }
-  return { tree: createContentTree(spaces, [...nodes.values()]), listings, missing, unknownRestrictions }
+  return { tree: createContentTree(spaces, [...nodes.values()]), listings, missing, unknownRestrictions, principals }
 }
 
 const attachmentsOf = async (client: RestClient, options: Options, node: ContentNode): Promise<Attachment[]> => {
@@ -179,46 +200,18 @@ const attachmentsOf = async (client: RestClient, options: Options, node: Content
   return found
 }
 
-const commentsOf = async (client: RestClient, node: ContentNode): Promise<Comment[]> => {
-  const found: Comment[] = []
-  const path = `${CONTENT}/${encodeURIComponent(node.id)}/child/comment`
-  const expand = 'extensions.inlineProperties,extensions.resolution,extensions.location,history,ancestors'
-  for await (const page of offsetPages(client, path, { expand, depth: 'all' }, NAMES)) {
-    for (const comment of page.results) {
-      const extensions = jsonOf(comment.extensions)
-      const inline = jsonOf(extensions.inlineProperties)
-      const history = jsonOf(comment.history)
-      found.push({
-        id: textOr(comment.id) ?? '',
-        kind: extensions.location === 'inline' ? 'inline' : 'footer',
-        parentId: textOr(listOf(comment.ancestors).at(-1)?.id),
-        authorId: textOr(jsonOf(history.createdBy).userKey) ?? textOr(jsonOf(history.createdBy).username),
-        createdAt: textOr(history.createdDate),
-        resolved: jsonOf(extensions.resolution).status === 'resolved' || extensions.location === 'resolved',
-        markerRef: textOr(inline.markerRef),
-        originalSelection: textOr(inline.originalSelection),
-      })
-    }
-  }
-  return found
-}
-
-const propertiesOf = async (client: RestClient, node: ContentNode): Promise<Record<string, string>> => {
-  const properties: Array<[string, string]> = []
-  for await (const page of offsetPages(client, `${CONTENT}/${encodeURIComponent(node.id)}/property`, { expand: 'version' }, NAMES)) {
-    for (const property of page.results) {
-      const key = textOr(property.key)
-      if (key) properties.push([key, typeof property.value === 'string' ? property.value : JSON.stringify(property.value ?? null)])
-    }
-  }
-  return Object.fromEntries(properties)
-}
-
 /** Names of people whom pages mention by key or user name. */
 const createPeople = (client: RestClient) => {
   const names = new Map<string, string>()
   const asked = new Set<string>()
   return {
+    /** Keeps the name that came with an answer, and returns the id of the person. */
+    note(user: unknown): string | undefined {
+      const id = personId(user)
+      const name = textOr(jsonOf(user).displayName)
+      if (id && name) names.set(id, name)
+      return id
+    },
     async learn(body: string): Promise<void> {
       for (const [, attribute, id] of body.matchAll(/ri:(userkey|username)="([^"<>&]{1,255})"/g)) {
         if (!id || asked.has(id)) continue
@@ -230,6 +223,81 @@ const createPeople = (client: RestClient) => {
     },
     nameOf: (id: string) => names.get(id),
   }
+}
+
+type People = ReturnType<typeof createPeople>
+
+const commentsOf = async (client: RestClient, node: ContentNode, people: People): Promise<Comment[]> => {
+  const found: Comment[] = []
+  const path = `${CONTENT}/${encodeURIComponent(node.id)}/child/comment`
+  const expand = 'body.storage,version,extensions.inlineProperties,extensions.resolution,extensions.location,history,ancestors'
+  for await (const page of offsetPages(client, path, { expand, depth: 'all' }, NAMES)) {
+    if (found.length >= MAX_COMMENTS) break
+    for (const comment of page.results) {
+      const extensions = jsonOf(comment.extensions)
+      const inline = jsonOf(extensions.inlineProperties)
+      const history = jsonOf(comment.history)
+      const body = textOr(jsonOf(jsonOf(comment.body).storage).value)
+      const markerRef = textOr(inline.markerRef)
+      const originalSelection = textOr(inline.originalSelection)
+      // A resolved comment is at the location “resolved”, whether it was inline or not.
+      const isInline = extensions.location === 'inline' || markerRef !== undefined || originalSelection !== undefined
+      if (body) await people.learn(body)
+      const author = people.note(history.createdBy)
+      found.push({
+        id: textOr(comment.id) ?? '',
+        kind: isInline ? 'inline' : 'footer',
+        parentId: textOr(listOf(comment.ancestors).filter((above) => above.type === undefined || above.type === 'comment').at(-1)?.id),
+        authorId: author,
+        createdAt: textOr(history.createdDate),
+        updatedAt: textOr(jsonOf(comment.version).when),
+        resolved: jsonOf(extensions.resolution).status === 'resolved' || extensions.location === 'resolved',
+        ...(body ? { body: { format: 'storage' as const, value: body } } : {}),
+        markerRef,
+        originalSelection,
+      })
+    }
+  }
+  return found
+}
+
+/** Versions before the current one, newest first, which the server gives one at a time. */
+const versionsOf = async (client: RestClient, node: ContentNode, current: number, people: People): Promise<PageVersion[]> => {
+  const found: PageVersion[] = []
+  let left = MAX_HISTORY_CHARS
+  for (let number = current - 1; number >= Math.max(1, current - MAX_VERSIONS) && left > 0; number -= 1) {
+    const answer = await client.get(
+      `${CONTENT}/${encodeURIComponent(node.id)}`,
+      { status: 'historical', version: String(number), expand: 'body.storage,version' },
+      [403, 404],
+    )
+    if (!answer) continue
+    const version = jsonOf(answer.version)
+    // A server that does not know these words answers with the current version.
+    if (numberOr(version.number) !== number) break
+    const body = jsonOf(jsonOf(answer.body).storage).value
+    if (typeof body === 'string') await people.learn(body)
+    left -= typeof body === 'string' ? body.length : 0
+    found.push({
+      version: number,
+      title: textOr(answer.title) ?? node.title,
+      body: typeof body === 'string' ? { format: 'storage', value: body } : null,
+      authorId: people.note(version.by),
+      createdAt: textOr(version.when),
+    })
+  }
+  return found.reverse()
+}
+
+const propertiesOf = async (client: RestClient, node: ContentNode): Promise<Record<string, string>> => {
+  const properties: Array<[string, string]> = []
+  for await (const page of offsetPages(client, `${CONTENT}/${encodeURIComponent(node.id)}/property`, { expand: 'version' }, NAMES)) {
+    for (const property of page.results) {
+      const key = textOr(property.key)
+      if (key) properties.push([key, typeof property.value === 'string' ? property.value : JSON.stringify(property.value ?? null)])
+    }
+  }
+  return Object.fromEntries(properties)
 }
 
 const refuseUnknownVersion = async (client: RestClient, options: Options): Promise<void> => {
@@ -253,17 +321,22 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     const version = jsonOf(result.version)
     const author = jsonOf(history.createdBy)
     if (typeof value === 'string') await people.learn(value)
+    const number = numberOr(version.number)
+    const restriction = site.principals.get(node.id)
     return {
       body: typeof value === 'string' && value ? { format: 'storage', value } : null,
-      authorId: textOr(author.userKey) ?? textOr(author.username),
+      authorId: people.note(author),
       author: textOr(author.displayName),
+      editorId: people.note(version.by),
       createdAt: textOr(history.createdDate),
       updatedAt: textOr(version.when),
-      version: numberOr(version.number),
+      version: number,
       labels: listOf(jsonOf(jsonOf(result.metadata).labels).results)
         .filter((label) => label.prefix !== 'my').flatMap((label) => textOr(label.name) ?? []),
       properties: await propertiesOf(client, node),
-      comments: await commentsOf(client, node),
+      comments: await commentsOf(client, node, people),
+      ...(options.history ? { history: await versionsOf(client, node, number ?? 1, people) } : {}),
+      ...(restriction ? { restriction } : {}),
       attachments: await attachmentsOf(client, options, node),
     }
   }
@@ -279,7 +352,7 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
         const data = await dataOf(node, result)
         yield {
           items: () => contentItems(node, data, settings),
-          size: data.body && data.body.format !== 'html' ? data.body.value.length : 0,
+          size: textSize(data),
           cursor: encodeCursor({ list: at, page: page.cursor, last: node.id }),
         }
       }
@@ -291,12 +364,32 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
   yield* inBatches(entries(context, cursor), context.signal)
 }
 
+/** Who the server lets view each space. A server or an account that does not say leaves it out. */
+const readersOf = async (client: RestClient, keys: readonly string[]): Promise<SpaceReaders[]> => {
+  const found: SpaceReaders[] = []
+  for (const key of keys) {
+    const permissions = await client.list(`${API}/space/${encodeURIComponent(key)}/permissions`, [400, 401, 403, 404, 405])
+    const views = (permissions ?? []).filter((permission) => {
+      const operation = jsonOf(permission.operation)
+      return operation.operationKey === 'read' && operation.targetType === 'space'
+    })
+    const subjects = views.map((permission) => jsonOf(permission.subject))
+    found.push({
+      spaceKey: key,
+      groups: subjects.flatMap((subject) => (subject.type === 'group' ? textOr(subject.displayName) ?? [] : [])),
+      users: subjects.filter((subject) => subject.type === 'known' || subject.type === 'user').length,
+      anonymous: subjects.some((subject) => subject.type === 'anonymous'),
+    })
+  }
+  return found
+}
+
 const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { options, limits, signal } = context
   const client = clientFor(context)
   const version = await serverVersion(client)
   const site = await readSite(client, context)
-  const { pages, unsupported, restricted } = countNodes(site.tree)
+  const { pages, standIns, restricted } = countNodes(site.tree)
   let assets = 0
   let bytes = 0
   for (const node of site.tree.nodes) {
@@ -304,16 +397,19 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
     // Counting more than a job may bring would only take requests.
     if (assets > limits.items) break
     const files = await attachmentsOf(client, options, node)
-    assets += new Set(files.map(({ title }) => title)).size
+    assets += namedAttachments(files).length
     bytes += files.reduce((sum, file) => sum + (file.size ?? 0), 0)
   }
+  const readers = await readersOf(client, options.spaces)
   const findings: MigrationFinding[] = [
     ...versionFindings(version, options.allowUntested),
     ...(site.missing.length ? [{ severity: 'blocker' as const, code: 'space-missing', message: `The account finds no space with this key: ${site.missing.join(', ')}` }] : []),
     ...(client.deprecated ? [{ severity: 'warning' as const, code: 'api-deprecated', message: 'The source says that the API this importer reads is going to be removed.' }] : []),
     ...countFinding('warning', 'restrictions-unknown', 'The restrictions of some pages could not be read. They count as restricted.', site.unknownRestrictions),
-    { severity: 'info', code: 'history-skipped', message: 'Only the current version of each page is imported.' },
-    { severity: 'info', code: 'comments-skipped', message: 'Comments are counted in the report and not imported.' },
+    options.history
+      ? { severity: 'info', code: 'history-capped', message: `Up to ${MAX_VERSIONS} earlier versions of each page are read, one request each.` }
+      : { severity: 'info', code: 'history-skipped', message: 'Only the current version of each page is imported.' },
+    ...readersFinding(readers),
     {
       severity: 'info',
       ...(site.listings.every(({ type }) => type === null)
@@ -321,7 +417,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
         : { code: 'paging-position', message: 'The server lists content by position only.' }),
     },
   ]
-  return inventory({ pages, assets, unsupported, bytes }, limits, findings, restricted, {
+  return inventory({ pages, standIns, assets, bytes }, limits, findings, restricted, {
     sourceId: `confluence:${options.base}`,
     sourceVersion: `Confluence ${version ?? 'of an unknown version'}, REST API`,
   })
@@ -329,7 +425,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
 
 export const confluenceDataCenterAdapter: ConnectionAdapter<Options> = {
   id: 'confluence-datacenter',
-  version: 1,
+  version: 2,
   input: 'connection',
   fields: [
     { name: 'baseUrl', kind: 'url', required: true },
@@ -339,8 +435,9 @@ export const confluenceDataCenterAdapter: ConnectionAdapter<Options> = {
     { name: 'token', kind: 'secret', required: true },
     { name: 'allowUntested', kind: 'flag' },
     { name: 'jiraUrl', kind: 'url' },
+    { name: 'history', kind: 'flag' },
   ],
-  capabilities: capabilities({ whiteboards: 'none' }),
+  capabilities: capabilities({ comments: 'full', history: 'partial', whiteboards: 'none' }),
   parseOptions: (values) => {
     const base = parseSiteUrl(values.baseUrl)
     if (!base.ok) return base
@@ -353,7 +450,7 @@ export const confluenceDataCenterAdapter: ConnectionAdapter<Options> = {
     if (auth === 'basic' && !username) return err(validationError('Enter the user name', 'username'))
     return ok({
       base: base.value, spaces: spaces.value, auth, username: username || undefined,
-      allowUntested: values.allowUntested === true, jiraUrl: jiraUrl.value,
+      allowUntested: values.allowUntested === true, jiraUrl: jiraUrl.value, history: values.history === true,
     })
   },
   preflight,

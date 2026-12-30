@@ -5,7 +5,7 @@
  * uploads, credentials, staging, conflicts, links, writing, retries, reports
  * and rollback. `docs/MIGRATION.md` explains how to write an adapter.
  */
-import type { AppError, PageStatus, Result } from '@kawaii-wiki/core'
+import type { AppError, CommentAnchor, PageStatus, Result } from '@kawaii-wiki/core'
 import type { MigrationArchive } from './archive.ts'
 import type { MigrationHttp } from './source-http.ts'
 
@@ -67,10 +67,71 @@ export interface SourceItem {
   readonly restricted?: boolean
 }
 
+/**
+ * A person as the source knows them. The platform never matches them to an
+ * account of this wiki by itself: only an administrator does.
+ */
+export interface SourcePerson {
+  /**
+   * Stays the same for the same person in the source, such as an account id.
+   * Empty when the source only gives a name: then it is shown, and nobody can
+   * say which account it is.
+   */
+  readonly key: string
+  /** As the source shows it, when it says. */
+  readonly name?: string
+  readonly deactivated?: boolean
+}
+
+/** Who wrote a page and when, as far as the source says. Dates are ISO 8601. */
+export interface SourceProvenance {
+  readonly createdAt?: string
+  readonly updatedAt?: string
+  readonly version?: number
+  readonly author?: SourcePerson
+  /** Who made the version that is imported. */
+  readonly editor?: SourcePerson
+  readonly owner?: SourcePerson
+}
+
+/** An earlier version of a page. */
+export interface SourceRevision {
+  readonly version: number
+  readonly title: string
+  /** Markdown, with references like the content of the page. */
+  readonly content: string
+  readonly author?: SourcePerson
+  readonly createdAt?: string
+}
+
+export interface SourceComment {
+  /** Unique among the comments of the source. */
+  readonly key: string
+  /** The comment that this one answers. */
+  readonly parentKey?: string
+  readonly author?: SourcePerson
+  readonly createdAt?: string
+  readonly updatedAt?: string
+  readonly resolved?: boolean
+  /** Text of a comment of this wiki. Links to other things in the source are written with `migrationReference`. */
+  readonly body: string
+  /** The words that the comment is about, as the source has them. It is matched against the page when it is written. */
+  readonly anchor?: CommentAnchor
+}
+
 export interface SourcePage extends SourceItem {
   readonly kind: 'page'
   /** Path below the folder that the administrator chose. The platform makes it valid and unique. */
   readonly path: string
+  /**
+   * The page of this source that this one stands below, and the rest of `path`
+   * after it. The page stays below it also when it gets another path.
+   */
+  readonly parent?: { readonly externalId: string; readonly rest: string }
+  /** Left out: the page counts as written by the import. */
+  readonly provenance?: SourceProvenance
+  readonly history?: readonly SourceRevision[]
+  readonly comments?: readonly SourceComment[]
   /** Markdown. Links to other things in the source are written with `migrationReference`. */
   readonly content: string
   readonly description?: string
@@ -96,6 +157,10 @@ export interface SourceAsset extends SourceItem {
   readonly folder?: string
   /** Left out: found out from the name and the content. */
   readonly mime?: string
+  /** What the source says about the content, to check what arrives against. */
+  readonly expectedSize?: number
+  /** `externalId` of the page that holds the file in the source. It decides who may see the file. */
+  readonly pageExternalId?: string
   /**
    * Called once, right after the batch was received, so that addresses that
    * expire still work. Throws `MigrationSourceError` for a file that is larger
