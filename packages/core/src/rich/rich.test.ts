@@ -115,6 +115,9 @@ describe('tables', () => {
     })
     expect(tableMarkdown({ rows: [[{ markdown: 'a', header: true, rowspan: 2 }, { markdown: 'b', header: true }], [{ markdown: 'c', header: true }]] }).lost)
       .toEqual(['header-cells', 'header-rowspan'])
+    // A heading row that is shorter than the table is still the heading row.
+    expect(tableMarkdown({ rows: [[{ markdown: 'a', header: true }], [{ markdown: 'b' }, { markdown: 'c' }]] }))
+      .toEqual({ markdown: '| a |  |\n| --- | --- |\n| b | c |', lost: [] })
   })
 })
 

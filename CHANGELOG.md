@@ -26,6 +26,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 - The visual editor shows a part that it cannot write back unchanged as its
   Markdown source, and says so.
 - Unused-file clean-up keeps diagram files that the history of a page shows.
+- The Confluence import writes merged and coloured cells, columns, status
+  labels and dates as the wiki's own syntax instead of simplifying them.
 
 ### Fixed
 

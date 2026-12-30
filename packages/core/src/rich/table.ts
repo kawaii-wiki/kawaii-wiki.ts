@@ -280,6 +280,8 @@ export interface BuiltTable {
 
 const span = (value: number | undefined): number => (Number.isInteger(value) && value! > 1 ? Math.min(value!, 1000) : 1)
 
+const FILLER: TableCellInput = { markdown: '' }
+
 /** Places the cells as an HTML table places them. */
 const layOut = (rows: TableInput['rows']): { cells: Array<GridCell & { input: TableCellInput }>; columns: number } => {
   const taken = new Set<string>()
@@ -301,7 +303,7 @@ const layOut = (rows: TableInput['rows']): { cells: Array<GridCell & { input: Ta
   // Places without a cell are empty cells.
   for (let r = 0; r < rows.length; r += 1) {
     for (let c = 0; c < columns; c += 1) {
-      if (!taken.has(`${r},${c}`)) cells.push({ row: r, column: c, rowspan: 1, colspan: 1, markdown: '', color: null, input: { markdown: '' } })
+      if (!taken.has(`${r},${c}`)) cells.push({ row: r, column: c, rowspan: 1, colspan: 1, markdown: '', color: null, input: FILLER })
     }
   }
   return { cells: cells.sort((a, b) => a.row - b.row || a.column - b.column), columns }
@@ -329,9 +331,10 @@ export const gridFromSpans = (rows: TableInput['rows'], options: GridOptions): T
 export const tableMarkdown = ({ rows, widths }: TableInput): BuiltTable => {
   const { cells, columns } = layOut(rows)
   const lost = new Set<TableLoss>()
-  const firstRow = cells.filter((cell) => cell.row === 0)
+  // The cells that fill up short rows say nothing about what is a heading.
+  const firstRow = cells.filter((cell) => cell.row === 0 && cell.input !== FILLER)
   const headerRow = firstRow.length > 0 && firstRow.every((cell) => cell.input.header)
-  const firstColumn = cells.filter((cell) => cell.column === 0)
+  const firstColumn = cells.filter((cell) => cell.column === 0 && cell.input !== FILLER)
   const headerColumn = rows.length > 1 && firstColumn.length > 1 && firstColumn.every((cell) => cell.input.header)
   if (cells.some((cell) => cell.input.header && !isHeaderCell({ headerRow, headerColumn }, cell))) lost.add('header-cells')
   const placed = cells.flatMap((cell): GridCell[] => {
