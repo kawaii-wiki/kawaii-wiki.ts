@@ -2,6 +2,7 @@
 import {
   type AggregateFunction,
   type BaseProperty,
+  type DateInterval,
   type DateValue,
   type DateWindow,
   type Filter,
@@ -26,7 +27,7 @@ export const typeLabels: Readonly<Record<(typeof PROPERTY_TYPES)[number], Messag
   text: 'baseTypeText', long_text: 'baseTypeLongText', number: 'baseTypeNumber', select: 'baseTypeSelect', status: 'baseTypeStatus',
   multi_select: 'baseTypeMultiSelect', date: 'baseTypeDate', person: 'baseTypePerson', file: 'baseTypeFile', page: 'baseTypePage',
   checkbox: 'baseTypeCheckbox', url: 'baseTypeUrl', email: 'baseTypeEmail', phone: 'baseTypePhone',
-  relation: 'baseTypeRelation', formula: 'baseTypeFormula', rollup: 'baseTypeRollup',
+  relation: 'baseTypeRelation', formula: 'baseTypeFormula', rollup: 'baseTypeRollup', button: 'baseTypeButton',
   created_at: 'baseTypeCreatedAt', created_by: 'baseTypeCreatedBy', updated_at: 'baseTypeUpdatedAt', updated_by: 'baseTypeUpdatedBy',
 }
 export const typeLabel = (type: string): string => isPropertyType(type) ? t(typeLabels[type]) : t('baseTypeUnknown')
@@ -121,6 +122,13 @@ export const numberText = (value: number, { numberFormat = 'plain', currency = '
 
 const dayText = (day: string): string =>
   new Intl.DateTimeFormat(activeLocale(), { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
+/** What a group of dates is called: the day it starts on stands for all of its days. */
+const intervalText = (start: string, interval: DateInterval): string => {
+  if (interval === 'day') return dayText(start)
+  if (interval === 'week') return t('baseWeekOf', { day: dayText(start) })
+  const options: Intl.DateTimeFormatOptions = interval === 'month' ? { year: 'numeric', month: 'long' } : { year: 'numeric' }
+  return new Intl.DateTimeFormat(activeLocale(), { ...options, timeZone: 'UTC' }).format(new Date(`${start}T00:00:00Z`))
+}
 const pointText = (point: string, timeZone: string | undefined): string =>
   point.length === 10 || !timeZone ? dayText(point.slice(0, 10)) : new Intl.DateTimeFormat(activeLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(instantOf(point, timeZone))
 /** A time is shown on the reader's clock; a day is the same day for everybody. */
@@ -199,12 +207,12 @@ export const aggregateText = (property: BaseProperty, name: AggregateFunction, v
   return ['sum', 'average', 'median', 'min', 'max', 'range'].includes(name) ? numberText(value, property.config) : numberText(value, { numberFormat: 'comma' })
 }
 
-export const groupText = (property: BaseProperty, key: string | null, references: BaseReferences): string => {
+export const groupText = (property: BaseProperty, key: string | null, references: BaseReferences, interval: DateInterval = 'day'): string => {
   // A formula or a rollup groups as what it comes to.
   const { type } = queryable(property)
   if (type === 'checkbox') return key === 'true' ? t('baseChecked') : t('baseUnchecked')
   if (key === null) return t('baseNoValue', { name: property.name })
-  if (kindOf(type) === 'date') return dayText(key)
+  if (kindOf(type) === 'date') return intervalText(key, interval)
   if (isShare(property)) return shareText(Number(key))
   return itemsIn(property, [key], references)[0]?.text ?? key
 }

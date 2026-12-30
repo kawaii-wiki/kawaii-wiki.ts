@@ -3,14 +3,19 @@ import { err, ok, type Result } from '../result.ts'
 import { instantOf, isDateTime, isDay, isTimeZone } from './dates.ts'
 import {
   type BaseProperty,
+  type ButtonAction,
+  type ButtonConfig,
   type DateValue,
   type Json,
   type PropertyConfig,
   type RelationConfig,
   type RollupConfig,
   type SelectOption,
+  BUTTON_LIMITS,
+  BUTTON_TOKENS,
   NUMBER_FORMATS,
   OPTION_COLORS,
+  RELATION_ROLES,
   STATUS_GROUPS,
   isEditableType,
 } from './model.ts'
@@ -197,7 +202,37 @@ const isFormulaType = (value: unknown): value is FormulaType => typeof value ===
 
 const relationOf = (input: unknown): RelationConfig | null => {
   if (!isObject(input) || !isId(input.base)) return null
-  return { base: input.base, ...(isId(input.inverse) ? { inverse: input.inverse } : {}), ...(isId(input.inverseOf) ? { inverseOf: input.inverseOf } : {}) }
+  const role = RELATION_ROLES.find((item) => item === input.role)
+  return {
+    base: input.base,
+    ...(isId(input.inverse) ? { inverse: input.inverse } : {}),
+    ...(isId(input.inverseOf) ? { inverseOf: input.inverseOf } : {}),
+    ...(role ? { role } : {}),
+  }
+}
+
+const buttonActionOf = (input: unknown): ButtonAction | null => {
+  if (!isObject(input)) return null
+  if (input.type === 'set') {
+    if (!isId(input.property)) return null
+    const token = BUTTON_TOKENS.find((item) => item === input.token)
+    if (input.token !== undefined && !token) return null
+    return { type: 'set', property: input.property, value: token ? null : (input.value ?? null) as Json, ...(token ? { token } : {}) }
+  }
+  if (input.type !== 'add_row' || !isId(input.base)) return null
+  const title = typeof input.title === 'string' ? input.title.trim().slice(0, BUTTON_LIMITS.title) : ''
+  return {
+    type: 'add_row', base: input.base,
+    ...(isId(input.template) ? { template: input.template } : {}),
+    ...(title ? { title } : {}),
+    ...(isId(input.link) ? { link: input.link } : {}),
+  }
+}
+
+const buttonOf = (input: unknown): ButtonConfig | null => {
+  if (!isObject(input) || !Array.isArray(input.actions) || !input.actions.length || input.actions.length > BUTTON_LIMITS.actions) return null
+  const actions = input.actions.map(buttonActionOf)
+  return actions.every((action) => action !== null) ? { actions } : null
 }
 
 const formulaOf = (input: unknown): StoredFormula | null => {
@@ -254,6 +289,11 @@ export const parseConfig = (property: Omit<BaseProperty, 'config'>, input: unkno
     const rollup = rollupOf(input.rollup)
     if (!rollup) return invalid(property, 'settings')
     config.rollup = rollup
+  }
+  if (type === 'button') {
+    const button = buttonOf(input.button)
+    if (!button) return invalid(property, 'settings')
+    config.button = button
   }
   if (!isEmptyInput(input.default) && isEditableType(type)) {
     const value = parseValue({ ...property, config }, input.default)

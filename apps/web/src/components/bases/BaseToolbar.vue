@@ -1,18 +1,22 @@
 <script setup lang="ts">
 /** The settings of a view: filter, order, groups and properties. Everybody can try them; editors can save them. */
 import { computed, ref, watch } from 'vue'
-import { type BaseProperty, type Filter, GROUP_LEVELS, QUERY_LIMITS, isGroupable, kindOf, queryable, readViewConfig } from '@kawaii-wiki/core'
+import {
+  type BaseProperty, type DateInterval, type Filter, DATE_INTERVALS, GROUP_LEVELS, QUERY_LIMITS, isDateProperty, isGroupable, kindOf, queryable, readViewConfig,
+} from '@kawaii-wiki/core'
 import type { BaseState } from '@/composables/useBase'
 import { canGroupBoard, conditionsIn, orderedColumns, titleProperty } from '@/lib/bases'
+import { intervalLabels } from '@/lib/baseLayouts'
 import { useI18n } from '@/lib/i18n'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
 import BaseFilterEditor from './BaseFilterEditor.vue'
+import BaseLayoutSettings from './BaseLayoutSettings.vue'
 
 const props = defineProps<{ state: BaseState }>()
 const emit = defineEmits<{ addProperty: [] }>()
 const { t } = useI18n()
 
-type Panel = 'filter' | 'sort' | 'group' | 'columns'
+type Panel = 'filter' | 'sort' | 'group' | 'columns' | 'layout'
 const opened = ref<{ panel: Panel; anchor: HTMLElement } | null>(null)
 const open = (panel: Panel, event: MouseEvent): void => {
   opened.value = opened.value?.panel === panel ? null : { panel, anchor: event.currentTarget as HTMLElement }
@@ -49,6 +53,7 @@ const moveSort = (index: number, by: number): void => {
 
 const groupBy = computed(() => config.value.groupBy ?? [])
 const levels = computed(() => isBoard.value ? 1 : Math.min(GROUP_LEVELS, groupBy.value.length + 1))
+const groupsDates = computed(() => properties.value.some((property) => groupBy.value.includes(property.id) && isDateProperty(property)))
 const groupable = (level: number): BaseProperty[] => properties.value.filter((property) =>
   (isBoard.value ? canGroupBoard(property.type) : isGroupable(queryable(property).type)) && (groupBy.value[level] === property.id || !groupBy.value.includes(property.id)))
 const setGroup = (level: number, id: string): void =>
@@ -69,11 +74,17 @@ const moveColumn = (index: number, by: number): void => {
   saveColumns(next)
 }
 
+/** A calendar, a timeline and a chart place the rows themselves. */
+const placed = computed(() => ['calendar', 'timeline', 'chart'].includes(props.state.view.value?.type ?? ''))
+const hasLayout = computed(() => placed.value || props.state.view.value?.type === 'gallery')
 const buttons = computed(() => [
+  ...(hasLayout.value ? [{ panel: 'layout' as const, label: t('baseLayoutSettings'), count: 0 }] : []),
   { panel: 'filter' as const, label: t('baseFilter'), count: conditionsIn(config.value.filter) },
-  { panel: 'sort' as const, label: t('baseSort'), count: sorts.value.length },
-  { panel: 'group' as const, label: t('baseGroup'), count: isBoard.value ? 0 : groupBy.value.length },
-  { panel: 'columns' as const, label: t('baseProperties'), count: 0 },
+  ...(props.state.view.value?.type === 'chart' ? [] : [{ panel: 'sort' as const, label: t('baseSort'), count: sorts.value.length }]),
+  ...(placed.value ? [] : [
+    { panel: 'group' as const, label: t('baseGroup'), count: isBoard.value ? 0 : groupBy.value.length },
+    { panel: 'columns' as const, label: t('baseProperties'), count: 0 },
+  ]),
 ])
 const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === opened.value?.panel)?.label ?? '')
 </script>
@@ -91,6 +102,8 @@ const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === op
       :panel-class="opened.panel === 'filter' ? 'w-[34rem]' : 'w-80'" @close="opened = null"
     >
       <BaseFilterEditor v-if="opened.panel === 'filter'" :model-value="filter" :properties="properties" :references="state.references.value" @update:model-value="setFilter" />
+
+      <BaseLayoutSettings v-else-if="opened.panel === 'layout'" :state="state" />
 
       <div v-else-if="opened.panel === 'sort'" class="grid gap-2">
         <p v-if="!sorts.length" class="text-[var(--c-text-muted)]">{{ t('baseNoSort') }}</p>
@@ -117,6 +130,12 @@ const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === op
             <option v-for="property in groupable(level - 1)" :key="property.id" :value="property.id">{{ property.name }}</option>
           </select>
         </label>
+        <label v-if="groupsDates" class="grid gap-1">
+          <span>{{ t('baseDateGroups') }}</span>
+          <select class="input" :value="config.groupDates ?? 'day'" @change="state.changeConfig({ groupDates: ($event.target as HTMLSelectElement).value as DateInterval })">
+            <option v-for="interval in DATE_INTERVALS" :key="interval" :value="interval">{{ t(intervalLabels[interval]) }}</option>
+          </select>
+        </label>
       </div>
 
       <div v-else class="grid gap-1">
@@ -126,7 +145,7 @@ const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === op
           <button class="btn-ghost" type="button" :disabled="index === columns.length - 1" :aria-label="t('baseMoveDown', { name: column.property.name })" @click="moveColumn(index, 1)">↓</button>
         </div>
         <p v-if="!columns.length" class="text-[var(--c-text-muted)]">{{ t('baseNoProperties') }}</p>
-        <button v-if="state.canEditView.value" class="btn-ghost justify-self-start" type="button" @click="opened = null; emit('addProperty')">{{ t('baseAddProperty') }}</button>
+        <button v-if="state.canEditView.value && !state.base.value?.locked" class="btn-ghost justify-self-start" type="button" @click="opened = null; emit('addProperty')">{{ t('baseAddProperty') }}</button>
       </div>
     </AnchoredPanel>
   </div>

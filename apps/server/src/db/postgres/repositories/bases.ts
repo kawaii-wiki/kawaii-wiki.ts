@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { baseCells, baseLinks, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
+import { baseCells, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
 import {
-  type BaseCell, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
+  type BaseCell, type BaseExtras, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../../repositories/bases.ts'
 
 type PostgresTx = Parameters<Parameters<PostgresDb['transaction']>[0]>[0]
@@ -70,6 +70,8 @@ const removeBase = async (tx: PostgresTx, baseId: string, keepIncoming = false):
   }
   await tx.delete(baseRows).where(eq(baseRows.baseId, baseId))
   await tx.delete(baseViews).where(eq(baseViews.baseId, baseId))
+  await tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId))
+  await tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId))
   await tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId))
   await tx.delete(bases).where(eq(bases.id, baseId))
 }
@@ -78,6 +80,11 @@ const insertBase = async (tx: PostgresTx, base: BaseRecord, properties: readonly
   await tx.insert(bases).values(base)
   for (const chunk of chunksOf(properties)) await tx.insert(baseProperties).values(chunk)
   for (const chunk of chunksOf(views)) await tx.insert(baseViews).values(chunk)
+}
+
+const insertExtras = async (tx: PostgresTx, { settings, templates = [] }: BaseExtras): Promise<void> => {
+  if (settings) await tx.insert(baseSettings).values(settings)
+  for (const chunk of chunksOf(templates)) await tx.insert(baseTemplates).values(chunk)
 }
 
 const insertRows = async (tx: PostgresTx, writes: readonly BaseRowWrite[]): Promise<void> => {
@@ -139,10 +146,11 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
   async create(base, properties, views) {
     await db.transaction((tx) => insertBase(tx, base, properties, views))
   },
-  async replace(base, properties, views, rows) {
+  async replace(base, properties, views, rows, extras = {}) {
     await db.transaction(async (tx) => {
       await removeBase(tx, base.id, true)
       await insertBase(tx, base, properties, views)
+      await insertExtras(tx, extras)
       await insertRows(tx, rows)
     })
   },
@@ -187,6 +195,23 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
       }
       return true
     })
+  },
+
+  async findSettings(baseId) {
+    const [settings] = await db.select().from(baseSettings).where(eq(baseSettings.baseId, baseId)).limit(1)
+    return settings
+  },
+  async saveSettings(settings) {
+    await db.insert(baseSettings).values(settings).onConflictDoUpdate({ target: baseSettings.baseId, set: settings })
+  },
+  async listTemplates(baseId) {
+    return db.select().from(baseTemplates).where(eq(baseTemplates.baseId, baseId)).orderBy(asc(baseTemplates.position), asc(baseTemplates.id))
+  },
+  async saveTemplate(template) {
+    await db.insert(baseTemplates).values(template).onConflictDoUpdate({ target: baseTemplates.id, set: template })
+  },
+  async removeTemplate(id) {
+    await db.delete(baseTemplates).where(eq(baseTemplates.id, id))
   },
 
   async listViews(baseId) {

@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { baseCells, baseLinks, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
+import { baseCells, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
 import {
-  type BaseCell, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
+  type BaseCell, type BaseExtras, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../repositories/bases.ts'
 
 type SqliteTx = Parameters<Parameters<DB['transaction']>[0]>[0]
@@ -65,6 +65,8 @@ const removeBase = (tx: SqliteTx, baseId: string, keepIncoming = false): void =>
   }
   tx.delete(baseRows).where(eq(baseRows.baseId, baseId)).run()
   tx.delete(baseViews).where(eq(baseViews.baseId, baseId)).run()
+  tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId)).run()
+  tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId)).run()
   tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId)).run()
   tx.delete(bases).where(eq(bases.id, baseId)).run()
 }
@@ -73,6 +75,11 @@ const insertBase = (tx: SqliteTx, base: BaseRecord, properties: readonly BasePro
   tx.insert(bases).values(base).run()
   for (const chunk of chunksOf(properties)) tx.insert(baseProperties).values(chunk).run()
   for (const chunk of chunksOf(views)) tx.insert(baseViews).values(chunk).run()
+}
+
+const insertExtras = (tx: SqliteTx, { settings, templates = [] }: BaseExtras): void => {
+  if (settings) tx.insert(baseSettings).values(settings).run()
+  for (const chunk of chunksOf(templates)) tx.insert(baseTemplates).values(chunk).run()
 }
 
 const insertRows = (tx: SqliteTx, writes: readonly BaseRowWrite[]): void => {
@@ -135,10 +142,11 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     db.transaction((tx) => insertBase(tx, base, properties, views))
     await db.$syncAfterWrite?.()
   },
-  async replace(base, properties, views, rows) {
+  async replace(base, properties, views, rows, extras = {}) {
     db.transaction((tx) => {
       removeBase(tx, base.id, true)
       insertBase(tx, base, properties, views)
+      insertExtras(tx, extras)
       insertRows(tx, rows)
     }, IMMEDIATE)
     await db.$syncAfterWrite?.()
@@ -185,6 +193,25 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     }, IMMEDIATE)
     await db.$syncAfterWrite?.()
     return written
+  },
+
+  async findSettings(baseId) {
+    return db.select().from(baseSettings).where(eq(baseSettings.baseId, baseId)).get()
+  },
+  async saveSettings(settings) {
+    db.insert(baseSettings).values(settings).onConflictDoUpdate({ target: baseSettings.baseId, set: settings }).run()
+    await db.$syncAfterWrite?.()
+  },
+  async listTemplates(baseId) {
+    return db.select().from(baseTemplates).where(eq(baseTemplates.baseId, baseId)).orderBy(asc(baseTemplates.position), asc(baseTemplates.id)).all()
+  },
+  async saveTemplate(template) {
+    db.insert(baseTemplates).values(template).onConflictDoUpdate({ target: baseTemplates.id, set: template }).run()
+    await db.$syncAfterWrite?.()
+  },
+  async removeTemplate(id) {
+    db.delete(baseTemplates).where(eq(baseTemplates.id, id)).run()
+    await db.$syncAfterWrite?.()
   },
 
   async listViews(baseId) {

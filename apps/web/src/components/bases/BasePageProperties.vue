@@ -5,6 +5,7 @@ import { type BaseProperty, type Json, isComputedType } from '@kawaii-wiki/core'
 import { Api, type BaseReferences, type PageBases } from '@/lib/api'
 import { useToast } from '@/composables/useToast'
 import { friendlyError } from '@/lib/friendlyErrors'
+import { newId } from '@/lib/bases'
 import { useI18n } from '@/lib/i18n'
 import { onBaseEvent } from '@/lib/realtime'
 import BaseRowProperties from './BaseRowProperties.vue'
@@ -28,6 +29,20 @@ const refresh = async (): Promise<void> => {
 /** A relation, a formula or a rollup can change with another row, of this Base or of a related one. */
 const dependsOnOthers = (): boolean => entry.value.base.properties.some(({ type }) => type === 'relation' || isComputedType(type))
 onUnmounted(onBaseEvent((event) => { if (event.base === entry.value.base.id && (!event.row || event.row === entry.value.row.id || dependsOnOthers())) void refresh() }))
+
+const press = async (property: BaseProperty): Promise<void> => {
+  const { base, row } = entry.value
+  try {
+    const pressed = await Api.bases.pressButton(base.id, row.id, property.id, newId())
+    if (entry.value.row.id === row.id) entry.value = { base: entry.value.base, row: pressed.row, references: pressed.references }
+    toast.success(pressed.created.length
+      ? t('baseButtonAdded', { name: property.name, count: pressed.created.length })
+      : t('baseButtonDone', { name: property.name }))
+  } catch (cause) {
+    toast.error(friendlyError(cause))
+    void refresh()
+  }
+}
 
 const save = async (property: BaseProperty, value: Json, expected: Json, names?: BaseReferences): Promise<string | null> => {
   const before = entry.value
@@ -55,6 +70,6 @@ const save = async (property: BaseProperty, value: Json, expected: Json, names?:
     <p class="mb-1 px-2 text-sm text-[var(--c-text-muted)]">
       {{ t('baseRowOf') }} <RouterLink class="quiet-link" :to="`/${entry.base.page.path}`">{{ entry.base.name }}</RouterLink>
     </p>
-    <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" :save="save" />
+    <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" :save="save" :press="press" />
   </section>
 </template>

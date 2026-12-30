@@ -29,10 +29,18 @@ export const areSides = (baseId: string, one: BaseProperty, other: BaseProperty)
   return (mine.inverse === other.id && theirs.inverseOf === one.id) || (mine.inverseOf === other.id && theirs.inverse === one.id)
 }
 
+/** The Bases that a property leads to: what a relation links, and where a button adds rows. */
+const leadsTo = ({ type, config }: BaseProperty): string[] => {
+  if (type === 'relation') return config.relation ? [config.relation.base] : []
+  if (type !== 'button') return []
+  return (config.button?.actions ?? []).flatMap((action) => action.type === 'add_row' ? [action.base] : [])
+}
+
 /**
  * The properties that a reader is told of. A relation only to whoever can see the Base that it leads to,
- * because the other side of a two-way relation is named after the Base it came from. One that leads to no
- * Base any more is for an administrator to remove. `carried` names pages that the reader has anyway.
+ * because the other side of a two-way relation is named after the Base it came from, and a button that adds
+ * rows elsewhere only to whoever can see there. One that leads to no Base any more is for an administrator
+ * to remove. `carried` names pages that the reader has anyway.
  */
 export const shownProperties = async (
   principal: Principal | null,
@@ -55,7 +63,7 @@ export const shownProperties = async (
     }
     return known
   }
-  const shown = await Promise.all(properties.map(({ type, config }) => type === 'relation' && config.relation ? sees(config.relation.base) : true))
+  const shown = await Promise.all(properties.map(async (property) => (await Promise.all(leadsTo(property).map(sees))).every(Boolean)))
   return properties.filter((_, index) => shown[index])
 }
 

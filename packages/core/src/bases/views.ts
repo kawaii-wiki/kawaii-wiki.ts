@@ -3,11 +3,18 @@ import type { AppError } from '../errors.ts'
 import { validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
 import { type BaseProperty, TITLE_PROPERTY } from './model.ts'
-import { type Aggregate, type Filter, type Sort, QUERY_LIMITS, isGroupable, parseAggregates, parseFilter, parseSorts, queryable } from './query.ts'
+import {
+  type Aggregate, type DateInterval, type Filter, type Sort,
+  DATE_INTERVALS, QUERY_LIMITS, isDateProperty, isGroupable, parseAggregates, parseFilter, parseSorts, queryable,
+} from './query.ts'
 
-export const VIEW_TYPES = ['table', 'board'] as const
+export const VIEW_TYPES = ['table', 'board', 'list', 'gallery', 'calendar', 'timeline', 'chart'] as const
 export type ViewType = (typeof VIEW_TYPES)[number]
 export const isViewType = (type: string): type is ViewType => (VIEW_TYPES as readonly string[]).includes(type)
+
+/** How a chart draws its groups. */
+export const CHART_TYPES = ['bar', 'column', 'line'] as const
+export type ChartType = (typeof CHART_TYPES)[number]
 
 export interface ViewColumn {
   readonly property: string
@@ -24,6 +31,16 @@ export interface ViewConfig {
   readonly aggregates?: readonly Aggregate[]
   /** Properties in the order they are shown. Those that are not listed follow, as in the Base. */
   readonly columns?: readonly ViewColumn[]
+  /** Calendar and timeline: the date that places a row. */
+  readonly date?: string
+  /** Timeline: another date, at which a row ends. */
+  readonly endDate?: string
+  /** Gallery: the file property whose first image covers a card. */
+  readonly cover?: string
+  /** Chart: the shape that the groups are drawn in. */
+  readonly chart?: ChartType
+  /** How long the groups of a date are. */
+  readonly groupDates?: DateInterval
 }
 
 export const GROUP_LEVELS = 2
@@ -52,6 +69,25 @@ const parseColumn = (input: unknown, properties: readonly BaseProperty[]): ViewC
 const uniqueColumns = (columns: readonly ViewColumn[]): ViewColumn[] =>
   columns.filter(({ property }, index) => columns.findIndex((column) => column.property === property) === index)
 
+type Layout = Pick<ViewConfig, 'date' | 'endDate' | 'cover' | 'chart' | 'groupDates'>
+const LAYOUT_KEYS = ['date', 'endDate', 'cover', 'chart', 'groupDates'] as const
+
+const layoutOf = (config: ViewConfig | Record<string, unknown>): Layout =>
+  Object.fromEntries(LAYOUT_KEYS.flatMap((key) => config[key] === undefined ? [] : [[key, config[key]]])) as Layout
+
+/** Whether one of the settings that a layout has of its own fits the properties. */
+const fitsLayout = (key: (typeof LAYOUT_KEYS)[number], value: unknown, properties: readonly BaseProperty[]): boolean => {
+  if (key === 'chart') return (CHART_TYPES as readonly unknown[]).includes(value)
+  if (key === 'groupDates') return (DATE_INTERVALS as readonly unknown[]).includes(value)
+  return properties.some((property) => property.id === value && (key === 'cover' ? property.type === 'file' : isDateProperty(property)))
+}
+
+const parseLayout = (input: Record<string, unknown>, properties: readonly BaseProperty[]): Result<Layout, AppError> => {
+  const given = LAYOUT_KEYS.filter((key) => input[key] !== undefined && input[key] !== null)
+  if (!given.every((key) => fitsLayout(key, input[key], properties))) return err(validationError('The view names a property that it cannot use', 'config'))
+  return ok(Object.fromEntries(given.map((key) => [key, input[key]])) as Layout)
+}
+
 /** Checks the settings from outside. */
 export const parseViewConfig = (input: unknown, properties: readonly BaseProperty[]): Result<ViewConfig, AppError> => {
   if (!isObject(input)) return err(validationError('The settings of the view are malformed', 'config'))
@@ -65,7 +101,10 @@ export const parseViewConfig = (input: unknown, properties: readonly BasePropert
   if (!aggregates.ok) return aggregates
   const columns = Array.isArray(input.columns) ? input.columns.map((column) => parseColumn(column, properties)) : []
   if (columns.includes(null)) return err(validationError('The columns name a property that does not exist', 'columns'))
+  const layout = parseLayout(input, properties)
+  if (!layout.ok) return layout
   return ok({
+    ...layout.value,
     ...(filter.value ? { filter: filter.value } : {}),
     ...(sorts.value.length ? { sorts: sorts.value } : {}),
     ...(groupBy.value.length ? { groupBy: groupBy.value } : {}),
@@ -95,6 +134,7 @@ export const readViewConfig = (stored: unknown, properties: readonly BasePropert
     groupBy: list('groupBy').filter((id) => parseGroupBy([id], properties).ok),
     aggregates: list('aggregates').filter((item) => parseAggregates([item], properties).ok),
     columns: list('columns').filter((column) => parseColumn(column, properties)),
+    ...Object.fromEntries(LAYOUT_KEYS.filter((key) => fitsLayout(key, stored[key], properties)).map((key) => [key, stored[key]])),
   }, properties)
   return parsed.ok ? parsed.value : {}
 }
@@ -163,8 +203,9 @@ export const keepUnseen = (stored: ViewConfig, sent: ViewConfig, unseen: Readonl
   return {
     ...(filter ? { filter } : {}),
     ...(sorts.length ? { sorts } : {}),
-    // Relations cannot group rows, and nothing else is kept from a reader.
+    // Relations cannot group rows, place them or cover them, and nothing else is kept from a reader.
     ...(sent.groupBy ? { groupBy: sent.groupBy } : {}),
+    ...layoutOf(sent),
     ...(aggregates.length ? { aggregates } : {}),
     ...(columns.length ? { columns } : {}),
   }

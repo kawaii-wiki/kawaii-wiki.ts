@@ -80,6 +80,34 @@ export type BaseLinkClear =
   | { readonly propertyId: string; readonly rowId: string; readonly targetId?: undefined }
   | { readonly propertyId: string; readonly targetId: string; readonly rowId?: undefined }
 
+/** What a Base has besides its properties and views. Without a record, nothing of it is set. */
+export interface BaseSettingsRecord {
+  readonly baseId: string
+  /** The properties and the shared views cannot be changed until it is unlocked. */
+  readonly locked: boolean
+  /** The template of rows that name none. */
+  readonly defaultTemplate: string | null
+}
+
+/** What a new row of a Base can start from. */
+export interface BaseTemplateRecord {
+  readonly id: string
+  readonly baseId: string
+  readonly name: string
+  readonly title: string
+  readonly content: string
+  /** JSON: values by property id. */
+  readonly cells: string
+  readonly position: string
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+export interface BaseExtras {
+  readonly settings?: BaseSettingsRecord
+  readonly templates?: readonly BaseTemplateRecord[]
+}
+
 /** A row together with what the list needs to know about its page. */
 export interface BaseRowEntry {
   readonly id: string
@@ -166,7 +194,7 @@ export interface BaseRepository {
   find(id: string): Promise<BaseRecord | undefined>
   create(base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[]): Promise<void>
   update(id: string, changes: Partial<Pick<BaseRecord, 'name' | 'description' | 'kind' | 'lifecycle' | 'pageId' | 'updatedAt'>>): Promise<void>
-  /** Removes the Base, its properties, views and cells. The pages of its rows stay as ordinary pages. */
+  /** Removes the Base, its properties, views, templates and cells. The pages of its rows stay as ordinary pages. */
   remove(id: string): Promise<void>
 
   listProperties(baseId: string): Promise<BasePropertyRecord[]>
@@ -174,12 +202,19 @@ export interface BaseRepository {
    * Puts a Base in the place of the one with its id, if there is one. All in one transaction: when it
    * cannot be written, what was there stays.
    */
-  replace(base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[], rows: readonly BaseRowWrite[]): Promise<void>
+  replace(base: BaseRecord, properties: readonly BasePropertyRecord[], views: readonly BaseViewRecord[], rows: readonly BaseRowWrite[], extras?: BaseExtras): Promise<void>
   /**
    * All in one transaction. Returns false, and writes nothing, when the version is not the expected
    * one, or the cells to refill are no longer the ones given.
    */
   changeSchema(write: BaseSchemaWrite): Promise<boolean>
+
+  findSettings(baseId: string): Promise<BaseSettingsRecord | undefined>
+  saveSettings(settings: BaseSettingsRecord): Promise<void>
+  listTemplates(baseId: string): Promise<BaseTemplateRecord[]>
+  /** Adds the template, or writes over the one with its id. */
+  saveTemplate(template: BaseTemplateRecord): Promise<void>
+  removeTemplate(id: string): Promise<void>
 
   listViews(baseId: string): Promise<BaseViewRecord[]>
   findView(id: string): Promise<BaseViewRecord | undefined>
