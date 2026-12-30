@@ -1,7 +1,9 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { baseCells, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
-import { type BaseCell, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../../../repositories/bases.ts'
+import { baseCells, baseLinks, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
+import {
+  type BaseCell, type BaseLink, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
+} from '../../../repositories/bases.ts'
 
 type PostgresTx = Parameters<Parameters<PostgresDb['transaction']>[0]>[0]
 
@@ -13,6 +15,13 @@ const chunksOf = <T>(items: readonly T[]): T[][] =>
 const insertCells = async (tx: PostgresTx, cells: readonly BaseCell[]): Promise<void> => {
   for (const chunk of chunksOf(cells)) await tx.insert(baseCells).values(chunk)
 }
+
+const insertLinks = async (tx: PostgresTx, links: readonly BaseLink[]): Promise<void> => {
+  for (const chunk of chunksOf(links)) await tx.insert(baseLinks).values(chunk).onConflictDoNothing()
+}
+
+/** The links of a row in both directions. */
+const linksOfRow = (rowId: string) => or(eq(baseLinks.rowId, rowId), eq(baseLinks.targetId, rowId))
 
 const sameCells = (one: readonly BaseCell[], other: readonly BaseCell[]): boolean => {
   const values = new Map(one.map(({ rowId, value }) => [rowId, value]))
@@ -29,10 +38,11 @@ const hasSchema = async (tx: PostgresTx, baseId: string, version: number): Promi
 }
 
 /** Part of creating a page that is a row. */
-export const insertBaseRow = async (tx: PostgresTx, { row, cells, schemaVersion }: BaseRowWrite): Promise<void> => {
+export const insertBaseRow = async (tx: PostgresTx, { row, cells, schemaVersion, links = [] }: BaseRowWrite): Promise<void> => {
   if (!await hasSchema(tx, row.baseId, schemaVersion)) throw new BaseChangedError()
   await tx.insert(baseRows).values(row)
   await insertCells(tx, cells)
+  await insertLinks(tx, links)
 }
 
 /** Part of saving a page: when it is a row, the row counts as edited too. */
@@ -40,10 +50,16 @@ export const touchBaseRow = async (tx: PostgresTx, pageId: string, updatedBy: st
   await tx.update(baseRows).set({ updatedBy, updatedAt }).where(eq(baseRows.pageId, pageId))
 }
 
-const removeBase = async (tx: PostgresTx, baseId: string): Promise<void> => {
+/** `keepIncoming`: the Base is written again, so what other Bases link to stays linked. */
+const removeBase = async (tx: PostgresTx, baseId: string, keepIncoming = false): Promise<void> => {
   // Waits for rows that are being written, so that neither waits for the other's locks.
   await tx.select({ id: bases.id }).from(bases).where(eq(bases.id, baseId)).for('update')
-  await tx.delete(baseCells).where(inArray(baseCells.propertyId, tx.select({ id: baseProperties.id }).from(baseProperties).where(eq(baseProperties.baseId, baseId))))
+  const properties = tx.select({ id: baseProperties.id }).from(baseProperties).where(eq(baseProperties.baseId, baseId))
+  await tx.delete(baseCells).where(inArray(baseCells.propertyId, properties))
+  await tx.delete(baseLinks).where(inArray(baseLinks.propertyId, properties))
+  if (!keepIncoming) {
+    await tx.delete(baseLinks).where(inArray(baseLinks.targetId, tx.select({ id: baseRows.pageId }).from(baseRows).where(eq(baseRows.baseId, baseId))))
+  }
   await tx.delete(baseRows).where(eq(baseRows.baseId, baseId))
   await tx.delete(baseViews).where(eq(baseViews.baseId, baseId))
   await tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId))
@@ -59,12 +75,14 @@ const insertBase = async (tx: PostgresTx, base: BaseRecord, properties: readonly
 const insertRows = async (tx: PostgresTx, writes: readonly BaseRowWrite[]): Promise<void> => {
   for (const chunk of chunksOf(writes.map(({ row }) => row))) await tx.insert(baseRows).values(chunk)
   await insertCells(tx, writes.flatMap(({ cells }) => cells))
+  await insertLinks(tx, writes.flatMap(({ links = [] }) => links))
 }
 
 /** Part of deleting a page for good: it is no longer a row, and the Bases that belong to it go. */
 export const forgetPageInBases = async (tx: PostgresTx, pageId: string): Promise<void> => {
   for (const { id } of await tx.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId))) await removeBase(tx, id)
   await tx.delete(baseCells).where(eq(baseCells.rowId, pageId))
+  await tx.delete(baseLinks).where(linksOfRow(pageId))
   await tx.delete(baseRows).where(eq(baseRows.pageId, pageId))
   await tx.delete(baseViews).where(eq(baseViews.pageId, pageId))
 }
@@ -110,7 +128,7 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
   },
   async replace(base, properties, views, rows) {
     await db.transaction(async (tx) => {
-      await removeBase(tx, base.id)
+      await removeBase(tx, base.id, true)
       await insertBase(tx, base, properties, views)
       await insertRows(tx, rows)
     })
@@ -125,11 +143,13 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
   async listProperties(baseId) {
     return db.select().from(baseProperties).where(eq(baseProperties.baseId, baseId)).orderBy(asc(baseProperties.position), asc(baseProperties.id))
   },
-  async changeSchema({ baseId, expectedVersion, now, put = [], remove = [], refill }) {
+  async changeSchema({ baseId, expectedVersion, now, put = [], remove = [], refill, related = [], turn }) {
     return db.transaction(async (tx) => {
-      // The lock makes a second editor wait, and then see that the version has moved on.
-      const [base] = await tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).limit(1).for('update')
-      if (base?.version !== expectedVersion) return false
+      // The lock makes a second editor wait, and then see that the version has moved on. Related
+      // Bases are locked in the order of their ids, so that two changes cannot wait for each other.
+      const others = [...new Set(related.map((record) => record.baseId).filter((id) => id !== baseId))]
+      const locked = await tx.select({ id: bases.id, version: bases.schemaVersion }).from(bases).where(inArray(bases.id, [baseId, ...others])).orderBy(asc(bases.id)).for('update')
+      if (locked.find((candidate) => candidate.id === baseId)?.version !== expectedVersion) return false
       // A cell that was edited since it was read would be overwritten with what it said before.
       if (refill && !sameCells(refill.from, await tx.select().from(baseCells).where(eq(baseCells.propertyId, refill.propertyId)))) return false
       await tx.update(bases).set({ schemaVersion: expectedVersion + 1, updatedAt: now }).where(eq(bases.id, baseId))
@@ -139,6 +159,19 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
       const emptied = refill ? [...remove, refill.propertyId] : [...remove]
       if (emptied.length) await tx.delete(baseCells).where(inArray(baseCells.propertyId, emptied))
       if (refill) await insertCells(tx, refill.cells)
+      if (turn) {
+        const links = await tx.select().from(baseLinks).where(eq(baseLinks.propertyId, turn.from))
+        await tx.delete(baseLinks).where(eq(baseLinks.propertyId, turn.from))
+        await insertLinks(tx, links.map(({ rowId, targetId }) => ({ propertyId: turn.to, rowId: targetId, targetId: rowId })))
+      }
+      if (remove.length) await tx.delete(baseLinks).where(inArray(baseLinks.propertyId, [...remove]))
+      for (const record of related) {
+        await tx.delete(baseProperties).where(eq(baseProperties.id, record.id))
+        await tx.insert(baseProperties).values(record)
+      }
+      for (const other of others) {
+        await tx.update(bases).set({ schemaVersion: sql`${bases.schemaVersion} + 1`, updatedAt: now }).where(eq(bases.id, other))
+      }
       return true
     })
   },
@@ -202,6 +235,22 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
     if (!propertyIds.length) return []
     return db.select().from(baseCells).where(inArray(baseCells.propertyId, [...propertyIds]))
   },
+  async listLinks(propertyIds, rowIds) {
+    if (!propertyIds.length) return []
+    const properties = inArray(baseLinks.propertyId, [...propertyIds])
+    if (rowIds === undefined) return db.select().from(baseLinks).where(properties)
+    const found = await Promise.all(chunksOf(rowIds).map((chunk) => db.select().from(baseLinks).where(and(properties, inArray(baseLinks.rowId, chunk)))))
+    return found.flat()
+  },
+  async listBackLinks(propertyIds, targetIds) {
+    if (!propertyIds.length) return []
+    const found = await Promise.all(chunksOf(targetIds).map((chunk) =>
+      db.select().from(baseLinks).where(and(inArray(baseLinks.propertyId, [...propertyIds]), inArray(baseLinks.targetId, chunk)))))
+    return found.flat()
+  },
+  async listPropertiesOfType(type) {
+    return db.select().from(baseProperties).where(eq(baseProperties.type, type))
+  },
   async previousRow(baseId, place, skip) {
     const [row] = await db.select({ position: baseRows.position, id: baseRows.pageId }).from(baseRows)
       .where(and(
@@ -225,7 +274,7 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
       return true
     })
   },
-  async changeRow({ rowId, base, expectedVersion, now, updatedBy, position, cells = [] }) {
+  async changeRow({ rowId, base, expectedVersion, now, updatedBy, position, cells = [], links }) {
     return db.transaction(async (tx) => {
       if (!await hasSchema(tx, base.id, base.schemaVersion)) return null
       const [row] = await tx.select({ version: baseRows.version }).from(baseRows).where(eq(baseRows.pageId, rowId)).limit(1).for('update')
@@ -235,6 +284,17 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
       if (cells.length) {
         await tx.delete(baseCells).where(and(eq(baseCells.rowId, rowId), inArray(baseCells.propertyId, cells.map(({ propertyId }) => propertyId))))
         await insertCells(tx, cells.flatMap(({ propertyId, value }) => value === null ? [] : [{ rowId, propertyId, value }]))
+      }
+      if (links) {
+        for (const link of links.remove) {
+          await tx.delete(baseLinks).where(and(eq(baseLinks.propertyId, link.propertyId), eq(baseLinks.rowId, link.rowId), eq(baseLinks.targetId, link.targetId)))
+        }
+        // Not locked: two rows that link to each other at once would wait for each other, and a link
+        // left behind to a row that went in the meantime is never shown.
+        const found = await Promise.all(chunksOf([...new Set(links.add.flatMap(({ rowId: from, targetId }) => [from, targetId]))]).map((chunk) =>
+          tx.select({ id: baseRows.pageId }).from(baseRows).where(inArray(baseRows.pageId, chunk))))
+        const rows = new Set(found.flat().map(({ id }) => id))
+        await insertLinks(tx, links.add.filter((link) => rows.has(link.rowId) && rows.has(link.targetId)))
       }
       return version
     })
@@ -251,6 +311,7 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
   async removeRow(pageId) {
     await db.transaction(async (tx) => {
       await tx.delete(baseCells).where(eq(baseCells.rowId, pageId))
+      await tx.delete(baseLinks).where(linksOfRow(pageId))
       await tx.delete(baseRows).where(eq(baseRows.pageId, pageId))
     })
   },

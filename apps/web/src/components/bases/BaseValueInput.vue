@@ -25,7 +25,7 @@ const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 const type = computed(() => props.property.type)
-const isList = computed(() => ['person', 'page', 'file'].includes(type.value))
+const isList = computed(() => ['person', 'page', 'file', 'relation'].includes(type.value))
 const isText = computed(() => ['text', 'url', 'email', 'phone', 'number'].includes(type.value))
 /** Typed into fields, and saved as a whole. Choices are saved one by one, as they are made. */
 const isEntry = computed(() => isText.value || type.value === 'long_text' || type.value === 'date')
@@ -90,7 +90,10 @@ const find = async (): Promise<void> => {
       names.value = { ...names.value, users: { ...names.value.users, ...Object.fromEntries(people.map(({ id, name }) => [id, { name }])) } }
       found.value = people.map(({ id, name }) => ({ id, text: name }))
     } else {
-      const pages = await Api.bases.pages(props.baseId, query)
+      // A relation links to the rows of one Base, the other types to any page.
+      const pages = type.value === 'relation'
+        ? (await Api.bases.query(props.property.config.relation!.base, { ...(query ? { search: query } : {}), limit: 20 })).rows
+        : await Api.bases.pages(props.baseId, query)
       if (mine !== latest) return
       names.value = { ...names.value, pages: { ...names.value.pages, ...Object.fromEntries(pages.map(({ id, path, title, icon }) => [id, { path, title, icon }])) } }
       found.value = pages.map(({ id, path, title }) => ({ id, text: title, detail: `/${path}` }))

@@ -26,7 +26,7 @@ const saverFor = (property: BaseProperty): SaveValue => {
       <dd class="min-w-0">
         <BaseCell
           :base-id="baseId" :property="property" :value="valueIn(row, property)" :references="references" :row-title="row.title" :editable="row.canEdit" wrap
-          :save="saverFor(property)"
+          :save="saverFor(property)" :error="row.errors?.[property.id]"
         />
       </dd>
     </div>

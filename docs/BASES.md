@@ -65,6 +65,8 @@ editor saves the view. A link to a view carries settings that are not saved.
 | `person`, `page`, `file` | A list of ids |
 | `checkbox` | `true`, or nothing |
 | `created_at`, `created_by`, `updated_at`, `updated_by` | Follow from the row and cannot be set |
+| `relation` | A list of row ids, see [below](#relations-formulas-and-rollups) |
+| `formula`, `rollup` | Worked out when read; cannot be set |
 
 - An empty cell is `null` when it is written, and missing when it is read.
 - Options have an id, so an option can be renamed, recoloured and moved without
@@ -80,6 +82,144 @@ editor saves the view. A link to a view carries settings that are not saved.
   is refused, and someone who sees every row has to make it.
 - A type that this version does not know is kept with its values. It is shown
   as it is and cannot be edited.
+
+## Relations, formulas and rollups
+
+Three types of property follow from other rows or values. They are added to a
+Base that exists, and are not converted to or from other types.
+
+**Nothing of theirs is stored as a result.** Formulas and rollups are worked out
+when they are read, for the person who reads, from the rows that this person may
+see and from no others. A linked row that is hidden is not linked: it is not
+listed, counted or added up, and a row that links only to hidden rows looks like
+one that links to nothing. So two people can see different totals in the same
+cell, and a change, the trash and a restore count the next time anything is read.
+
+### Relations
+
+A relation links rows of one Base to rows of another, or of the same one. Its
+settings are `{"relation": {"base": ID, "twoWay"?: true, "inverseName"?: …},
+"multiple"?: false}`, and its value is a list of row ids.
+
+- A **one-way** relation is changed by whoever may edit the row. The other row
+  only has to be readable.
+- A **two-way** relation adds a property to the other Base that shows the same
+  links, and either side can be edited. Adding it needs the right to edit that
+  Base; linking and unlinking needs the right to edit the page of the other row
+  too. `multiple: false` limits the side that is edited.
+- What an editor sees is what they change. Links to rows that they cannot see
+  stay as they are.
+- A row whose page is in the trash is not linked until the page comes back. A row
+  that is purged or taken out of its Base loses its links.
+- When the property of one side is deleted, the other keeps the links and goes on
+  as a one-way relation. When the related Base is deleted, the relation is empty.
+
+### Formulas
+
+A formula is worked out from the other properties of its row:
+`{"formula": {"expression": "prop(\"Price\") * prop(\"Count\")"}}`.
+`prop("Title")` is the title of the page. Formulas are read by a parser and run
+by an interpreter of their own; no part of one is ever run as code. A renamed
+property keeps its place in the formulas that use it.
+
+- **Values**: numbers, texts, yes or no, dates and lists.
+- **Operators**: `+ - * / % ^`, `== != > >= < <=`, `and or not` (`&& || !`) and
+  `condition ? then : else`. `+` joins texts when either side is a text.
+- **Logic**: `if`, `ifs`, `and`, `or`, `not`, `empty`, `equal`, `unequal`
+- **Numbers**: `add`, `subtract`, `multiply`, `divide`, `mod`, `pow`, `sqrt`,
+  `cbrt`, `abs`, `sign`, `round`, `floor`, `ceil`, `exp`, `ln`, `log10`,
+  `log2`, `pi`, `e`, `min`, `max`, `sum`, `mean`, `average`, `median`,
+  `toNumber`
+- **Text**: `concat`, `length`, `contains`, `lower`, `upper`, `trim`,
+  `substring`, `repeat`, `split`, `join`, `toString`, `format`
+- **Dates**: `now`, `today`, `dateAdd`, `dateSubtract`, `dateBetween`,
+  `dateStart`, `dateEnd`, `dateRange`, `year`, `month`, `date`, `day`, `hour`,
+  `minute`, `timestamp`, `fromTimestamp`, `parseDate`
+- **Lists**: `at`, `first`, `last`, `slice`, `unique`, `sort`, `reverse`,
+  `includes`
+
+`prop("Name").lower()` means the same as `lower(prop("Name"))`. There is no
+regular expression and no function that takes a function, such as `map`.
+
+A formula means the same for every reader, in every language:
+
+- An empty value makes the result empty, except where a function is about empty
+  values (`empty`, `if`, `concat`, `join`, `split` and the like).
+- Numbers keep 15 significant digits, so `0.1 + 0.2` is `0.3`. `round` goes away
+  from zero at a half.
+- A date is computed in its own time zone. `now()` and `today()` are UTC.
+  `dateBetween(a, b, "days")` is `a − b`. `day` counts from 1 for Monday.
+- Text is compared and counted by characters, not by the reader's locale.
+
+The editor checks a formula while it is written and offers properties and
+functions; the server checks it again. A formula whose names, arguments or types
+do not fit is not saved. What can only be known from a row is an error of that
+cell:
+
+| Error | Meaning |
+| --- | --- |
+| `divide_by_zero` | A division or a remainder by zero |
+| `invalid_number`, `invalid_date` | A result that is no number or no date |
+| `type` | A value of another kind than the function takes |
+| `missing_reference` | A property, or the Base of a relation, that is gone |
+| `cycle` | It builds on itself, which only a restored backup can bring about |
+| `limit` | Too much work for one cell or one request |
+| `unsupported` | Written by a newer version |
+
+In the API, a row has `errors` by property id next to `values`. The stored
+formula has a `version`, the expression with property ids, the names the
+properties had and the type of its result.
+
+### Rollups
+
+A rollup calculates one value from the rows of a relation:
+`{"rollup": {"relation": ID, "target": ID, "function": …}}`. The target is a
+property of the related Base, or `title`.
+
+- Any property: `original`, `list` (each value once), `count`, `count_values`,
+  `count_unique`, `count_empty`, `percent_empty`, `percent_not_empty`
+- Numbers: `sum`, `average`, `median`, `min`, `max`, `range`
+- Dates: `earliest`, `latest`, `date_range`
+- Checkboxes: `checked`, `unchecked`, `percent_checked`
+
+With no linked rows that the reader can see, counts are 0 and the others are
+empty.
+
+### Filters, sorting, export and events
+
+A formula or a rollup is filtered, sorted, grouped and totalled as what it comes
+to: a number, a yes or no, a date, or text. A relation is filtered like a
+multi-select, by row ids.
+
+A CSV export writes relations as paths and computed values as text; a cell with
+an error reads `#divide_by_zero` and so on. The import does not read these
+columns. A change in a Base is also announced for the Bases that are linked with
+it, so that they are read again; an event that names a row only reaches those who
+may see that row's page.
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| A formula | 4,000 characters, 400 parts, 32 levels |
+| Text and lists inside a formula | 10,000 characters, 1,000 items |
+| Work of one cell | 20,000 steps |
+| Work of one request | 5,000,000 steps and 200,000 links |
+| Formulas and rollups that build on one another | 8 |
+| Queries that compute at once, and that may wait | 4 and 32 for each server process; then `429` |
+
+A formula or rollup that would build on itself, also through a relation, is
+refused when it is saved. A query that filters or sorts by computed values and
+needs more work than this is refused; one that only shows them marks the cells
+with `limit`.
+
+### From Docmost and Notion
+
+The documented core of Docmost formulas runs as written there. The package
+`@kawaii-wiki/core` also maps Notion property types, rollup calculations and
+formulas (`fromNotionPropertyType`, `fromNotionRollup`, `fromNotionFormula`),
+naming what has no counterpart. There is no import of Notion databases yet that
+would use it.
 
 ## What happens when something is deleted
 
@@ -117,7 +257,7 @@ A filter is a condition, or a group of filters:
 | Text, and `title` | `is`, `is_not`, `contains`, `not_contains`, `starts_with`, `ends_with`, `empty`, `not_empty` |
 | Number | `is`, `is_not`, `gt`, `gte`, `lt`, `lte`, `empty`, `not_empty` |
 | Select, status | `is`, `is_not`, `any_of`, `none_of`, `empty`, `not_empty` |
-| Multi-select, person, page, file | `contains`, `not_contains`, `any_of`, `none_of`, `all_of`, `empty`, `not_empty` |
+| Multi-select, person, page, file, relation | `contains`, `not_contains`, `any_of`, `none_of`, `all_of`, `empty`, `not_empty` |
 | Checkbox | `is` |
 | Date, created, edited | `is`, `before`, `after`, `on_or_before`, `on_or_after`, `between`, `within`, `empty`, `not_empty` |
 
@@ -246,5 +386,6 @@ properties, views, rows and values. The site import takes the JSON file; from a
 ZIP export, take `manifest.json`. Ids stay the same, so views in texts keep
 working. References to pages follow the pages to another server; people and files
 are kept if they exist there, and the result of the import counts what was left
-out. A Base that is there already is replaced as a whole or not at all. Rows
+out. Relations are written as links, and formulas and rollups as their settings:
+their values are worked out again. A Base that is there already is replaced as a whole or not at all. Rows
 that were added to it after the backup was made stay rows.

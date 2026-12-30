@@ -1,6 +1,6 @@
 /** What every driver must do for Bases. Called from each driver's own test file. */
 import { expect } from 'bun:test'
-import { type BaseCell, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../repositories/bases.ts'
+import { type BaseCell, type BaseLink, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../repositories/bases.ts'
 import type { PageRecord, PageRevisionRecord, PageWriteRepository } from '../repositories/pages.ts'
 
 const pageOf = (id: string, path: string): PageRecord => ({
@@ -140,4 +140,69 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect(await bases.listViews('base')).toEqual([])
   expect(await bases.cellsOfRows(['carp'])).toEqual([])
   expect(await pages.findById('carp')).toBeDefined()
+
+  await checkLinks(bases, pages)
+}
+
+const link = (propertyId: string, rowId: string, targetId: string): BaseLink => ({ propertyId, rowId, targetId })
+const linksOf = (links: readonly BaseLink[]): string[] => links.map(({ propertyId, rowId, targetId }) => `${propertyId} ${rowId} ${targetId}`).sort()
+
+/** The links of relations: made with rows, turned round or taken away with their properties and rows. */
+const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository): Promise<void> => {
+  const addPage = async (id: string, asRow?: BaseRowWrite): Promise<void> => {
+    const page = pageOf(id, `linked/${id}`)
+    await pages.create(page, revisionOf(page), asRow)
+  }
+  const make = async (id: string, relation: string): Promise<void> => {
+    await addPage(`${id}-home`)
+    await bases.create({ ...base, id, pageId: `${id}-home` }, [property(relation, 'a', { baseId: id, type: 'relation' })], [{ ...view, id: `${id}-view`, baseId: id }])
+  }
+  const write = (pageId: string, baseId: string, links: readonly BaseLink[] = []): BaseRowWrite =>
+    ({ row: { pageId, baseId, position: pageId, version: 1, updatedBy: 'ana', updatedAt: 1 }, cells: [], schemaVersion: 1, links })
+  await make('left', 'likes')
+  await make('right', 'liked')
+  await addPage('x', write('x', 'right'))
+  await addPage('y', write('y', 'right'))
+  await addPage('a', write('a', 'left', [link('likes', 'a', 'x')]))
+  await addPage('b', write('b', 'left'))
+  const all = async (): Promise<string[]> => linksOf(await bases.listLinks(['likes', 'liked']))
+  expect(await all()).toEqual(['likes a x'])
+  expect((await bases.listPropertiesOfType('relation')).map(({ id }) => id).sort()).toEqual(['liked', 'likes'])
+
+  // A link is made once, and only between rows that are still there.
+  const change = (add: readonly BaseLink[], remove: readonly BaseLink[] = []) =>
+    bases.changeRow({ rowId: 'b', base: { id: 'left', schemaVersion: 1 }, now: 2, updatedBy: 'ana', links: { add, remove } })
+  expect(await change([link('likes', 'b', 'x'), link('likes', 'b', 'y'), link('likes', 'b', 'nothing')])).toBe(2)
+  expect(await change([link('likes', 'b', 'x')])).toBe(3)
+  expect(linksOf(await bases.listLinks(['likes'], ['b']))).toEqual(['likes b x', 'likes b y'])
+  expect(linksOf(await bases.listBackLinks(['likes'], ['x']))).toEqual(['likes a x', 'likes b x'])
+  expect(await change([], [link('likes', 'b', 'y'), link('likes', 'b', 'nothing')])).toBe(4)
+  expect(await all()).toEqual(['likes a x', 'likes b x'])
+  expect(await bases.listLinks([])).toEqual([])
+  expect(await bases.listBackLinks(['likes'], [])).toEqual([])
+
+  // Written again, as from a backup, a Base keeps what other Bases link to.
+  await bases.replace((await bases.find('right'))!, await bases.listProperties('right'), await bases.listViews('right'), [write('x', 'right'), write('y', 'right')])
+  expect(await all()).toEqual(['likes a x', 'likes b x'])
+
+  // The property on the other side takes over, with every link turned round.
+  const version = async (id: string): Promise<number> => (await bases.find(id))!.schemaVersion
+  expect(await bases.changeSchema({
+    baseId: 'left', expectedVersion: await version('left'), now: 3, remove: ['likes'], turn: { from: 'likes', to: 'liked' },
+    related: [property('liked', 'a', { baseId: 'right', type: 'relation', config: '{"turned":true}', updatedAt: 3 })],
+  })).toBe(true)
+  expect(await all()).toEqual(['liked x a', 'liked x b'])
+  expect((await bases.listProperties('right'))[0]).toMatchObject({ config: '{"turned":true}' })
+  expect([await version('left'), await version('right')]).toEqual([2, 2])
+
+  // A row that leaves takes its links along, whichever side stores them.
+  await bases.removeRow('a')
+  expect(await all()).toEqual(['liked x b'])
+  await pages.purge('x', 'linked/x')
+  expect(await all()).toEqual([])
+  await bases.changeRow({ rowId: 'y', base: { id: 'right', schemaVersion: 2 }, now: 4, updatedBy: null, links: { add: [link('liked', 'y', 'b')], remove: [] } })
+  expect(await all()).toEqual(['liked y b'])
+  // So does a Base that goes: what linked to its rows leads nowhere.
+  await bases.remove('left')
+  expect(await all()).toEqual([])
 }

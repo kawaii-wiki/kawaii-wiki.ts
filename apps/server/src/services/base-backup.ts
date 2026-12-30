@@ -20,7 +20,7 @@ import {
   positionsAfter,
   validationError,
 } from '@kawaii-wiki/core'
-import type { BaseCell, BaseKind, BaseLifecycle, BaseRepository, BaseRowEntry } from '../repositories/bases.ts'
+import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowEntry } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { valuesByRow } from './base-query.ts'
 import type { BaseChange } from './bases.ts'
@@ -65,6 +65,10 @@ export interface BaseBackupService {
   exists(id: string): Promise<boolean>
 }
 
+/** Whether the links of a relation are stored under this property, not under the one on the other side. */
+const storesLinks = ({ type, config }: { readonly type: string; readonly config: unknown }): boolean =>
+  type === 'relation' && (config as PropertyConfig).relation?.inverseOf === undefined
+
 export const createBaseBackupService = ({ repository, pages, assets, users, onChange = () => undefined }: {
   readonly repository: BaseRepository
   readonly pages: Pick<PageService, 'getByPath'>
@@ -94,6 +98,13 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
         if (page === undefined) continue
         const properties = await repository.listProperties(base.id)
         const values = valuesByRow(await repository.cellsOfProperties(properties.map(({ id }) => id)))
+        // Links are written as the values of their rows. Formulas and rollups have none: they are worked out again.
+        const relations = properties.filter(({ type, config }) => storesLinks({ type, config: JSON.parse(config) as PropertyConfig }))
+        for (const { propertyId, rowId, targetId } of await repository.listLinks(relations.map(({ id }) => id))) {
+          const row = values.get(rowId) ?? {}
+          values.set(rowId, row)
+          row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
+        }
         backups.push({
           id: base.id, page, name: base.name, description: base.description, kind: base.kind, lifecycle: base.lifecycle, createdAt: base.createdAt,
           properties: properties.map(({ id, name, type, config }) => ({ id, name, type, config: JSON.parse(config) as Json })),
@@ -130,7 +141,8 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
         const moved = await pageAt(pathOf(id) ?? '')
         return moved ?? ((await repository.findPages([id])).length ? id : null)
       }
-      const isReference = (type: string): boolean => type === 'person' || type === 'file' || type === 'page'
+      // A linked row is a page too. The other Base may be restored after this one.
+      const isReference = (type: string): boolean => type === 'person' || type === 'file' || type === 'page' || type === 'relation'
       const allHere = async (type: string, ids: readonly unknown[]): Promise<string[]> =>
         (await Promise.all(ids.map((id) => here(type, String(id))))).filter((id) => id !== null)
 
@@ -149,12 +161,18 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
       const existing = await repository.find(backup.id)
       const schemaVersion = (existing?.schemaVersion ?? 0) + 1
       let skippedValues = 0
+      const links: BaseLink[] = []
       const cellsOf = async (rowId: string, values: Readonly<Record<string, unknown>>): Promise<BaseCell[]> => {
         const cells: BaseCell[] = []
         for (const [propertyId, value] of Object.entries(values)) {
           const property = properties.find(({ id }) => id === propertyId)
           const moved = property && isReference(property.type) && Array.isArray(value) ? await allHere(property.type, value) : value
           if (Array.isArray(value) && Array.isArray(moved) && moved.length < value.length) skippedValues += 1
+          if (property && storesLinks(property)) {
+            if (Array.isArray(moved)) links.push(...moved.map((targetId) => ({ propertyId, rowId, targetId: String(targetId) })))
+            else skippedValues += 1
+            continue
+          }
           const parsed = property && isEditableType(property.type) ? parseValue(property, moved) : null
           if (property && !isPropertyType(property.type)) cells.push({ rowId, propertyId, value: JSON.stringify(value) })
           else if (!parsed?.ok) skippedValues += 1
@@ -173,11 +191,21 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
       const restoredIds = new Set(usable.map(({ id }) => id))
       const later = existing ? (await everyRow(backup.id)).filter(({ id }) => !restoredIds.has(id) && id !== home) : []
       const theirValues = valuesByRow(await repository.cellsOfRows(later.map(({ id }) => id)))
+      const relationIds = properties.filter(storesLinks).map(({ id }) => id)
+      for (const { propertyId, rowId, targetId } of await repository.listLinks(relationIds, later.map(({ id }) => id))) {
+        const row = theirValues.get(rowId) ?? {}
+        theirValues.set(rowId, row)
+        row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
+      }
       const all = [...usable, ...later.map(({ id }) => ({ id, values: theirValues.get(id) ?? {} }))]
       const places = positionsAfter(null, all.length)
       const rows = []
       for (const [index, { id, values }] of all.entries()) {
-        rows.push({ row: { pageId: id, baseId: backup.id, position: places[index]!, version: 1, updatedBy: userId, updatedAt: now }, cells: await cellsOf(id, values), schemaVersion })
+        const cells = await cellsOf(id, values)
+        rows.push({
+          row: { pageId: id, baseId: backup.id, position: places[index]!, version: 1, updatedBy: userId, updatedAt: now }, cells, schemaVersion,
+          links: links.splice(0),
+        })
       }
 
       /** Conditions on pages name the pages by the ids they have here. */
@@ -186,7 +214,8 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
         const { and, or, property, value } = node as Record<string, unknown>
         if (Array.isArray(and)) return { and: await Promise.all(and.map(movedFilter)) }
         if (Array.isArray(or)) return { or: await Promise.all(or.map(movedFilter)) }
-        if (properties.find(({ id }) => id === property)?.type !== 'page' || value === undefined) return node
+        const type = properties.find(({ id }) => id === property)?.type
+        if ((type !== 'page' && type !== 'relation') || value === undefined) return node
         const move = async (id: unknown) => await here('page', String(id)) ?? id
         return { ...node, value: Array.isArray(value) ? await Promise.all(value.map(move)) : await move(value) }
       }

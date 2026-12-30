@@ -5,6 +5,24 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Bases: relation, formula and rollup properties. Relations link rows of one Base
+  to rows of another, one-way or two-way. Formulas are read and run by an
+  interpreter of their own, with checks and suggestions while they are written.
+  Rollups count, total and list what a relation links to. See `docs/BASES.md`.
+- Computed values are worked out for each reader from the rows that this reader
+  may see, so hidden rows do not show in values, filters, order, groups, totals,
+  CSV files or events. The API reports cells without a value in `errors`.
+- A mapping of Notion property types, rollup calculations and formulas for a
+  later import (`@kawaii-wiki/core`).
+
+### Changed
+
+- The `base_links` table is added when the server starts.
+- `base:changed` events are also sent for Bases that are linked with the one that
+  changed, and name the row for new, adopted and released rows too.
+
 ## [1.4.0] - 2026-12-30
 
 ### Added

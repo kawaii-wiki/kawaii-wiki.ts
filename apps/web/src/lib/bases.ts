@@ -5,8 +5,11 @@ import {
   type DateValue,
   type DateWindow,
   type Filter,
+  type FormulaErrorCode,
+  type FormulaType,
   type Json,
   type PropertyConfig,
+  type RollupFunction,
   type ViewConfig,
   PROPERTY_TYPES,
   TITLE_PROPERTY,
@@ -14,6 +17,7 @@ import {
   isPropertyType,
   kindOf,
   optionsOf,
+  queryable,
 } from '@kawaii-wiki/core'
 import type { BaseReferences, BaseRowView, BaseView } from './api'
 import { activeLocale, formatDateTime, t, type MessageKey } from './i18n'
@@ -22,9 +26,38 @@ export const typeLabels: Readonly<Record<(typeof PROPERTY_TYPES)[number], Messag
   text: 'baseTypeText', long_text: 'baseTypeLongText', number: 'baseTypeNumber', select: 'baseTypeSelect', status: 'baseTypeStatus',
   multi_select: 'baseTypeMultiSelect', date: 'baseTypeDate', person: 'baseTypePerson', file: 'baseTypeFile', page: 'baseTypePage',
   checkbox: 'baseTypeCheckbox', url: 'baseTypeUrl', email: 'baseTypeEmail', phone: 'baseTypePhone',
+  relation: 'baseTypeRelation', formula: 'baseTypeFormula', rollup: 'baseTypeRollup',
   created_at: 'baseTypeCreatedAt', created_by: 'baseTypeCreatedBy', updated_at: 'baseTypeUpdatedAt', updated_by: 'baseTypeUpdatedBy',
 }
 export const typeLabel = (type: string): string => isPropertyType(type) ? t(typeLabels[type]) : t('baseTypeUnknown')
+
+export const rollupLabels: Readonly<Record<RollupFunction, MessageKey>> = {
+  original: 'baseRollupOriginal', list: 'baseRollupList', count: 'baseCountAll', count_values: 'baseCountFilled', count_unique: 'baseCountUnique',
+  count_empty: 'baseCountEmpty', percent_empty: 'baseShareEmpty', percent_not_empty: 'baseShareFilled',
+  sum: 'baseSum', average: 'baseAverage', median: 'baseMedian', min: 'baseMin', max: 'baseMax', range: 'baseRange',
+  earliest: 'baseEarliest', latest: 'baseLatest', date_range: 'baseRollupDateRange', checked: 'baseChecked', unchecked: 'baseUnchecked', percent_checked: 'baseShareChecked',
+}
+
+/** Why a formula or a rollup has no value in a cell. */
+export const formulaErrorLabels: Readonly<Record<FormulaErrorCode, MessageKey>> = {
+  divide_by_zero: 'baseErrorDivideByZero', invalid_number: 'baseErrorInvalidNumber', invalid_date: 'baseErrorInvalidDate', type: 'baseErrorType',
+  missing_reference: 'baseErrorMissingReference', cycle: 'baseErrorCycle', limit: 'baseErrorLimit', unsupported: 'baseErrorUnsupported',
+}
+
+export const formulaTypeLabel = (type: FormulaType | 'unit' | 'list' | 'numbers'): string => {
+  if (type === 'list' || type.startsWith('list:')) return t('baseResultList')
+  const labels = { number: 'baseResultNumber', numbers: 'baseResultNumber', text: 'baseResultText', checkbox: 'baseResultCheckbox', date: 'baseResultDate', unit: 'baseResultUnit' } as const
+  return t(labels[type as keyof typeof labels] ?? 'baseResultAny')
+}
+
+/** The value of a formula or a rollup, whatever it came to. */
+const computedLabel = (value: Json): string => {
+  if (value === null) return ''
+  if (Array.isArray(value)) return (value as readonly Json[]).map(computedLabel).join(', ')
+  if (typeof value === 'number') return numberText(value)
+  if (typeof value === 'boolean') return value ? t('baseYes') : ''
+  return typeof value === 'object' ? dateValueText(value as unknown as DateValue) : String(value)
+}
 
 const operatorLabels: Readonly<Record<string, MessageKey>> = {
   is: 'baseOpIs', is_not: 'baseOpIsNot', contains: 'baseOpContains', not_contains: 'baseOpNotContains', starts_with: 'baseOpStartsWith', ends_with: 'baseOpEndsWith',
@@ -124,6 +157,7 @@ export const itemsIn = (property: BaseProperty, value: Json, references: BaseRef
     case 'person': case 'created_by': case 'updated_by':
       return ids.map((id) => references.users[id] ? { id, text: references.users[id].name } : { id, text: t('baseUnknownPerson'), missing: true })
     case 'page':
+    case 'relation':
       return ids.map((id) => {
         const page = references.pages[id]
         return page ? { id, text: page.icon ? `${page.icon} ${page.title}` : page.title, href: `/${page.path}` } : { id, text: t('baseUnknownPage'), missing: true }
@@ -145,6 +179,7 @@ export const valueLabel = (property: BaseProperty, value: Json, references: Base
     case 'date': return dateValueText(value as unknown as DateValue)
     case 'created_at': case 'updated_at': return formatDateTime(value as number)
     case 'checkbox': return value ? t('baseYes') : ''
+    case 'formula': case 'rollup': return computedLabel(value)
     default: {
       const items = itemsIn(property, value, references)
       return items.length ? items.map(({ text }) => text).join(', ') : typeof value === 'string' ? value : Array.isArray(value) ? '' : JSON.stringify(value)
@@ -161,9 +196,11 @@ export const aggregateText = (property: BaseProperty, name: AggregateFunction, v
 }
 
 export const groupText = (property: BaseProperty, key: string | null, references: BaseReferences): string => {
-  if (property.type === 'checkbox') return key === 'true' ? t('baseChecked') : t('baseUnchecked')
+  // A formula or a rollup groups as what it comes to.
+  const { type } = queryable(property)
+  if (type === 'checkbox') return key === 'true' ? t('baseChecked') : t('baseUnchecked')
   if (key === null) return t('baseNoValue', { name: property.name })
-  if (kindOf(property.type) === 'date') return dayText(key)
+  if (kindOf(type) === 'date') return dayText(key)
   return itemsIn(property, [key], references)[0]?.text ?? key
 }
 

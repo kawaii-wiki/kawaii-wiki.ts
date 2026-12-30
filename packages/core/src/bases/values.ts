@@ -6,13 +6,17 @@ import {
   type DateValue,
   type Json,
   type PropertyConfig,
+  type RelationConfig,
+  type RollupConfig,
   type SelectOption,
   NUMBER_FORMATS,
   OPTION_COLORS,
   STATUS_GROUPS,
-  isDerivedType,
   isEditableType,
 } from './model.ts'
+import type { StoredFormula } from './formula/formula.ts'
+import type { FormulaType } from './formula/types.ts'
+import { isRollupFunction } from './rollup.ts'
 
 export const VALUE_LIMITS = {
   text: 2_000,
@@ -126,7 +130,7 @@ export const optionsOf = (property: Pick<BaseProperty, 'config'>): readonly Sele
 
 /** Checks a value and brings it into its one canonical form. An empty value becomes `null`. */
 export const parseValue = (property: BaseProperty, input: unknown): Result<Json, AppError> => {
-  if (isDerivedType(property.type) || !isEditableType(property.type)) {
+  if (property.type !== 'relation' && !isEditableType(property.type)) {
     return err(validationError(`"${property.name}" cannot be edited`, property.name))
   }
   if (property.type === 'checkbox') return typeof input === 'boolean' ? ok(input || null) : isEmptyInput(input) ? ok(null) : invalid(property, 'yes or no')
@@ -146,6 +150,7 @@ export const parseValue = (property: BaseProperty, input: unknown): Result<Json,
     case 'url': return parseUrl(property, input)
     case 'email': return parsePattern(property, input, EMAIL, 'an email address')
     case 'phone': return parsePattern(property, input, PHONE, 'a phone number')
+    case 'relation': return parseIds(property, input, property.config.multiple ?? true, () => true, 'a list of ids')
   }
 }
 
@@ -169,6 +174,27 @@ export const defaultConfig = (type: string, newId: () => string): PropertyConfig
   ]
   return { options, default: options[0]!.id }
 }
+
+const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value)
+
+const FORMULA_TYPE = /^(list:)?(number|text|checkbox|date|any)$/
+const isFormulaType = (value: unknown): value is FormulaType => typeof value === 'string' && FORMULA_TYPE.test(value)
+
+const relationOf = (input: unknown): RelationConfig | null => {
+  if (!isObject(input) || !isId(input.base)) return null
+  return { base: input.base, ...(isId(input.inverse) ? { inverse: input.inverse } : {}), ...(isId(input.inverseOf) ? { inverseOf: input.inverseOf } : {}) }
+}
+
+const formulaOf = (input: unknown): StoredFormula | null => {
+  if (!isObject(input) || !Number.isInteger(input.version) || typeof input.expression !== 'string' || !isObject(input.names) || !isFormulaType(input.result)) return null
+  const names = Object.entries(input.names).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return { version: input.version as number, expression: input.expression, names: Object.fromEntries(names), result: input.result }
+}
+
+const rollupOf = (input: unknown): RollupConfig | null =>
+  isObject(input) && isId(input.relation) && isId(input.target) && isRollupFunction(input.function) && isFormulaType(input.result)
+    ? { relation: input.relation, target: input.target, function: input.function, result: input.result }
+    : null
 
 /** Checks the settings of a property and drops what its type does not use. */
 export const parseConfig = (property: Omit<BaseProperty, 'config'>, input: unknown): Result<PropertyConfig, AppError> => {
@@ -198,7 +224,22 @@ export const parseConfig = (property: Omit<BaseProperty, 'config'>, input: unkno
     }
   }
   if (type === 'date' && input.withTime === true) config.withTime = true
-  if ((type === 'person' || type === 'file' || type === 'page') && input.multiple === false) config.multiple = false
+  if ((type === 'person' || type === 'file' || type === 'page' || type === 'relation') && input.multiple === false) config.multiple = false
+  if (type === 'relation') {
+    const relation = relationOf(input.relation)
+    if (!relation) return invalid(property, 'settings')
+    config.relation = relation
+  }
+  if (type === 'formula') {
+    const formula = formulaOf(input.formula)
+    if (!formula) return invalid(property, 'settings')
+    config.formula = formula
+  }
+  if (type === 'rollup') {
+    const rollup = rollupOf(input.rollup)
+    if (!rollup) return invalid(property, 'settings')
+    config.rollup = rollup
+  }
   if (!isEmptyInput(input.default) && isEditableType(type)) {
     const value = parseValue({ ...property, config }, input.default)
     if (!value.ok) return value
@@ -217,6 +258,13 @@ export interface ValueNames {
 export const dateText = ({ start, end, timeZone }: DateValue): string =>
   `${end ? `${start}/${end}` : start}${timeZone ? ` ${timeZone}` : ''}`
 
+/** The value of a formula or a rollup as plain text. */
+export const computedText = (value: Json): string => {
+  if (value === null) return ''
+  if (Array.isArray(value)) return (value as readonly Json[]).map(computedText).join(', ')
+  return typeof value === 'object' ? dateText(value as unknown as DateValue) : String(value)
+}
+
 /** A value as plain text: for search, CSV and conversion. The same everywhere, whatever the reader's language is. */
 export const valueText = (property: BaseProperty, value: Json | undefined, names: ValueNames = {}): string => {
   if (value === null || value === undefined) return ''
@@ -233,6 +281,9 @@ export const valueText = (property: BaseProperty, value: Json | undefined, names
     case 'file':
     case 'page':
       return list.map((id) => names[property.type as 'file' | 'page']?.(id) ?? id).join(', ')
+    case 'relation': return list.map((id) => names.page?.(id) ?? id).join(', ')
+    case 'formula':
+    case 'rollup': return computedText(value)
     case 'date': return dateText(value as unknown as DateValue)
     case 'created_at':
     case 'updated_at': return new Date(value as number).toISOString()

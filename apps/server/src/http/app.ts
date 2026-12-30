@@ -174,11 +174,14 @@ export const createApp = ({
       maxResponseBytes: env.webhooks.maxResponseBytes,
       maxErrorBytes: env.webhooks.maxErrorBytes,
     },
-    onBaseChange: ({ action, actorId, baseId, home, row, data }) => {
+    onBaseChange: ({ action, actorId, baseId, home, row, related = [], data }) => {
       audit(logger, action, { userId: actorId, path: row?.path ?? home, baseId, ...(row ? { rowId: row.id } : {}), ...data })
       if (action === 'base.export') return
-      // A new or released row concerns the whole Base, for example its totals.
-      bus.emit({ type: 'base:changed', base: baseId, ...(action === 'base.row.update' && row ? { row: row.id } : {}) })
+      // With a row, only those who may see its page hear of it. The rows of an import are reported one by one.
+      // Bases that link to this one, or are linked from it, may show something else now.
+      if (action !== 'base.import') {
+        for (const base of [baseId, ...related]) bus.emit({ type: 'base:changed', base, ...(row ? { row: row.id } : {}) })
+      }
       // Webhooks and automation rules hear of it too. A row is a page, so rules find it like any other.
       void publishAutomation({
         type: action,

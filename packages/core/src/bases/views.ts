@@ -3,7 +3,7 @@ import type { AppError } from '../errors.ts'
 import { validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
 import { type BaseProperty, TITLE_PROPERTY } from './model.ts'
-import { type Aggregate, type Filter, type Sort, isGroupable, parseAggregates, parseFilter, parseSorts } from './query.ts'
+import { type Aggregate, type Filter, type Sort, isGroupable, parseAggregates, parseFilter, parseSorts, queryable } from './query.ts'
 
 export const VIEW_TYPES = ['table', 'board'] as const
 export type ViewType = (typeof VIEW_TYPES)[number]
@@ -35,7 +35,7 @@ export const parseGroupBy = (input: unknown, properties: readonly BaseProperty[]
   if (input === null || input === undefined) return ok([])
   const refused = err(validationError('The groups name a property that cannot group rows', 'groupBy'))
   if (!Array.isArray(input) || input.length > GROUP_LEVELS || new Set(input).size !== input.length) return refused
-  const known = input.every((id) => properties.some((property) => property.id === id && isGroupable(property.type)))
+  const known = input.every((id) => properties.some((property) => property.id === id && property.type !== 'relation' && isGroupable(queryable(property).type)))
   return known ? ok(input as string[]) : refused
 }
 

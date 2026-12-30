@@ -1,0 +1,409 @@
+/**
+ * Relations, formulas and rollups. One rule holds everywhere: a reader learns
+ * nothing about rows that they cannot see.
+ */
+import { afterEach, expect, test } from 'bun:test'
+import type { AppError, BaseProperty, Principal, Result } from '@kawaii-wiki/core'
+import { value } from '../db/base-service-contract.ts'
+import { createDb, type DB } from '../db/client.ts'
+import { createDatabaseRepositories } from '../db/repositories/index.ts'
+import { createServices } from '../db/services.ts'
+import { createWorkGate } from './base-compute.ts'
+import { type BaseChange, type BaseDetail, type BaseQueryInput, type BaseRowView, createBaseService } from './bases.ts'
+
+const editor: Principal = { id: 'editor', role: 'editor' }
+const admin: Principal = { id: 'admin', role: 'admin' }
+const denied = (id: string, action: 'page:read' | 'page:update', pattern: string): Principal =>
+  ({ id, role: 'editor', policy: { pageRules: [{ subjectType: 'user', subjectId: id, action, effect: 'deny', matcher: 'regex', pattern }] } })
+/** Edits what they see, but no page with "secret" in its path exists for them. */
+const outsider = denied('outsider', 'page:read', '/secret')
+/** Reads everything, but cannot edit the tasks that are locked. */
+const limited = denied('limited', 'page:update', '/locked')
+
+const opened: DB[] = []
+afterEach(() => { for (const db of opened.splice(0)) db.$client.close() })
+
+const failure = async (result: Promise<Result<unknown, AppError>>): Promise<string> => {
+  const settled = await result
+  return settled.ok ? 'ok' : `${settled.error.kind}: ${settled.error.message}`
+}
+
+/**
+ * "Projects" link to "tasks", both ways. Alpha has two tasks that everyone sees
+ * and one secret one; Hidden has only a secret task; Empty has none.
+ */
+const setup = async () => {
+  const db = createDb(':memory:')
+  opened.push(db)
+  const changes: BaseChange[] = []
+  const services = createServices(db, { onBaseChange: (change) => { changes.push(change) } })
+  const { bases, pages } = services
+  for (const path of ['projects', 'tasks']) value(await pages.create({ path, title: path, content: '', status: 'verified' }, editor))
+  const tasks = value(await bases.create(editor, { page: 'tasks', properties: [{ name: 'Hours', type: 'number' }, { name: 'Done', type: 'checkbox' }] }))
+  const projects = value(await bases.create(editor, { page: 'projects', properties: [{ name: 'Budget', type: 'number' }] }))
+
+  const detail = async (baseId: string): Promise<BaseDetail> => value(await bases.get(editor, baseId))
+  const property = async (baseId: string, name: string): Promise<BaseProperty> => (await detail(baseId)).properties.find((item) => item.name === name)!
+  const id = async (baseId: string, name: string): Promise<string> => (await property(baseId, name)).id
+  const create = async (baseId: string, name: string, type: string, config: unknown) =>
+    bases.addProperty(editor, baseId, { name, type, config, expectedVersion: (await detail(baseId)).schemaVersion })
+  const change = async (baseId: string, name: string, patch: { name?: string; type?: string; config?: unknown; dryRun?: boolean }) =>
+    bases.updateProperty(editor, baseId, await id(baseId, name), { ...patch, expectedVersion: (await detail(baseId)).schemaVersion })
+  const removeProperty = async (baseId: string, name: string) =>
+    value(await bases.removeProperty(editor, baseId, await id(baseId, name), (await detail(baseId)).schemaVersion))
+
+  const link = value(await create(projects.id, 'Tasks', 'relation', { relation: { base: tasks.id, twoWay: true, inverseName: 'Project' } })).property
+  value(await create(projects.id, 'Hours', 'rollup', { rollup: { relation: link.id, target: await id(tasks.id, 'Hours'), function: 'sum' } }))
+  value(await create(projects.id, 'Count', 'rollup', { rollup: { relation: link.id, target: 'title', function: 'count' } }))
+  value(await create(projects.id, 'Names', 'formula', { formula: { expression: 'join(prop("Tasks"), ", ")' } }))
+  value(await create(projects.id, 'Average', 'formula', { formula: { expression: 'prop("Hours") / prop("Count")' } }))
+  value(await create(projects.id, 'Over', 'formula', { formula: { expression: 'prop("Hours") > prop("Budget")' } }))
+
+  /** A row of a Base, with values by the names of the properties. */
+  const add = async (baseId: string, title: string, values: Record<string, unknown> = {}, principal: Principal = editor): Promise<BaseRowView> => {
+    const byId = Object.fromEntries(await Promise.all(Object.entries(values).map(async ([name, cell]) => [await id(baseId, name), cell] as const)))
+    return value(await bases.addRow(principal, baseId, { title, values: byId })).row
+  }
+  const taskOf = {
+    build: await add(tasks.id, 'Build', { Hours: 10 }),
+    test: await add(tasks.id, 'Test', { Hours: 20, Done: true }),
+    secret: await add(tasks.id, 'Secret', { Hours: 100 }),
+    second: await add(tasks.id, 'Secret two', { Hours: 1000 }),
+  }
+  const projectOf = {
+    alpha: await add(projects.id, 'Alpha', { Budget: 50, Tasks: [taskOf.build.id, taskOf.test.id, taskOf.secret.id] }),
+    hidden: await add(projects.id, 'Hidden', { Budget: 50, Tasks: [taskOf.second.id] }),
+    empty: await add(projects.id, 'Empty', { Budget: 50 }),
+  }
+
+  /** A row as a principal reads it: values and errors by the names of the properties. */
+  const read = async (baseId: string, rowId: string, principal: Principal = editor) => {
+    const { row } = value(await bases.row(principal, baseId, rowId))
+    const names = new Map((await detail(baseId)).properties.map((item) => [item.id, item.name]))
+    const named = (record: Readonly<Record<string, unknown>>) => Object.fromEntries(Object.entries(record).map(([key, cell]) => [names.get(key) ?? key, cell]))
+    return { values: named(row.values), errors: named(row.errors ?? {}) }
+  }
+  const titles = async (principal: Principal, query: BaseQueryInput): Promise<string[]> =>
+    value(await bases.query(principal, projects.id, query)).rows.map(({ title }) => title)
+
+  return { db, services, bases, pages, changes, tasks, projects, taskOf, projectOf, detail, property, id, create, change, removeProperty, add, read, titles }
+}
+
+test('relations, rollups and formulas are worked out from the rows the reader may see', async () => {
+  const { bases, projects, tasks, taskOf, projectOf, read } = await setup()
+
+  expect(await read(projects.id, projectOf.alpha.id)).toEqual({
+    values: { Budget: 50, Tasks: [taskOf.build.id, taskOf.test.id, taskOf.secret.id], Hours: 130, Count: 3, Names: 'Build, Test, Secret', Average: 43.3333333333333, Over: true },
+    errors: {},
+  })
+  expect(await read(projects.id, projectOf.alpha.id, outsider)).toEqual({
+    values: { Budget: 50, Tasks: [taskOf.build.id, taskOf.test.id], Hours: 30, Count: 2, Names: 'Build, Test', Average: 15 },
+    errors: {},
+  })
+  // The other side of the relation shows the same links.
+  expect((await read(tasks.id, taskOf.build.id)).values).toMatchObject({ Project: [projectOf.alpha.id] })
+
+  // Nothing in an answer names a hidden row, not even as something to look up.
+  const answer = value(await bases.query(outsider, projects.id, { count: true }))
+  expect(Object.keys(answer.references.pages).sort()).toEqual([taskOf.build.id, taskOf.test.id].sort())
+  expect(JSON.stringify(answer)).not.toContain(taskOf.secret.id)
+  expect(JSON.stringify(answer)).not.toContain('Secret')
+
+  // Whoever cannot see the other Base sees no links into it at all.
+  const without = denied('without', 'page:read', '^tasks')
+  expect((await read(projects.id, projectOf.alpha.id, without)).values).toEqual({ Budget: 50, Count: 0 })
+})
+
+test('a row that links only to hidden rows looks like one that links to nothing', async () => {
+  const { projects, projectOf, read, create } = await setup()
+  value(await create(projects.id, 'Each', 'formula', { formula: { expression: 'prop("Budget") / prop("Count")' } }))
+  const hidden = await read(projects.id, projectOf.hidden.id, outsider)
+  const empty = await read(projects.id, projectOf.empty.id, outsider)
+  expect(hidden).toEqual(empty)
+  // A total of nothing is empty, and dividing by a count of nothing is the same mistake for both.
+  expect(hidden).toEqual({ values: { Budget: 50, Count: 0 }, errors: { Each: 'divide_by_zero' } })
+  expect((await read(projects.id, projectOf.hidden.id)).values).toMatchObject({ Hours: 1000, Count: 1, Names: 'Secret two', Over: true, Each: 50 })
+})
+
+test('filter, sort, groups, totals and CSV cover only what the reader can see', async () => {
+  const { bases, projects, id, titles, taskOf, create } = await setup()
+  const hours = await id(projects.id, 'Hours')
+  const names = await id(projects.id, 'Names')
+  const link = await id(projects.id, 'Tasks')
+  const over = await id(projects.id, 'Over')
+
+  const filter = { property: hours, operator: 'gt', value: 100 }
+  expect(await titles(editor, { filter })).toEqual(['Alpha', 'Hidden'])
+  expect(await titles(outsider, { filter })).toEqual([])
+  for (const hidden of [
+    { property: names, operator: 'contains', value: 'Secret' },
+    { property: link, operator: 'contains', value: taskOf.secret.id },
+  ]) {
+    expect(await titles(outsider, { filter: hidden })).toEqual([])
+    expect((await titles(editor, { filter: hidden })).length).toBeGreaterThan(0)
+  }
+  expect(await titles(outsider, { filter: { property: link, operator: 'empty' } })).toEqual(['Hidden', 'Empty'])
+
+  expect(await titles(editor, { sorts: [{ property: hours, direction: 'desc' }] })).toEqual(['Hidden', 'Alpha', 'Empty'])
+  expect(await titles(outsider, { sorts: [{ property: hours, direction: 'desc' }] })).toEqual(['Alpha', 'Hidden', 'Empty'])
+  expect(await titles(outsider, { sorts: [{ property: link, direction: 'asc' }] })).toEqual(['Alpha', 'Hidden', 'Empty'])
+
+  const total = async (principal: Principal) => value(await bases.query(principal, projects.id, { aggregates: [{ property: hours, function: 'sum' }] })).aggregates[0]!.value
+  expect(await total(editor)).toBe(1130)
+  expect(await total(outsider)).toBe(30)
+
+  const groups = async (principal: Principal) => value(await bases.query(principal, projects.id, { groupBy: [over] })).groups!.map((group) => [group.key, group.total])
+  expect(await groups(editor)).toEqual([['false', 1], ['true', 2]])
+  expect(await groups(outsider)).toEqual([['false', 3], ['true', 0]])
+
+  value(await create(projects.id, 'Each', 'formula', { formula: { expression: 'prop("Budget") / prop("Count")' } }))
+  const csv = async (principal: Principal) => value(await bases.exportCsv(principal, projects.id, {})).csv
+  expect(await csv(editor)).toContain('Secret')
+  const seen = await csv(outsider)
+  expect(seen).not.toContain('ecret')
+  expect(seen.split('\r\n')[1]).toBe('Alpha,50,"tasks/build, tasks/test",30,2,"Build, Test",15,,25')
+  // A cell without a value because of a mistake names the mistake.
+  expect(seen.split('\r\n')[2]).toBe('Hidden,50,,,0,,,,#divide_by_zero')
+})
+
+test('a hidden row is named like one that does not exist, and links the editor cannot see are kept', async () => {
+  const { bases, projects, tasks, taskOf, projectOf, id, read } = await setup()
+  const link = await id(projects.id, 'Tasks')
+  const set = (rowId: string, ids: readonly string[], principal: Principal = outsider, expected?: readonly string[]) =>
+    bases.updateRow(principal, projects.id, rowId, { values: { [link]: ids }, ...(expected ? { expected: { [link]: expected } } : {}) })
+
+  const unknown = await failure(set(projectOf.empty.id, [crypto.randomUUID()]))
+  expect(unknown).toBe('validation: "Tasks" refers to something that does not exist')
+  expect(await failure(set(projectOf.empty.id, [taskOf.secret.id]))).toBe(unknown)
+  // A row of another Base is no task either.
+  expect(await failure(set(projectOf.empty.id, [projectOf.alpha.id]))).toBe(unknown)
+
+  // What the editor saw is compared with what the editor can see.
+  value(await set(projectOf.alpha.id, [taskOf.test.id], outsider, [taskOf.test.id, taskOf.build.id]))
+  expect((await read(projects.id, projectOf.alpha.id)).values.Tasks).toEqual([taskOf.test.id, taskOf.secret.id])
+  expect((await read(tasks.id, taskOf.build.id)).values.Project).toBeUndefined()
+  value(await set(projectOf.alpha.id, []))
+  expect((await read(projects.id, projectOf.alpha.id)).values.Tasks).toEqual([taskOf.secret.id])
+  // Leaving out what was hidden is not an edit, and does not remove it.
+  value(await set(projectOf.hidden.id, []))
+  expect((await read(projects.id, projectOf.hidden.id)).values.Tasks).toEqual([taskOf.second.id])
+})
+
+test('two-way relations are edited from either side, and need the right to edit the other rows', async () => {
+  const { bases, projects, tasks, taskOf, projectOf, add, create, detail, id, read } = await setup()
+  const side = await id(tasks.id, 'Project')
+  value(await bases.updateRow(editor, tasks.id, taskOf.build.id, { values: { [side]: [projectOf.empty.id] } }))
+  expect((await read(projects.id, projectOf.empty.id)).values).toMatchObject({ Tasks: [taskOf.build.id], Hours: 10 })
+  expect((await read(projects.id, projectOf.alpha.id)).values.Tasks).toEqual([taskOf.test.id, taskOf.secret.id])
+
+  const locked = await add(tasks.id, 'Locked', { Hours: 1 })
+  const link = await id(projects.id, 'Tasks')
+  expect(await failure(bases.updateRow(limited, projects.id, projectOf.empty.id, { values: { [link]: [locked.id] } }))).toStartWith('forbidden')
+  // A one-way relation changes nothing about the other row, so reading it is enough.
+  value(await create(projects.id, 'After', 'relation', { relation: { base: tasks.id }, multiple: false }))
+  const after = await id(projects.id, 'After')
+  value(await bases.updateRow(limited, projects.id, projectOf.empty.id, { values: { [after]: [locked.id] } }))
+  expect((await detail(tasks.id)).properties.map(({ name }) => name)).toEqual(['Hours', 'Done', 'Project'])
+  expect(await failure(bases.updateRow(editor, projects.id, projectOf.empty.id, { values: { [after]: [locked.id, taskOf.build.id] } }))).toStartWith('validation')
+
+  // A Base that the editor cannot see is not one to link to.
+  expect(await failure(bases.addProperty(denied('other', 'page:read', '^tasks'), projects.id, {
+    name: 'Other', type: 'relation', config: { relation: { base: tasks.id } }, expectedVersion: (await detail(projects.id)).schemaVersion,
+  }))).toBe('not_found: Base not found')
+})
+
+test('dependent values follow rows, properties, the trash and restoring', async () => {
+  const { bases, pages, tasks, projects, taskOf, projectOf, id, read, removeProperty, detail } = await setup()
+  const alpha = async () => (await read(projects.id, projectOf.alpha.id)).values
+  const hours = await id(tasks.id, 'Hours')
+
+  value(await bases.updateRow(editor, tasks.id, taskOf.build.id, { values: { [hours]: 15 } }))
+  expect(await alpha()).toMatchObject({ Hours: 135, Average: 45 })
+
+  value(await pages.remove('tasks/test', editor))
+  expect(await alpha()).toMatchObject({ Hours: 115, Count: 2, Names: 'Build, Secret' })
+  value(await pages.restore('tasks/test', editor))
+  expect(await alpha()).toMatchObject({ Hours: 135, Count: 3 })
+
+  // A row that is taken out of its Base takes its links along.
+  value(await bases.releaseRow(editor, tasks.id, taskOf.secret.id))
+  value(await bases.adoptPage(editor, tasks.id, 'tasks/secret'))
+  expect(await alpha()).toMatchObject({ Hours: 35, Count: 2 })
+
+  value(await pages.remove('tasks/test', editor))
+  value(await pages.purge('tasks/test', admin))
+  expect(await alpha()).toMatchObject({ Hours: 15, Count: 1 })
+
+  // Renaming a property keeps the formulas that use it.
+  value(await bases.updateProperty(editor, projects.id, await id(projects.id, 'Count'), { name: 'Number of tasks', expectedVersion: (await detail(projects.id)).schemaVersion }))
+  expect(await alpha()).toMatchObject({ 'Number of tasks': 1, Average: 15 })
+
+  await removeProperty(tasks.id, 'Hours')
+  const missing = await read(projects.id, projectOf.alpha.id)
+  expect(missing.errors).toEqual({ Hours: 'missing_reference', Average: 'missing_reference', Over: 'missing_reference' })
+
+  // Without the side that stores the links, the other side takes over.
+  await removeProperty(projects.id, 'Tasks')
+  expect((await read(tasks.id, taskOf.build.id)).values.Project).toEqual([projectOf.alpha.id])
+  expect((await detail(tasks.id)).properties.find(({ name }) => name === 'Project')!.config.relation).toEqual({ base: projects.id })
+  expect((await read(projects.id, projectOf.alpha.id)).errors).toMatchObject({ 'Number of tasks': 'missing_reference' })
+  await removeProperty(tasks.id, 'Project')
+  expect((await read(tasks.id, taskOf.build.id)).values).toEqual({})
+})
+
+test('a mistake is an error of one cell, and a removed Base is a missing reference', async () => {
+  const { bases, projects, tasks, projectOf, read, create } = await setup()
+  value(await create(projects.id, 'Ratio', 'formula', { formula: { expression: 'if(prop("Count") > 0, prop("Budget") / (prop("Count") - 1), 0)' } }))
+  const rows = value(await bases.query(editor, projects.id, {})).rows
+  // Only the project with one task divides by zero, and only the branch that is taken is worked out.
+  expect(rows.map((row) => Object.values(row.errors ?? {}))).toEqual([[], ['divide_by_zero'], []])
+
+  value(await bases.remove(admin, tasks.id))
+  expect(await read(projects.id, projectOf.alpha.id)).toMatchObject({
+    errors: { Hours: 'missing_reference', Count: 'missing_reference', Average: 'missing_reference' },
+  })
+})
+
+test('a formula or rollup that builds on itself or on too much is refused when it is saved', async () => {
+  const { projects, tasks, id, create, change } = await setup()
+  const formula = (expression: string) => ({ formula: { expression } })
+  expect(await failure(create(projects.id, 'Self', 'formula', formula('prop("Self") + 1')))).toBe('validation: A formula or rollup cannot build on itself')
+  expect(await failure(change(projects.id, 'Count', { config: { rollup: { relation: await id(projects.id, 'Tasks'), target: await id(tasks.id, 'Project'), function: 'count' } } })))
+    .toBe('ok')
+
+  // Across Bases too: the tasks read the projects, which read the tasks.
+  value(await create(tasks.id, 'Of project', 'rollup', { rollup: { relation: await id(tasks.id, 'Project'), target: await id(projects.id, 'Hours'), function: 'sum' } }))
+  value(await create(tasks.id, 'Twice', 'formula', formula('prop("Of project") * 2')))
+  expect(await failure(change(projects.id, 'Hours', {
+    config: { rollup: { relation: await id(projects.id, 'Tasks'), target: await id(tasks.id, 'Twice'), function: 'sum' } },
+  }))).toBe('validation: A formula or rollup cannot build on itself')
+
+  let previous = 'Budget'
+  for (let level = 1; level <= 8; level += 1) {
+    value(await create(projects.id, `Level ${level}`, 'formula', formula(`prop("${previous}") + 1`)))
+    previous = `Level ${level}`
+  }
+  expect(await failure(create(projects.id, 'Level 9', 'formula', formula(`prop("${previous}") + 1`))))
+    .toBe('validation: Formulas and rollups are built on one another too deeply')
+
+  expect(await failure(create(projects.id, 'Broken', 'formula', formula('prop("Budget" +')))).toBe('validation: The formula cannot be read')
+  expect(await failure(create(projects.id, 'Code', 'formula', formula('constructor("return 1")')))).toBe('validation: The formula uses a function that does not exist')
+  expect(await failure(create(projects.id, 'Mixed', 'formula', formula('prop("Budget") - "a"')))).toBe('validation: The formula mixes values that do not go together')
+  expect(await failure(create(projects.id, 'Gone', 'formula', formula('prop("Nothing")')))).toBe('validation: The formula refers to a property that does not exist')
+})
+
+test('computed types are not converted, and a preview of a change says nothing about rows', async () => {
+  const { bases, projects, tasks, id, change, detail } = await setup()
+  const version = (await detail(projects.id)).schemaVersion
+  expect(await failure(change(projects.id, 'Hours', { type: 'number', dryRun: true }))).toBe('validation: "Hours" cannot be changed to this type')
+  expect(await failure(change(projects.id, 'Budget', { type: 'relation', dryRun: true }))).toBe('validation: "Budget" cannot be changed to this type')
+  expect(await failure(change(projects.id, 'Tasks', { type: 'text', dryRun: true }))).toBe('validation: "Tasks" cannot be changed to this type')
+
+  const preview = value(await bases.updateProperty(outsider, projects.id, await id(projects.id, 'Over'), {
+    config: { formula: { expression: 'prop("Hours") * 2' } }, expectedVersion: version, dryRun: true,
+  }))
+  expect(preview).toMatchObject({ lost: 0, failures: [], property: { config: { formula: { result: 'number' } } } })
+  expect(JSON.stringify(preview.property)).not.toContain('ecret')
+  expect((await detail(projects.id)).schemaVersion).toBe(version)
+  expect((await detail(tasks.id)).schemaVersion).toBeGreaterThan(1)
+})
+
+test('the work of formulas is bounded, and a few queries compute at a time', async () => {
+  const { db, services, projects, projectOf, id } = await setup()
+  const repository = createDatabaseRepositories(db).bases
+  const small = (computeLimits: Record<string, number>) => createBaseService({
+    repository, pages: services.pages, access: services.pageAccess, assets: services.assets, users: async () => [], timeZone: () => 'UTC', computeLimits,
+  })
+  const hours = await id(projects.id, 'Hours')
+  const sorted = { sorts: [{ property: hours, direction: 'asc' }] }
+
+  for (const limits of [{ steps: 2 }, { links: 2 }]) {
+    const bases = small(limits)
+    // What a query orders or filters by has to be worked out for every row, or not at all.
+    expect(await failure(bases.query(editor, projects.id, sorted))).toStartWith('validation: This Base is too large')
+    expect(await failure(bases.exportCsv(editor, projects.id, {}))).toStartWith('validation: This Base is too large')
+    // What is only shown says so in its cell, and the rest is there.
+    const { rows } = value(await bases.query(editor, projects.id, {}))
+    expect(rows.map(({ title }) => title)).toEqual(['Alpha', 'Hidden', 'Empty'])
+    expect(Object.values(rows[0]!.errors!)).toContain('limit')
+    expect(value(await bases.row(editor, projects.id, projectOf.alpha.id)).row.values).toMatchObject({ [await id(projects.id, 'Budget')]: 50 })
+  }
+
+  const busy = small({ running: 1, waiting: 0 })
+  const answers = await Promise.all([busy.query(editor, projects.id, sorted), busy.query(editor, projects.id, sorted)])
+  expect(answers.map((answer) => answer.ok ? 'ok' : answer.error.kind).sort()).toEqual(['ok', 'rate_limited'])
+  expect(value(await busy.query(editor, projects.id, sorted)).rows).toHaveLength(3)
+})
+
+test('the gate lets work wait its turn, and turns away what waits too long', async () => {
+  const gate = createWorkGate({ running: 1, waiting: 1, milliseconds: 20 })
+  let finish = (): void => undefined
+  const first = gate(() => new Promise<string>((resolve) => { finish = () => resolve('first') }), () => 'busy')
+  const second = gate(async () => 'second', () => 'busy')
+  const third = gate(async () => 'third', () => 'busy')
+  expect(await third).toBe('busy')
+  expect(await second).toBe('busy')
+  finish()
+  expect(await first).toBe('first')
+  expect(await gate(async () => 'next', () => 'busy')).toBe('next')
+  await expect(gate(() => Promise.reject(new Error('broken')), () => 'busy')).rejects.toThrow('broken')
+  expect(await gate(async () => 'after', () => 'busy')).toBe('after')
+})
+
+test('events name a row only to those who may see its page, and name the Bases that may have changed', async () => {
+  const { bases, pages, changes, projects, tasks, taskOf, id } = await setup()
+  expect(await bases.canSee(editor, tasks.id, taskOf.secret.id)).toBe(true)
+  expect(await bases.canSee(outsider, tasks.id, taskOf.secret.id)).toBe(false)
+  expect(await bases.canSee(outsider, tasks.id, taskOf.build.id)).toBe(true)
+  // The same for a row of a related Base, which is how such an event arrives.
+  expect(await bases.canSee(outsider, projects.id, taskOf.secret.id)).toBe(false)
+
+  changes.length = 0
+  value(await bases.updateRow(editor, tasks.id, taskOf.secret.id, { values: { [await id(tasks.id, 'Hours')]: 5 } }))
+  expect(changes).toMatchObject([{ action: 'base.row.update', baseId: tasks.id, related: [projects.id], row: { id: taskOf.secret.id } }])
+  changes.length = 0
+  value(await bases.releaseRow(editor, tasks.id, taskOf.secret.id))
+  expect(changes).toMatchObject([{ action: 'base.row.release', row: { id: taskOf.secret.id } }])
+  expect(await bases.canSee(outsider, tasks.id, taskOf.secret.id)).toBe(false)
+  value(await pages.remove('tasks/secret', editor))
+  expect(await bases.canSee(outsider, tasks.id, taskOf.secret.id)).toBe(false)
+})
+
+test('a backup keeps links, formulas and rollups, and a restore brings them back', async () => {
+  const { bases, pages, services, projects, tasks, taskOf, projectOf, read, id } = await setup()
+  const before = await read(projects.id, projectOf.alpha.id)
+  const all = await Promise.all(['projects', 'tasks', 'tasks/build', 'tasks/test', 'tasks/secret', 'tasks/secret-two', 'projects/alpha', 'projects/hidden', 'projects/empty']
+    .map(async (path) => value(await pages.getByPath(path))))
+  const backups = await services.baseBackup.export(all)
+  const projectsBackup = backups.find((backup) => backup.id === projects.id)!
+  const link = await id(projects.id, 'Tasks')
+  expect(projectsBackup.rows.find(({ page }) => page === 'projects/alpha')!.values[link]).toHaveLength(3)
+  // Formulas and rollups are worked out again, so a backup has no value of theirs.
+  expect(Object.keys(projectsBackup.rows.find(({ page }) => page === 'projects/alpha')!.values).sort())
+    .toEqual([await id(projects.id, 'Budget'), link].sort())
+
+  value(await bases.updateRow(editor, projects.id, projectOf.alpha.id, { values: { [link]: [] } }))
+  const restore = async () => {
+    const paths = new Map(all.map((page) => [page.id, page.path]))
+    for (const backup of backups) expect(value(await services.baseBackup.restore(admin, backup, (oldId) => paths.get(oldId)))).toMatchObject({ skippedValues: 0 })
+  }
+  await restore()
+  expect(await read(projects.id, projectOf.alpha.id)).toEqual(before)
+  expect((await read(tasks.id, taskOf.build.id)).values.Project).toEqual([projectOf.alpha.id])
+
+  // A row that was added after the backup stays, with its links.
+  const later = value(await bases.addRow(editor, projects.id, { title: 'Later', values: { [link]: [taskOf.build.id] } })).row
+  await restore()
+  expect((await read(projects.id, later.id)).values).toMatchObject({ Tasks: [taskOf.build.id], Hours: 10 })
+
+  // A formula that builds on itself, as only a changed backup can bring, is an error and no loop.
+  const names = await id(projects.id, 'Names')
+  const damaged = {
+    ...projectsBackup,
+    properties: projectsBackup.properties.map((item) => item.id === names
+      ? { ...item, config: { formula: { version: 1, expression: `prop("${names}")`, names: {}, result: 'text' } } }
+      : item),
+  }
+  value(await services.baseBackup.restore(admin, damaged, () => undefined))
+  expect((await read(projects.id, projectOf.alpha.id)).errors).toEqual({ Names: 'cycle' })
+})

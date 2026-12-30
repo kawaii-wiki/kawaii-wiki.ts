@@ -20,20 +20,25 @@ import {
   type SortedPlace,
   type SortKey,
   TITLE_PROPERTY,
+  BudgetExhausted,
   aggregate,
   comparePlaces,
   compileFilter,
   compileSortKey,
   err,
   groupKeysOf,
+  isComputedType,
   isEditableType,
   kindOf,
   ok,
   optionsOf,
   propertiesInFilter,
+  queryable,
+  queryValue,
   validationError,
 } from '@kawaii-wiki/core'
 import type { BaseCell, BaseRepository, BaseRowEntry } from '../repositories/bases.ts'
+import { type ComputedRow, isComputed } from './base-compute.ts'
 import type { PageAccessService } from './page-access.ts'
 
 export const BASE_QUERY_LIMITS = {
@@ -61,6 +66,8 @@ export interface PreparedQuery {
   readonly limit: number
   readonly count: boolean
   readonly context: QueryContext
+  /** Works out relations, formulas and rollups of rows the reader can see. */
+  readonly compute?: (entries: readonly BaseRowEntry[], propertyIds: readonly string[]) => Promise<Map<string, ComputedRow>>
 }
 
 export interface AggregateResult extends Aggregate {
@@ -120,7 +127,7 @@ export const valuesByRow = (cells: readonly BaseCell[]): Map<string, Record<stri
 /** Stops a query that keeps the server busy for too long. */
 class QueryBudgetError extends Error {}
 
-const tooMuch = (): AppError =>
+export const tooMuch = (): AppError =>
   validationError('This Base is too large for this query. A query reads at most 50,000 rows and runs for at most 5 seconds: remove the sort order, groups, or totals, or split the Base.', 'query')
 
 const encodeCursor = (definition: string, { key, position, id }: SortedPlace): string =>
@@ -134,6 +141,23 @@ const decodeCursor = (definition: string, cursor: string): SortedPlace | null =>
     return { key: key as SortKey, position, id }
   } catch {
     return null
+  }
+}
+
+/** Adds what was computed to the stored values, as filters, sorting and totals compare it. */
+const addComputed = async (query: PreparedQuery, entries: readonly BaseRowEntry[], values: Map<string, Record<string, Json>>, needed: Iterable<string>): Promise<void> => {
+  const byId = new Map(query.properties.map((property) => [property.id, property]))
+  const ids = [...new Set(needed)].filter((id) => isComputed(byId.get(id)?.type ?? ''))
+  if (!ids.length || !query.compute) return
+  const computed = await query.compute(entries, ids)
+  for (const { id } of entries) {
+    const row = values.get(id) ?? {}
+    for (const propertyId of ids) {
+      const property = byId.get(propertyId)!
+      const value = computed.get(id)?.values[propertyId] ?? null
+      row[propertyId] = isComputedType(property.type) ? queryValue(queryable(property).type, value) : value
+    }
+    values.set(id, row)
   }
 }
 
@@ -158,8 +182,9 @@ export const createBaseQueryEngine = (
   const visibleRows = async (principal: Principal | null, entries: readonly BaseRowEntry[]): Promise<BaseRowEntry[]> =>
     await access.visible(principal, entries.filter(({ lifecycle }) => lifecycle === 'active'))
 
-  const withAllValues = async (entries: readonly BaseRowEntry[]): Promise<QueriedRow[]> => {
+  const withAllValues = async (entries: readonly BaseRowEntry[], query?: PreparedQuery, needed: Iterable<string> = []): Promise<QueriedRow[]> => {
     const values = valuesByRow(await repository.cellsOfRows(entries.map(({ id }) => id)))
+    if (query) await addComputed(query, entries, values, needed)
     return entries.map((entry) => ({ entry, row: toBaseRow(entry, values.get(entry.id) ?? {}) }))
   }
 
@@ -170,7 +195,7 @@ export const createBaseQueryEngine = (
     let after: SortedPlace | null = start
     for (;;) {
       const batch = await repository.listRows(query.baseId, after, Math.min(Math.max(query.limit + 1, 200), 5_000))
-      found.push(...(await withAllValues(await visibleRows(principal, batch))).filter(({ row }) => matches(row)))
+      found.push(...(await withAllValues(await visibleRows(principal, batch), query, propertiesInFilter(query.filter))).filter(({ row }) => matches(row)))
       const last = batch.at(-1)
       if (!last || found.length > query.limit) break
       after = { key: [], position: last.position, id: last.id }
@@ -191,7 +216,7 @@ export const createBaseQueryEngine = (
     names: (type: string, id: string) => string, checkTime: () => void,
   ): Promise<QueryOutcome> => {
     const { properties, sorts, context } = query
-    const byId = new Map([TITLE_PROPERTY, ...properties].map((property) => [property.id, property]))
+    const byId = new Map([TITLE_PROPERTY, ...properties].map((property) => [property.id, queryable(property)]))
     const needed = new Set([
       ...propertiesInFilter(query.filter), ...sorts.map(({ property }) => property),
       ...query.groupBy, ...query.aggregates.map(({ property }) => property),
@@ -205,7 +230,9 @@ export const createBaseQueryEngine = (
       if (batch.length < 5_000) break
       after = batch.at(-1)!
     }
-    const values = valuesByRow(await repository.cellsOfProperties([...needed].filter((id) => isEditableType(byId.get(id)?.type ?? ''))))
+    const typeOf = new Map(properties.map((property) => [property.id, property.type]))
+    const values = valuesByRow(await repository.cellsOfProperties([...needed].filter((id) => isEditableType(typeOf.get(id) ?? ''))))
+    await addComputed(query, entries, values, needed)
     checkTime()
 
     const matches = compileFilter(query.filter, properties, context)
@@ -314,7 +341,7 @@ export const createBaseQueryEngine = (
           ? await readAll(principal, query, definition, start, await names(), checkTime)
           : await readInOrder(principal, query, definition, start, checkTime))
       } catch (error) {
-        if (error instanceof QueryBudgetError) return err(tooMuch())
+        if (error instanceof QueryBudgetError || error instanceof BudgetExhausted) return err(tooMuch())
         throw error
       }
     },
