@@ -6,7 +6,7 @@ import { readBlockText } from './blockDom'
 import { enhanceSyncedBlocks, forgetSyncedBlocks, refreshSyncedBlocks } from './syncedBlocks'
 
 const PAGE_ID = '0b1f3c1a-2f3e-4f7b-9d1a-5a3f9c2b7e11'
-const place = (block: string): string => renderSyncedReference(`page: ${PAGE_ID}\nblock: ${block}`)
+const place = (block: string): string => renderSyncedReference(`page: ${PAGE_ID}\nblock: ${block}`)!
 const shown = (block: string, html: string, canEdit = false): SyncedBlockAnswer => ({
   page: PAGE_ID, block, state: 'shown', html, markdown: '', revision: 'r1',
   source: { path: 'docs/source page', title: 'Source <page>', canEdit },
