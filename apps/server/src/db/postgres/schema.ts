@@ -788,6 +788,31 @@ export const baseLinks = pgTable(
   ],
 )
 
+export const baseSettings = pgTable(
+  'base_settings',
+  {
+    baseId: text('base_id').primaryKey(),
+    locked: boolean('locked').notNull(),
+    defaultTemplate: text('default_template'),
+  },
+)
+
+export const baseTemplates = pgTable(
+  'base_templates',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    name: text('name').notNull(),
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    cells: text('cells').notNull(),
+    position: text('position').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_templates_base_idx').on(t.baseId)],
+)
+
 export const searchOutbox = pgTable(
   'search_outbox',
   {

@@ -67,6 +67,11 @@ const importedBaseSchema = t.Object({
   properties: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown() })),
   views: t.Array(t.Object({ id: t.String(), name: t.String(), type: t.String(), config: t.Unknown(), page: t.Union([t.String(), t.Null()]) })),
   rows: t.Array(t.Object({ page: t.String(), values: t.Record(t.String(), t.Unknown()) })),
+  locked: t.Optional(t.Boolean()),
+  defaultTemplate: t.Optional(t.Union([t.String(), t.Null()])),
+  templates: t.Optional(t.Array(t.Object({
+    id: t.String(), name: t.String(), title: t.String(), content: t.String(), values: t.Record(t.String(), t.Unknown()),
+  }))),
 })
 type ImportedPage = Static<typeof importedPageSchema>
 type ImportedBase = Static<typeof importedBaseSchema>
@@ -391,6 +396,7 @@ export const createExportImportRoutes = ({
           return page === null || mayEdit({ page }) ? [{ ...view, page }] : []
         }),
         rows: base.rows.map((row) => ({ ...row, page: newPathOf(row.page) })).filter(mayEdit),
+        ...(base.templates ? { templates: base.templates.map((template) => ({ ...template, content: redirectPageLinks(template.content, (path) => newPaths.get(path)) })) } : {}),
       }))
       const results = await importPages(services, pages, principal, body.conflictPolicy)
       const restored = await importBases(services, { pages, bases }, principal, body.conflictPolicy, async ({ id, page }) => {

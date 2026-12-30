@@ -13,6 +13,8 @@ import {
   type FormulaProperty,
   type Json,
   type RelationConfig,
+  type RelationRole,
+  type DateInterval,
   type PageInput,
   type Principal,
   type PropertyConfig,
@@ -20,7 +22,11 @@ import {
   type ValueFinder,
   type ValueNames,
   type ViewConfig,
+  DATE_INTERVALS,
+  RELATION_ROLES,
   VALUE_LIMITS,
+  isActionType,
+  rangeFilter,
   relationLimit,
   BudgetExhausted,
   bindFormula,
@@ -67,6 +73,8 @@ import type {
   BaseRecord,
   BaseRepository,
   BaseRowEntry,
+  BaseSettingsRecord,
+  BaseTemplateRecord,
   BaseViewRecord,
   LinkedPage,
 } from '../repositories/bases.ts'
@@ -84,6 +92,9 @@ import {
   valuesByRow,
 } from './base-query.ts'
 import { areSides, canBeRowOf, canRelate, shownProperties } from './base-rows.ts'
+import { type ButtonDependencies, configureButton, planPress } from './base-buttons.ts'
+import { type LinkChange, closesLoop, linksAfter } from './base-loops.ts'
+import { TEMPLATE_LIMITS, canFill, keepUnread, namesPages } from './base-templates.ts'
 import type { PageAccessService } from './page-access.ts'
 import { type CsvExport, type CsvImportInput, type CsvImportResult, type ImportLookup, exportBaseCsv, importBaseCsv } from './base-csv.ts'
 import type { PageService } from './pages.ts'
@@ -119,6 +130,10 @@ export interface BaseView {
 }
 
 export interface BaseDetail extends BaseSummary {
+  /** The properties and the shared views cannot be changed until it is unlocked. */
+  readonly locked: boolean
+  /** The template of rows that name none. Only told to those who can use templates. */
+  readonly defaultTemplate: string | null
   readonly schemaVersion: number
   readonly properties: readonly BaseProperty[]
   readonly views: readonly BaseView[]
@@ -174,6 +189,10 @@ export interface BaseQueryInput {
   readonly group?: readonly (string | null)[]
   /** Rows whose title contains this. */
   readonly search?: string
+  /** Rows whose dates touch these days, for a calendar or a timeline. */
+  readonly range?: unknown
+  /** How long the groups of a date are. */
+  readonly groupDates?: string
   readonly cursor?: string | null
   readonly limit?: number
   readonly count?: boolean
@@ -208,7 +227,34 @@ export interface PropertyChange {
   readonly failures: readonly { readonly rowId: string; readonly path: string; readonly title: string; readonly text: string }[]
 }
 
+/** What a new row can start from. Values that the reader cannot see are left out. */
+export interface BaseTemplate {
+  readonly id: string
+  readonly name: string
+  /** The title of a row that is given none. */
+  readonly title: string
+  readonly content: string
+  readonly values: Readonly<Record<string, Json>>
+  readonly updatedAt: number
+}
+
+export interface TemplateInput {
+  readonly name?: string
+  readonly title?: string
+  readonly content?: string
+  readonly values?: Readonly<Record<string, unknown>>
+}
+
+export interface PressedRow {
+  readonly base: string
+  readonly id: string
+  readonly path: string
+  readonly title: string
+}
+
 export interface RowInput {
+  /** The template to start from. Left out: the default one. `null`: none. */
+  readonly template?: string | null
   readonly title: string
   readonly content?: string
   readonly values?: Readonly<Record<string, unknown>>
@@ -266,7 +312,7 @@ export interface BaseService {
   /** What a page has to do with Bases: those that belong to it, and the one it is a row of. */
   ofPage(principal: Principal | null, path: string): Promise<Result<{ bases: BaseOfPage[]; row: { base: BaseDetail; row: BaseRowView; references: BaseReferences } | null }, AppError>>
   create(principal: Principal | null, input: { page: string; name?: string; description?: string; kind?: BaseKind; viewName?: string; properties?: readonly PropertyInput[] }): Promise<Result<BaseDetail, AppError>>
-  update(principal: Principal | null, id: string, patch: { name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle }): Promise<Result<BaseDetail, AppError>>
+  update(principal: Principal | null, id: string, patch: { name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle; locked?: boolean; defaultTemplate?: string | null }): Promise<Result<BaseDetail, AppError>>
   remove(principal: Principal | null, id: string): Promise<Result<{ id: string }, AppError>>
 
   addProperty(principal: Principal | null, id: string, input: PropertyInput & { after?: string | null; expectedVersion: number }): Promise<Result<PropertyChange, AppError>>
@@ -287,6 +333,13 @@ export interface BaseService {
   updateRow(principal: Principal | null, id: string, rowId: string, patch: RowPatch): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
   /** Takes the row out of the Base with its values. The page stays. */
   releaseRow(principal: Principal | null, id: string, rowId: string): Promise<Result<{ id: string; path: string }, AppError>>
+  /** The templates of a Base, for those who may add rows to it. */
+  templates(principal: Principal | null, id: string): Promise<Result<{ templates: BaseTemplate[]; references: BaseReferences }, AppError>>
+  /** Creates a template, or with `templateId` changes it. */
+  saveTemplate(principal: Principal | null, id: string, templateId: string | null, input: TemplateInput): Promise<Result<{ template: BaseTemplate; references: BaseReferences }, AppError>>
+  removeTemplate(principal: Principal | null, id: string, templateId: string): Promise<Result<{ id: string }, AppError>>
+  /** Does what the button of a row says, with the rights of the one who presses it. */
+  pressButton(principal: Principal | null, id: string, rowId: string, propertyId: string): Promise<Result<{ row: BaseRowView; references: BaseReferences; created: readonly PressedRow[]; pages: readonly PageRecord[] }, AppError>>
   /** The rows that a query finds, in its order, as a file. Groups and totals are left out. */
   exportCsv(principal: Principal | null, id: string, input: BaseQueryInput & { readonly columns?: readonly string[] }): Promise<Result<CsvExport, AppError>>
   /** Creates a row for each row of a file, or says what would become of it. */
@@ -374,7 +427,8 @@ const savedConfig = (stored: string, sent: ViewConfig, { properties, all }: Open
   return parseViewConfig(keepUnseen(readViewConfig(JSON.parse(stored), all), sent, unseen), all)
 }
 
-interface OpenBase {
+export interface OpenBase {
+  readonly settings: BaseSettingsRecord
   readonly base: BaseRecord
   readonly home: LinkedPage
   readonly canEdit: boolean
@@ -421,7 +475,15 @@ export const createBaseService = ({
     const stored = records.map(toProperty)
     const all = stored.some(({ type }) => isComputedType(type)) ? await computationOf(principal, id, stored).typed(id) : stored
     const properties = await shownProperties(principal, all, { repository, access })
-    return { base, home, canEdit, records, properties, all }
+    const settings = await repository.findSettings(id) ?? { baseId: id, locked: false, defaultTemplate: null }
+    return { base, home, canEdit, records, properties, all, settings }
+  }
+
+  /** For a change of the properties or of the views that everyone shares, which a lock stops. */
+  const openForSchema = async (principal: Principal | null, id: string): Promise<OpenBase> => {
+    const opened = await openForEditing(principal, id)
+    if (opened.settings.locked) refuse(locked())
+    return opened
   }
 
   const openForEditing = async (principal: Principal | null, id: string): Promise<OpenBase> => {
@@ -442,8 +504,10 @@ export const createBaseService = ({
     updatedAt: base.updatedAt,
   })
 
-  const detailOf = async (principal: Principal | null, { base, home, properties }: OpenBase): Promise<BaseDetail> => ({
+  const detailOf = async (principal: Principal | null, { base, home, properties, settings, canEdit }: OpenBase): Promise<BaseDetail> => ({
     ...summaryOf(principal, base, home),
+    locked: settings.locked,
+    defaultTemplate: canEdit ? settings.defaultTemplate : null,
     schemaVersion: base.schemaVersion,
     properties,
     views: (await repository.listViews(base.id)).filter(({ pageId }) => pageId === null).map((view) => toView(view, properties)),
@@ -538,6 +602,7 @@ export const createBaseService = ({
   const viewChanged = conflict('Someone changed this view in the meantime; look at the latest version and try again')
   const propertiesChanged = conflict('Someone changed the properties in the meantime; look at the latest version and try again')
   const archived = conflict('This Base is archived; restore it before you change it')
+  const locked = (): AppError => conflict('This Base is locked; unlock it before you change its properties or views')
   const hiddenRowsAffected = conflict('Rows that you cannot see would be changed too; ask someone who can see every row to change this property')
 
   /** The rows with these ids that a relation can link to and the reader may see. */
@@ -612,6 +677,45 @@ export const createBaseService = ({
       if (!seen.every(({ path }) => can(principal, 'page:update', { path }))) refuse(forbidden())
     }
     return changes
+  }
+
+  /** The writes that can close a loop wait for one another, in this process, so that two cannot close one together. */
+  const turns = new Map<string, Promise<unknown>>()
+  const inTurn = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const next = (turns.get(key) ?? Promise.resolve()).catch(() => undefined).then(work)
+    turns.set(key, next)
+    try {
+      return await next
+    } finally {
+      if (turns.get(key) === next) turns.delete(key)
+    }
+  }
+  const takesTurns = async <T>(baseId: string, work: () => Promise<T>): Promise<T> =>
+    (await repository.listProperties(baseId)).some((record) => toProperty(record).config.relation?.role)
+      ? await inTurn(baseId, work)
+      : await work()
+
+  /**
+   * Refuses a write that makes a row its own sub-item, or lets it wait for itself. Only loops through rows
+   * that the editor can see count: to refuse over a hidden one would tell of it. One that passes through
+   * hidden rows can so come to be, and whoever draws these links has to expect it.
+   */
+  const refuseLoops = async (principal: Principal | null, opened: OpenBase, rowId: string, { add, remove, clear }: LinkChange): Promise<void> => {
+    for (const property of opened.all) {
+      const role = property.config.relation?.role
+      const added = add.filter((link) => link.propertyId === property.id)
+      if (!role || !added.length) continue
+      const next = linksAfter(await repository.listLinks([property.id]), {
+        add: added, remove: remove.filter((link) => link.propertyId === property.id), clear: clear.filter((cell) => cell.propertyId === property.id),
+      })
+      if (!closesLoop(next, rowId, added)) continue
+      const others = [...new Set(next.flatMap((link) => [link.rowId, link.targetId]))].filter((id) => id !== rowId)
+      const seen = new Set((await engine.visibleRows(principal, await repository.findRows(others))).map((row) => row.id)).add(rowId)
+      const visible = (link: BaseLink): boolean => seen.has(link.rowId) && seen.has(link.targetId)
+      if (!closesLoop(next.filter(visible), rowId, added.filter(visible))) continue
+      if (role === 'subitems') refuse(validationError('A row cannot be a sub-item of itself or of its own sub-items', property.name))
+      refuse(validationError('A row cannot wait for itself, also not through others', property.name))
+    }
   }
 
   /** Checks values from outside. References must lead to something that exists and that the editor may see. */
@@ -764,7 +868,7 @@ export const createBaseService = ({
   ): Promise<{ readonly property: BaseProperty; readonly related: readonly BasePropertyRecord[] }> => {
     const given = (typeof input === 'object' && input !== null ? input : {}) as {
       readonly multiple?: unknown
-      readonly relation?: { readonly base?: unknown; readonly twoWay?: unknown; readonly inverseName?: unknown }
+      readonly relation?: { readonly base?: unknown; readonly twoWay?: unknown; readonly inverseName?: unknown; readonly role?: unknown }
       readonly formula?: { readonly expression?: unknown }
       readonly rollup?: { readonly relation?: unknown; readonly target?: unknown; readonly function?: unknown }
     }
@@ -843,6 +947,11 @@ export const createBaseService = ({
     const multiple = given.multiple === undefined ? before?.config.multiple : given.multiple
     const limit = multiple === false ? { multiple: false } : {}
     if (before) {
+      // A row has one parent, and may wait for many.
+      const kept = before.config.relation?.role
+      if (kept && (multiple === false) !== (before.config.multiple === false)) {
+        refuse(validationError('The sides of sub-items and dependencies keep their settings', draft.name))
+      }
       if (given.relation?.base !== undefined && given.relation.base !== before.config.relation?.base) {
         refuse(validationError('The related Base of a relation cannot be changed', draft.name))
       }
@@ -855,8 +964,20 @@ export const createBaseService = ({
     if (!canRelate(opened.home.path, target.home.path, wanted.twoWay === true)) {
       refuse(validationError('Only a one-way relation can leave a personal space, and none can enter one', draft.name))
     }
+    let role: RelationRole | undefined
+    if (wanted.role !== undefined) {
+      role = RELATION_ROLES.find((known) => known === wanted.role)
+      if (!role || wanted.twoWay !== true || target.base.id !== baseId) {
+        refuse(validationError('Only a two-way relation of a Base with itself can be used for sub-items or dependencies', draft.name))
+      }
+      if (opened.all.some(({ config }) => config.relation?.role === role)) {
+        refuse(validationError('A Base has one relation for sub-items and one for dependencies', draft.name))
+      }
+    }
     if (wanted.twoWay !== true) return { property: await settled({ ...limit, relation: { base: target.base.id } }), related: [] }
     if (!target.canEdit) refuse(target.base.lifecycle === 'active' ? forbidden() : archived)
+    // The other side of the relation is a property that the other Base gets.
+    if (target.settings.locked) refuse(conflict('The other Base is locked; unlock it to make a two-way relation with it'))
     const added = target.base.id === baseId ? [{ ...draft, config: {} }] : []
     const taken = [...target.properties, ...added]
     if (taken.length >= BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
@@ -866,12 +987,14 @@ export const createBaseService = ({
       // Its name and its place are its own among all of the Base's, also those that the editor is not shown.
       name: freeName(chosen ?? opened.base.name, [...target.all, ...added]),
       type: 'relation',
-      config: { relation: { base: baseId, inverseOf: draft.id } },
+      config: { relation: { base: baseId, inverseOf: draft.id, ...(role ? { role } : {}) } },
     }
     const last = target.records.at(-1)?.position ?? null
     const position = positionBetween(added.length ? positionBetween(last, null) : last, null)
     return {
-      property: await settled({ ...limit, relation: { base: target.base.id, inverse: inverse.id } }),
+      property: await settled({
+        ...(role === 'subitems' ? { multiple: false } : role ? {} : limit), relation: { base: target.base.id, inverse: inverse.id, ...(role ? { role } : {}) },
+      }),
       related: [recordOf(target.base.id, inverse, position, Date.now())],
     }
   }
@@ -941,7 +1064,7 @@ export const createBaseService = ({
   /** A view in the text of a page is that page's own, so its editors change it even when they may only read the Base. */
   const openViewForEditing = async (principal: Principal | null, viewId: string): Promise<{ opened: OpenBase; view: BaseViewRecord }> => {
     const found = await openView(principal, viewId)
-    if (found.view.pageId === null) return { ...found, opened: await openForEditing(principal, found.view.baseId) }
+    if (found.view.pageId === null) return { ...found, opened: await openForSchema(principal, found.view.baseId) }
     const [page] = await repository.findPages([found.view.pageId])
     if (!page || !can(principal, 'page:update', { path: page.path })) refuse(forbidden())
     if (found.opened.base.lifecycle !== 'active') refuse(archived)
@@ -959,6 +1082,10 @@ export const createBaseService = ({
     const start: ViewConfig = saved ? toView(saved, properties).config : {}
     const filter = need(parseFilter(input.filter === undefined ? start.filter : input.filter, properties))
     const search = input.search?.trim() ? { property: 'title', operator: 'contains', value: input.search.trim().slice(0, 200) } : null
+    const range = input.range === undefined ? null : need(rangeFilter(input.range, properties))
+    const conditions = [filter, search, range].filter((condition) => condition !== null)
+    const groupDates = input.groupDates ?? start.groupDates ?? 'day'
+    if (!(DATE_INTERVALS as readonly string[]).includes(groupDates)) refuse(validationError('The length of the groups of dates is not known', 'groupDates'))
     const groupBy = need(parseGroupBy(input.groupBy === undefined ? start.groupBy : input.groupBy, properties))
     if (input.group && (input.group.length === 0 || input.group.length > groupBy.length)) refuse(validationError('The group does not fit the way the rows are grouped', 'group'))
     if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) refuse(validationError('The time zone is not known', 'timeZone'))
@@ -968,10 +1095,11 @@ export const createBaseService = ({
     return await engine.run(principal, {
       baseId: base.id,
       properties,
-      filter: filter && search ? { and: [filter, search] } : filter ?? search,
+      filter: conditions.length > 1 ? { and: conditions } : conditions[0] ?? null,
       sorts,
       groupBy,
       aggregates: need(parseAggregates(input.aggregates === undefined ? start.aggregates : input.aggregates, properties)),
+      groupDates: groupDates as DateInterval,
       group: input.group ?? null,
       cursor: input.cursor ?? null,
       limit,
@@ -998,19 +1126,88 @@ export const createBaseService = ({
     return parsed.flatMap((result) => result.ok ? result.value : [])
   }
 
+  const visibleTemplates = async (principal: Principal | null, properties: readonly BaseProperty[], sets: readonly Readonly<Record<string, Json>>[]) => {
+    const readable = new Map<string, ReadonlySet<string>>()
+    for (const property of properties.filter(namesPages)) {
+      const ids = [...new Set(sets.flatMap((values) => (values[property.id] ?? []) as string[]))]
+      if (!ids.length) continue
+      const found = property.type === 'relation' ? await rowsOfRelation(principal, property.config.relation!, ids) : await linkedPages(principal, ids)
+      readable.set(property.id, new Set(found.map(({ id }) => id)))
+    }
+    return sets.map((values) => Object.fromEntries(properties.filter(canFill).flatMap((property) => {
+      const value = values[property.id]
+      if (value === undefined) return []
+      if (!namesPages(property)) return [[property.id, value]]
+      const kept = (value as string[]).filter((id) => readable.get(property.id)?.has(id))
+      return kept.length ? [[property.id, kept]] : []
+    })) as Record<string, Json>)
+  }
+
+  const templatesOf = async (principal: Principal | null, opened: OpenBase, records: readonly BaseTemplateRecord[]) => {
+    const values = await visibleTemplates(principal, opened.properties, records.map(({ cells }) => JSON.parse(cells) as Record<string, Json>))
+    const templates: BaseTemplate[] = records.map(({ id, name, title, content, updatedAt }, index) => ({ id, name, title, content, updatedAt, values: values[index]! }))
+    return { templates, references: await referencesOf(principal, templates.map((template) => ({ values: template.values, createdBy: null, updatedBy: null }) as BaseRowView), opened.properties) }
+  }
+
+  /** The template of a new row: the one that is named, or the default one of the Base. */
+  const templateFor = async (opened: OpenBase, wanted: string | null | undefined): Promise<BaseTemplateRecord | undefined> => {
+    const id = wanted === undefined ? opened.settings.defaultTemplate : wanted
+    if (id === null) return undefined
+    const found = (await repository.listTemplates(opened.base.id)).find((template) => template.id === id)
+    // A default that is gone stops no new row.
+    return found ?? (wanted === undefined ? undefined : refuse(notFound('Template not found')))
+  }
+
+  /** The values of a template that this editor can give a row now. What leads nowhere for them is left out. */
+  const templateValues = async (principal: Principal | null, opened: OpenBase, template: BaseTemplateRecord, given: Readonly<Record<string, unknown>>) => {
+    const [values] = await visibleTemplates(principal, opened.properties, [JSON.parse(template.cells) as Record<string, Json>])
+    const parsed = await Promise.all(Object.entries(values!).filter(([id]) => !(id in given))
+      .map(async ([id, value]) => await attempt(() => parseValues(principal, opened.properties, { [id]: value }, {}))))
+    return parsed.flatMap((result) => result.ok ? result.value : [])
+  }
+
+  const buttons: ButtonDependencies = {
+    find: async (principal, baseId) => {
+      const found = await attempt(() => open(principal, baseId))
+      return found.ok ? found.value : null
+    },
+    templates: (baseId) => repository.listTemplates(baseId),
+    check: (principal, properties, values) => parseValues(principal, properties, values, {}),
+    refuse: (error) => refuse(error),
+  }
+
   /** `origin` says in the audit log where the row came from. */
   const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin: Readonly<Record<string, unknown>> = {}) => {
     const { base, home, properties } = opened
     const given = input.values ?? {}
-    const set = [...await defaultsOf(principal, properties, given), ...await parseValues(principal, properties, given, {})]
+    const template = await templateFor(opened, input.template)
+    const filled = (template ? await templateValues(principal, opened, template, given) : []).filter(({ value }) => value !== null)
+    const taken = { ...given, ...Object.fromEntries(filled.map(({ property }) => [property.id, true])) }
+    const own = [...await defaultsOf(principal, properties, taken), ...await parseValues(principal, properties, given, {})]
       .filter(({ value }) => value !== null)
+    const linksFor = async ({ property, value }: { readonly property: BaseProperty; readonly value: Json }) =>
+      await linkChanges(principal, base.id, property, [], value as string[], null)
+    const relations = await Promise.all(own.filter(({ property }) => property.type === 'relation').map(linksFor))
+    // A link of the template that this editor may not make is left out, like a value of it that leads nowhere.
+    const dropped = new Set<string>()
+    for (const item of filled.filter(({ property }) => property.type === 'relation')) {
+      const made = await attempt(() => linksFor(item))
+      if (made.ok) relations.push(made.value)
+      else dropped.add(item.property.id)
+    }
+    const set = [...own, ...filled.filter(({ property }) => !dropped.has(property.id))]
     const cells = set.filter(({ property }) => property.type !== 'relation')
-    const relations = await Promise.all(set.filter(({ property }) => property.type === 'relation')
-      .map(async ({ property, value }) => await linkChanges(principal, base.id, property, [], value as string[], null)))
+    // The row is not there yet; this stands for it while its links are checked.
+    const planned = relations.map((links) => links(''))
+    await refuseLoops(principal, opened, '', {
+      add: planned.flatMap((change) => change.add), remove: [], clear: planned.flatMap((change) => change.clear),
+    })
+    const title = input.title.trim() ? input.title : template?.title || input.title
+    const content = input.content ?? template?.content ?? ''
     const position = input.after === undefined ? await endPosition(base.id) : await rowPosition(principal, opened, input.after)
-    const pathAt = await slugFor(home, input.title)
+    const pathAt = await slugFor(home, title)
     // A row of a page that is not published yet waits for the same moment.
-    const page = (path: string): PageInput => ({ path, title: input.title, content: input.content ?? '', status: home.status, publishAt: home.publishAt })
+    const page = (path: string): PageInput => ({ path, title, content, status: home.status, publishAt: home.publishAt })
     for (let number = 1; ; number += 1) {
       const path = pathAt(number)
       if (number <= 20 && await pages.findAny(path)) continue
@@ -1033,7 +1230,7 @@ export const createBaseService = ({
   const addRowTo = async (principal: Principal | null, id: string, input: RowInput) => {
     for (let round = 0; ; round += 1) {
       try {
-        return await createRow(principal, await openForEditing(principal, id), input)
+        return await takesTurns(id, async () => await createRow(principal, await openForEditing(principal, id), input))
       } catch (error) {
         if (!(error instanceof BaseChangedError)) throw error
         if (round >= 5) refuse(propertiesChanged)
@@ -1068,7 +1265,7 @@ export const createBaseService = ({
     }
   }
 
-  return {
+  const service: BaseService = {
     list: (principal) => attempt(async () => {
       need(await access.requireRead(principal))
       const all = await repository.list()
@@ -1121,6 +1318,7 @@ export const createBaseService = ({
       if ((input.properties?.length ?? 0) > BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
       for (const property of input.properties ?? []) {
         if (isComputed(property.type)) refuse(validationError('Add relations, formulas and rollups to a Base that exists', 'properties'))
+        if (isActionType(property.type)) refuse(validationError('Add buttons to a Base that exists', 'properties'))
         properties.push(newProperty(property, properties))
       }
       const positions = positionsAfter(null, properties.length)
@@ -1137,6 +1335,17 @@ export const createBaseService = ({
       const opened = await open(principal, id)
       if (!can(principal, 'page:update', { path: opened.home.path })) refuse(forbidden())
       if (opened.base.lifecycle !== 'active' && patch.lifecycle !== 'active') refuse(conflict('This Base is archived; restore it before you change it'))
+      const renames = patch.name !== undefined || patch.description !== undefined || patch.kind !== undefined
+      if (opened.settings.locked && patch.locked !== false && renames) refuse(locked())
+      const settings = {
+        baseId: id,
+        locked: patch.locked ?? opened.settings.locked,
+        defaultTemplate: patch.defaultTemplate === undefined ? opened.settings.defaultTemplate : patch.defaultTemplate,
+      }
+      if (patch.defaultTemplate && !(await repository.listTemplates(id)).some((template) => template.id === patch.defaultTemplate)) {
+        refuse(notFound('Template not found'))
+      }
+      if (patch.locked !== undefined || patch.defaultTemplate !== undefined) await repository.saveSettings(settings)
       const changes = {
         ...(patch.name === undefined ? {} : { name: cleanName(patch.name, 'name') }),
         ...(patch.description === undefined ? {} : { description: patch.description.trim().slice(0, BASE_LIMITS.description) }),
@@ -1145,24 +1354,30 @@ export const createBaseService = ({
       }
       await repository.update(id, { ...changes, updatedAt: Date.now() })
       const before = Object.fromEntries(Object.keys(changes).map((key) => [key, opened.base[key as keyof typeof changes]]))
-      await report(principal, opened, 'base.update', { before, after: changes })
+      const changed = (['locked', 'defaultTemplate'] as const).filter((key) => patch[key] !== undefined)
+      await report(principal, opened, 'base.update', {
+        before: { ...before, ...Object.fromEntries(changed.map((key) => [key, opened.settings[key]])) },
+        after: { ...changes, ...Object.fromEntries(changed.map((key) => [key, settings[key]])) },
+      })
       return await detail(principal, id)
     }),
 
     remove: (principal, id) => attempt(async () => {
       const opened = await open(principal, id)
       if (!can(principal, 'page:delete', { path: opened.home.path })) refuse(forbidden())
+      if (opened.settings.locked) refuse(locked())
       await repository.remove(id)
       await report(principal, opened, 'base.delete', { name: opened.base.name, properties: opened.properties.map(({ name, type }) => ({ name, type })) })
       return { id }
     }),
 
     addProperty: (principal, id, input) => attempt(async () => {
-      const opened = await openForEditing(principal, id)
+      const opened = await openForSchema(principal, id)
       if (opened.properties.length >= BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
+      const draft = () => ({ id: newId(), name: uniqueName(input.name, opened.properties), type: input.type })
       const { property, related } = isComputed(input.type)
-        ? await configure(principal, opened, { id: newId(), name: uniqueName(input.name, opened.properties), type: input.type }, input.config)
-        : { property: newProperty(input, opened.properties), related: [] }
+        ? await configure(principal, opened, draft(), input.config)
+        : { property: isActionType(input.type) ? await configureButton(buttons, principal, opened, draft(), input.config) : newProperty(input, opened.properties), related: [] }
       const after = input.after === undefined ? opened.records.at(-1)?.id ?? null : shownPlace(opened.properties, input.after)
       const position = placeBehind(opened.records, after)
       const now = Date.now()
@@ -1175,19 +1390,21 @@ export const createBaseService = ({
     updateProperty: (principal, id, propertyId, patch) => attempt(async () => {
       // A cell that is edited while the values are converted would be lost: then all is read once more.
       for (let round = 0; ; round += 1) {
-        const opened = await openForEditing(principal, id)
+        const opened = await openForSchema(principal, id)
         if (!opened.properties.some(({ id: shown }) => shown === propertyId)) refuse(notFound('Property not found'))
         const record = opened.records.find((candidate) => candidate.id === propertyId)!
         if (opened.base.schemaVersion !== patch.expectedVersion) refuse(propertiesChanged)
         const before = toProperty(record)
         const type = patch.type ?? before.type
-        if (isComputed(before.type) || isComputed(type)) {
+        if (isComputed(before.type) || isComputed(type) || isActionType(before.type) || isActionType(type)) {
           // Their values are not kept, so there is nothing to convert.
           if (type !== before.type) refuse(validationError(`"${before.name}" cannot be changed to this type`, 'type'))
           const draft = { id: propertyId, type, name: patch.name === undefined ? before.name : uniqueName(patch.name, opened.properties, propertyId) }
           const { property } = patch.config === undefined
             ? { property: { ...draft, config: before.config } }
-            : await configure(principal, opened, draft, patch.config, before)
+            : isActionType(type)
+              ? { property: await configureButton(buttons, principal, opened, draft, patch.config) }
+              : await configure(principal, opened, draft, patch.config, before)
           if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost: 0, failures: [] }
           const position = patch.after === undefined ? record.position : placeBehind(opened.records, shownPlace(opened.properties, patch.after), propertyId)
           const now = Date.now()
@@ -1234,7 +1451,7 @@ export const createBaseService = ({
     }),
 
     removeProperty: (principal, id, propertyId, expectedVersion) => attempt(async () => {
-      const opened = await openForEditing(principal, id)
+      const opened = await openForSchema(principal, id)
       const property = opened.properties.find((candidate) => candidate.id === propertyId) ?? refuse(notFound('Property not found'))
       const now = Date.now()
       const linked = await relatedTo(id)
@@ -1243,7 +1460,8 @@ export const createBaseService = ({
       let turn: { from: string; to: string } | undefined
       if (other) {
         const { record, property: { config } } = other
-        const { inverse: _, inverseOf, ...alone } = config.relation!
+        // Without its other side, a relation is no longer used for sub-items or dependencies.
+        const { inverse: _, inverseOf, role: __, ...alone } = config.relation!
         // The side that stays goes on showing the same links, and takes over storing them.
         if (inverseOf === propertyId) turn = { from: propertyId, to: record.id }
         related.push({ ...record, config: JSON.stringify({ ...config, relation: alone }), updatedAt: now })
@@ -1261,7 +1479,8 @@ export const createBaseService = ({
     addView: (principal, id, input) => attempt(async () => {
       const page = input.page === undefined ? null : need(await access.readExact(principal, input.page))
       if (page && !can(principal, 'page:update', { path: page.path })) refuse(forbidden())
-      const opened = page ? await open(principal, id) : await openForEditing(principal, id)
+      // A view in the text of a page is that page's own, which a lock of the Base does not stop.
+      const opened = page ? await open(principal, id) : await openForSchema(principal, id)
       if (opened.base.lifecycle !== 'active') refuse(archived)
       const views = await repository.listViews(id)
       const siblings = views.filter(({ pageId }) => pageId === (page?.id ?? null))
@@ -1359,7 +1578,7 @@ export const createBaseService = ({
       return await showRow(principal, opened, page.id)
     }),
 
-    updateRow: (principal, id, rowId, patch) => attempt(async () => {
+    updateRow: (principal, id, rowId, patch) => attempt(async () => await takesTurns(id, async () => {
       for (let round = 0; ; round += 1) {
         const opened = await open(principal, id)
         const entry = await openRowForEditing(principal, opened, rowId)
@@ -1382,6 +1601,9 @@ export const createBaseService = ({
         const links = await Promise.all(changed.filter(({ property }) => property.type === 'relation')
           .map(async ({ property, value }) =>
             (await linkChanges(principal, id, property, (current[property.id] ?? []) as string[], (value ?? []) as string[], rowId))(rowId)))
+        await refuseLoops(principal, opened, rowId, {
+          add: links.flatMap((link) => link.add), remove: links.flatMap((link) => link.remove), clear: links.flatMap((link) => link.clear),
+        })
         if (patch.before !== undefined && patch.after !== undefined) refuse(validationError('The place to move to does not exist', 'after'))
         const position = patch.before !== undefined
           ? patch.before === rowId ? undefined : await positionBefore(principal, opened, patch.before, rowId)
@@ -1408,7 +1630,7 @@ export const createBaseService = ({
         }, entry)
         return await showRow(principal, opened, rowId)
       }
-    }),
+    })),
 
     releaseRow: (principal, id, rowId) => attempt(async () => {
       const opened = await openForEditing(principal, id)
@@ -1419,6 +1641,68 @@ export const createBaseService = ({
         before: Object.fromEntries(opened.properties.flatMap(({ id: propertyId, name }) => values[propertyId] === undefined ? [] : [[name, brief(values[propertyId])]])),
       }, entry)
       return { id: rowId, path: entry.path }
+    }),
+
+    templates: (principal, id) => attempt(async () => {
+      const opened = await openForEditing(principal, id)
+      return await templatesOf(principal, opened, await repository.listTemplates(id))
+    }),
+
+    saveTemplate: (principal, id, templateId, input) => attempt(async () => {
+      const opened = await openForEditing(principal, id)
+      const records = await repository.listTemplates(id)
+      const before = templateId === null ? undefined : records.find((record) => record.id === templateId) ?? refuse(notFound('Template not found'))
+      if (!before && records.length >= TEMPLATE_LIMITS.templates) refuse(validationError(`A Base has at most ${TEMPLATE_LIMITS.templates} templates`, 'templates'))
+      const content = input.content ?? before?.content ?? ''
+      if (content.length > TEMPLATE_LIMITS.content) refuse(validationError('The text of a template has at most 100,000 characters', 'content'))
+      let cells = before?.cells ?? '{}'
+      if (input.values !== undefined) {
+        const given = await parseValues(principal, opened.properties, input.values, {})
+        for (const { property } of given) {
+          if (!canFill(property)) refuse(validationError(`A template cannot hold a value of "${property.name}"`, property.name))
+        }
+        const sent = Object.fromEntries(given.filter(({ value }) => value !== null).map(({ property, value }) => [property.id, value]))
+        const stored = JSON.parse(cells) as Record<string, Json>
+        const [read] = await visibleTemplates(principal, opened.properties, [stored])
+        cells = JSON.stringify(keepUnread(stored, read!, sent, opened.all, opened.properties))
+      }
+      const now = Date.now()
+      const record: BaseTemplateRecord = {
+        id: before?.id ?? newId(), baseId: id, name: cleanName(input.name ?? before?.name, 'name', TEMPLATE_LIMITS.name),
+        title: (input.title ?? before?.title ?? '').trim().slice(0, TEMPLATE_LIMITS.title), content, cells,
+        position: before?.position ?? positionBetween(records.at(-1)?.position ?? null, null), createdAt: before?.createdAt ?? now, updatedAt: now,
+      }
+      await repository.saveTemplate(record)
+      await report(principal, opened, before ? 'base.template.update' : 'base.template.create', { templateId: record.id, name: record.name })
+      const { templates, references } = await templatesOf(principal, opened, [record])
+      return { template: templates[0]!, references }
+    }),
+
+    removeTemplate: (principal, id, templateId) => attempt(async () => {
+      const opened = await openForEditing(principal, id)
+      const found = (await repository.listTemplates(id)).find((record) => record.id === templateId) ?? refuse(notFound('Template not found'))
+      await repository.removeTemplate(templateId)
+      if (opened.settings.defaultTemplate === templateId) await repository.saveSettings({ ...opened.settings, defaultTemplate: null })
+      await report(principal, opened, 'base.template.delete', { templateId, name: found.name })
+      return { id: templateId }
+    }),
+
+    pressButton: (principal, id, rowId, propertyId) => attempt(async () => {
+      const opened = await open(principal, id)
+      const entry = await openRow(principal, opened, rowId)
+      const button = opened.properties.find((property) => property.id === propertyId && isActionType(property.type)) ?? refuse(notFound('Property not found'))
+      if (opened.base.lifecycle !== 'active') refuse(archived)
+      const plan = await planPress(buttons, principal, opened, entry, button, timeZone())
+      if (Object.keys(plan.values).length) need(await service.updateRow(principal, id, rowId, { values: plan.values }))
+      const created: PressedRow[] = []
+      const made: PageRecord[] = []
+      for (const row of plan.rows) {
+        const { page } = await addRowTo(principal, row.base, { title: row.title, values: row.values, ...(row.template === undefined ? {} : { template: row.template }) })
+        created.push({ base: row.base, id: page.id, path: page.path, title: page.title })
+        made.push(page)
+      }
+      await report(principal, opened, 'base.button.run', { propertyId, button: button.name, rows: created.length }, entry)
+      return { ...await showRow(principal, await open(principal, id), rowId), created, pages: made }
     }),
 
     exportCsv: (principal, id, { columns, ...input }) => attempt(async () => {
@@ -1467,7 +1751,7 @@ export const createBaseService = ({
           const now = await openForEditing(principal, id)
           if (now.base.schemaVersion !== opened.base.schemaVersion) refuse(propertiesChanged)
           try {
-            return (await createRow(principal, now, row, origin)).page
+            return (await createRow(principal, now, { ...row, template: null }, origin)).page
           } catch (error) {
             if (error instanceof BaseChangedError) refuse(propertiesChanged)
             throw error
@@ -1502,4 +1786,5 @@ export const createBaseService = ({
       return found
     }),
   }
+  return service
 }

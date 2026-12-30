@@ -17,6 +17,7 @@ import {
   daysOf,
   groupKeysOf,
   instantOf,
+  isActionType,
   isComputedType,
   kindOf,
   parseAggregates,
@@ -212,8 +213,8 @@ describe('filters', () => {
   test('the table above has every operator, and every type has a kind', () => {
     const covered = new Set(truth.map(([type, operator]) => `${kindOf(type)} ${operator}`))
     for (const [kind, operators] of Object.entries(OPERATORS)) for (const operator of operators) expect(covered).toContain(`${kind} ${operator}`)
-    // A computed property is compared as what it comes to.
-    for (const type of PROPERTY_TYPES.filter((type) => !isComputedType(type))) expect(kindOf(type)).toBeDefined()
+    // A computed property is compared as what it comes to, and a button holds nothing.
+    for (const type of PROPERTY_TYPES.filter((type) => !isComputedType(type) && !isActionType(type))) expect(kindOf(type)).toBeDefined()
   })
 
   test('types of one kind behave alike', () => {

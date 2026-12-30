@@ -21,11 +21,12 @@ import {
   positionsAfter,
   validationError,
 } from '@kawaii-wiki/core'
-import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowWrite } from '../repositories/bases.ts'
+import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowWrite, BaseTemplateRecord } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { toProperty } from './base-compute.ts'
 import { valuesByRow } from './base-query.ts'
 import { areSides, canBeRowOf, everyRow, shownProperties } from './base-rows.ts'
+import { TEMPLATE_LIMITS, canFill, keepUnread, namesPages } from './base-templates.ts'
 import type { BaseChange } from './bases.ts'
 import type { AssetService } from './assets.ts'
 import type { PageAccessService } from './page-access.ts'
@@ -49,6 +50,18 @@ export interface BackedUpBase {
     readonly page: string | null
   }[]
   readonly rows: readonly { readonly page: string; readonly values: Readonly<Record<string, unknown>> }[]
+  /** Not in backups from before these existed: what is there stays then. */
+  readonly locked?: boolean
+  readonly defaultTemplate?: string | null
+  readonly templates?: readonly BackedUpTemplate[]
+}
+
+export interface BackedUpTemplate {
+  readonly id: string
+  readonly name: string
+  readonly title: string
+  readonly content: string
+  readonly values: Readonly<Record<string, unknown>>
 }
 
 export interface RestoredBase {
@@ -124,7 +137,22 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
           values.set(rowId, row)
           row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
         }
+        // Templates are for those who may add rows, and so are their copies.
+        const settings = await repository.findSettings(base.id)
+        const stored = can(reader, 'page:update', { path: page }) ? await repository.listTemplates(base.id) : []
+        const templates = stored.map((template) => ({ ...template, values: JSON.parse(template.cells) as Record<string, Json> }))
+        const paged = properties.filter(namesPages)
+        const linkedIds = [...new Set(templates.flatMap(({ values }) => paged.flatMap(({ id }) => (values[id] ?? []) as string[])))]
+        const told = new Set((await access.visible(reader, await repository.findPages(linkedIds.filter((id) => !paths.has(id))))).map(({ id }) => id))
+        const carriedValues = (values: Readonly<Record<string, Json>>): Record<string, Json> => Object.fromEntries(properties.filter(canFill).flatMap((property) => {
+          const value = values[property.id]
+          if (value === undefined) return []
+          return [[property.id, namesPages(property) ? (value as string[]).filter((id) => paths.has(id) || told.has(id)) : value]]
+        }))
         backups.push({
+          locked: settings?.locked ?? false,
+          defaultTemplate: templates.some(({ id }) => id === settings?.defaultTemplate) ? settings!.defaultTemplate : null,
+          templates: templates.map(({ id, name, title, content, values }) => ({ id, name, title, content, values: carriedValues(values) })),
           id: base.id, page, name: base.name, description: base.description, kind: base.kind, lifecycle: base.lifecycle, createdAt: base.createdAt,
           properties,
           views: (await repository.listViews(base.id))
@@ -178,6 +206,15 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const now = Date.now()
       const userId = principal?.id ?? null
       const existing = await repository.find(backup.id)
+      const settings = await repository.findSettings(backup.id)
+      const everything = scope.everything === true
+      if (existing && settings?.locked && !everything) return err(conflict('This Base is locked; unlock it before you restore it'))
+      const templates = backup.templates ?? []
+      const templateIds = templates.map(({ id }) => id)
+      if (templates.length > TEMPLATE_LIMITS.templates || new Set(templateIds).size !== templateIds.length
+        || templates.some(({ id, name, content }) => !id || !name.trim() || content.length > TEMPLATE_LIMITS.content)) {
+        return err(validationError('The backup of this Base is damaged', 'bases'))
+      }
       const schemaVersion = (existing?.schemaVersion ?? 0) + 1
 
       const current = existing ? (await repository.listProperties(backup.id)).map(toProperty) : []
@@ -191,8 +228,26 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const paired = async (property: BaseProperty): Promise<boolean> =>
         property.config.relation !== undefined && (await sidesIn(property.config.relation.base)).some((other) => areSides(backup.id, property, other))
 
+      /** Whether whoever restores can see everywhere that a button adds rows, as one who makes it has to. */
+      const mayLeadTo = async ({ config }: BaseProperty): Promise<boolean> => {
+        for (const action of config.button?.actions ?? []) {
+          if (action.type !== 'add_row' || everything || together.has(action.base)) continue
+          const target = await repository.find(action.base)
+          const [targetHome] = target ? await repository.findPages([target.pageId]) : []
+          if (!targetHome || !await access.canSee(principal, targetHome)) return false
+        }
+        return true
+      }
+
+      let skippedValues = 0
       const restoredProperties: BaseProperty[] = []
       for (const property of properties) {
+        if (property.type === 'button' && !await mayLeadTo(property)) {
+          const kept = current.find(({ id, type }) => id === property.id && type === 'button')
+          if (kept) restoredProperties.push(kept)
+          else skippedValues += 1
+          continue
+        }
         const before = current.find(({ id, type }) => id === property.id && type === 'relation')
         // To change one side of a two-way relation changes what the rows of the other Base show.
         if (before?.config.relation && !together.has(before.config.relation.base) && await paired(before)) {
@@ -217,8 +272,11 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       // The file has nothing to say about a relation with a Base that is not restored: it may have been left out.
       restoredProperties.push(...current.filter(({ id, type, config }) =>
         type === 'relation' && config.relation !== undefined && !together.has(config.relation.base) && !restoredProperties.some((other) => other.id === id)))
+      // So may a button that adds rows where the one who made the file could not look.
+      for (const property of current) {
+        if (property.type === 'button' && !restoredProperties.some(({ id }) => id === property.id) && !await mayLeadTo(property)) restoredProperties.push(property)
+      }
 
-      let skippedValues = 0
       /** The cells of relations that lose some of what the file links, by property and row. */
       const cut = new Set<string>()
       /** What the file says each row links to, by property and row. */
@@ -269,7 +327,6 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const involved = await repository.findPages([...new Set([...linkedNow, ...[...told.values()].flat()])])
       const visible = new Set((await access.visible(principal, involved)).map(({ id }) => id))
       const paths = new Map(involved.map(({ id, path }) => [id, path]))
-      const everything = scope.everything === true
       const sees = (id: string): boolean => everything || visible.has(id)
       const edits = (id: string): boolean => everything || (visible.has(id) && can(principal, 'page:update', { path: paths.get(id)! }))
       const carried = (id: string): boolean => pathOf(id) !== undefined || (paths.has(id) && scope.carries(paths.get(id)!))
@@ -355,13 +412,66 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       for (const { id } of others) {
         const theirs = [...await repository.listProperties(id), ...await repository.listViews(id)]
         if (theirs.some((item) => ids.includes(item.id))) return err(conflict('Another Base has the same properties already'))
+        if ((await repository.listTemplates(id)).some((item) => templateIds.includes(item.id))) return err(conflict('Another Base has the same properties already'))
+      }
+
+      // ── Templates ──
+      const before = await repository.listTemplates(backup.id)
+      const shownNow = await shownProperties(principal, current, { repository, access })
+      /** What whoever restores is shown of a template that is there now: the rest of it stays. */
+      const readOf = async (values: Readonly<Record<string, Json>>): Promise<Record<string, Json>> => {
+        const read: Record<string, Json> = {}
+        for (const { id } of shownNow.filter(namesPages)) {
+          if (values[id] === undefined) continue
+          const linked = await repository.findPages(values[id] as string[])
+          read[id] = (await access.visible(principal, linked)).map((page) => page.id)
+        }
+        return read
+      }
+      const restoredTemplates: BaseTemplateRecord[] = []
+      const templatePlaces = positionsAfter(null, templates.length + before.length)
+      for (const { id, name, title, content, values } of templates) {
+        let cells: Record<string, Json> = {}
+        for (const [propertyId, value] of Object.entries(values)) {
+          const property = restoredProperties.find((candidate) => candidate.id === propertyId)
+          if (!property || !canFill(property)) {
+            skippedValues += 1
+            continue
+          }
+          const moved = isReference(property.type) && Array.isArray(value) ? await allHere(property.type, value) : value
+          if (property.type === 'relation') {
+            if (Array.isArray(moved)) cells[propertyId] = moved.map(String)
+            continue
+          }
+          const parsed = parseValue(property, moved)
+          if (!parsed.ok) skippedValues += 1
+          else if (parsed.value !== null) cells[propertyId] = parsed.value
+        }
+        const stored = before.find((template) => template.id === id)
+        if (stored && !everything) {
+          const held = JSON.parse(stored.cells) as Record<string, Json>
+          cells = keepUnread(held, await readOf(held), cells, current, shownNow)
+        }
+        restoredTemplates.push({
+          id, baseId: backup.id, name: name.trim().slice(0, TEMPLATE_LIMITS.name), title: title.slice(0, TEMPLATE_LIMITS.title), content,
+          cells: JSON.stringify(cells), position: templatePlaces[restoredTemplates.length]!, createdAt: stored?.createdAt ?? now, updatedAt: now,
+        })
+      }
+      // Templates that were added since the backup was made stay, like rows.
+      for (const template of before.filter(({ id }) => !templateIds.includes(id))) {
+        restoredTemplates.push({ ...template, position: templatePlaces[restoredTemplates.length]! })
+      }
+      const wanted = backup.defaultTemplate === undefined ? settings?.defaultTemplate ?? null : backup.defaultTemplate
+      const restoredSettings = {
+        baseId: backup.id, locked: backup.locked ?? settings?.locked ?? false,
+        defaultTemplate: restoredTemplates.some(({ id }) => id === wanted) ? wanted : null,
       }
       await repository.replace({
         id: backup.id, pageId: home, name: backup.name, description: backup.description, kind: backup.kind, lifecycle: backup.lifecycle,
         schemaVersion, createdBy: existing?.createdBy ?? userId, createdAt: backup.createdAt, updatedAt: now,
       }, restoredProperties.map(({ id, name, type, config }, index) => ({
         id, baseId: backup.id, name, type, config: JSON.stringify(config ?? {}), position: propertyPlaces[index]!, createdAt: now, updatedAt: now,
-      })), views, rows)
+      })), views, rows, { settings: restoredSettings, templates: restoredTemplates })
       const restored = { rows: usable.length, skippedRows: backup.rows.length - usable.length, skippedValues: skippedValues + cut.size, keptRows: later.length }
       onChange({ action: 'base.restore', actorId: userId, baseId: backup.id, home: backup.page, data: { name: backup.name, replaced: existing !== undefined, ...restored } })
       return ok(restored)

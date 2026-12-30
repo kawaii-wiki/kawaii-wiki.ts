@@ -317,6 +317,31 @@ export const propertiesInFilter = (filter: Filter | null): string[] => {
   return [filter.property]
 }
 
+/** Whether a property, stored or computed, is a date. */
+export const isDateProperty = (property: BaseProperty): boolean => kindOf(queryable(property).type) === 'date'
+
+/** The days that a calendar or a timeline shows. With `end`, a row lasts from the one date to the other. */
+export interface DateRange {
+  readonly property: string
+  readonly end?: string
+  readonly from: string
+  readonly to: string
+}
+
+/** The condition for the rows that touch a range of days. */
+export const rangeFilter = (input: unknown, properties: readonly BaseProperty[]): Result<Filter, AppError> => {
+  const refused = err(validationError('The range of dates is malformed', 'range'))
+  if (!isObject(input)) return refused
+  const { property, end, from, to } = input
+  const isDateId = (id: unknown): id is string => properties.some((known) => known.id === id && isDateProperty(known))
+  if (!isDateId(property) || (end !== undefined && !isDateId(end))) return refused
+  if (typeof from !== 'string' || typeof to !== 'string' || !isDay(from) || !isDay(to) || from > to) return refused
+  const starts: Filter = { property, operator: 'between', value: [from, to] }
+  if (end === undefined) return ok(starts)
+  // A row that began before the range is in it while it lasts.
+  return ok({ or: [starts, { and: [{ property, operator: 'on_or_before', value: to }, { property: end, operator: 'on_or_after', value: from }] }] })
+}
+
 export type SortKey = readonly (string | number | null)[]
 
 const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
@@ -447,11 +472,25 @@ export const aggregate = (
 export const isGroupable = (type: string): boolean =>
   ['select', 'status', 'multi_select', 'person', 'checkbox', 'created_by', 'updated_by', 'date', 'created_at', 'updated_at'].includes(type)
 
-/** The groups a row belongs to. `null` is the group without a value. Dates are grouped by day. */
-export const groupKeysOf = (row: BaseRow, property: BaseProperty, context: QueryContext): (string | null)[] => {
+/** How much of the calendar one group of dates covers. */
+export const DATE_INTERVALS = ['day', 'week', 'month', 'year'] as const
+export type DateInterval = (typeof DATE_INTERVALS)[number]
+
+/** The first day of the interval that a day is in. Weeks begin on Monday. */
+export const intervalStart = (day: string, interval: DateInterval): string => {
+  switch (interval) {
+    case 'day': return day
+    case 'week': return addDays(day, -weekdayOf(day))
+    case 'month': return `${day.slice(0, 7)}-01`
+    case 'year': return `${day.slice(0, 4)}-01-01`
+  }
+}
+
+/** The groups a row belongs to. `null` is the group without a value. Dates are grouped by the day their interval starts on. */
+export const groupKeysOf = (row: BaseRow, property: BaseProperty, context: QueryContext, interval: DateInterval = 'day'): (string | null)[] => {
   const value = valueOf(row, property)
   if (property.type === 'checkbox') return [value === true ? 'true' : 'false']
   if (value === null) return [null]
-  if (kindOf(property.type) === 'date') return [daysOfValue(value, context.timeZone)[0]]
+  if (kindOf(property.type) === 'date') return [intervalStart(daysOfValue(value, context.timeZone)[0], interval)]
   return Array.isArray(value) ? value as string[] : [value as string]
 }

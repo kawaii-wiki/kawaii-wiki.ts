@@ -342,3 +342,43 @@ test('no route tells a reader anything of a row that is hidden from them', async
   const described = await must(admin.send('GET', '/api/openapi.json'))
   expect(Object.keys(described.paths)).toEqual(expect.arrayContaining(['/api/bases/{id}/query', '/api/bases/{id}/export', '/api/bases/{id}/rows/{rowId}']))
 }, TIMEOUT_MS)
+
+test('templates, the lock and buttons over HTTP, and in a backup', async () => {
+  const context = await start()
+  const { admin, must } = context
+  const { base, pages, first } = await library(context)
+  const bases = `/api/bases/${base.id}`
+  const { template } = await must(admin.send('POST', `${bases}/templates`, { name: 'Novel', title: 'New novel', content: '# Notes', values: { [pages]: 300 } }))
+  await must(admin.send('PATCH', `${bases}/templates/${template.id}`, { name: 'Long novel' }))
+  await must(admin.send('PATCH', bases, { defaultTemplate: template.id }))
+  const made = await must(admin.send('POST', `${bases}/rows`, { title: '' }))
+  expect([made.row.title, made.row.values[pages], made.page.content]).toEqual(['New novel', 300, '# Notes'])
+  expect((await must(admin.send('POST', `${bases}/rows`, { title: 'Bare', template: null }))).row.values).toEqual({})
+
+  const { property } = await must(admin.send('POST', `${bases}/properties`, {
+    name: 'Copy', type: 'button', config: { button: { actions: [{ type: 'add_row', base: base.id, title: 'Pressed' }] } }, expectedVersion: 1,
+  }))
+  const press = `${bases}/rows/${first.id}/buttons/${property.id}`
+  const count = async (): Promise<number> => (await must(admin.send('POST', `${bases}/query`, { search: 'Pressed' }))).rows.length
+  const once = await must(admin.send('POST', press, { requestId: 'press-1' }))
+  // Sent again, as after a lost answer, it says the same and makes nothing more.
+  expect(await must(admin.send('POST', press, { requestId: 'press-1' }))).toEqual(once)
+  expect(await count()).toBe(1)
+  await must(admin.send('POST', press, { requestId: 'press-2' }))
+  expect(await count()).toBe(2)
+  expect((await context.as()('POST', press, {})).status).toBeGreaterThanOrEqual(401)
+
+  await must(admin.send('PATCH', bases, { locked: true }))
+  expect((await admin.send('POST', `${bases}/properties`, { name: 'No', type: 'text', expectedVersion: 2 })).status).toBe(409)
+
+  const backup = await must(admin.send('GET', '/api/export/site'))
+  const elsewhere = await start()
+  const restored = await elsewhere.must(elsewhere.admin.send('POST', '/api/import/site', { pages: backup.pages, bases: backup.bases }))
+  expect(restored.bases).toMatchObject([{ ok: true, skippedValues: 0 }])
+  expect((await elsewhere.must(elsewhere.admin.send('GET', bases))).base).toMatchObject({ locked: true, defaultTemplate: template.id })
+  expect((await elsewhere.must(elsewhere.admin.send('GET', `${bases}/templates`))).templates).toMatchObject([{ name: 'Long novel', values: { [pages]: 300 } }])
+
+  await must(admin.send('PATCH', bases, { locked: false }))
+  await must(admin.send('DELETE', `${bases}/templates/${template.id}`))
+  expect((await must(admin.send('GET', `${bases}/templates`))).templates).toEqual([])
+}, TIMEOUT_MS)

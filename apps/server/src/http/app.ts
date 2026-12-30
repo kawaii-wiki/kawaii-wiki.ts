@@ -110,7 +110,7 @@ const UNFURL_RATE_LIMIT_ATTEMPTS = 30
 const PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS = 120
 const COMMENT_RATE_LIMIT_ATTEMPTS = 10
 /** Each can keep the server busy for seconds. The web app asks again after changes, so queries come often. */
-const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240 } as const
+const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240, button: 120 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
 const REALTIME_TICKET_TTL_MS = 30_000
 const API_KEY_ACTOR = /^api-key:(.+)$/
@@ -212,6 +212,7 @@ export const createApp = ({
     query: createAppRateLimiter(BASE_RATE_LIMITS.query),
     export: createAppRateLimiter(BASE_RATE_LIMITS.export),
     import: createAppRateLimiter(BASE_RATE_LIMITS.import),
+    button: createAppRateLimiter(BASE_RATE_LIMITS.button),
   }
   const webIndex = join(env.webDistDir, 'index.html')
   const hasWebDist = existsSync(webIndex)

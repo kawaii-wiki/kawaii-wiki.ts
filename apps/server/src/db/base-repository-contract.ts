@@ -121,6 +121,20 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect(await pages.findById('later')).toBeUndefined()
   expect((await bases.listRowPaths(['base'])).sort()).toEqual(['fish/carp', 'fish/eel', 'fish/koi'])
 
+  // Settings and templates are written over by their ids.
+  expect(await bases.findSettings('base')).toBeUndefined()
+  await bases.saveSettings({ baseId: 'base', locked: true, defaultTemplate: null })
+  await bases.saveSettings({ baseId: 'base', locked: false, defaultTemplate: 'weekly' })
+  expect(await bases.findSettings('base')).toEqual({ baseId: 'base', locked: false, defaultTemplate: 'weekly' })
+  const template = { id: 'weekly', baseId: 'base', name: 'Weekly', title: '', content: large, cells: '{}', position: 'b', createdAt: 1, updatedAt: 1 }
+  await bases.saveTemplate(template)
+  await bases.saveTemplate({ ...template, id: 'daily', position: 'a' })
+  await bases.saveTemplate({ ...template, name: 'Every week', updatedAt: 2 })
+  expect((await bases.listTemplates('base')).map(({ id, name }) => `${id} ${name}`)).toEqual(['daily Weekly', 'weekly Every week'])
+  expect((await bases.listTemplates('base'))[1]).toEqual({ ...template, name: 'Every week', updatedAt: 2 })
+  await bases.removeTemplate('daily')
+  expect((await bases.listTemplates('base')).map(({ id }) => id)).toEqual(['weekly'])
+
   // Deleting a page for good takes its row and the views in its text along. A page in the trash keeps them.
   await bases.changeRow({ rowId: 'koi', base: { id: 'base', schemaVersion: 2 }, now: 9, updatedBy: null, cells: [{ propertyId: 'note', value: '"calm"' }] })
   await pages.purge('koi', 'fish/koi')
@@ -149,6 +163,8 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect(await bases.list()).toEqual([])
   expect(await bases.listProperties('base')).toEqual([])
   expect(await bases.listViews('base')).toEqual([])
+  expect(await bases.listTemplates('base')).toEqual([])
+  expect(await bases.findSettings('base')).toBeUndefined()
   expect(await bases.cellsOfRows(['carp'])).toEqual([])
   expect(await pages.findById('carp')).toBeDefined()
 
@@ -193,8 +209,12 @@ const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository): Pr
   expect(await bases.listBackLinks(['likes'], [])).toEqual([])
 
   // Written again, as from a backup, a Base keeps what other Bases link to.
-  await bases.replace((await bases.find('right'))!, await bases.listProperties('right'), await bases.listViews('right'), [write('x', 'right'), write('y', 'right')])
+  const settings = { baseId: 'right', locked: true, defaultTemplate: 'first' }
+  const templates = [{ id: 'first', baseId: 'right', name: 'First', title: 'New', content: '', cells: '{}', position: 'a', createdAt: 1, updatedAt: 1 }]
+  await bases.replace((await bases.find('right'))!, await bases.listProperties('right'), await bases.listViews('right'), [write('x', 'right'), write('y', 'right')], { settings, templates })
   expect(await all()).toEqual(['likes a x', 'likes b x'])
+  expect(await bases.findSettings('right')).toEqual(settings)
+  expect(await bases.listTemplates('right')).toEqual(templates)
 
   // The property on the other side takes over, with every link turned round.
   const version = async (id: string): Promise<number> => (await bases.find(id))!.schemaVersion

@@ -15,6 +15,7 @@ import {
   defaultConfig,
   err,
   formatCsv,
+  isActionType,
   isEditableType,
   isTimeZone,
   ok,
@@ -119,9 +120,12 @@ export interface BaseCsvContext {
 export const exportBaseCsv = (
   { name, properties }: BaseCsvContext, columns: readonly string[] | undefined, rows: readonly QueriedRow[], names: CsvNames,
 ): Result<CsvExport, AppError> => {
+  // A button holds nothing that a file could say.
+  const values = properties.filter(({ type }) => !isActionType(type))
   const chosen = columns === undefined
-    ? [TITLE_PROPERTY, ...properties]
-    : [...new Set(['title', ...columns])].map((id) => id === 'title' ? TITLE_PROPERTY : properties.find((property) => property.id === id))
+    ? [TITLE_PROPERTY, ...values]
+    : [...new Set(['title', ...columns])].filter((id) => !properties.some((property) => property.id === id && isActionType(property.type)))
+      .map((id) => id === 'title' ? TITLE_PROPERTY : values.find((property) => property.id === id))
   if (!chosen.every((property) => property !== undefined)) return err(validationError('A column belongs to a property that does not exist', 'columns'))
   return ok({
     name,

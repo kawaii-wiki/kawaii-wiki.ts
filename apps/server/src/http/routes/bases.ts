@@ -14,13 +14,19 @@ const SLOW_QUERY_MS = 1_000
 export interface BaseRoutesContext {
   readonly logger: StructuredLogger
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
-  readonly enforceBaseLimit: (kind: 'query' | 'export' | 'import', request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
+  readonly enforceBaseLimit: (kind: 'query' | 'export' | 'import' | 'button', request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
 }
 
 const baseId = t.Object({ id: t.String() })
 const propertyId = t.Object({ id: t.String(), propertyId: t.String() })
 const rowId = t.Object({ id: t.String(), rowId: t.String() })
 const viewId = t.Object({ viewId: t.String() })
+const templateId = t.Object({ id: t.String(), templateId: t.String() })
+const template = {
+  title: t.Optional(t.String()),
+  content: t.Optional(t.String()),
+  values: t.Optional(t.Record(t.String(), t.Unknown())),
+}
 const kind = t.Union([t.Literal('page'), t.Literal('inline')])
 const after = t.Optional(t.Union([t.String(), t.Null()]))
 const property = { name: t.String(), type: t.String(), config: t.Optional(t.Unknown()) }
@@ -62,6 +68,8 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
         description: t.Optional(t.String()),
         kind: t.Optional(kind),
         lifecycle: t.Optional(t.Union([t.Literal('active'), t.Literal('archived')])),
+        locked: t.Optional(t.Boolean()),
+        defaultTemplate: t.Optional(t.Union([t.String(), t.Null()])),
       }),
     })
     .delete('/api/bases/:id', async ({ params, services, principal }) => unwrap(await services.bases.remove(principal, params.id)), { params: baseId })
@@ -128,6 +136,8 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
         cursor: t.Optional(t.Union([t.String(), t.Null()])),
         limit: t.Optional(t.Number()),
         count: t.Optional(t.Boolean()),
+        range: checkedLater,
+        groupDates: t.Optional(t.String()),
       }),
     })
     .post('/api/bases/:id/export', async ({ params, body, services, principal, request, server }) => {
@@ -190,7 +200,50 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
       return { row, references, page: withoutHtml(page) }
     }, {
       params: baseId,
-      body: t.Object({ title: t.String(), content: t.Optional(t.String()), values: t.Optional(t.Record(t.String(), t.Unknown())), after }),
+      body: t.Object({
+        title: t.String(), content: t.Optional(t.String()), values: t.Optional(t.Record(t.String(), t.Unknown())), after,
+        template: t.Optional(t.Union([t.String(), t.Null()])),
+      }),
+    })
+    .get('/api/bases/:id/templates', async ({ params, services, principal }) => unwrap(await services.bases.templates(principal, params.id)), { params: baseId })
+    .post('/api/bases/:id/templates', async ({ params, body, services, principal }) =>
+      unwrap(await services.bases.saveTemplate(principal, params.id, null, body)), {
+      params: baseId,
+      body: t.Object({ name: t.String(), ...template }),
+    })
+    .patch('/api/bases/:id/templates/:templateId', async ({ params, body, services, principal }) =>
+      unwrap(await services.bases.saveTemplate(principal, params.id, params.templateId, body)), {
+      params: templateId,
+      body: t.Object({ name: t.Optional(t.String()), ...template }),
+    })
+    .delete('/api/bases/:id/templates/:templateId', async ({ params, services, principal }) =>
+      unwrap(await services.bases.removeTemplate(principal, params.id, params.templateId)), { params: templateId })
+    .post('/api/bases/:id/rows/:rowId/buttons/:propertyId', async ({ params, body, services, principal, request, server }) => {
+      enforceBaseLimit('button', request, server, principal)
+      const run = async () => {
+        const result = await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId)
+        if (!result.ok) return result
+        const { pages, ...answer } = result.value
+        for (const page of pages) {
+          await runPageWrite(pageWriteEffects, {
+            action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'button', base: params.id }, automationType: 'page.created',
+          })
+        }
+        return { ok: true as const, value: answer }
+      }
+      if (!body.requestId || !principal) return unwrap(await run())
+      // A press whose answer got lost can be sent again without doing everything a second time.
+      const part = `base-button:${params.id}:${params.rowId}:${body.requestId}`
+      const outcome = await services.idempotency.once(principal.id, part, params.propertyId, run)
+      switch (outcome.kind) {
+        case 'done': return outcome.value
+        case 'failed': throw new HttpError(outcome.error)
+        case 'mismatch': throw new HttpError(conflict('This request was used for another button'))
+        case 'unfinished': throw new HttpError(conflict('The button is still running, or it stopped halfway; look at the rows before you press it again'))
+      }
+    }, {
+      params: t.Object({ id: t.String(), rowId: t.String(), propertyId: t.String() }),
+      body: t.Object({ requestId: t.Optional(t.String({ minLength: 1, maxLength: 100 })) }),
     })
     .post('/api/bases/:id/rows/adopt', async ({ params, body, services, principal }) => unwrap(await services.bases.adoptPage(principal, params.id, body.path)), {
       params: baseId,
