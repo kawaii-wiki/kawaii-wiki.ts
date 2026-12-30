@@ -8,7 +8,7 @@ import { value } from '../db/base-service-contract.ts'
 import { createDb, type DB } from '../db/client.ts'
 import { createDatabaseRepositories } from '../db/repositories/index.ts'
 import { createServices } from '../db/services.ts'
-import { createWorkGate } from './base-compute.ts'
+import { type ComputeLimits, createWorkGate } from './base-compute.ts'
 import { type BaseChange, type BaseDetail, type BaseQueryInput, type BaseRowView, createBaseService } from './bases.ts'
 
 const editor: Principal = { id: 'editor', role: 'editor' }
@@ -311,7 +311,7 @@ test('computed types are not converted, and a preview of a change says nothing a
 test('the work of formulas is bounded, and a few queries compute at a time', async () => {
   const { db, services, projects, projectOf, id } = await setup()
   const repository = createDatabaseRepositories(db).bases
-  const small = (computeLimits: Record<string, number>) => createBaseService({
+  const small = (computeLimits: ComputeLimits) => createBaseService({
     repository, pages: services.pages, access: services.pageAccess, assets: services.assets, users: async () => [], timeZone: () => 'UTC', computeLimits,
   })
   const hours = await id(projects.id, 'Hours')

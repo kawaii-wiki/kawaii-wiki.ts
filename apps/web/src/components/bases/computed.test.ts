@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { BaseProperty, FormulaProperty, Json } from '@kawaii-wiki/core'
 import type { BaseDetail } from '@/lib/api'
-import type { SaveValue } from '@/lib/bases'
+import { type SaveValue, aggregateText, groupText, valueLabel } from '@/lib/bases'
 import BaseCell from './BaseCell.vue'
 import BaseFormulaEditor from './BaseFormulaEditor.vue'
 import BasePropertyDialog from './BasePropertyDialog.vue'
@@ -102,6 +102,13 @@ test('a computed cell shows its value or why it has none, and cannot be edited',
   expect(wrapper.find('button').exists()).toBe(false)
   await wrapper.setProps({ value: null, error: 'divide_by_zero' })
   expect(wrapper.text()).toBe('Division by zero')
+})
+
+test('a share of linked rows reads as a percentage', () => {
+  const rollup = property('s', 'Done', 'rollup', { rollup: { relation: 'r', target: 'd', function: 'percent_checked', result: 'number' } })
+  expect(valueLabel(rollup, 0.5, none)).toBe('50%')
+  expect(aggregateText(rollup, 'average', 2 / 3)).toBe('66.7%')
+  expect(groupText(rollup, '1', none)).toBe('100%')
 })
 
 test('a relation is chosen among the rows of the Base it links to', async () => {

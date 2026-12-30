@@ -231,7 +231,7 @@ defineExpose({ commit })
 </script>
 
 <template>
-  <div class="grid gap-2" @keydown="onListKeydown">
+  <div class="grid grid-cols-[minmax(0,1fr)] gap-2" @keydown="onListKeydown">
     <form v-if="isText" @submit.prevent="finish">
       <input v-model="text" class="input" :readonly="saving > 0" :type="inputType" :inputmode="type === 'number' ? 'decimal' : undefined" :aria-label="property.name" :aria-invalid="Boolean(refusal)" data-autofocus />
       <button class="sr-only" type="submit">{{ t('save') }}</button>
@@ -283,7 +283,7 @@ defineExpose({ commit })
         >{{ item.text }} <span aria-hidden="true">×</span></button>
       </div>
       <input v-model="search" class="input" type="search" :placeholder="t('baseSearchChoices')" :aria-label="t('baseSearchChoices')" data-search data-autofocus />
-      <ul class="grid" role="listbox" :aria-label="property.name" :aria-multiselectable="!single" :aria-busy="searching">
+      <ul class="grid grid-cols-[minmax(0,1fr)]" role="listbox" :aria-label="property.name" :aria-multiselectable="!single" :aria-busy="searching">
         <li
           v-for="item in found" :key="item.id" role="option" tabindex="-1" data-choice
           class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-[var(--c-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"

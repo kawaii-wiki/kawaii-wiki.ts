@@ -183,7 +183,8 @@ property of the related Base, or `title`.
 - Checkboxes: `checked`, `unchecked`, `percent_checked`
 
 With no linked rows that the reader can see, counts are 0 and the others are
-empty.
+empty. A share is shown as a percentage; in formulas, filters and the API it is a
+number from 0 to 1, like the totals of a view.
 
 ### Filters, sorting, export and events
 

@@ -51,6 +51,10 @@ export const formulaTypeLabel = (type: FormulaType | 'unit' | 'list' | 'numbers'
 }
 
 /** The value of a formula or a rollup, whatever it came to. */
+/** A rollup that is a share is a number from 0 to 1 and is shown as a percentage, like a total of a view. */
+const isShare = (property: BaseProperty): boolean => property.config.rollup?.function.startsWith('percent_') ?? false
+const shareText = (value: number): string => `${numberText(Math.round(value * 1_000) / 10)}%`
+
 const computedLabel = (value: Json): string => {
   if (value === null) return ''
   if (Array.isArray(value)) return (value as readonly Json[]).map(computedLabel).join(', ')
@@ -179,7 +183,7 @@ export const valueLabel = (property: BaseProperty, value: Json, references: Base
     case 'date': return dateValueText(value as unknown as DateValue)
     case 'created_at': case 'updated_at': return formatDateTime(value as number)
     case 'checkbox': return value ? t('baseYes') : ''
-    case 'formula': case 'rollup': return computedLabel(value)
+    case 'formula': case 'rollup': return isShare(property) && typeof value === 'number' ? shareText(value) : computedLabel(value)
     default: {
       const items = itemsIn(property, value, references)
       return items.length ? items.map(({ text }) => text).join(', ') : typeof value === 'string' ? value : Array.isArray(value) ? '' : JSON.stringify(value)
@@ -190,7 +194,7 @@ export const valueLabel = (property: BaseProperty, value: Json, references: Base
 export const aggregateText = (property: BaseProperty, name: AggregateFunction, value: number | string | null): string => {
   if (value === null) return '–'
   if (typeof value === 'string') return dayText(value)
-  if (name.startsWith('percent_')) return `${numberText(Math.round(value * 1_000) / 10)}%`
+  if (name.startsWith('percent_') || (isShare(property) && ['sum', 'average', 'median', 'min', 'max', 'range'].includes(name))) return shareText(value)
   if (['average', 'median'].includes(name) && property.config.precision === undefined) return numberText(Math.round(value * 100) / 100, property.config)
   return ['sum', 'average', 'median', 'min', 'max', 'range'].includes(name) ? numberText(value, property.config) : numberText(value, { numberFormat: 'comma' })
 }
@@ -201,6 +205,7 @@ export const groupText = (property: BaseProperty, key: string | null, references
   if (type === 'checkbox') return key === 'true' ? t('baseChecked') : t('baseUnchecked')
   if (key === null) return t('baseNoValue', { name: property.name })
   if (kindOf(type) === 'date') return dayText(key)
+  if (isShare(property)) return shareText(Number(key))
   return itemsIn(property, [key], references)[0]?.text ?? key
 }
 

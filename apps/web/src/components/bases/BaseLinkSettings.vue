@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The settings of a relation, or of a rollup over one. */
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { type BaseProperty, type FormulaType, type RollupFunction, formulaTypeOf, rollupsFor } from '@kawaii-wiki/core'
 import { Api, type BaseDetail, type BaseSummary } from '@/lib/api'
 import { rollupLabels, titleProperty } from '@/lib/bases'
@@ -32,7 +32,8 @@ const relations = computed(() => props.base.properties.filter(({ type }) => type
 const through = ref(props.property?.config.rollup?.relation ?? relations.value[0]?.id ?? '')
 const target = ref(props.property?.config.rollup?.target ?? 'title')
 const calculation = ref<RollupFunction>(props.property?.config.rollup?.function ?? 'original')
-const targets = ref<{ property: BaseProperty; type: FormulaType }[]>([])
+// Replaced as a whole; looking into the settings of each property is too deep for the types.
+const targets = shallowRef<{ property: BaseProperty; type: FormulaType }[]>([])
 const calculations = computed(() => {
   const found = targets.value.find(({ property }) => property.id === target.value)
   return found ? rollupsFor(found.type) : []
