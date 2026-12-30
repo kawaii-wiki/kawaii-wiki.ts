@@ -243,6 +243,20 @@ describe('blocks of the visual editor', () => {
     expect(markdown()).toBe(around('日本', UNCHANGED))
   })
 
+  test('leaves what is typed over a selection to the browser in a text that offers no block', async () => {
+    const opened = await untouched('First line\n\nSecond line\n')
+    const [first, second] = [...opened.editor.element.querySelectorAll('p')].map((paragraph) => paragraph.firstChild!)
+    // Selected from its end to its start.
+    document.getSelection()!.setBaseAndExtent(second!, 3, first!, 2)
+    const event = new InputEvent('beforeinput', { inputType: 'insertText', bubbles: true, cancelable: true })
+    opened.editor.element.dispatchEvent(event)
+    await flushPromises()
+
+    const selection = document.getSelection()!
+    expect(event.defaultPrevented).toBe(false)
+    expect([selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset]).toEqual([second, 3, first, 2])
+  })
+
   test('pastes over the line above an offered block without taking it into the block', async () => {
     const { editor, markdown } = await select(['Above', 0], ['One two', 0])
     await transfer(editor.element, 'paste', '<b>New</b>', 'New')

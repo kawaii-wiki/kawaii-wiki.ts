@@ -16,6 +16,8 @@ const WRITABLE = `${LINE}, td, th, pre, [data-callout-title]`
 /** A node and an offset in it, as the ends of a selection are given. */
 type Place = [Node, number]
 
+/** A text that offers no block has no edge to keep, and is left to the browser. */
+const hasEdges = (root: HTMLElement): boolean => root.querySelector(FRAME) !== null
 const lengthOf = (node: Node): number => node instanceof Text ? node.length : node.childNodes.length
 const indexOf = (node: Node): number => [...node.parentNode!.childNodes].indexOf(node as ChildNode)
 const blockOf = (root: HTMLElement, [node]: Place): HTMLElement | null => closestIn(root, node, FRAME)
@@ -161,6 +163,7 @@ const takeOut = (root: HTMLElement, start: Place, end: Place): Place => {
  * not go on with it.
  */
 export const keepAtBlockEdges = (root: HTMLElement, selection: Selection, deletes: boolean): boolean => {
+  if (!hasEdges(root)) return false
   const [start, end] = endsOf(selection)
   const takeBlocks = (): boolean => {
     const taken = takenBlocks(root, start, end)
@@ -199,6 +202,7 @@ export const keepAtBlockEdges = (root: HTMLElement, selection: Selection, delete
  * it takes nothing of.
  */
 export const reachesOverBlockEdge = (root: HTMLElement, selection: Selection): boolean => {
+  if (!hasEdges(root)) return false
   const [start, end] = endsOf(selection)
   if (blockOf(root, start) !== blockOf(root, end)) {
     if (!saysSomething(start, end)) return true
@@ -249,6 +253,7 @@ const lineBeside = (root: HTMLElement, line: Element, forward: boolean): Node | 
  * has been taken away instead.
  */
 export const keepLinesApart = (root: HTMLElement, selection: Selection, forward: boolean): 'joins' | 'removed' | null => {
+  if (!hasEdges(root)) return null
   const [caret] = endsOf(selection)
   const line = closestIn(root, caret[0], WRITABLE)
   if (!line || !atEdgeOf(line, caret, forward)) return null
