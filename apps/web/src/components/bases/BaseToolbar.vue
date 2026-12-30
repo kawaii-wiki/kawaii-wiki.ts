@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** The settings of a view: filter, order, groups and properties. Everybody can try them; editors can save them. */
 import { computed, ref, watch } from 'vue'
-import { type BaseProperty, type Filter, GROUP_LEVELS, QUERY_LIMITS, isGroupable, kindOf, readViewConfig } from '@kawaii-wiki/core'
+import { type BaseProperty, type Filter, GROUP_LEVELS, QUERY_LIMITS, isGroupable, kindOf, queryable, readViewConfig } from '@kawaii-wiki/core'
 import type { BaseState } from '@/composables/useBase'
 import { canGroupBoard, conditionsIn, orderedColumns, titleProperty } from '@/lib/bases'
 import { useI18n } from '@/lib/i18n'
@@ -36,7 +36,7 @@ const setFilter = (next: Filter | undefined): void => {
 }
 
 const sorts = computed(() => config.value.sorts ?? [])
-const sortable = computed(() => all.value.filter(({ type }) => kindOf(type)))
+const sortable = computed(() => all.value.filter((property) => kindOf(queryable(property).type)))
 const unsorted = computed(() => sortable.value.filter(({ id }) => !sorts.value.some(({ property }) => property === id)))
 const changeSort = (index: number, change: { property?: string; direction?: 'asc' | 'desc' }): void =>
   props.state.changeConfig({ sorts: sorts.value.map((sort, at) => at === index ? { ...sort, ...change } : sort) })
@@ -49,8 +49,8 @@ const moveSort = (index: number, by: number): void => {
 
 const groupBy = computed(() => config.value.groupBy ?? [])
 const levels = computed(() => isBoard.value ? 1 : Math.min(GROUP_LEVELS, groupBy.value.length + 1))
-const groupable = (level: number): BaseProperty[] => properties.value.filter(({ id, type }) =>
-  (isBoard.value ? canGroupBoard(type) : isGroupable(type)) && (groupBy.value[level] === id || !groupBy.value.includes(id)))
+const groupable = (level: number): BaseProperty[] => properties.value.filter((property) =>
+  (isBoard.value ? canGroupBoard(property.type) : isGroupable(queryable(property).type)) && (groupBy.value[level] === property.id || !groupBy.value.includes(property.id)))
 const setGroup = (level: number, id: string): void =>
   props.state.changeConfig({ groupBy: id ? [...groupBy.value.slice(0, level), id, ...groupBy.value.slice(level + 1)] : groupBy.value.slice(0, level) })
 

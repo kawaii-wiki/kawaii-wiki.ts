@@ -178,7 +178,7 @@ const trash = async (rows: readonly BaseRowView[]): Promise<void> => {
 }
 
 const bulkProperty = ref('')
-const bulkChoices = computed(() => base.value?.properties.filter(({ type }) => isEditableType(type)) ?? [])
+const bulkChoices = computed(() => base.value?.properties.filter(({ type }) => isEditableType(type) || type === 'relation') ?? [])
 const bulkTarget = computed(() => bulkChoices.value.find(({ id }) => id === bulkProperty.value))
 const editableSelected = computed(() => selectedRows.value.filter(({ canEdit }) => canEdit))
 /** The changes to selected rows that are not finished. */

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** The conditions of a filter, and groups of conditions within it. */
 import { computed } from 'vue'
-import { type BaseProperty, type Filter, type Json, DATE_WINDOWS, OPERATORS, QUERY_LIMITS, kindOf, optionsOf } from '@kawaii-wiki/core'
+import { type BaseProperty, type Filter, type Json, DATE_WINDOWS, OPERATORS, QUERY_LIMITS, kindOf, optionsOf, queryable } from '@kawaii-wiki/core'
 import type { BaseReferences } from '@/lib/api'
 import { operatorLabel, titleProperty, windowLabels } from '@/lib/bases'
 import { useI18n } from '@/lib/i18n'
@@ -26,7 +26,8 @@ const group = computed<Group>(() => {
 })
 const joiner = computed(() => 'and' in group.value ? 'and' : 'or')
 const parts = computed<readonly Filter[]>(() => 'and' in group.value ? group.value.and : group.value.or)
-const choices = computed(() => [titleProperty(), ...props.properties].filter(({ type }) => kindOf(type)))
+// A formula or a rollup is compared as what it comes to.
+const choices = computed(() => [titleProperty(), ...props.properties].map(queryable).filter(({ type }) => kindOf(type)))
 const propertyOf = (condition: Condition): BaseProperty | undefined => choices.value.find(({ id }) => id === condition.property)
 
 const update = (next: readonly Filter[], by: 'and' | 'or' = joiner.value): void =>
@@ -94,7 +95,7 @@ const toggleOption = (index: number, condition: Condition, id: string): void => 
 /** People, pages and files that some row on the screen refers to. */
 const referencesFor = (property: BaseProperty): { id: string; name: string }[] => {
   const { users, pages, files } = props.references
-  if (property.type === 'page') return Object.entries(pages).map(([id, { title }]) => ({ id, name: title }))
+  if (property.type === 'page' || property.type === 'relation') return Object.entries(pages).map(([id, { title }]) => ({ id, name: title }))
   if (property.type === 'file') return Object.entries(files).map(([id, { name }]) => ({ id, name }))
   const others = Object.entries(users).filter(([id]) => id !== auth.user?.id).map(([id, { name }]) => ({ id, name }))
   return [{ id: 'me', name: t('baseMe') }, ...others]

@@ -27,7 +27,7 @@ const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 const type = computed(() => props.property.type)
-const isList = computed(() => ['person', 'page', 'file'].includes(type.value))
+const isList = computed(() => ['person', 'page', 'file', 'relation'].includes(type.value))
 const isText = computed(() => ['text', 'url', 'email', 'phone', 'number'].includes(type.value))
 /** Typed into fields, and saved as a whole. Choices are saved one by one, as they are made. */
 const isEntry = computed(() => isText.value || type.value === 'long_text' || type.value === 'date')
@@ -92,7 +92,10 @@ const find = async (): Promise<void> => {
       names.value = { ...names.value, users: { ...names.value.users, ...Object.fromEntries(people.map(({ id, name }) => [id, { name }])) } }
       found.value = people.map(({ id, name }) => ({ id, text: name }))
     } else {
-      const pages = await Api.bases.pages(props.baseId, query)
+      // A relation links to the rows of one Base, the other types to any page.
+      const pages = type.value === 'relation'
+        ? (await Api.bases.query(props.property.config.relation!.base, { ...(query ? { search: query } : {}), limit: 20 })).rows
+        : await Api.bases.pages(props.baseId, query)
       if (mine !== latest) return
       names.value = { ...names.value, pages: { ...names.value.pages, ...Object.fromEntries(pages.map(({ id, path, title, icon }) => [id, { path, title, icon }])) } }
       found.value = pages.map(({ id, path, title }) => ({ id, text: title, detail: `/${path}` }))
@@ -230,7 +233,7 @@ defineExpose({ commit })
 </script>
 
 <template>
-  <div class="grid gap-2" @keydown="onListKeydown">
+  <div class="grid grid-cols-[minmax(0,1fr)] gap-2" @keydown="onListKeydown">
     <form v-if="isText" @submit.prevent="finish">
       <input v-model="text" class="input" :readonly="saving > 0" :type="inputType" :inputmode="type === 'number' ? 'decimal' : undefined" :aria-label="property.name" :aria-invalid="Boolean(refusal)" data-autofocus />
       <button class="sr-only" type="submit">{{ t('save') }}</button>
@@ -282,7 +285,7 @@ defineExpose({ commit })
         >{{ item.text }} <span aria-hidden="true">×</span></button>
       </div>
       <input v-model="search" class="input" type="search" :placeholder="t('baseSearchChoices')" :aria-label="t('baseSearchChoices')" data-search data-autofocus />
-      <ul class="grid" role="listbox" :aria-label="property.name" :aria-multiselectable="!single" :aria-busy="searching">
+      <ul class="grid grid-cols-[minmax(0,1fr)]" role="listbox" :aria-label="property.name" :aria-multiselectable="!single" :aria-busy="searching">
         <li
           v-for="item in found" :key="item.id" role="option" tabindex="-1" data-choice
           class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-[var(--c-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"
