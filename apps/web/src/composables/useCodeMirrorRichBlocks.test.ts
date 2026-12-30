@@ -1,9 +1,11 @@
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { mount } from '@vue/test-utils'
-import { afterEach, describe, expect, test } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { useCodeMirrorRichBlocks } from './useCodeMirrorEditor'
+import { useDialogs } from './useDialogs'
+import { Api } from '@/lib/api'
 
 const SKETCH = '![Idea](/assets/1-idea.excalidraw.png "kw:excalidraw v=1")'
 const DRAWN = '![Idea](/assets/2-drawn.excalidraw.png "kw:excalidraw v=1")'
@@ -50,5 +52,51 @@ describe('a diagram that is changed from the source', () => {
     view.dispatch({ changes: { from, to: from + SKETCH.length }, selection: { anchor: 0 } })
     save()
     expect(view.state.doc.toString()).toBe(`${DRAWN}\n## Before\n\n\n\n## After\n\n${SKETCH}\n`)
+  })
+})
+
+describe('synced blocks from the source', () => {
+  afterEach(() => { document.body.innerHTML = '' })
+
+  const open = (source: string, cursor: number) => {
+    const view = new EditorView({ state: EditorState.create({ doc: source }), parent: document.body })
+    let rich!: ReturnType<typeof useCodeMirrorRichBlocks>
+    mount(defineComponent({
+      setup() {
+        rich = useCodeMirrorRichBlocks(() => view, { insertSnippet: () => {}, replaceSelection: () => {} })
+        return () => h('div')
+      },
+    }))
+    view.dispatch({ selection: { anchor: cursor } })
+    return { view, run: async (action: string) => { await rich.actions.value.find(({ id }) => id === action)!.run() } }
+  }
+
+  test('offers the paragraph at the cursor to other pages', async () => {
+    const { view, run } = open('One\n\nTwo\n', 6)
+    await run('synced')
+    expect(view.state.doc.toString()).toMatch(/^One\n\n<!-- kw:synced v=1 id=[A-Za-z0-9_-]+ -->\n\nTwo\n\n<!-- \/kw:synced -->\n$/)
+  })
+
+  test('writes out a reference only after it was confirmed', async () => {
+    const source = '```synced\npage: 0b1f3c1a-2f3e-4f7b-9d1a-5a3f9c2b7e11\nblock: abcd1234\n```\n'
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([{
+      page: '0b1f3c1a-2f3e-4f7b-9d1a-5a3f9c2b7e11', block: 'abcd1234', state: 'shown', html: '', markdown: 'Written out', revision: 'r1',
+      source: { path: 'docs/source', title: 'Source', canEdit: false },
+    }])
+    const { active, settle } = useDialogs()
+    const { view, run } = open(source, 3)
+
+    const refused = run('unsync')
+    await flushPromises()
+    settle(false)
+    await refused
+    expect(view.state.doc.toString()).toBe(source)
+
+    const agreed = run('unsync')
+    await flushPromises()
+    expect(JSON.stringify(active.value)).toContain('Source')
+    settle(true)
+    await agreed
+    expect(view.state.doc.toString()).toBe('Written out\n')
   })
 })

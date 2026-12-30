@@ -381,6 +381,7 @@ onUnmounted(stopAccessChange)
         :attaching="attaching"
         :commenting="commenting"
         :beside="hasSideColumn"
+        :source-page="spaces.canEditAt(page.path) ? page : null"
         @attached="attaching = null"
         @cancel-attach="attaching = null"
       />

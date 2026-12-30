@@ -597,6 +597,86 @@ html {
   margin-bottom: 0;
 }
 
+/* A block that is written in another page. The line beside it shows where it begins and ends. */
+.kw-synced {
+  margin-block: var(--space-3xl);
+  border-inline-start: 2px solid var(--c-border);
+  padding-inline-start: var(--space-xl);
+}
+
+.kw-synced-header,
+.kw-synced-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-lg);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.kw-synced-header {
+  color: var(--c-text-muted);
+}
+
+.kw-synced-header > p {
+  margin: 0;
+}
+
+.kw-synced-body > :first-child {
+  margin-top: var(--space-sm);
+}
+
+.kw-synced-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* For those who can edit: this block is also shown elsewhere, or can be. */
+.kw-synced-marked {
+  margin-block: var(--space-3xl);
+  border-inline-start: 2px solid var(--c-border);
+  padding-inline-start: var(--space-xl);
+}
+
+.kw-synced-bar {
+  justify-content: flex-start;
+}
+
+.kw-synced-marked > .kw-synced-bar + * {
+  margin-top: var(--space-sm);
+}
+
+.kw-synced-bar details,
+.kw-synced-bar ul {
+  margin: 0;
+}
+
+.visual-editor .kw-synced-source {
+  border: 1px dashed var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm) var(--space-lg);
+  margin-block: var(--space-3xl);
+}
+
+.visual-editor .kw-synced-source::before {
+  content: attr(data-kw-label);
+  color: var(--c-text-muted);
+  font-size: var(--fs-md);
+}
+
+.visual-editor .kw-synced-source > :first-child {
+  margin-top: var(--space-sm);
+}
+
+.visual-editor .kw-synced-source > :last-child {
+  margin-bottom: 0;
+}
+
+/* What a reference shows is changed in its own page. */
+.visual-editor-synced {
+  cursor: default;
+}
+
 /* Lines of a diagram are often black on nothing: it keeps a white ground in dark mode. */
 img.kw-diagram {
   max-width: 100%;
@@ -746,7 +826,8 @@ img.kw-diagram {
   }
 
   .kw-frame iframe,
-  .kw-frame-bar {
+  .kw-frame-bar,
+  .kw-synced-bar {
     display: none !important;
   }
 

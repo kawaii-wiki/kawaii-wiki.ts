@@ -18,8 +18,11 @@ import {
   isTableDelimiterRow,
   matchDate,
   matchStatus,
+  parseSyncedReference,
   parseTableDirective,
   readColumns,
+  readSyncedRegion,
+  syncedSourceMarkdown,
   serializeTableGrid,
   splitTableRow,
   statusMarkdown,
@@ -27,6 +30,7 @@ import {
   type ColumnInput,
   type TableGrid,
 } from '@kawaii-wiki/core'
+import { t } from './i18n'
 import { defaultMarkdownFeatureSettings, rendererForMarkdownFeatures, type MarkdownFeatureSettings } from './markdownEnhance'
 import { readTableGrid, tableHtml } from './visualTable'
 
@@ -287,13 +291,26 @@ const tableAt = (lines: readonly string[], index: number): TableSource | null =>
   return { grid, end, asSource: overfull || unknown || (settings !== null && !tableSettingsFit(grid, settings)) }
 }
 
+const unindented = (lines: readonly string[]) => (line: number): string => (/^ {4}/.test(lines[line]!) ? '    ' : lines[line]!.trimStart())
+
 const columnsAt = (lines: readonly string[], index: number): ReturnType<typeof readColumns> =>
-  readColumns((line) => (/^ {4}/.test(lines[line]!) ? '    ' : lines[line]!.trimStart()), index, lines.length)
+  readColumns(unindented(lines), index, lines.length)
+
+const syncedAt = (lines: readonly string[], index: number): ReturnType<typeof readSyncedRegion> =>
+  readSyncedRegion(unindented(lines), index, lines.length)
+
+/** A reference to a block of another page: one thing, which shows that block and is not written in here. */
+const referenceHtml = (source: string, body: string): string => {
+  const ref = parseSyncedReference(body)
+  return ref
+    ? `<div class="visual-editor-synced kw-synced" data-md-block="synced" data-md-source="${escapeAttr(source)}" data-kw-synced-page="${ref.page}" data-kw-synced-block="${ref.block}" contenteditable="false" tabindex="0"><p class="wiki-media-note">${escapeHtml(t('syncedBlockNote'))}</p></div>`
+    : rawBlockHtml(source)
+}
 
 /** Whether a paragraph or a list ends before this line. */
 const beginsBlock = (lines: readonly string[], index: number): boolean => {
   const line = lines[index] ?? ''
-  return Boolean(isFenceStart(line) || isHeading(line) || isRawBlockStart(line) || tableAt(lines, index) || columnsAt(lines, index))
+  return Boolean(isFenceStart(line) || isHeading(line) || isRawBlockStart(line) || tableAt(lines, index) || columnsAt(lines, index) || syncedAt(lines, index))
 }
 
 /** A list with more in it than one line for each item: lists in it, or text that goes on. */
@@ -341,6 +358,7 @@ const pieceAt = (lines: readonly string[], index: number, features: MarkdownFeat
     const body = lines.slice(index + 1, end).join('\n')
     if (end < lines.length) end += 1
     if (info === 'callout') return { end, html: calloutHtml(body, features) }
+    if (info === 'synced') return { end, html: referenceHtml(source(end), body) }
     return { end, html: info === 'embed' ? embedHtml(source(end), features) : rawBlockHtml(source(end)) }
   }
 
@@ -352,6 +370,12 @@ const pieceAt = (lines: readonly string[], index: number, features: MarkdownFeat
       return `<div class="kw-column" style="--kw-width:${width}" data-width="${width}">${blocksHtml(lines.slice(from, to).join('\n'), features)}</div>`
     })
     return { end: columns.end, html: `<div class="kw-columns" data-md-columns="true">${parts.join('')}</div>` }
+  }
+
+  const synced = syncedAt(lines, index)
+  if (synced) {
+    const inner = blocksHtml(lines.slice(index + 1, synced.end - 1).join('\n'), features)
+    return { end: synced.end, html: `<div class="kw-synced-source" data-md-synced="${synced.id}" data-kw-label="${escapeAttr(t('syncedSourceLabel'))}">${inner}</div>` }
   }
 
   const heading = isHeading(line)
@@ -531,7 +555,13 @@ const blockMarkdown = (node: Element): string => {
   const tag = node.tagName.toLowerCase()
 
   if (node instanceof HTMLElement && node.dataset.mdBlock === 'raw') return rawMarkdown(node)
-  if (node instanceof HTMLElement && node.dataset.mdBlock === 'embed') return node.dataset.mdSource ?? ''
+  if (node instanceof HTMLElement && (node.dataset.mdBlock === 'embed' || node.dataset.mdBlock === 'synced')) return node.dataset.mdSource ?? ''
+
+  if (node instanceof HTMLElement && node.dataset.mdSynced) {
+    const inner = childrenMarkdown(node)
+    // A block in a block has no Markdown: the inner one is part of the outer one.
+    return node.parentElement?.closest('[data-md-synced]') ? inner : syncedSourceMarkdown(node.dataset.mdSynced, inner)
+  }
 
   if (node instanceof HTMLElement && node.dataset.mdColumns) {
     const columns = columnsOf(node)

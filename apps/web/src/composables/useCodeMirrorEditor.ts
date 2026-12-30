@@ -4,9 +4,15 @@ import { autocompletion, startCompletion, type CompletionSource } from '@codemir
 import { StateEffect, StateField, type Extension } from '@codemirror/state'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { EditorView } from '@codemirror/view'
-import { diagramsIn, type DiagramKind } from '@kawaii-wiki/core'
+import { computed } from 'vue'
+import { diagramsIn, newSyncedBlockId, type DiagramKind } from '@kawaii-wiki/core'
 import { useRichBlocks } from './useRichBlocks'
+import { useDialogs } from './useDialogs'
+import { useToast } from './useToast'
 import { Api } from '@/lib/api'
+import type { EditorAction } from '@/lib/editorActions'
+import { t } from '@/lib/i18n'
+import { offerBlock, syncedAt, withdrawBlock, writeOutHere, type TextChange } from '@/lib/syncedEdit'
 import { linkPreviewToEmbedFence, markdownLinkForUrl } from '@/lib/linkPreview'
 
 export const useCodeMirrorCommands = (currentView: () => EditorView | null) => {
@@ -113,6 +119,60 @@ const placeOf = (view: EditorView, written: string, wasOnly: boolean): Place | n
 }
 
 /** The blocks of the dialogs, for an editor of Markdown source. */
+/** Making a block one that other pages can show, and ending that, from either side. */
+const syncedActions = (currentView: () => EditorView | null): EditorAction[] => {
+  const dialogs = useDialogs()
+  const toast = useToast()
+  const apply = (view: EditorView, change: TextChange): void => {
+    view.dispatch({ changes: change, scrollIntoView: true })
+    view.focus()
+  }
+  const here = (view: EditorView) => syncedAt(view.state.doc.toString(), view.state.selection.main.head)
+
+  const offer = (): void => {
+    const view = currentView()
+    if (!view) return
+    const { from, to } = view.state.selection.main
+    const change = offerBlock(view.state.doc.toString(), from, to, t('syncedFallbackText'), newSyncedBlockId())
+    if (!change) toast.error(t('syncedCannotOffer'))
+    else apply(view, change)
+  }
+
+  /** Stop showing a block here, or stop offering one. Others may type while this is asked about. */
+  const stop = async (): Promise<void> => {
+    const view = currentView()
+    const found = view && here(view)
+    if (!view || !found) {
+      toast.error(t('syncedNotHere'))
+      return
+    }
+    if (found.kind === 'source') {
+      if (!await dialogs.confirm({ message: t('syncedWithdrawConfirm'), confirmLabel: t('toolbarUnsync'), danger: true })) return
+      const active = currentView()
+      const now = active && here(active)
+      if (active && now?.kind === 'source' && now.block.id === found.block.id) apply(active, withdrawBlock(active.state.doc.toString(), now.block))
+      return
+    }
+    const ref = { page: found.use.page, block: found.use.block }
+    const answer = (await Api.syncedBlocks.resolve([ref]).catch(() => []))[0]
+    if (answer?.state !== 'shown') {
+      toast.error(t('syncedCannotWriteOut'))
+      return
+    }
+    if (!await dialogs.confirm({ message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarUnsync') })) return
+    const active = currentView()
+    const now = active && here(active)
+    if (active && now?.kind === 'reference' && now.use.page === ref.page && now.use.block === ref.block) {
+      apply(active, writeOutHere(active.state.doc.toString(), now.use, answer.markdown))
+    }
+  }
+
+  return [
+    { id: 'synced', group: 'insert', label: 'toolbarSynced', icon: 'Syn', detail: 'toolbarSyncedDetail', keywords: ['synced', 'sync', 'reuse', '同期', '再利用'], run: offer },
+    { id: 'unsync', group: 'insert', label: 'toolbarUnsync', icon: 'Off', detail: 'toolbarUnsyncDetail', keywords: ['unsync', 'synced', '同期', '解除'], run: stop },
+  ]
+}
+
 export const useCodeMirrorRichBlocks = (
   currentView: () => EditorView | null,
   commands: Pick<ReturnType<typeof useCodeMirrorCommands>, 'insertSnippet' | 'replaceSelection'>,
@@ -163,7 +223,8 @@ export const useCodeMirrorRichBlocks = (
     })
   }
   const rich = useRichBlocks({ block: () => (markdown) => commands.insertSnippet(`${markdown.trimEnd()}\n`), inline: () => commands.replaceSelection, mention, diagram })
-  return rich
+  const synced = syncedActions(currentView)
+  return { ...rich, actions: computed(() => [...rich.actions.value, ...synced]) }
 }
 
 export interface MarkdownEditorExtensionOptions {

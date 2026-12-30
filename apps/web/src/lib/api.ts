@@ -63,6 +63,8 @@ import type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
+  PageSyncedBlocks,
+  SyncedBlockAnswer,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
@@ -78,6 +80,7 @@ import type {
   ReviewerRef,
   SettingsPatch,
   SiteSettings,
+  SyncedRef,
 } from '@kawaii-wiki/core'
 import { API_BASE_URL } from './url'
 import { friendlyErrorMessage } from './friendlyErrors'
@@ -110,6 +113,7 @@ export type {
   SpaceSubjectView,
   SpaceView,
 } from '@kawaii-wiki/server/contracts'
+export type { PageSyncedBlocks, SyncedBlockAnswer } from '@kawaii-wiki/server/contracts'
 export type {
   AccessCheck, ActivePageShareView, PageShareView, RestrictionImpact, RestrictionSubjectView, RestrictionView, ShareBlock, SharedTreeEntry,
 } from '@kawaii-wiki/server/contracts'
@@ -140,15 +144,25 @@ const tokenStorage = !browserStorage
 let authToken: string | null = tokenStorage.getItem('token')
 
 export const getToken = (): string | null => authToken
+const tokenListeners = new Set<() => void>()
+/** Told when somebody signs in or out, so that what was read with other rights is read again. */
+export const onTokenChange = (listener: () => void): (() => void) => {
+  tokenListeners.add(listener)
+  return () => tokenListeners.delete(listener)
+}
 export const setToken = (token: string | null): void => {
+  const changed = authToken !== token
   authToken = token
   if (token) tokenStorage.setItem('token', token)
   else tokenStorage.removeItem('token')
+  if (changed) for (const listener of tokenListeners) listener()
 }
 /** Forgets a token that the server refused. One that another tab has stored since then stays. */
 export const forgetToken = (refused: string): void => {
-  if (authToken === refused) authToken = null
+  const changed = authToken === refused
+  if (changed) authToken = null
   if (tokenStorage.getItem('token') === refused) tokenStorage.removeItem('token')
+  if (changed) for (const listener of tokenListeners) listener()
 }
 
 export interface MigrationJobInput {
@@ -1181,9 +1195,9 @@ export const Api = {
   // Pages
   listPages: allPages,
   /** The browser opens this address itself and cannot send our sign-in, so a one-time ticket goes along. */
-  pageExportUrl: async (path: string, format: PageExportFormat): Promise<string> => {
+  pageExportUrl: async (path: string, format: PageExportFormat, options: { expandSynced?: boolean } = {}): Promise<string> => {
     const url = new URL('/api/export/page', API_BASE_URL)
-    url.search = new URLSearchParams({ path, format }).toString()
+    url.search = new URLSearchParams({ path, format, ...(options.expandSynced ? { synced: 'expand' } : {}) }).toString()
     if (getToken()) url.searchParams.set('ticket', (await Api.realtimeTicket()).ticket)
     return url.href
   },
@@ -1474,6 +1488,13 @@ export const Api = {
   renameAsset: (id: string, filename: string) =>
     Api.updateAsset(id, { filename }),
 
+  syncedBlocks: {
+    /** What these references show to who is signed in. */
+    resolve: (blocks: SyncedRef[]) =>
+      call<{ blocks: SyncedBlockAnswer[] }>(client().api['synced-blocks'].resolve.post({ blocks })).then((d) => d.blocks),
+    /** The blocks that a page offers, and where each is shown. */
+    ofPage: (path: string) => call<PageSyncedBlocks>(client().api['synced-blocks'].get({ query: { path } })),
+  },
   // Bases
   bases: {
     list: () => call<{ bases: BaseSummary[] }>(client().api.bases.get()).then((d) => d.bases),

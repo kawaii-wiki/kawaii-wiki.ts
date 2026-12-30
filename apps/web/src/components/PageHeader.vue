@@ -2,7 +2,7 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
 import { starterProperties } from '@/lib/bases'
-import { isPersonalPath } from '@kawaii-wiki/core'
+import { extractSyncedContent, isPersonalPath } from '@kawaii-wiki/core'
 import { Api, type CurrentPageShare, type Page, type PageExportFormat, type ReviewSummary, type PageInsight } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
@@ -109,11 +109,14 @@ const readingStats = computed(() => {
   }
 })
 
-async function exportPage(format: PageExportFormat): Promise<void> {
+/** A Markdown file keeps references to synced blocks, so it can also be had with their text. */
+const showsSyncedBlocks = computed(() => extractSyncedContent(props.page.content).uses.length > 0)
+
+async function exportPage(format: PageExportFormat, options: { expandSynced?: boolean } = {}): Promise<void> {
   // Browsers allow a new tab during the click only, not after waiting for the address.
   const tab = format === 'print' ? window.open('', '_blank') : null
   try {
-    const url = await Api.pageExportUrl(props.page.path, format)
+    const url = await Api.pageExportUrl(props.page.path, format, options)
     ;(tab ?? window).location.assign(url)
   } catch (e) {
     tab?.close()
@@ -304,6 +307,7 @@ watch(() => [props.page.path, canShare.value] as const, () => {
               <button class="menu-item" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>
               <hr class="my-1 border-[var(--c-border)]" />
               <button class="menu-item" type="button" @click="exportPage('markdown')">{{ t('downloadMarkdown') }}</button>
+              <button v-if="showsSyncedBlocks" class="menu-item" type="button" @click="exportPage('markdown', { expandSynced: true })">{{ t('downloadMarkdownExpanded') }}</button>
               <button class="menu-item" type="button" @click="exportPage('html')">{{ t('downloadHtml') }}</button>
               <button class="menu-item" type="button" @click="exportPage('print')">{{ t('printPdf') }}</button>
               <template v-if="canEdit">

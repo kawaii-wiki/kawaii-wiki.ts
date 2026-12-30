@@ -12,6 +12,9 @@ import { baseActions, blockActions, matchesEditorAction, mediaActions, type Edit
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import { editableDomToMarkdown, escapeAttr, escapeHtml, inlineEditableHtml, markdownToEditableHtml, sourceFallbacks } from '@/lib/visualMarkdown'
 import { caretPathOf, createEditHistory, restoreCaret, type Snapshot } from '@/lib/editHistory'
+import { localizeBlocks } from '@/lib/blockText'
+import { enhanceSyncedBlocks } from '@/lib/syncedBlocks'
+import { isReferenceText } from '@/lib/syncedEdit'
 import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
 import {
   cellBelow,
@@ -119,6 +122,12 @@ function renderFromMarkdown(markdown: string): void {
   notice.value = ''
   history.reset(snapshot())
   edited = false
+  showSyncedBlocks()
+}
+
+/** References show what they refer to. It is only shown: what is saved is the reference. */
+const showSyncedBlocks = (): void => {
+  if (editor.value) enhanceSyncedBlocks(editor.value, localizeBlocks)
 }
 
 function publish(): void {
@@ -128,6 +137,7 @@ function publish(): void {
   lastEmitted = markdown
   emit('update:modelValue', markdown)
   sourceParts.value = editor.value ? sourceFallbacks(editor.value) : 0
+  showSyncedBlocks()
 }
 
 function syncFromDom(typing = false): void {
@@ -208,12 +218,12 @@ function currentLine(selector: string): HTMLElement | null | 'refused' {
   const root = editor.value
   const origin = elementOf(window.getSelection()?.anchorNode)
   if (!root || !origin) return null
-  if (closestIn(root, origin, 'td, th, pre, [data-md-block="embed"], [data-callout-title]')) {
+  if (closestIn(root, origin, 'td, th, pre, [data-md-block="embed"], [data-md-block="synced"], [data-callout-title]')) {
     notice.value = t('tableCannotChange')
     return 'refused'
   }
   const current = origin.closest<HTMLElement>(selector)
-  return current && current !== root && root.contains(current) && !current.matches('.kw-columns, .kw-column') ? current : null
+  return current && current !== root && root.contains(current) && !current.matches('.kw-columns, .kw-column, .kw-synced-source') ? current : null
 }
 
 const replaceCurrentBlock = (tag: 'p' | 'h1' | 'h2' | 'h3'): void => {
@@ -559,8 +569,9 @@ function newDiagram(kind: DiagramKind): void {
 /** A label, card or diagram that has the focus: Enter changes it, Delete takes it away. */
 function onObjectKey(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement
-  if (target === editor.value || !target.matches('[data-md-inline], [data-md-block="embed"], img[data-kw-diagram]')) return false
-  if (event.key === 'Enter' || event.key === ' ') {
+  if (target === editor.value || !target.matches('[data-md-inline], [data-md-block="embed"], [data-md-block="synced"], img[data-kw-diagram]')) return false
+  // What a synced block says is changed in its own page, so there is nothing to open here.
+  if ((event.key === 'Enter' || event.key === ' ') && target.dataset.mdBlock !== 'synced') {
     event.preventDefault()
     if (target instanceof HTMLImageElement) editDiagram(target)
     else if (target.dataset.mdInline) editChip(target)
@@ -965,6 +976,13 @@ function onPaste(event: ClipboardEvent): void {
   if (takesTextOnly()) {
     event.preventDefault()
     insertPlainText(data?.getData('text/plain') ?? '')
+    return
+  }
+  // A copied reference becomes the block it names, not the lines that name it.
+  const text = data?.getData('text/plain').replace(/\r\n?/g, '\n').trim() ?? ''
+  if (isReferenceText(text)) {
+    event.preventDefault()
+    insertMarkdownSnippet(text)
     return
   }
   const url = clipboardHttpUrl(data)

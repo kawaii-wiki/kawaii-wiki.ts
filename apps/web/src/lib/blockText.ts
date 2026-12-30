@@ -14,6 +14,7 @@ const fixedText: Record<string, MessageKey> = {
   Link: 'blockLink',
   'Load channel': 'blockLoadChannel',
   'Load clip': 'blockLoadClip',
+  'Loading...': 'loading',
   'Load video': 'blockLoadVideo',
   'Loading latest videos...': 'blockLoadingVideos',
   'Loading pages...': 'blockLoadingPages',
@@ -26,6 +27,14 @@ const fixedText: Record<string, MessageKey> = {
   Platform: 'blockPlatform',
   'Popular pages': 'blockPopularPages',
   'Recent changes': 'recentChanges',
+  'A synced block is shown in the wiki.': 'syncedBlockNote',
+  'This synced block is not available.': 'syncedBlockUnavailable',
+  'This synced block shows itself, so it is not repeated here.': 'syncedBlockCycle',
+  'This synced block is nested too deeply to be shown here.': 'syncedBlockDeep',
+  'There are too many synced blocks to show this one.': 'syncedBlockLimit',
+  'The synced block could not be loaded.': 'syncedBlockFailed',
+  'Synced from': 'syncedBlockFrom',
+  'Edit at source': 'syncedBlockEdit',
   'This table is shown in the wiki.': 'blockBaseNote',
   'Twitch embed': 'blockTwitchEmbed',
   'Watch stream': 'blockWatchStream',
@@ -62,6 +71,8 @@ const chromeSelector = [
   '.wiki-page-widget-header h3',
   '.wiki-page-widget-header p',
   '.wiki-callout-title',
+  '.kw-synced-from',
+  '.kw-synced-edit',
 ].join(', ')
 
 const translate = (element: HTMLElement, source: string): string | null => {

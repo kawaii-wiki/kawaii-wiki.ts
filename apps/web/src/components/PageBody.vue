@@ -8,6 +8,7 @@ import CommentRail from '@/components/CommentRail.vue'
 import CommentThread from '@/components/CommentThread.vue'
 import { placeRanges, useBlockThreads } from '@/composables/useBlockThreads'
 import { useQuoteHighlight } from '@/composables/useQuoteHighlight'
+import { useSyncedSources, type SyncedSourcePage } from '@/composables/useSyncedSources'
 import type { PageComments } from '@/composables/usePageComments'
 import type { CommentPlace } from '@/lib/api'
 import { blockElement, selectedPlace } from '@/lib/blockDom'
@@ -34,6 +35,8 @@ const props = defineProps<{
   commenting: boolean
   /** On a wide screen, a side column leaves a gap where the buttons fit without taking room from the text. */
   beside: boolean
+  /** Set for somebody who can edit the page: the blocks it offers to other places are then marked. */
+  sourcePage?: SyncedSourcePage | null
 }>()
 const emit = defineEmits<{ attached: []; cancelAttach: [] }>()
 
@@ -41,6 +44,7 @@ const { t } = useI18n()
 const host = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
 const rail = ref<InstanceType<typeof CommentRail> | null>(null)
+useSyncedSources(content, () => props.sourcePage ?? null, () => props.html)
 const { policy, threads } = props.comments
 const { byBlock, counts, blockOf } = useBlockThreads(threads, computed(() => props.blocks))
 
