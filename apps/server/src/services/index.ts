@@ -2,7 +2,7 @@
  * Driver-neutral composition for the service layer. Concrete database adapters
  * are assembled outside this directory and passed in explicitly.
  */
-import { createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
+import { createRenderer, type MarkdownRenderer, type Principal } from '@kawaii-wiki/core'
 import type { AssetUploadEnv, AttachmentTextEnv, AuthEnv, BrandingEnv, LocalizationEnv, MailEnv, SearchEnv, WebhookEnv } from '../env.ts'
 import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
@@ -14,6 +14,8 @@ import { createAttachmentSearch } from './attachment-search.ts'
 import { createAttachmentTextService, type AttachmentTextService } from './attachment-texts.ts'
 import { createAdminService, type AdminService } from './admin.ts'
 import { createBaseBackupService, type BaseBackupService } from './base-backup.ts'
+import { createBaseAutomationService, type AutomationRetry, type BaseAutomationService } from './base-automations.ts'
+import { createBaseFormService, type BaseFormService } from './base-forms.ts'
 import { rowsPartedBy } from './base-rows.ts'
 import { createBaseService, type BaseChange, type BaseService } from './bases.ts'
 import { followEdit } from './comment-anchors.ts'
@@ -49,6 +51,7 @@ import {
   type WebhookService,
 } from './webhooks.ts'
 import type { ServiceDataLayer } from '../repositories/index.ts'
+import type { PageRecord } from '../repositories/pages.ts'
 
 export interface ServiceOptions {
   readonly assetUrl?: (storageName: string) => string
@@ -69,6 +72,12 @@ export interface ServiceOptions {
   readonly webhookPolicy?: Omit<WebhookEnv, 'allowPrivateTargets'>
   /** Told about every change to a Base, for the audit log and for everyone who has it open. */
   readonly onBaseChange?: (change: BaseChange) => void
+  /** Signs the tickets of forms. Every instance that serves the same site needs the same one. */
+  readonly formSecret?: string
+  /** What follows the creation of a page, for the rows that an automation adds. */
+  readonly onAutomationPage?: (page: PageRecord, principal: Principal, baseId: string) => Promise<void>
+  /** How often a run of an automation is tried. */
+  readonly automationRetry?: Partial<AutomationRetry>
 }
 
 export interface Services {
@@ -77,6 +86,8 @@ export interface Services {
   readonly syncedBlocks: SyncedBlockService
   readonly bases: BaseService
   readonly baseBackup: BaseBackupService
+  readonly baseForms: BaseFormService
+  readonly baseAutomations: BaseAutomationService
   readonly search: SearchService
   readonly users: UserService
   readonly assets: AssetService
@@ -248,15 +259,76 @@ export const createServiceLayer = (
   })
   const users = createUserService(repositories.users)
   const apiKeys = createApiKeyService(repositories.apiKeys, authz)
+  /** The person or key with the rights of now. Null once they can no longer sign in. */
+  const principalOf = async (actorId: string): Promise<Principal | null> => {
+    if (actorId.startsWith('api-key:')) return apiKeys.principalFor(actorId.slice('api-key:'.length))
+    const user = await users.findById(actorId)
+    return isUserActive(user) ? authz.principalForUser(user) : null
+  }
+  const nameOf = async (actorId: string): Promise<string> =>
+    actorId.startsWith('api-key:') ? 'API key' : (await users.findById(actorId))?.name ?? ''
   const shares = createPageShareService(repositories.pageShares, {
     siteAllowsSharing: () => settings.public().publicSharing,
     spaceAllowsSharing: spaces.allowsSharing,
     policy: authz.policy,
-    principalOf: async (actorId) => {
-      if (actorId.startsWith('api-key:')) return apiKeys.principalFor(actorId.slice('api-key:'.length))
-      const user = await users.findById(actorId)
-      return isUserActive(user) ? authz.principalForUser(user) : null
+    principalOf,
+  })
+  const idempotency = createIdempotencyService(repositories.idempotencyKeys)
+  const webhooks = createWebhookService(
+    repositories.webhookSubscriptions,
+    repositories.webhookDeliveries,
+    repositories.webhookAutomation,
+    {
+      fetcher: options.webhookFetcher,
+      resolver: options.webhookResolver,
+      allowPrivateTargets: options.allowPrivateWebhookTargets,
+      policy: options.webhookPolicy,
+      pageService,
+      automationPrincipal: () => authz.systemPrincipal('automation'),
     },
+  )
+  // Forms and automations are built on Bases, and Bases tell them what happens.
+  const baseService: BaseService = createBaseService({
+    repository: repositories.bases,
+    pages: pageService,
+    access: pageAccess,
+    assets,
+    users: () => repositories.admin.listUsers(),
+    timeZone: () => settings.public().timezone,
+    onChange: options.onBaseChange,
+    onRowWritten: (written) => baseAutomations.rowWritten(written),
+    onViewSaved: (principal, view) => baseForms.viewSaved(principal, view),
+    onViewRemoved: (viewId) => baseForms.viewRemoved(viewId),
+  })
+  const baseForms = createBaseFormService({
+    repository: repositories.baseFlows,
+    bases: repositories.bases,
+    service: () => baseService,
+    access: pageAccess,
+    assets,
+    principalOf,
+    nameOf,
+    siteAllowsSharing: () => settings.public().publicSharing,
+    spaceAllowsSharing: spaces.allowsSharing,
+    policy: authz.policy,
+    idempotency,
+    secret: options.formSecret ?? crypto.randomUUID(),
+    onChange: options.onBaseChange,
+    warn: (message, error) => options.logger?.warn({ type: 'bases', action: 'form_refused', message, error: error.message }),
+  })
+  const baseAutomations = createBaseAutomationService({
+    repository: repositories.baseFlows,
+    bases: repositories.bases,
+    service: () => baseService,
+    access: pageAccess,
+    principalOf,
+    nameOf,
+    idempotency,
+    publish: (event) => webhooks.publish(event),
+    onPageMade: options.onAutomationPage,
+    onChange: options.onBaseChange,
+    warn: (message, error) => options.logger?.warn({ type: 'bases', action: 'automation_failed', message, error: error instanceof Error ? error.message : String(error) }),
+    retry: options.automationRetry,
   })
   const restrictions = createRestrictionService({
     repository: repositories.pageRestrictions,
@@ -276,17 +348,12 @@ export const createServiceLayer = (
       revisions: repositories.pageReads,
       markdown: () => rendererForSettings().markdown,
     }),
-    bases: createBaseService({
-      repository: repositories.bases,
-      pages: pageService,
-      access: pageAccess,
-      assets,
-      users: () => repositories.admin.listUsers(),
-      timeZone: () => settings.public().timezone,
-      onChange: options.onBaseChange,
-    }),
+    bases: baseService,
+    baseForms,
+    baseAutomations,
     baseBackup: createBaseBackupService({
       repository: repositories.bases,
+      flows: repositories.baseFlows,
       pages: pageService,
       access: pageAccess,
       assets,
@@ -321,7 +388,7 @@ export const createServiceLayer = (
     recovery: createAuthRecoveryService(repositories.authRecovery, auth, mail),
     apiKeys,
     personalApiKeys: createPersonalApiKeyService(repositories.personalApiKeys, users, authz),
-    idempotency: createIdempotencyService(repositories.idempotencyKeys),
+    idempotency,
     totp: createTotpService(repositories.totp, auth.siteName),
     notifications: createNotificationService(repositories.notifications, mentions),
     reviews: createReviewService({
@@ -332,19 +399,7 @@ export const createServiceLayer = (
     }),
     reviewReminders: createReviewReminderService({ repository: repositories.reviews, people: reviewPeople, access: pageAccess }),
     ping: data.ping,
-    webhooks: createWebhookService(
-      repositories.webhookSubscriptions,
-      repositories.webhookDeliveries,
-      repositories.webhookAutomation,
-      {
-      fetcher: options.webhookFetcher,
-      resolver: options.webhookResolver,
-      allowPrivateTargets: options.allowPrivateWebhookTargets,
-      policy: options.webhookPolicy,
-      pageService,
-      automationPrincipal: () => authz.systemPrincipal('automation'),
-      },
-    ),
+    webhooks,
     spaces,
     pageMoves: createPageMoveService({
       pages: pageService,

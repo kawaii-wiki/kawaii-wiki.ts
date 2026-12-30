@@ -93,6 +93,8 @@ export type {
   PressedRow,
   PropertyChange,
 } from './services/bases.ts'
+export type { FormClosed, FormPublication, FormQuestion, FormToFill } from './services/base-forms.ts'
+export type { AutomationRunView, AutomationView } from './services/base-automations.ts'
 export type {
   MigrationAdapterView,
   MigrationImportedView,

@@ -18,6 +18,8 @@ const bases = shallowRef<BaseSummary[]>([])
 const baseId = ref('')
 const chosen = shallowRef<BaseDetail | null>(null)
 const viewId = ref('')
+/** A form belongs to the Base itself; no page takes a copy of it. */
+const canCopy = ({ type }: { readonly type: string }): boolean => type !== 'form'
 const busy = ref(false)
 const error = ref<string | null>(null)
 const ready = computed(() => source.value === 'new' ? Boolean(name.value.trim()) : Boolean(chosen.value && viewId.value))
@@ -43,7 +45,7 @@ watch(baseId, async (id) => {
     const found = await Api.bases.get(id)
     if (baseId.value !== id) return
     chosen.value = found
-    viewId.value = found.views[0]?.id ?? ''
+    viewId.value = found.views.find(canCopy)?.id ?? ''
   } catch (cause) {
     error.value = friendlyError(cause)
   }
@@ -90,7 +92,7 @@ const insert = async (): Promise<void> => {
           </select>
         </FormField>
         <FormField v-if="chosen" :label="t('baseStartFromView')" :hint="t('baseInsertExistingHint')" for-id="base-insert-view">
-          <select id="base-insert-view" v-model="viewId" class="input" required><option v-for="view in chosen.views" :key="view.id" :value="view.id">{{ view.name }}</option></select>
+          <select id="base-insert-view" v-model="viewId" class="input" required><option v-for="view in chosen.views.filter(canCopy)" :key="view.id" :value="view.id">{{ view.name }}</option></select>
         </FormField>
       </template>
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>

@@ -19,6 +19,7 @@ import { valueIn } from './bases'
 
 export const viewTypeLabels: Readonly<Record<ViewType, MessageKey>> = {
   table: 'baseTable', board: 'baseBoard', list: 'baseList', gallery: 'baseGallery', calendar: 'baseCalendar', timeline: 'baseTimeline', chart: 'baseChart',
+  form: 'baseViewForm',
 }
 
 export const intervalLabels: Readonly<Record<DateInterval, MessageKey>> = { day: 'baseByDay', week: 'baseByWeek', month: 'baseByMonth', year: 'baseByYear' }

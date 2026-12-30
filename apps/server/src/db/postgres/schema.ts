@@ -847,6 +847,64 @@ export const baseTemplates = pgTable(
   (t) => [index('base_templates_base_idx').on(t.baseId)],
 )
 
+export const baseForms = pgTable(
+  'base_forms',
+  {
+    viewId: text('view_id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    token: text('token').notNull().unique(),
+    audience: text('audience').notNull(),
+    ownerId: text('owner_id').notNull(),
+    approved: text('approved').notNull(),
+    submissions: millis('submissions').notNull(),
+    maxSubmissions: millis('max_submissions').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_forms_base_idx').on(t.baseId)],
+)
+
+export const baseAutomations = pgTable(
+  'base_automations',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    name: text('name').notNull(),
+    enabled: boolean('enabled').notNull(),
+    config: text('config').notNull(),
+    ownerId: text('owner_id').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_automations_base_idx').on(t.baseId)],
+)
+
+export const baseAutomationRuns = pgTable(
+  'base_automation_runs',
+  {
+    id: text('id').primaryKey(),
+    automationId: text('automation_id').notNull(),
+    baseId: text('base_id').notNull(),
+    rowId: text('row_id').notNull(),
+    actorId: text('actor_id'),
+    originId: text('origin_id').notNull(),
+    chain: text('chain').notNull(),
+    status: text('status').notNull(),
+    attempts: millis('attempts').notNull(),
+    done: millis('done').notNull(),
+    nextAttemptAt: millis('next_attempt_at'),
+    errorKind: text('error_kind'),
+    error: text('error'),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [
+    index('base_automation_runs_base_idx').on(t.baseId, t.createdAt),
+    index('base_automation_runs_due_idx').on(t.nextAttemptAt),
+    index('base_automation_runs_origin_idx').on(t.originId),
+  ],
+)
+
 export const searchOutbox = pgTable(
   'search_outbox',
   {

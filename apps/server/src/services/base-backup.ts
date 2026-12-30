@@ -4,11 +4,13 @@
  */
 import {
   type AppError,
+  type AutomationConfig,
   type BaseProperty,
   type Json,
   type Principal,
   type PropertyConfig,
   type Result,
+  AUTOMATION_LIMITS,
   can,
   conflict,
   err,
@@ -16,11 +18,13 @@ import {
   isPropertyType,
   notFound,
   ok,
+  parseAutomation,
   parseConfig,
   parseValue,
   positionsAfter,
   validationError,
 } from '@kawaii-wiki/core'
+import type { BaseAutomationRecord, BaseFlowRepository } from '../repositories/base-flows.ts'
 import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowWrite, BaseTemplateRecord } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { toProperty } from './base-compute.ts'
@@ -54,6 +58,15 @@ export interface BackedUpBase {
   readonly locked?: boolean
   readonly defaultTemplate?: string | null
   readonly templates?: readonly BackedUpTemplate[]
+  readonly automations?: readonly BackedUpAutomation[]
+}
+
+export interface BackedUpAutomation {
+  readonly id: string
+  readonly name: string
+  /** For whoever reads the file. A restored automation is switched off until someone switches it on. */
+  readonly enabled: boolean
+  readonly config: unknown
 }
 
 export interface BackedUpTemplate {
@@ -92,8 +105,9 @@ export const lockedAgainstRestore = (): AppError => conflict('This Base is locke
 
 export interface BaseBackupService {
   /**
-   * The Bases of these pages, with the rows and views that belong to them. Templates go along only where the
-   * reader may add rows, unless the file is of the `wholeSite`, which takes all of them.
+   * The Bases of these pages, with the rows and views that belong to them. Templates and automations go along
+   * only where the reader may add rows, unless the file is of the `wholeSite`, which takes all of them. Whether
+   * a form is open is no part of a backup: a form view comes back closed.
    */
   export(reader: Principal | null, pages: readonly Pick<PageRecord, 'id' | 'path'>[], options?: { readonly wholeSite?: boolean }): Promise<BackedUpBase[]>
   /**
@@ -112,14 +126,26 @@ export interface BaseBackupService {
 const storesLinks = ({ type, config }: { readonly type: string; readonly config: unknown }): boolean =>
   type === 'relation' && (config as PropertyConfig).relation?.inverseOf === undefined
 
-export const createBaseBackupService = ({ repository, pages, access, assets, users, onChange = () => undefined }: {
+export const createBaseBackupService = ({ repository, flows, pages, access, assets, users, onChange = () => undefined }: {
   readonly repository: BaseRepository
+  readonly flows: Pick<BaseFlowRepository, 'listAutomations' | 'findAutomation' | 'saveAutomation'>
   readonly pages: Pick<PageService, 'getByPath'>
   readonly access: Pick<PageAccessService, 'canSee' | 'visible'>
   readonly assets: Pick<AssetService, 'findById'>
   readonly users: () => Promise<readonly { readonly id: string }[]>
   readonly onChange?: (change: BaseChange) => void
 }): BaseBackupService => {
+  /** Whether this person can see every Base that an automation adds rows to. */
+  const seesTargets = async (principal: Principal | null, { actions }: AutomationConfig, carried: ReadonlySet<string> = new Set()): Promise<boolean> => {
+    for (const action of actions) {
+      if (action.type !== 'add_row' || carried.has(action.base)) continue
+      const target = await repository.find(action.base)
+      const [home] = target ? await repository.findPages([target.pageId]) : []
+      if (target && (!home || !await access.canSee(principal, home))) return false
+    }
+    return true
+  }
+
   return {
     async homeOf(id) {
       const base = await repository.find(id)
@@ -154,6 +180,11 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         const settings = await repository.findSettings(base.id)
         const takesTemplates = wholeSite || can(reader, 'page:update', { path: page })
         const stored = takesTemplates ? await repository.listTemplates(base.id) : []
+        const automations: BackedUpAutomation[] = []
+        for (const { id, name, enabled, config } of takesTemplates ? await flows.listAutomations(base.id) : []) {
+          const parsed = JSON.parse(config) as AutomationConfig
+          if (wholeSite || await seesTargets(reader, parsed)) automations.push({ id, name, enabled, config: parsed })
+        }
         const templates = stored.map((template) => ({ ...template, values: JSON.parse(template.cells) as Record<string, Json> }))
         const paged = properties.filter(namesPages)
         const linkedIds = [...new Set(templates.flatMap(({ values }) => paged.flatMap(({ id }) => (values[id] ?? []) as string[])))]
@@ -167,6 +198,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
           locked: settings?.locked ?? false,
           // Where the templates are left out, the file says nothing about the default, so a restore keeps the one that is there.
           ...(takesTemplates ? { defaultTemplate: templates.some(({ id }) => id === settings?.defaultTemplate) ? settings!.defaultTemplate : null } : {}),
+          ...(automations.length ? { automations } : {}),
           templates: templates.map(({ id, name, title, content, values }) => ({ id, name, title, content, values: carriedValues(values) })),
           id: base.id, page, name: base.name, description: base.description, kind: base.kind, lifecycle: base.lifecycle, createdAt: base.createdAt,
           properties,
@@ -487,6 +519,29 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       }, restoredProperties.map(({ id, name, type, config }, index) => ({
         id, baseId: backup.id, name, type, config: JSON.stringify(config ?? {}), position: propertyPlaces[index]!, createdAt: now, updatedAt: now,
       })), views, rows, { settings: restoredSettings, templates: restoredTemplates })
+
+      // ── Automations ──
+      // Those that the file changes or brings come switched off: what runs by itself, someone here switches on.
+      let automations = (await flows.listAutomations(backup.id)).length
+      for (const { id, name, config } of backup.automations ?? []) {
+        const current: BaseAutomationRecord | undefined = await flows.findAutomation(id)
+        const parsed = parseAutomation(config, restoredProperties)
+        const stored = parsed.ok ? JSON.stringify(parsed.value) : ''
+        if (current && current.config === stored && current.name === name) continue
+        // Not one of another Base, and not one that reaches where whoever restores cannot look.
+        const mayWrite = userId !== null && parsed.ok && name.trim() && (!current || current.baseId === backup.id)
+          && (current !== undefined || automations < AUTOMATION_LIMITS.perBase)
+          && (everything || !current || await seesTargets(principal, JSON.parse(current.config) as AutomationConfig, together))
+        if (!mayWrite) {
+          skippedValues += 1
+          continue
+        }
+        if (!current) automations += 1
+        await flows.saveAutomation({
+          id, baseId: backup.id, name: name.trim().slice(0, AUTOMATION_LIMITS.name), config: stored, enabled: false, ownerId: userId,
+          createdAt: current?.createdAt ?? now, updatedAt: now,
+        })
+      }
       const restored = { rows: usable.length, skippedRows: backup.rows.length - usable.length, skippedValues: skippedValues + cut.size, keptRows: later.length }
       onChange({ action: 'base.restore', actorId: userId, baseId: backup.id, home: backup.page, data: { name: backup.name, replaced: existing !== undefined, ...restored } })
       return ok(restored)
