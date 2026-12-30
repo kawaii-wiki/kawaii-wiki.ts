@@ -30,6 +30,26 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - Totals of a Base view gave 0 for numbers below 0.000001.
 
+## [1.6.2] - 2026-12-30
+
+### Security
+
+- Shared editing checked the rules against the name of a page as it was written
+  in the request, but found the page by other spellings of it too. Somebody with
+  the editor role could read, in shared editing, a page that a page rule keeps
+  from them, or one in a members-only space, by writing its path with capital
+  letters. All releases with shared editing and page rules are affected, and with
+  spaces since 1.5.0. Upgrade to this release.
+
+## [1.6.1] - 2026-12-30
+
+### Security
+
+- The small picture of an image could be opened by its own file name by anyone who
+  may read files and knows the random name, whatever the access to the image, also
+  when the image was in the trash or in a space closed to them. It is now reached
+  only through its image.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added
