@@ -5,8 +5,8 @@
 
 A Base is a table whose rows are pages. Each row has a title, a text, comments
 and a history like any other page, and in addition a value for every property of
-the Base. The same rows can be shown in several views, as a table or as a board,
-and in the text of other pages.
+the Base. The same rows can be shown in several [views](#views), from a table to
+a calendar or a chart, and in the text of other pages.
 
 ## Make one
 
@@ -50,6 +50,11 @@ person or a file the reader may not see remains as an id without a name. A file
 in a cell counts as used by the page of the row, so it is not offered for
 clean-up, and it is only listed for people who may see such a page.
 
+A [page restriction](PAGE_ACCESS.md) on a row, or on the page of a Base, holds
+in all of this. Somebody left out learns nothing of the page from views,
+templates, buttons or links. **Can view** lets them read it, not add to it,
+change it, or link to it through a two-way relation.
+
 Trying out a filter, an order or a group changes nothing for others until an
 editor saves the view. A link to a view carries settings that are not saved.
 
@@ -67,6 +72,7 @@ editor saves the view. A link to a view carries settings that are not saved.
 | `created_at`, `created_by`, `updated_at`, `updated_by` | Follow from the row and cannot be set |
 | `relation` | A list of row ids, see [below](#relations-formulas-and-rollups) |
 | `formula`, `rollup` | Worked out when read; cannot be set |
+| `button` | No value; see [Buttons](#buttons) |
 
 - An empty cell is `null` when it is written, and missing when it is read.
 - Options have an id, so an option can be renamed, recoloured and moved without
@@ -82,6 +88,102 @@ editor saves the view. A link to a view carries settings that are not saved.
   is refused, and someone who sees every row has to make it.
 - A type that this version does not know is kept with its values. It is shown
   as it is and cannot be edited.
+
+## Views
+
+Every layout reads its rows through the same query, so the same filters, the same
+permissions and the same limits hold for all of them. A view has a `type` and its
+settings (`config`):
+
+| `type` | What it shows | Settings of its own |
+| --- | --- | --- |
+| `table` | Rows and columns, with totals | |
+| `board` | Cards in one column for each value of `groupBy` | |
+| `list` | One row below the other, with sub-items indented | |
+| `gallery` | Cards | `cover`: a file property whose first picture is shown |
+| `calendar` | A month. A narrow window lists the days that have rows | `date`: a date, created or edited property |
+| `timeline` | Bars over a month, a quarter or a year, with what each row waits for | `date`, and `endDate` if a row lasts to another property |
+| `chart` | One number for each group, as bars or a line, and written out | `chart` (`bar`, `column` or `line`), `groupBy`, and the first of `aggregates`; without one, the rows are counted |
+
+`groupDates` says whether a group by a date is a `day` (the default), a `week`
+that begins on Monday, a `month` or a `year`. A calendar and a timeline ask for
+the rows that touch their days (`range` in the query), 200 at a time.
+
+The month, the quarter or the year that is shown is not part of the view.
+
+## Sub-items and dependencies
+
+A two-way relation of a Base with itself can have a role:
+`{"relation": {"base": ID, "twoWay": true, "inverseName": …, "role": …}}`. A
+Base has at most one of each. **Add sub-items and dependencies** in the menu of a
+Base makes both.
+
+| Role | The property names | The other side names |
+| --- | --- | --- |
+| `subitems` | The parent of a row (one row) | Its sub-items |
+| `dependencies` | What a row waits for | What waits for it |
+
+- A write that would make a row its own sub-item, or let it wait for itself, also
+  through other rows, is refused. Only loops through rows that the editor can see
+  count, because refusing over a hidden row would tell of it. Such a loop can
+  therefore come to be; the views show each row once all the same.
+- Nothing is deleted with a parent or with a row that others wait for. A row
+  whose page is in the trash is not linked until the page comes back; a row that
+  is purged or taken out of the Base loses its links. Its sub-items stay.
+- When one of the two properties is deleted, the other goes on as a plain
+  one-way relation.
+- The sides keep their settings: a parent stays one row.
+
+The check is made for one server process at a time. With several servers on one
+database, two writes at the same moment can still close a loop.
+
+## Templates
+
+A template is what a new row can start from: a title, the text of the page and
+values. Whoever may edit the page of the Base can make, change and delete them,
+and only they see them. One of them can be the default, which a new row gets
+unless the request says otherwise (`template`: an id, or `null` for none). Values
+that are given with the row come first. A template cannot hold files.
+
+A template gives only what the one who uses it may write: values of properties
+they are not shown, and links to rows and pages they cannot see, are left out.
+Saving a template keeps what its editor was not shown.
+
+A Base has at most 50 templates, with 100,000 characters of text each.
+
+## Buttons
+
+A property of the type `button` holds no value. It does something when it is
+pressed: `{"button": {"actions": [ … ]}}`, at most 10 actions, in order.
+
+| Action | Meaning |
+| --- | --- |
+| `{"type": "set", "property": ID, "value": …}` | Writes a value into the row of the button. `"token": "today"` or `"now"` for a date and `"me"` for a person stand for the moment and the one who presses |
+| `{"type": "add_row", "base": ID, "title"?: …, "template"?: ID, "link"?: ID}` | Adds a row to a Base. `link` is a relation of that Base with this one, which then links the new row to the row of the button |
+
+**A button does nothing that the one who presses it could not do by hand.** Its
+settings only say what to do. At each press it is checked, with the rights of
+that person, that they may edit the row, or add rows to the other Base. If one
+action is not allowed, none is carried out. The actions are not one transaction:
+if one fails for another reason, those before it stay, and once a row was added
+the same `requestId` is not run again. A button that leads to a Base is listed
+only for readers who can see that Base.
+
+A request can carry a `requestId`; the same one sent again does nothing twice,
+and names only what the person may still see.
+Presses are limited to 120 a minute for each person, and are in the audit log as
+`base.button.run`, next to the changes that they made.
+
+## Locking a Base
+
+Whoever may edit the page of a Base can lock it (`PATCH /api/bases/:id` with
+`{"locked": true}`), and unlock it again. While it is locked, the server refuses
+to add, change or delete properties and shared views, to rename or delete the
+Base, and to make a two-way relation into it or take one apart from the other
+side, over the API as much as in the web interface. Rows, their values, templates
+and views on other pages stay open. A restore of one space leaves a locked Base
+as it is, also the relations of other Bases with it; the restore of the whole
+site replaces it.
 
 ## Relations, formulas and rollups
 
@@ -333,14 +435,17 @@ views, options and rows never change; the id of a row is the id of its page.
 | --- | --- |
 | `GET /api/bases` | The Bases that you may see |
 | `POST /api/bases` | Make a Base on a page: `{page, name?, properties?}` |
-| `GET`, `PATCH`, `DELETE /api/bases/:id` | Read, rename, archive or delete one |
+| `GET`, `PATCH`, `DELETE /api/bases/:id` | Read, rename, archive, lock (`locked`), choose the default template (`defaultTemplate`) or delete one |
 | `GET /api/page/bases?path=` | The Bases of a page, and its values if it is a row |
 | `POST /api/bases/:id/properties` | Add a property |
 | `PATCH`, `DELETE /api/bases/:id/properties/:propertyId` | Change or delete one. `dryRun` reports what a new type would lose; `acceptLoss` goes through with it |
 | `POST /api/bases/:id/views` | Add a view, or copy one with `copyOf` |
 | `GET`, `PATCH`, `DELETE /api/base-views/:viewId` | Read, change or delete one |
-| `POST /api/bases/:id/query` | Read rows: `{view?, filter?, sorts?, groupBy?, aggregates?, search?, cursor?, limit?, count?, timeZone?}` |
-| `POST /api/bases/:id/rows` | Add a row: `{title, values?, content?, after?}` |
+| `POST /api/bases/:id/query` | Read rows: `{view?, filter?, sorts?, groupBy?, aggregates?, search?, cursor?, limit?, count?, timeZone?, groupDates?, range?}`. `range` is `{property, end?, from, to}`: the rows whose dates touch those days |
+| `POST /api/bases/:id/rows` | Add a row: `{title, values?, content?, after?, template?}` |
+| `GET`, `POST /api/bases/:id/templates` | List or make templates: `{name, title?, content?, values?}` |
+| `PATCH`, `DELETE /api/bases/:id/templates/:templateId` | Change or delete one |
+| `POST /api/bases/:id/rows/:rowId/buttons/:propertyId` | Press a button: `{requestId?}` |
 | `POST /api/bases/:id/rows/adopt` | Make an existing page a row: `{path}` |
 | `GET`, `PATCH`, `DELETE /api/bases/:id/rows/:rowId` | Read a row, change its values or place (`after` or `before` another row), or take it out of the Base |
 | `GET /api/pages?rows=exclude` | The pages that are not rows |
@@ -384,6 +489,8 @@ browser (UTF-8, Shift_JIS, EUC-JP, UTF-16 or Windows-1252; comma, semicolon or
 tab), each column is matched to the title, the text of the page, a property or a
 new property, and a check says what would happen before anything changes. A cell
 that does not fit stays empty and is listed; a row without a title is left out.
+A locked Base gets no new options, and the check lists the cells that would need
+one.
 The rows are sent in parts of 100. A part that is sent again, because its answer
 was lost, creates nothing twice.
 
@@ -404,7 +511,10 @@ each person.
 ## Backup
 
 The site export (`GET /api/export/site`) contains every Base with its
-properties, views, rows and values. The site import takes the JSON file; from a
+properties, views, rows and values, whether it is locked, and its templates. The
+export of one space takes the templates only where whoever exports may edit the
+page of the Base; where it leaves them out, a restore keeps the default template
+that is there. The site import takes the JSON file; from a
 ZIP export, take `manifest.json`. Ids stay the same, so views in texts keep
 working. References to pages follow the pages to another server; people and files
 are kept if they exist there, and the result of the import counts what was left

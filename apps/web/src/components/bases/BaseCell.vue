@@ -5,6 +5,7 @@ import { type BaseProperty, type FormulaErrorCode, type Json, isEditableType } f
 import type { BaseReferences } from '@/lib/api'
 import { type SaveValue, valueLabel } from '@/lib/bases'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
+import BaseButton from './BaseButton.vue'
 import BaseValue from './BaseValue.vue'
 import BaseValueInput from './BaseValueInput.vue'
 import { useI18n } from '@/lib/i18n'
@@ -23,6 +24,8 @@ const props = defineProps<{
   save: SaveValue
   /** Why a formula or a rollup has no value here. */
   error?: FormulaErrorCode
+  /** What the button of a button property does. */
+  press?: () => Promise<void>
 }>()
 const { t } = useI18n()
 
@@ -53,7 +56,10 @@ const finish = (): void => {
 </script>
 
 <template>
-  <label v-if="property.type === 'checkbox'" class="flex min-h-8 items-center px-2">
+  <div v-if="property.type === 'button'" class="flex min-h-8 min-w-0 items-center px-2 py-0.5">
+    <BaseButton v-if="press" :property="property" :row-title="rowTitle" :editable="editable" :press="press" :tabindex="tabindex" />
+  </div>
+  <label v-else-if="property.type === 'checkbox'" class="flex min-h-8 items-center px-2">
     <input
       type="checkbox" data-cell :checked="value === true" :disabled="!canEdit" :tabindex="tabindex"
       :aria-label="`${property.name}: ${rowTitle}`" @change="save(($event.target as HTMLInputElement).checked || null, value)"

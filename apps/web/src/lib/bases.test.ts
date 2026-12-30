@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { BaseProperty, ViewConfig } from '@kawaii-wiki/core'
+import type { BaseProperty, DateInterval, ViewConfig } from '@kawaii-wiki/core'
 import {
   aggregateText, conditionsIn, dateValueText, groupText, itemsIn, newId, numberText, orderedColumns, settingsFromLink, starterProperties,
   valueAfterMove, valueForGroup, valueLabel, viewLink,
@@ -71,6 +71,12 @@ describe('groups', () => {
   test('are named by their value', () => {
     expect(groupText(property('select', { options }), 'b', none)).toBe('Done')
     expect(groupText(property('select', { options }), null, none)).toContain('Name')
+  })
+
+  test('of dates are named by how long they are, not only by their first day', () => {
+    const date = property('date')
+    expect(['day', 'week', 'month', 'year'].map((interval) => groupText(date, '2026-09-28', none, interval as DateInterval)))
+      .toEqual(['Sep 28, 2026', 'Week of Sep 28, 2026', 'September 2026', '2026'])
   })
 })
 

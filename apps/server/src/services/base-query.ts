@@ -11,6 +11,7 @@ import {
   type AppError,
   type BaseProperty,
   type BaseRow,
+  type DateInterval,
   type Filter,
   type Json,
   type Principal,
@@ -60,6 +61,8 @@ export interface PreparedQuery {
   readonly sorts: readonly Sort[]
   readonly groupBy: readonly string[]
   readonly aggregates: readonly Aggregate[]
+  /** How long the groups of a date are. Days, when not said. */
+  readonly groupDates?: DateInterval
   /** Only the rows of this group, one key for each level of `groupBy`. */
   readonly group: readonly (string | null)[] | null
   readonly cursor: string | null
@@ -265,7 +268,7 @@ export const createBaseQueryEngine = (
     }
     const inGroup = (rows: readonly Candidate[], level: number, key: string | null): Candidate[] => {
       const property = byId.get(query.groupBy[level]!)!
-      return rows.filter(({ row }) => groupKeysOf(row, property, context).includes(key))
+      return rows.filter(({ row }) => groupKeysOf(row, property, context, query.groupDates).includes(key))
     }
 
     type Draft = Omit<RowGroup, 'rows' | 'groups'> & { readonly rows: readonly Candidate[]; readonly groups?: readonly Draft[] }
@@ -277,7 +280,7 @@ export const createBaseQueryEngine = (
       const property = byId.get(query.groupBy[level]!)!
       const members = new Map<string | null, Candidate[]>()
       for (const candidate of rows) {
-        for (const key of groupKeysOf(candidate.row, property, context)) {
+        for (const key of groupKeysOf(candidate.row, property, context, query.groupDates)) {
           const list = members.get(key)
           if (list) list.push(candidate)
           else members.set(key, [candidate])
@@ -330,7 +333,8 @@ export const createBaseQueryEngine = (
       query: PreparedQuery,
       names: () => Promise<(type: string, id: string) => string>,
     ): Promise<Result<QueryOutcome, AppError>> {
-      const definition = createHash('sha256').update(JSON.stringify([query.baseId, query.filter, query.sorts, query.context.timeZone])).digest('base64url').slice(0, 12)
+      const interval = query.groupDates && query.groupDates !== 'day' ? [query.groupDates] : []
+      const definition = createHash('sha256').update(JSON.stringify([query.baseId, query.filter, query.sorts, query.context.timeZone, ...interval])).digest('base64url').slice(0, 12)
       const start = query.cursor === null ? null : decodeCursor(definition, query.cursor)
       if (query.cursor !== null && !start) return err(validationError('The cursor belongs to another query; start from the first page', 'cursor'))
       const deadline = Date.now() + limits.milliseconds

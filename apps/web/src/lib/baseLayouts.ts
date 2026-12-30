@@ -1,0 +1,143 @@
+/** What the list, gallery, calendar, timeline and chart views need to know about a Base and its rows. */
+import {
+  type BaseProperty,
+  type DateInterval,
+  type DateValue,
+  type Json,
+  type ViewConfig,
+  type ViewType,
+  addDays,
+  addMonths,
+  dayOf,
+  daysOf,
+  isDateProperty,
+  weekdayOf,
+} from '@kawaii-wiki/core'
+import type { BaseRowView } from './api'
+import type { MessageKey } from './i18n'
+import { valueIn } from './bases'
+
+export const viewTypeLabels: Readonly<Record<ViewType, MessageKey>> = {
+  table: 'baseTable', board: 'baseBoard', list: 'baseList', gallery: 'baseGallery', calendar: 'baseCalendar', timeline: 'baseTimeline', chart: 'baseChart',
+}
+
+export const intervalLabels: Readonly<Record<DateInterval, MessageKey>> = { day: 'baseByDay', week: 'baseByWeek', month: 'baseByMonth', year: 'baseByYear' }
+
+export const dateProperties = (properties: readonly BaseProperty[]): BaseProperty[] => properties.filter(isDateProperty)
+
+/** The date that places a row: the one of the view, or else the first that the Base has. */
+export const layoutDate = (config: ViewConfig, properties: readonly BaseProperty[]): BaseProperty | undefined => {
+  const dates = dateProperties(properties)
+  return dates.find(({ id }) => id === config.date) ?? dates.find(({ type }) => type === 'date') ?? dates[0]
+}
+export const layoutEndDate = (config: ViewConfig, properties: readonly BaseProperty[]): BaseProperty | undefined =>
+  dateProperties(properties).find(({ id }) => id === config.endDate)
+
+export const today = (timeZone: string): string => dayOf(Date.now(), timeZone)
+
+export const browserTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+
+export interface DayRange {
+  readonly from: string
+  readonly to: string
+}
+
+const monthStart = (day: string): string => `${day.slice(0, 7)}-01`
+
+/** The weeks, from Monday, that show the month of a day. */
+export const monthWeeks = (day: string): string[][] => {
+  const first = monthStart(day)
+  const after = addMonths(first, 1)
+  const weeks: string[][] = []
+  for (let monday = addDays(first, -weekdayOf(first)); monday < after; monday = addDays(monday, 7)) {
+    weeks.push(Array.from({ length: 7 }, (_, index) => addDays(monday, index)))
+  }
+  return weeks
+}
+
+export const calendarRange = (day: string): DayRange => {
+  const weeks = monthWeeks(day)
+  return { from: weeks[0]![0]!, to: weeks.at(-1)![6]! }
+}
+
+export type TimelineSpan = 'month' | 'quarter' | 'year'
+const SPAN_MONTHS: Readonly<Record<TimelineSpan, number>> = { month: 1, quarter: 3, year: 12 }
+export const timelineStep = (span: TimelineSpan): number => SPAN_MONTHS[span]
+
+export const timelineRange = (day: string, span: TimelineSpan): DayRange => {
+  const month = Number(day.slice(5, 7))
+  const first = span === 'month' ? monthStart(day)
+    : span === 'quarter' ? `${day.slice(0, 4)}-${String(month - ((month - 1) % 3)).padStart(2, '0')}-01`
+    : `${day.slice(0, 4)}-01-01`
+  return { from: first, to: addDays(addMonths(first, SPAN_MONTHS[span]), -1) }
+}
+
+/** The number of days from one day to another. */
+export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
+
+/** The first and last day of the date in a cell, as the reader sees them. */
+const cellDays = (value: Json, timeZone: string): readonly [string, string] | null => {
+  if (typeof value === 'number') {
+    const day = dayOf(value, timeZone)
+    return [day, day]
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  return daysOf(value as unknown as DateValue, timeZone)
+}
+
+/** The days that a row covers: those of its date, or from its date to its end date. `null`: it has no date. */
+export const rowDays = (row: BaseRowView, date: BaseProperty, end: BaseProperty | undefined, timeZone: string): DayRange | null => {
+  const starts = cellDays(valueIn(row, date), timeZone)
+  if (!starts) return null
+  const ends = end ? cellDays(valueIn(row, end), timeZone) : null
+  const to = ends ? ends[1] : starts[1]
+  return { from: starts[0], to: to < starts[0] ? starts[0] : to }
+}
+
+export interface NestedRow {
+  readonly row: BaseRowView
+  readonly depth: number
+}
+
+/**
+ * Rows with their sub-items below them, in the order of the view among siblings. A row whose parent is not
+ * shown stands at the top. Rows that lead back to each other are shown once each.
+ */
+export const nestRows = (rows: readonly BaseRowView[], parent: string | undefined): NestedRow[] => {
+  if (!parent) return rows.map((row) => ({ row, depth: 0 }))
+  const shown = new Set(rows.map(({ id }) => id))
+  const children = new Map<string, BaseRowView[]>()
+  const roots: BaseRowView[] = []
+  for (const row of rows) {
+    const up = (row.values[parent] as readonly string[] | undefined)?.[0]
+    if (up === undefined || up === row.id || !shown.has(up)) {
+      roots.push(row)
+      continue
+    }
+    const siblings = children.get(up)
+    if (siblings) siblings.push(row)
+    else children.set(up, [row])
+  }
+  const nested: NestedRow[] = []
+  const placed = new Set<string>()
+  const place = (start: BaseRowView): void => {
+    // A list instead of recursion, which a long chain would take too deep.
+    const open: NestedRow[] = [{ row: start, depth: 0 }]
+    while (open.length) {
+      const { row, depth } = open.pop()!
+      if (placed.has(row.id)) continue
+      placed.add(row.id)
+      nested.push({ row, depth })
+      const below = children.get(row.id) ?? []
+      for (let index = below.length - 1; index >= 0; index -= 1) open.push({ row: below[index]!, depth: depth + 1 })
+    }
+  }
+  roots.forEach(place)
+  // What leads in a ring has no top; it follows.
+  for (const row of rows) if (!placed.has(row.id)) place(row)
+  return nested
+}
+
+/** The property that names the parent of a row, or what a row waits for. */
+export const storingRole = (properties: readonly BaseProperty[], role: 'subitems' | 'dependencies'): BaseProperty | undefined =>
+  properties.find(({ type, config }) => type === 'relation' && config.relation?.role === role && config.relation.inverseOf === undefined)

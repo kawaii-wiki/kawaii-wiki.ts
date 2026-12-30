@@ -817,6 +817,31 @@ export const baseLinks = sqliteTable(
   ],
 )
 
+export const baseSettings = sqliteTable(
+  'base_settings',
+  {
+    baseId: text('base_id').primaryKey(),
+    locked: integer('locked', { mode: 'boolean' }).notNull(),
+    defaultTemplate: text('default_template'),
+  },
+)
+
+export const baseTemplates = sqliteTable(
+  'base_templates',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    name: text('name').notNull(),
+    title: text('title').notNull(),
+    content: text('content').notNull(),
+    cells: text('cells').notNull(),
+    position: text('position').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('base_templates_base_idx').on(t.baseId)],
+)
+
 export const searchOutbox = sqliteTable(
   'search_outbox',
   {

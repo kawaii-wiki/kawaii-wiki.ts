@@ -23,11 +23,17 @@ export const LINK_PROPERTY_TYPES = ['relation'] as const
 /** Types whose value is worked out when it is read, from what the reader may see. */
 export const COMPUTED_PROPERTY_TYPES = ['formula', 'rollup'] as const
 
-export const PROPERTY_TYPES = [...EDITABLE_PROPERTY_TYPES, ...LINK_PROPERTY_TYPES, ...COMPUTED_PROPERTY_TYPES, ...DERIVED_PROPERTY_TYPES] as const
+/** Types that hold no value: they do something to their row when they are pressed. */
+export const ACTION_PROPERTY_TYPES = ['button'] as const
+
+export const PROPERTY_TYPES = [
+  ...EDITABLE_PROPERTY_TYPES, ...LINK_PROPERTY_TYPES, ...COMPUTED_PROPERTY_TYPES, ...ACTION_PROPERTY_TYPES, ...DERIVED_PROPERTY_TYPES,
+] as const
 
 export type EditablePropertyType = (typeof EDITABLE_PROPERTY_TYPES)[number]
 export type DerivedPropertyType = (typeof DERIVED_PROPERTY_TYPES)[number]
 export type ComputedPropertyType = (typeof COMPUTED_PROPERTY_TYPES)[number]
+export type ActionPropertyType = (typeof ACTION_PROPERTY_TYPES)[number]
 export type PropertyType = (typeof PROPERTY_TYPES)[number]
 
 export const isEditableType = (type: string): type is EditablePropertyType =>
@@ -36,6 +42,8 @@ export const isDerivedType = (type: string): type is DerivedPropertyType =>
   (DERIVED_PROPERTY_TYPES as readonly string[]).includes(type)
 export const isComputedType = (type: string): type is ComputedPropertyType =>
   (COMPUTED_PROPERTY_TYPES as readonly string[]).includes(type)
+export const isActionType = (type: string): type is ActionPropertyType =>
+  (ACTION_PROPERTY_TYPES as readonly string[]).includes(type)
 export const isPropertyType = (type: string): type is PropertyType => (PROPERTY_TYPES as readonly string[]).includes(type)
 
 export const OPTION_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'] as const
@@ -70,6 +78,7 @@ export interface PropertyConfig {
   readonly relation?: RelationConfig
   readonly formula?: StoredFormula
   readonly rollup?: RollupConfig
+  readonly button?: ButtonConfig
 }
 
 export interface RelationConfig {
@@ -79,7 +88,40 @@ export interface RelationConfig {
   readonly inverse?: string
   /** Set on the side that only shows the links: the property that stores them. */
   readonly inverseOf?: string
+  /** What the two sides of a two-way relation of a Base with itself mean. */
+  readonly role?: RelationRole
 }
+
+/**
+ * `subitems`: the storing side names the one parent of a row, the other side its sub-items.
+ * `dependencies`: the storing side names what a row waits for, the other side what waits for it.
+ * Neither may lead back to the row it started from.
+ */
+export const RELATION_ROLES = ['subitems', 'dependencies'] as const
+export type RelationRole = (typeof RELATION_ROLES)[number]
+
+/** Values of a button that are only known when it is pressed. */
+export const BUTTON_TOKENS = ['today', 'now', 'me'] as const
+export type ButtonToken = (typeof BUTTON_TOKENS)[number]
+
+export type ButtonAction =
+  /** Writes a value into the row of the button. `null` empties the cell. */
+  | { readonly type: 'set'; readonly property: string; readonly value: Json; readonly token?: ButtonToken }
+  /** Creates a row, from a template of its Base if one is named. */
+  | {
+    readonly type: 'add_row'
+    readonly base: string
+    readonly template?: string
+    readonly title?: string
+    /** A relation of that Base to this one, which the new row is linked to the row of the button through. */
+    readonly link?: string
+  }
+
+export interface ButtonConfig {
+  readonly actions: readonly ButtonAction[]
+}
+
+export const BUTTON_LIMITS = { actions: 10, title: 200 } as const
 
 export interface RollupConfig {
   /** A relation of the same Base. */

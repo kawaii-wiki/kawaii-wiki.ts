@@ -837,6 +837,31 @@ export const baseLinks = mysqlTable(
   ],
 )
 
+export const baseSettings = mysqlTable(
+  'base_settings',
+  {
+    baseId: varchar('base_id', { length: 255 }).primaryKey(),
+    locked: boolean('locked').notNull(),
+    defaultTemplate: varchar('default_template', { length: 255 }),
+  },
+)
+
+export const baseTemplates = mysqlTable(
+  'base_templates',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    title: text('title').notNull(),
+    content: longtext('content').notNull(),
+    cells: longtext('cells').notNull(),
+    position: varchar('position', { length: 255 }).notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_templates_base_idx').on(t.baseId)],
+)
+
 export const searchOutbox = mysqlTable(
   'search_outbox',
   {

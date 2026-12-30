@@ -66,7 +66,9 @@ const read = (chosen?: CsvDelimiter): void => {
   }
   table.value = parsed.value
   delimiter.value = parsed.value.delimiter
-  targets.value = guessTargets(parsed.value, props.base.properties, format.value)
+  // A locked Base gets no new properties, so no column is offered for one.
+  const guessed = guessTargets(parsed.value, props.base.properties, format.value)
+  targets.value = props.base.locked ? guessed.map((target) => target.startsWith('new:') ? '' : target) : guessed
 }
 const choose = async (event: Event): Promise<void> => {
   const input = (event.target as HTMLInputElement).files?.[0]
@@ -170,7 +172,7 @@ const close = (): void => {
                     <optgroup v-if="properties.length" :label="t('baseImportExisting')">
                       <option v-for="property in properties" :key="property.id" :value="`property:${property.id}`" :disabled="isTaken(`property:${property.id}`, column)">{{ property.name }}</option>
                     </optgroup>
-                    <optgroup :label="t('baseImportNew')"><option v-for="type in NEW_TYPES" :key="type" :value="`new:${type}`">{{ typeLabel(type) }}</option></optgroup>
+                    <optgroup v-if="!base.locked" :label="t('baseImportNew')"><option v-for="type in NEW_TYPES" :key="type" :value="`new:${type}`">{{ typeLabel(type) }}</option></optgroup>
                   </select>
                 </td>
               </tr>

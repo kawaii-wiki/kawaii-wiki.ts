@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** The settings of a relation, or of a rollup over one. */
 import { computed, ref, shallowRef, watch } from 'vue'
-import { type BaseProperty, type FormulaType, type RollupFunction, formulaTypeOf, rollupsFor } from '@kawaii-wiki/core'
+import { type BaseProperty, type FormulaType, type RelationRole, type RollupFunction, RELATION_ROLES, formulaTypeOf, rollupsFor } from '@kawaii-wiki/core'
 import { Api, type BaseDetail, type BaseSummary } from '@/lib/api'
 import { rollupLabels, titleProperty } from '@/lib/bases'
 import { friendlyError } from '@/lib/friendlyErrors'
@@ -26,6 +26,13 @@ const linkedName = ref('')
 const twoWay = ref(true)
 const inverseName = ref('')
 const multiple = ref(props.property?.config.multiple !== false)
+/** Sub-items and dependencies are two-way relations of a Base with itself. */
+const role = ref<RelationRole | ''>(props.property?.config.relation?.role ?? '')
+const roleLabels = { subitems: 'baseUseSubitems', dependencies: 'baseUseDependencies' } as const
+const inverseDefaults = { subitems: 'baseSubItems', dependencies: 'baseBlocking' } as const
+const rolesUsed = computed(() => new Set(props.base.properties.map(({ config }) => config.relation?.role)))
+const canHaveRole = computed(() => !props.property && linked.value === props.base.id)
+watch(canHaveRole, (can) => { if (!can && !props.property) role.value = '' })
 
 // ── Rollup ───────────────────────────────────────────────────────────────────
 const relations = computed(() => props.base.properties.filter(({ type }) => type === 'relation'))
@@ -75,9 +82,12 @@ else watch(through, () => void loadTargets(), { immediate: true })
 
 const config = computed<Record<string, unknown>>(() => {
   if (props.type === 'rollup') return { rollup: { relation: through.value, target: target.value, function: calculation.value } }
-  const relation = props.property
-    ? { base: linked.value }
-    : { base: linked.value, twoWay: twoWay.value, ...(twoWay.value && inverseName.value.trim() ? { inverseName: inverseName.value.trim() } : {}) }
+  if (props.property) return { relation: { base: linked.value }, multiple: multiple.value }
+  if (role.value) {
+    const relation = { base: linked.value, twoWay: true, role: role.value, inverseName: inverseName.value.trim() || t(inverseDefaults[role.value]) }
+    return { relation, multiple: role.value === 'dependencies' }
+  }
+  const relation = { base: linked.value, twoWay: twoWay.value, ...(twoWay.value && inverseName.value.trim() ? { inverseName: inverseName.value.trim() } : {}) }
   return { relation, multiple: multiple.value }
 })
 watch(config, (next) => emit('update:modelValue', next), { immediate: true })
@@ -93,13 +103,20 @@ watch(config, (next) => emit('update:modelValue', next), { immediate: true })
           <option v-for="item in bases" :key="item.id" :value="item.id">{{ item.name }} (/{{ item.page.path }})</option>
         </select>
       </FormField>
-      <label class="flex items-center gap-2 text-sm"><input v-model="twoWay" type="checkbox" />{{ t('baseTwoWay') }}</label>
-      <FormField v-if="twoWay" :label="t('baseInverseName')" for-id="base-property-inverse">
-        <input id="base-property-inverse" v-model="inverseName" class="input" :placeholder="base.name" maxlength="100" />
+      <FormField v-if="canHaveRole" :label="t('baseUseAs')" :hint="role ? t(role === 'subitems' ? 'baseUseSubitemsHint' : 'baseUseDependenciesHint') : undefined" for-id="base-property-role">
+        <select id="base-property-role" v-model="role" class="input">
+          <option value="">{{ t('baseUseLink') }}</option>
+          <option v-for="item in RELATION_ROLES" :key="item" :value="item" :disabled="rolesUsed.has(item)">{{ t(roleLabels[item]) }}</option>
+        </select>
+      </FormField>
+      <label v-if="!role" class="flex items-center gap-2 text-sm"><input v-model="twoWay" type="checkbox" />{{ t('baseTwoWay') }}</label>
+      <FormField v-if="twoWay || role" :label="t('baseInverseName')" for-id="base-property-inverse">
+        <input id="base-property-inverse" v-model="inverseName" class="input" :placeholder="role ? t(inverseDefaults[role]) : base.name" maxlength="100" />
       </FormField>
     </template>
     <p v-if="property?.config.relation?.inverse || property?.config.relation?.inverseOf" class="text-sm text-[var(--c-text-muted)]">{{ t('baseTwoWayNote') }}</p>
-    <label class="flex items-center gap-2 text-sm"><input v-model="multiple" type="checkbox" />{{ t('baseAllowSeveral') }}</label>
+    <p v-if="property?.config.relation?.role" class="text-sm text-[var(--c-text-muted)]">{{ t(roleLabels[property.config.relation.role]) }}</p>
+    <label v-else-if="!role" class="flex items-center gap-2 text-sm"><input v-model="multiple" type="checkbox" />{{ t('baseAllowSeveral') }}</label>
   </template>
   <p v-else-if="!relations.length" class="text-sm text-[var(--c-text-muted)]">{{ t('baseRollupNeedsRelation') }}</p>
   <template v-else>
