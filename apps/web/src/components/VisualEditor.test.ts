@@ -11,6 +11,7 @@ describe('VisualEditor', () => {
       props: { modelValue: '# Title\n\nParagraph with **bold** text.\n' },
       attachTo: document.body,
     })
+    await flushPromises()
 
     const editable = wrapper.find('[contenteditable="true"]')
     expect(editable.find('h1').text()).toBe('Title')
@@ -45,6 +46,7 @@ describe('VisualEditor', () => {
       },
       attachTo: document.body,
     })
+    await flushPromises()
 
     const editable = wrapper.find('[contenteditable="true"]')
     const rawBlocks = editable.findAll('[data-md-block="raw"]')
@@ -71,6 +73,7 @@ describe('VisualEditor', () => {
     const mentions = vi.spyOn(Api, 'mentions').mockResolvedValue({ users: [{ id, name: 'Rita' }], pages: [] })
     const VisualEditor = (await import('./VisualEditor.vue')).default
     const wrapper = mount(VisualEditor, { props: { modelValue: 'Ask @Ri today\n', mentionPath: 'docs/deploy' }, attachTo: document.body })
+    await flushPromises()
     const editable = wrapper.get('[contenteditable="true"]')
     caretAt(editable.element.querySelector('p')!.firstChild!, 'Ask @Ri'.length)
     await editable.trigger('input')
@@ -107,6 +110,7 @@ describe('VisualEditor', () => {
     const blocks = blocksOf(page)
     const VisualEditor = (await import('./VisualEditor.vue')).default
     const wrapper = mount(VisualEditor, { props: { modelValue: page, comments: { blocks, marks: [] } }, attachTo: document.body })
+    await flushPromises()
     const editor = wrapper.vm as unknown as CommentableEditor
     const pieces: Text[] = []
     const walker = document.createTreeWalker(wrapper.get('[contenteditable="true"]').element, NodeFilter.SHOW_TEXT)

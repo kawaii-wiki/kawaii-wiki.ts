@@ -13,6 +13,9 @@ All syntax on this page is version 1. A comment or an image title names its
 version (`v=1`); `:status`, `:date` and the `embed` fence carry none. A reader
 that meets a version or a setting that it does not know shows the text as it is
 written and guesses nothing, so a later version can be told apart by adding one.
+A width for a column that does not exist, or a colour where no cell begins, is
+applied as far as it fits; the visual editor shows such a table or columns as
+their source, so that saving keeps what was written.
 
 ## Tables
 
@@ -120,7 +123,9 @@ history of a page shows.
   Their licences are served with them, as `excalidraw/fonts/LICENSE.txt` under
   `/ui/` (source: `apps/web/plugins/excalidraw-fonts.LICENSE.txt`). Liberation
   Sans is not among them, because the version that Excalidraw ships is not under
-  the SIL Open Font License; text set in it shows in Assistant.
+  the SIL Open Font License; text set in it shows in Assistant. Web pages and
+  HTML cannot be put into a sketch: elements that would be drawn as frames are
+  removed from a file that is opened and from what is pasted or dropped.
 - **Draw.io** is off until an administrator sets **Admin → Appearance → Draw.io
   address**. The diagram that is edited is sent to that editor, so use one you
   trust, such as your own copy of Draw.io or `https://embed.diagrams.net/`. The
@@ -152,9 +157,11 @@ change is shown as its Markdown source, and the editor says how many there are.
 
 Pasting from a web page, a document or a spreadsheet keeps headings, lists,
 links, marks, code, quotes, pictures from the web and tables with their merged
-cells and backgrounds. The editor says what a paste left out: text colours and
-styles, tables inside tables, pictures that are not on the web, blocks inside
-cells, and other embedded content.
+cells and backgrounds. What is copied from a page of this wiki keeps the colours
+of its labels and the colours and widths of its tables and columns. The editor
+says what a paste left out: text colours and styles, tables inside tables,
+pictures that are not on the web, blocks inside cells, table columns after the
+702nd, and other embedded content. Dropped text is read the same way.
 
 In shared editing (the Markdown editor), undo takes back your own changes and
 leaves what others typed.

@@ -1,5 +1,6 @@
 import { computed, onMounted, ref } from 'vue'
 import {
+  cachedMarkdownFeatureSettings,
   defaultMarkdownFeatureSettings,
   loadMarkdownFeatureSettings,
   rendererForMarkdownFeatures,
@@ -7,13 +8,17 @@ import {
 } from '@/lib/markdownEnhance'
 
 export function useMarkdownFeatures() {
-  const markdownFeatures = ref<MarkdownFeatureSettings>({ ...defaultMarkdownFeatureSettings })
+  const known = cachedMarkdownFeatureSettings()
+  const markdownFeatures = ref<MarkdownFeatureSettings>({ ...(known ?? defaultMarkdownFeatureSettings) })
+  /** False until the site's settings are here, or are known not to come. */
+  const featuresReady = ref(known !== null)
 
   onMounted(async () => {
     markdownFeatures.value = await loadMarkdownFeatureSettings()
+    featuresReady.value = true
   })
 
   const markdownRenderer = computed(() => rendererForMarkdownFeatures(markdownFeatures.value))
 
-  return { markdownFeatures, markdownRenderer }
+  return { markdownFeatures, markdownRenderer, featuresReady }
 }

@@ -2196,5 +2196,6 @@ export const ja = {
   pasteNestedTables: '表の中の表',
   pasteImages: 'ウェブ上にない画像',
   pasteCellBlocks: '表のセル内の箇条書きや改行',
+  pasteColumns: '702列目より後の表の列',
   pasteOther: 'フォームや動画などの埋め込み内容',
 } as const satisfies LocaleMessages

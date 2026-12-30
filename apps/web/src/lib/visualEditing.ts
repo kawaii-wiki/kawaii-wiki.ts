@@ -51,17 +51,16 @@ const emptyParagraph = (): HTMLParagraphElement => {
 const isEmptyParagraph = (element: Element): boolean =>
   element.tagName === 'P' && !element.textContent?.replace(/\u200b/g, '').trim() && !element.querySelector('img, time, .kw-status, a')
 
-/** The block that holds a place, and the element that holds blocks like it. */
-const blockAt = (root: HTMLElement, range: Range | null): { container: Element; block: Element | null } => {
+/** The block, or the loose text, that holds a place, and the element that holds blocks like it. */
+const blockAt = (root: HTMLElement, range: Range | null): { container: Element; block: ChildNode | null } => {
   const element = range && elementOf(range.startContainer)
   if (!range || !element || !root.contains(element)) return { container: root, block: null }
   const container = closestIn(root, element, CONTAINERS) ?? root
-  if (element === container) {
-    const near = container.childNodes[Math.max(0, range.startOffset - 1)]
-    return { container, block: near instanceof Element ? near : null }
+  if (range.startContainer === container) {
+    return { container, block: container.childNodes[Math.max(0, range.startOffset - 1)] ?? null }
   }
-  let block = element
-  while (block.parentElement && block.parentElement !== container) block = block.parentElement
+  let block = range.startContainer as ChildNode
+  while (block.parentNode && block.parentNode !== container) block = block.parentNode as ChildNode
   return { container, block }
 }
 
@@ -75,7 +74,7 @@ export const insertBlocks = (root: HTMLElement, range: Range | null, html: strin
   const added = [...template.content.children]
   if (!added.length) return null
   const { container, block } = blockAt(root, range)
-  if (block && isEmptyParagraph(block)) block.replaceWith(...added)
+  if (block instanceof Element && isEmptyParagraph(block)) block.replaceWith(...added)
   else if (block) block.after(...added)
   else container.append(...added)
   const last = added.at(-1)!

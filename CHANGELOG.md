@@ -37,6 +37,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - In shared editing, undo takes back your own changes only, not what others
   typed.
+- With formulas turned on, saving a page from the visual editor no longer
+  rewrites them.
 
 ## [1.6.1] - 2026-12-30
 

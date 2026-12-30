@@ -1,6 +1,9 @@
 /** The blocks of the visual editor, worked with the keyboard. */
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, test } from 'vitest'
+import AssetPicker from './AssetPicker.vue'
+import EditorToolbar from './EditorToolbar.vue'
+import RichBlockDialogs from './RichBlockDialogs.vue'
 import VisualEditor from './VisualEditor.vue'
 
 const TABLE = 'Before\n\n| a | b |\n| --- | --- |\n| c | d |\n\nAfter\n'
@@ -31,6 +34,24 @@ const open = (modelValue: string) => {
     await flushPromises()
   }
   return { wrapper, editor, markdown, caretIn, caretText, press, tool }
+}
+
+/** An editor in which nobody has clicked yet. */
+const untouched = async (modelValue: string) => {
+  document.getSelection()!.removeAllRanges()
+  const opened = open(modelValue)
+  await flushPromises()
+  return opened
+}
+
+/** A paste or a drop of HTML; `defaultPrevented` says that the browser did not put it in itself. */
+const transfer = async (target: Element, type: 'paste' | 'drop', html: string, text = ''): Promise<boolean> => {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  const data = { getData: (kind: string) => (kind === 'text/html' ? html : kind === 'text/plain' ? text : ''), files: [], items: [], types: ['text/html'] }
+  Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: data })
+  target.dispatchEvent(event)
+  await flushPromises()
+  return event.defaultPrevented
 }
 
 describe('blocks of the visual editor', () => {
@@ -132,6 +153,67 @@ describe('blocks of the visual editor', () => {
     expect(event.defaultPrevented).toBe(true)
     expect(markdown()).toBe('Start\n\n<!-- kw:table v=1 header=none -->\n| Sales | < |\n| --- | --- |\n| Q1 | 10 |\n')
     expect(wrapper.get('[role="alert"]').text()).toBe('Pasted without: text colours and styles.')
+  })
+
+  test.each([
+    ['', null, '![cat](/assets/cat.png)', '![cat](/assets/cat.png)\n'],
+    ['Existing\n', null, '![cat](/assets/cat.png)', 'Existing\n\n![cat](/assets/cat.png)\n'],
+    ['Existing\n', null, '[report.pdf](/assets/report.pdf)', 'Existing\n\n[report.pdf](/assets/report.pdf)\n'],
+    ['one\n\ntwo\n', 1, '![cat](/assets/cat.png)', 'one\n\n![cat](/assets/cat.png)\n\ntwo\n'],
+    ['one\n\ntwo\n', 1, '[report.pdf](/assets/report.pdf)', 'one\n\n[report.pdf](/assets/report.pdf)\n\ntwo\n'],
+  ] as const)('saves a file that was inserted outside of any block (%j, %s, %s)', async (source, between, inserted, saved) => {
+    const { wrapper, editor, markdown } = await untouched(source)
+    if (between !== null) {
+      const range = document.createRange()
+      range.setStart(editor.element, between)
+      document.getSelection()!.addRange(range)
+    }
+    wrapper.findComponent(AssetPicker).vm.$emit('insert', inserted)
+    await flushPromises()
+    expect(markdown()).toBe(saved)
+  })
+
+  test.each([
+    ['status', ':status[Done]{color=green}'],
+    ['date', ':date[2026-12-30]'],
+  ])('saves a %s that was inserted before the text was clicked', async (id, inserted) => {
+    const { wrapper, markdown } = await untouched('Existing\n')
+    const actions = wrapper.findComponent(EditorToolbar).props('actions') as readonly { id: string; run: () => void }[]
+    actions.find((action) => action.id === id)!.run()
+    await flushPromises()
+    ;(wrapper.findComponent(RichBlockDialogs).props('request') as { apply: (markdown: string) => void }).apply(inserted)
+    await flushPromises()
+    expect(markdown()).toBe(`Existing\n\n${inserted}\n`)
+  })
+
+  test('takes in pasted HTML itself, even when nothing of it can be kept', async () => {
+    const { wrapper, editor, markdown, caretIn } = open('Start\n')
+    await caretIn('p', 5)
+    expect(await transfer(editor.element, 'paste', '<iframe></iframe>', ' & <more>')).toBe(true)
+    expect(editor.element.querySelector('iframe, more')).toBeNull()
+    expect(markdown()).toBe('Start & <more>\n')
+    expect(wrapper.get('[role="alert"]').text()).toContain('Pasted without')
+  })
+
+  test('takes in dropped HTML itself, and leaves moving its own text to the browser', async () => {
+    const { editor, markdown, caretIn } = open('Start\n')
+    await caretIn('p', 5)
+    expect(await transfer(editor.element, 'drop', '<p><strong>bold</strong></p>')).toBe(true)
+    expect(markdown()).toContain('**bold**')
+
+    editor.element.querySelector('p')!.dispatchEvent(new Event('dragstart', { bubbles: true }))
+    expect(await transfer(editor.element, 'drop', '<p>moved</p>')).toBe(false)
+  })
+
+  test.each([
+    '<!-- kw:table v=1 sort=A -->\n| a |\n| --- |\n| b |\n',
+    '<!-- kw:table v=1 bg=A9:red -->\n| a |\n| --- |\n| b |\n',
+    '<!-- kw:table v=1 widths=50,50 -->\n| a | b | c |\n| --- | --- | --- |\n| d | e | f |\n',
+    '<!-- kw:columns v=1 widths=2,1,1 -->\n\na\n\n<!-- kw:column -->\n\nb\n\n<!-- /kw:columns -->\n',
+  ])('keeps settings that it cannot write back (%j)', async (source) => {
+    const { editor, markdown } = await untouched(source)
+    await editor.trigger('input')
+    expect(markdown()).toBe(source)
   })
 
   test('says which parts it shows as source so that saving keeps them', async () => {

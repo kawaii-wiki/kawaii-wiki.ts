@@ -23,6 +23,7 @@ import {
   serializeTableGrid,
   splitTableRow,
   statusMarkdown,
+  tableSettingsFit,
   type ColumnInput,
   type TableGrid,
 } from '@kawaii-wiki/core'
@@ -146,6 +147,9 @@ const imageHtml = (alt: string, target: string): string => {
   return `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${title === null ? '' : ` title="${escapeAttr(title)}"`} />`
 }
 
+/** An address that a browser would run instead of opening. It reads past tabs and line breaks, so this does too. */
+const runs = (address: string): boolean => /^(?:javascript|vbscript|data):/i.test(address.replace(/[\u0000-\u0020]/g, ''))
+
 /** A status or a date is one piece that the cursor passes as a whole. */
 const chipHtml = (rest: string, features: MarkdownFeatureSettings): { html: string; length: number } | null => {
   const status = matchStatus(rest)
@@ -186,7 +190,7 @@ const inlineToHtml = (markdown: string, features: MarkdownFeatureSettings): stri
     }
 
     const link = rest.match(/^\[([^\]]+)\]\(([^)]+)\)/)
-    if (link) {
+    if (link && !runs(link[2] ?? '')) {
       html += `<a href="${escapeAttr(link[2] ?? '')}">${inlineToHtml(link[1] ?? '', features)}</a>`
       index += link[0].length
       continue
@@ -257,13 +261,15 @@ const embedHtml = (source: string, features: MarkdownFeatureSettings): string =>
 interface TableSource {
   readonly grid: TableGrid
   readonly end: number
-  /** Whether a row holds more than the table shows. */
-  readonly overfull: boolean
+  /** Whether writing the table back would lose something: cells beyond the header, or settings of its comment. */
+  readonly asSource: boolean
 }
 
 const tableAt = (lines: readonly string[], index: number): TableSource | null => {
   const settings = parseTableDirective(lines[index] ?? '')
-  const start = settings ? index + 1 : index
+  // A comment about a table with something unknown in it stays with its table.
+  const unknown = !settings && /^<!--\s*kw:table\b/.test((lines[index] ?? '').trim())
+  const start = settings || unknown ? index + 1 : index
   if (!isPipeRow(lines[start] ?? '') || !isTableDelimiterRow(lines[start + 1] ?? '')) return null
   const header = splitTableRow(lines[start]!)
   const delimiter = splitTableRow(lines[start + 1]!)
@@ -277,7 +283,8 @@ const tableAt = (lines: readonly string[], index: number): TableSource | null =>
     rows.push(Array.from({ length: header.length }, (_, column) => cells[column] ?? ''))
     end += 1
   }
-  return { grid: gridFromRows(rows, delimiter.map(alignOfDelimiter), settings), end, overfull }
+  const grid = gridFromRows(rows, delimiter.map(alignOfDelimiter), settings)
+  return { grid, end, asSource: overfull || unknown || (settings !== null && !tableSettingsFit(grid, settings)) }
 }
 
 const columnsAt = (lines: readonly string[], index: number): ReturnType<typeof readColumns> =>
@@ -339,6 +346,7 @@ const pieceAt = (lines: readonly string[], index: number, features: MarkdownFeat
 
   const columns = columnsAt(lines, index)
   if (columns) {
+    if (!columns.widthsFit) return { end: columns.end, html: rawBlockHtml(source(columns.end), true) }
     const parts = columns.parts.map(([from, to], column) => {
       const width = columns.widths[column]!
       return `<div class="kw-column" style="--kw-width:${width}" data-width="${width}">${blocksHtml(lines.slice(from, to).join('\n'), features)}</div>`
@@ -355,7 +363,7 @@ const pieceAt = (lines: readonly string[], index: number, features: MarkdownFeat
   const table = tableAt(lines, index)
   if (table) {
     const cell = (markdown: string): string => inlineToHtml(markdown.replace(/^\\([<^])$/, '$1'), features)
-    return { end: table.end, html: table.overfull ? rawBlockHtml(source(table.end), true) : tableHtml(table.grid, cell) }
+    return { end: table.end, html: table.asSource ? rawBlockHtml(source(table.end), true) : tableHtml(table.grid, cell) }
   }
 
   const list = isListItem(line)
@@ -471,6 +479,35 @@ const rawMarkdown = (node: HTMLElement): string => {
   return source !== undefined && text === source.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n') ? source : text
 }
 
+const BLOCK_ELEMENT = /^(?:h[1-6]|p|ul|ol|li|table|pre|blockquote|div|aside|section|article|figure|hr)$/i
+
+const inLine = (node: ChildNode): boolean =>
+  node.nodeType === Node.TEXT_NODE || (node instanceof Element && !BLOCK_ELEMENT.test(node.tagName))
+
+/**
+ * The Markdown of each block among these. Text, pictures, links and labels that
+ * stand between blocks, where typing and inserting can put them, are one
+ * paragraph together.
+ */
+const blocksMarkdown = (nodes: readonly ChildNode[]): string[] => {
+  const blocks: string[] = []
+  let line: ChildNode[] = []
+  const flush = (): void => {
+    blocks.push(inlineMarkdown(line).trim())
+    line = []
+  }
+  for (const node of nodes) {
+    if (node.nodeType === Node.COMMENT_NODE) continue
+    if (inLine(node)) line.push(node)
+    else {
+      flush()
+      blocks.push(nodeMarkdown(node))
+    }
+  }
+  flush()
+  return blocks.filter((block) => block.trim().length > 0)
+}
+
 const columnsOf = (container: Element): ColumnInput[] => {
   const columns: Array<{ nodes: ChildNode[]; width: number }> = []
   // What a browser puts between the columns goes into the column before it.
@@ -483,9 +520,9 @@ const columnsOf = (container: Element): ColumnInput[] => {
   return columns.map(({ nodes: [column, ...rest], width }, index) => ({
     width,
     markdown: [
-      ...(index === 0 ? stray.map(nodeMarkdown) : []),
+      ...(index === 0 ? blocksMarkdown(stray) : []),
       childrenMarkdown(column as Element),
-      ...rest.map(nodeMarkdown),
+      ...blocksMarkdown(rest),
     ].filter((block) => block.trim()).join('\n\n'),
   }))
 }
@@ -537,19 +574,12 @@ const blockMarkdown = (node: Element): string => {
   return inlineMarkdown(node.childNodes).trim()
 }
 
-const isBlockElement = (element: Element): boolean =>
-  /^(h[1-6]|p|ul|ol|table|pre|blockquote|div|aside)$/i.test(element.tagName)
+const isBlockElement = (element: Element): boolean => BLOCK_ELEMENT.test(element.tagName)
 
-const nodeMarkdown = (node: ChildNode): string => {
-  if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? '').trim()
-  return node instanceof Element ? blockMarkdown(node).trimEnd() : ''
-}
+const nodeMarkdown = (node: ChildNode): string =>
+  node instanceof Element ? blockMarkdown(node).trimEnd() : ''
 
-const childrenMarkdown = (root: ParentNode): string =>
-  Array.from(root.childNodes)
-    .map(nodeMarkdown)
-    .filter((block) => block.trim().length > 0)
-    .join('\n\n')
+const childrenMarkdown = (root: ParentNode): string => blocksMarkdown(Array.from(root.childNodes)).join('\n\n')
 
 /** The Markdown of what stands in a line, such as in a cell of a table. */
 export const inlineDomToMarkdown = (element: Element): string => inlineMarkdown(element.childNodes)

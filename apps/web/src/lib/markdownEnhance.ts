@@ -51,10 +51,17 @@ export const setMarkdownFeatureSettings = (settings: PublicSettings | MarkdownFe
   return cachedSettings
 }
 
+/** The settings that are already here, or null before the first answer of the server. */
+export const cachedMarkdownFeatureSettings = (): MarkdownFeatureSettings | null => cachedSettings
+
 export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSettings> => {
   if (cachedSettings) return cachedSettings
   if (import.meta.env.MODE === 'test') return defaultMarkdownFeatureSettings
-  pendingSettings ??= Api.publicSettings().then(setMarkdownFeatureSettings).catch(() => defaultMarkdownFeatureSettings)
+  pendingSettings ??= Api.publicSettings().then(setMarkdownFeatureSettings).catch(() => {
+    // Asked again the next time.
+    pendingSettings = null
+    return defaultMarkdownFeatureSettings
+  })
   return pendingSettings
 }
 

@@ -56,6 +56,8 @@ const notice = ref('')
 const announcement = ref('')
 let lastEmitted = ''
 let savedImageInsertRange: Range | null = null
+/** Whether the page was changed here since it was last drawn from its Markdown. */
+let edited = false
 const { t } = useI18n()
 const dialogs = useDialogs()
 const history = createEditHistory()
@@ -94,6 +96,9 @@ const rich = useRichBlocks({
   },
 })
 const features = (): typeof rich.markdownFeatures.value => rich.markdownFeatures.value
+// A page drawn without the site's settings can be written back with another meaning, so it
+// cannot be changed before they are here.
+const ready = rich.featuresReady
 
 const currentMarkdown = (): string => {
   return editor.value ? editableDomToMarkdown(editor.value) : ''
@@ -112,10 +117,12 @@ function renderFromMarkdown(markdown: string): void {
   context.value = NO_CONTEXT
   notice.value = ''
   history.reset(snapshot())
+  edited = false
 }
 
 function publish(): void {
   const markdown = currentMarkdown()
+  edited = true
   lastEmitted = markdown
   emit('update:modelValue', markdown)
   sourceParts.value = editor.value ? sourceFallbacks(editor.value) : 0
@@ -870,13 +877,27 @@ function restoreImageInsertRange(): void {
   savedImageInsertRange = null
 }
 
+/** A picture gets a paragraph of its own, with a line to go on writing in after it. */
 function insertImage(url: string, alt: string): void {
+  const root = editor.value
+  if (!root) return
   restoreImageInsertRange()
-  insertHtml(`<img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}" />`)
+  const image = `<img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}" />`
+  // In a cell, an item or a heading it stands in the line.
+  if (closestIn(root, window.getSelection()?.anchorNode, 'td, th, li, h1, h2, h3, h4, h5, h6')) {
+    insertHtml(image)
+    return
+  }
+  const paragraph = insertBlocks(root, selectionRangeInEditor(), `<p>${image}</p><p><br></p>`)
+  if (!paragraph) return
+  root.focus()
+  placeCaret(paragraph.nextElementSibling ?? paragraph)
+  syncFromDom()
+  updateContext()
 }
 
 const PASTE_LOSSES: Readonly<Record<PasteLoss, MessageKey>> = {
-  styles: 'pasteStyles', 'nested-tables': 'pasteNestedTables', images: 'pasteImages', 'cell-blocks': 'pasteCellBlocks', other: 'pasteOther',
+  styles: 'pasteStyles', 'nested-tables': 'pasteNestedTables', images: 'pasteImages', 'cell-blocks': 'pasteCellBlocks', columns: 'pasteColumns', other: 'pasteOther',
 }
 
 /** Markdown that stands for more than words in a line. */
@@ -893,19 +914,51 @@ function insertPasted(markdown: string, lost: readonly PasteLoss[]): void {
   notice.value = losses.size ? t('pastedWithout', { what: [...losses].map((loss) => t(PASTE_LOSSES[loss])).join(', ') }) : ''
 }
 
+/** Source and titles take text only. */
+const takesTextOnly = (): boolean => Boolean(closestIn(editor.value!, window.getSelection()?.anchorNode, 'pre, [data-callout-title]'))
+
+function insertPlainText(text: string): void {
+  const selection = window.getSelection()
+  if (!takesTextOnly()) {
+    if (text) insertHtml(escapeHtml(text).replace(/\r?\n/g, '<br>'))
+    return
+  }
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  range.insertNode(document.createTextNode(text))
+  range.collapse(false)
+  syncFromDom()
+}
+
+/**
+ * Puts in what pasted or dropped HTML stands for. None of the HTML itself enters
+ * the editor, so the caller has to keep the browser from doing it on its own.
+ */
+function insertForeignHtml(html: string, text: string): void {
+  if (takesTextOnly()) {
+    insertPlainText(text)
+    return
+  }
+  const { markdown, lost } = htmlToMarkdown(html)
+  if (markdown) {
+    insertPasted(markdown, lost)
+    return
+  }
+  insertPlainText(text)
+  notice.value = lost.length ? t('pastedWithout', { what: lost.map((loss) => t(PASTE_LOSSES[loss])).join(', ') }) : ''
+}
+
 function onPaste(event: ClipboardEvent): void {
-  if (handleImagePaste(event)) return
-  const root = editor.value!
-  const data = event.clipboardData
-  // Source and titles take text only.
-  if (closestIn(root, window.getSelection()?.anchorNode, 'pre, [data-callout-title]')) {
+  if (!ready.value) {
     event.preventDefault()
-    const selection = window.getSelection()!
-    const range = selection.getRangeAt(0)
-    range.deleteContents()
-    range.insertNode(document.createTextNode(data?.getData('text/plain') ?? ''))
-    range.collapse(false)
-    syncFromDom()
+    return
+  }
+  if (handleImagePaste(event)) return
+  const data = event.clipboardData
+  if (takesTextOnly()) {
+    event.preventDefault()
+    insertPlainText(data?.getData('text/plain') ?? '')
     return
   }
   const url = clipboardHttpUrl(data)
@@ -916,14 +969,38 @@ function onPaste(event: ClipboardEvent): void {
   }
   const html = data?.getData('text/html')
   if (!html) return
-  const { markdown, lost } = htmlToMarkdown(html)
-  if (!markdown) return
   event.preventDefault()
-  insertPasted(markdown, lost)
+  insertForeignHtml(html, data!.getData('text/plain'))
+}
+
+/** Set while something of the editor itself is dragged, which the browser may move as it is. */
+let draggingOwn = false
+
+function placeCaretAt(x: number, y: number): void {
+  const position = document.caretPositionFromPoint?.(x, y)
+  let range = position ? null : (document.caretRangeFromPoint?.(x, y) ?? null)
+  if (position) {
+    range = document.createRange()
+    range.setStart(position.offsetNode, position.offset)
+    range.collapse(true)
+  }
+  restoreSelectionRange(range)
 }
 
 function onDrop(event: DragEvent): void {
-  handleImageDrop(event)
+  const own = draggingOwn
+  draggingOwn = false
+  if (!ready.value) {
+    event.preventDefault()
+    return
+  }
+  if (own || handleImageDrop(event)) return
+  const html = event.dataTransfer?.getData('text/html')
+  if (!html) return
+  event.preventDefault()
+  editor.value?.focus()
+  placeCaretAt(event.clientX, event.clientY)
+  insertForeignHtml(html, event.dataTransfer!.getData('text/plain'))
 }
 
 function insertAsset(markdown: string): void {
@@ -949,12 +1026,12 @@ watch(
   },
 )
 
-// Dates are shown as the site writes them, which is known only after the settings have come.
-watch(rich.markdownFeatures, () => {
-  if (editor.value?.querySelector('time.kw-date') && currentMarkdown() === props.modelValue) {
-    renderFromMarkdown(props.modelValue)
-    paintComments()
-  }
+// How a page reads depends on the settings of the site, such as whether it shows formulas or
+// how it writes dates: it is drawn again when they change, until it is changed here.
+watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
+  if (edited) return
+  renderFromMarkdown(props.modelValue)
+  paintComments()
 })
 </script>
 
@@ -963,7 +1040,7 @@ watch(rich.markdownFeatures, () => {
     <EditorToolbar
       :actions="visualActions"
       :busy-id="uploading ? 'image' : undefined"
-      :disabled-ids="uploading || pendingImageFiles.length ? ['image'] : []"
+      :disabled-ids="!ready ? visualActions.map((action) => action.id) : uploading || pendingImageFiles.length ? ['image'] : []"
     >
       <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
     </EditorToolbar>
@@ -997,7 +1074,7 @@ watch(rich.markdownFeatures, () => {
         role="textbox"
         aria-multiline="true"
         :aria-label="t('contentEditor')"
-        contenteditable="true"
+        :contenteditable="ready"
         spellcheck="true"
         :aria-controls="mentions.length ? mentionList : slashMenuOpen ? menuId : undefined"
         :aria-activedescendant="mentions.length ? `${mentionList}-${activeMention}` : slashMenuOpen && slashActions.length ? `${menuId}-${slashActive}` : undefined"
@@ -1010,6 +1087,8 @@ watch(rich.markdownFeatures, () => {
         @blur="closeMentions"
         @paste="onPaste"
         @drop="onDrop"
+        @dragstart="draggingOwn = true"
+        @dragend="draggingOwn = false"
       ></div>
       <MentionList
         v-if="mentions.length"

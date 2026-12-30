@@ -2197,5 +2197,6 @@ export const en = {
   pasteNestedTables: 'tables inside tables',
   pasteImages: 'pictures that are not on the web',
   pasteCellBlocks: 'lists and line breaks inside table cells',
+  pasteColumns: 'table columns after the 702nd',
   pasteOther: 'forms, videos and other embedded content',
 } as const satisfies MessageCatalog

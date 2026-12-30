@@ -6,6 +6,25 @@ import * as Y from 'yjs'
 import { collabExtensions } from './collabExtensions'
 
 describe('shared editing', () => {
+  test('undoing a selection does not take back what others typed', () => {
+    const [mine, theirs] = [new Y.Doc(), new Y.Doc()]
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({ extensions: [basicSetup, collabExtensions(mine.getText('content'), null)] }),
+    })
+    view.dispatch({ changes: { from: 0, insert: 'mine' }, userEvent: 'input' })
+    Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine))
+    theirs.getText('content').insert(0, 'theirs ')
+    Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs), 'server')
+
+    for (let times = 0; times < 3; times++) {
+      runScopeHandlers(view, new KeyboardEvent('keydown', { key: 'u', ctrlKey: true }), 'editor')
+    }
+    expect(view.state.doc.toString()).toContain('theirs ')
+    expect(mine.getText('content').toString()).toContain('theirs ')
+    view.destroy()
+  })
+
   test('undo takes back what this person typed, not what others typed', () => {
     const [mine, theirs] = [new Y.Doc(), new Y.Doc()]
     const view = new EditorView({
