@@ -123,11 +123,14 @@ a document type; or finished in another browser than the one that started. The
 reason is written to the audit log (`auth.saml.failed`).
 
 A response may hold at most 5,000 XML nodes (elements, attributes and pieces of
-text), because checking its signature takes longer the more there are, and
-happens before anything in it can be trusted. A few hundred groups fit; if
-people are in more, have the provider send only those that the wiki maps. After
-ten refused responses from one address within a minute, only ordinary ones, of
-up to 1,000 nodes, are read from it for a minute. Behind a reverse proxy, set
+text), nested no more than 32 deep, and each namespace declaration or
+`PrefixList` in it may be at most 256 characters. The signature is checked before
+anything in a response can be trusted, and what goes beyond these takes far more
+time and memory to check than to send. A few hundred groups fit; if people are
+in more, have the provider send only those that the wiki maps. After ten refused
+responses from one address within a minute, only ordinary ones, of up to 1,000
+nodes, are read from it for a minute, and likewise while ten from it are being
+checked at once. Behind a reverse proxy, set
 `KAWAII_WIKI_TRUST_PROXY_HEADERS=true`, or everybody counts as one address.
 
 ## LDAP and LDAPS

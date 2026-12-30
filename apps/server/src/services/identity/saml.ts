@@ -45,6 +45,14 @@ export const SAML_MAX_RESPONSE_CHARS = 350_000
  * response is forged.
  */
 export const SAML_MAX_NODES = 5000
+/** A real response nests about ten deep. Canonicalization copies text once for every level above it. */
+const MAX_DEPTH = 32
+/**
+ * Canonicalization writes a namespace declaration again on every element that
+ * uses it, and reads a list of prefixes once for every element, so a long one
+ * costs memory and time out of all proportion to its length. Real ones are short.
+ */
+const MAX_REPEATED_CHARS = 256
 const MAX_GROUPS = 500
 
 const PROTOCOL = 'urn:oasis:names:tc:SAML:2.0:protocol'
@@ -93,16 +101,29 @@ const hasTooManyMarks = (xml: string, maxNodes: number): boolean => {
   return count > 2 * maxNodes
 }
 
-const hasTooManyNodes = (document: Node, maxNodes: number): boolean => {
-  const pending: Node[] = [document]
+/**
+ * Why a document is not one to hand to the signature library, or null. The
+ * library works through all of it before it can tell that it is forged, on the
+ * one thread that serves everybody.
+ */
+const refuseShape = (document: Node, maxNodes: number): string | null => {
+  const pending = [{ node: document, depth: 0 }]
   let count = 0
   while (pending.length) {
-    const node = pending.pop()!
-    count += 1 + ((node as Element).attributes?.length ?? 0)
-    if (count > maxNodes) return true
-    for (let child = node.firstChild; child; child = child.nextSibling) pending.push(child)
+    const { node, depth } = pending.pop()!
+    const attributes = (node as Element).attributes
+    const attributeCount = attributes?.length ?? 0
+    count += 1 + attributeCount
+    if (count > maxNodes) return 'too-many-nodes'
+    if (depth > MAX_DEPTH) return 'too-deep'
+    for (let index = 0; index < attributeCount; index += 1) {
+      const { name, value } = attributes.item(index)!
+      const repeated = name === 'xmlns' || name.startsWith('xmlns:') || name === 'PrefixList'
+      if (repeated && value.length > MAX_REPEATED_CHARS) return 'long-namespace'
+    }
+    for (let child = node.firstChild; child; child = child.nextSibling) pending.push({ node: child, depth: depth + 1 })
   }
-  return false
+  return null
 }
 
 /** Refusals that need no signature check, so they come first. */
@@ -119,7 +140,8 @@ const refuseDocument = (xml: string, acsUrl: string, requireDestination: boolean
   } catch {
     return 'not-xml'
   }
-  if (hasTooManyNodes(document, maxNodes)) return 'too-many-nodes'
+  const shape = refuseShape(document, maxNodes)
+  if (shape) return shape
   for (const tag of ['SignatureMethod', 'DigestMethod']) {
     const elements = document.getElementsByTagNameNS(SIGNATURE, tag)
     for (let index = 0; index < elements.length; index += 1) {

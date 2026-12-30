@@ -75,6 +75,7 @@ export interface SsoRoutesContext {
   readonly publicOrigin: string
   /** Where OpenID providers send browsers back to. */
   readonly oidcRedirectUris: readonly string[]
+  readonly samlEnabled: boolean
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
   readonly enforceAuthLimit: (request: Request, server: RequestIpServer | null | undefined, scope: string) => void
   /** Looser than the password limit: a whole office can arrive from one address. */
@@ -88,6 +89,7 @@ export const createSsoRoutes = ({
   logger,
   publicOrigin,
   oidcRedirectUris,
+  samlEnabled,
   publishAutomation,
   enforceAuthLimit,
   enforceSsoLimit,
@@ -99,7 +101,10 @@ export const createSsoRoutes = ({
   // Only failures are counted, so that a whole office can still sign in from one address.
   const failedResponses = createRateLimiter(MAX_FAILED_RESPONSES)
   const heldBack = new Map<string, number>()
-  const isHeldBack = (address: string): boolean => (heldBack.get(address) ?? 0) > Date.now()
+  // Checks under way, any of which may turn out to be a failure.
+  const checking = new Map<string, number>()
+  const isHeldBack = (address: string): boolean =>
+    (heldBack.get(address) ?? 0) > Date.now() || (checking.get(address) ?? 0) >= MAX_FAILED_RESPONSES
   const countFailure = (address: string): void => {
     if (failedResponses.check(`saml:failed:${address}`)) return
     const now = Date.now()
@@ -107,8 +112,31 @@ export const createSsoRoutes = ({
     heldBack.set(address, now + HOLD_BACK_MS)
   }
 
-  // Where a sign-in comes back over plain HTTP, the cookie cannot be a `__Host-` one.
-  const handOverKinds = [...new Set([publicOrigin, ...oidcRedirectUris].map(secureOrigin))]
+  /** Checks what was posted, reading less of it from an address that has to be held back. */
+  const checkPosted = async (provider: SamlServiceProvider, address: string, body: string | null) => {
+    const samlResponse = body === null ? null : new URLSearchParams(body).get('SAMLResponse')
+    if (!samlResponse) {
+      countFailure(address)
+      return { ok: false as const, reason: body === null ? 'too-large' : 'no-response' }
+    }
+    const slow = isHeldBack(address)
+    checking.set(address, (checking.get(address) ?? 0) + 1)
+    try {
+      const consumed = await provider.consumeResponse(samlResponse, slow ? HELD_BACK_NODES : undefined)
+      if (consumed.ok) return consumed
+      countFailure(address)
+      return slow && consumed.reason === 'too-many-nodes' ? { ...consumed, reason: 'too-many-failures' } : consumed
+    } finally {
+      const others = checking.get(address)! - 1
+      if (others) checking.set(address, others)
+      else checking.delete(address)
+    }
+  }
+
+  // Where a sign-in comes back over plain HTTP, the cookie cannot be a `__Host-`
+  // one. A kind that no provider here hands out is not taken, because without
+  // the prefix a sibling subdomain can set it.
+  const handOverKinds = [...new Set([...(samlEnabled ? [publicOrigin] : []), ...oidcRedirectUris].map(secureOrigin))]
   const secure = secureOrigin(publicOrigin)
 
   const samlProvider = (services: Services, id: string): SamlServiceProvider => {
@@ -137,18 +165,9 @@ export const createSsoRoutes = ({
         enforceSsoLimit(request, server, 'saml-acs')
         const provider = samlProvider(services, params.provider)
         const address = clientIp(request, server)
-        const consume = async () => {
-          const heldBack = isHeldBack(address)
-          const body = await readLimited(request, MAX_ACS_BYTES)
-          const samlResponse = body === null ? null : new URLSearchParams(body).get('SAMLResponse')
-          const consumed = samlResponse
-            ? await provider.consumeResponse(samlResponse, heldBack ? HELD_BACK_NODES : undefined)
-            : { ok: false as const, reason: body === null ? 'too-large' : 'no-response' }
-          if (consumed.ok) return consumed
-          countFailure(address)
-          return heldBack && consumed.reason === 'too-many-nodes' ? { ...consumed, reason: 'too-many-failures' } : consumed
-        }
-        const result = await consume()
+        // Whether to hold back is decided only once this has arrived: a request can be kept open before that.
+        const body = await readLimited(request, MAX_ACS_BYTES)
+        const result = await checkPosted(provider, address, body)
         if (!result.ok) {
           audit(logger, 'auth.saml.failed', { userId: null, provider: provider.id, reason: result.reason })
           return redirectResponse('/_login?ssoError=failed', 303)

@@ -784,6 +784,7 @@ export const createApp = ({
       logger,
       publicOrigin: env.auth.publicOrigin,
       oidcRedirectUris: env.auth.oidcProviders.map(({ redirectUri }) => redirectUri),
+      samlEnabled: (env.auth.identity?.saml.length ?? 0) > 0,
       publishAutomation,
       enforceAuthLimit,
       enforceSsoLimit,

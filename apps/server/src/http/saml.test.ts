@@ -251,6 +251,38 @@ describe('SAML sign-in', () => {
     ]) expect(await refused(wiki, stuffed(inner))).toBe('too-many-nodes')
   }, TIMEOUT_MS)
 
+  test('checks no signature of a response that costs far more to check than to send', async () => {
+    const wiki = await startWiki(settings())
+    const long = 'u'.repeat(10_000)
+    const { values } = await begin(wiki)
+    const signed = signedResponse(values, idp.privateKey)
+    const inRoot = (attribute: string) => signed.replace('<samlp:Response ', `<samlp:Response ${attribute} `)
+    const inside = (content: string) => signed.replace('</samlp:Response>', `${content}</samlp:Response>`)
+    const why = async (xml: string): Promise<string> => {
+      expect((await post(wiki, xml)).headers.get('location')).toBe('/_login?ssoError=failed')
+      return String(wiki.audits('auth.saml.failed').at(-1)!.reason)
+    }
+    const shapes = [
+      // A namespace declaration is written again on every element that uses it.
+      ['long-namespace', inRoot(`xmlns:x="${long}"`)],
+      ['long-namespace', inside(`<a xmlns="${long}"/>`)],
+      ['long-namespace', inside(`<x:a xmlns:x='${'"'.repeat(10_000)}'/>`)],
+      ['long-namespace', inside(`<x:a xmlns:x=${long} ></x:a>`)],
+      // A list of prefixes is read once for every element.
+      ['long-namespace', inside(`<InclusiveNamespaces PrefixList="${' '.repeat(10_000)}"/>`)],
+      // Text is copied again at every level above it.
+      ['too-deep', inside(`${'<a>'.repeat(40)}${'</a>'.repeat(40)}`)],
+    ] as const
+    // The second time round the address is held back, and these are refused all the same.
+    for (const [reason, xml] of [...shapes, ...shapes]) expect(await why(xml)).toBe(reason)
+    expect(await why(inside('<a/>'.repeat(1000)))).toBe('too-many-failures')
+  }, TIMEOUT_MS)
+
+  test('takes a signature that carries a list of prefixes along', async () => {
+    const wiki = await startWiki(settings())
+    expect(tokenOf(await signIn(wiki, {}, { signing: { prefixes: ['xs', 'saml'] } }))).not.toBeNull()
+  }, TIMEOUT_MS)
+
   test('takes a response that names hundreds of groups', async () => {
     const wiki = await startWiki(settings())
     const groups = [...Array.from({ length: 600 }, (_, index) => `Team ${index}`), 'Finance']
@@ -266,6 +298,34 @@ describe('SAML sign-in', () => {
     expect(await refused(wiki, (values) => signedResponse({ ...values, ...big }, idp.privateKey))).toBe('too-many-failures')
     // Whoever else shares the address, such as everybody behind one proxy, still gets in.
     expect(tokenOf(await signIn(wiki))).not.toBeNull()
+  }, TIMEOUT_MS)
+
+  test('holds an address back for requests that were opened before it had failed', async () => {
+    const wiki = await startWiki(settings())
+    const { values } = await begin(wiki)
+    // Forged, and larger than what is read from an address that is held back.
+    const xml = signedResponse(values, attacker.privateKey).replace('</samlp:Response>', `${'<a/>'.repeat(1000)}</samlp:Response>`)
+    const form = new URLSearchParams({ SAMLResponse: Buffer.from(xml).toString('base64') }).toString()
+    let send!: () => void
+    const sent = new Promise<void>((resolve) => { send = resolve })
+    const answers = Array.from({ length: 40 }, () => wiki.app.handle(new Request('http://localhost/api/auth/saml/saml/acs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new ReadableStream<Uint8Array>({
+        async start(controller) {
+          await sent
+          controller.enqueue(new TextEncoder().encode(form))
+          controller.close()
+        },
+      }),
+    })))
+    await Bun.sleep(50)
+    send()
+    await Promise.all(answers)
+    const reasons = wiki.audits('auth.saml.failed').map((entry) => entry.reason)
+    expect(reasons).toHaveLength(40)
+    // Ten at once, and at most as many again before the failures hold the address back.
+    expect(reasons.filter((reason) => reason !== 'too-many-failures').length).toBeLessThanOrEqual(21)
   }, TIMEOUT_MS)
 
   test('finishes only in the browser that asked, and only once', async () => {

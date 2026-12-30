@@ -84,10 +84,11 @@ export const signElement = (
   element: 'Response' | 'Assertion',
   privateKey: string,
   algorithm: typeof SHA256 = SHA256,
+  prefixes: string[] = [],
 ): string => {
   const xpath = element === 'Response' ? `/*[local-name(.)='Response']` : `//*[local-name(.)='Assertion']`
   const signer = new SignedXml({ privateKey, signatureAlgorithm: algorithm.signature, canonicalizationAlgorithm: EXCLUSIVE })
-  signer.addReference({ xpath, transforms: [ENVELOPED, EXCLUSIVE], digestAlgorithm: algorithm.digest })
+  signer.addReference({ xpath, transforms: [ENVELOPED, EXCLUSIVE], digestAlgorithm: algorithm.digest, inclusiveNamespacesPrefixList: prefixes })
   signer.computeSignature(xml, { location: { reference: `${xpath}/*[local-name(.)='Issuer']`, action: 'after' } })
   return signer.getSignedXml()
 }
@@ -96,15 +97,17 @@ export interface Signing {
   readonly response?: boolean
   readonly assertion?: boolean
   readonly algorithm?: typeof SHA256
+  /** Namespaces for the signature to carry along, as some providers ask. */
+  readonly prefixes?: string[]
 }
 
 export const signedResponse = (
   values: AssertionValues,
   privateKey: string,
-  { response = true, assertion = true, algorithm = SHA256 }: Signing = {},
+  { response = true, assertion = true, algorithm = SHA256, prefixes }: Signing = {},
 ): string => {
   let xml = responseXml(values, assertionXml(values))
-  if (assertion) xml = signElement(xml, 'Assertion', privateKey, algorithm)
-  if (response) xml = signElement(xml, 'Response', privateKey, algorithm)
+  if (assertion) xml = signElement(xml, 'Assertion', privateKey, algorithm, prefixes)
+  if (response) xml = signElement(xml, 'Response', privateKey, algorithm, prefixes)
   return xml
 }

@@ -1,6 +1,7 @@
 /** A sign-in through a provider ends only in the browser that began it. */
 import { afterEach, describe, expect, test } from 'bun:test'
 import { generateKeyPairSync, sign } from 'node:crypto'
+import { hashToken } from '../services/identity/config.ts'
 import { IDP_ENTITY_ID, IDP_SSO_URL, generateKeys } from '../services/identity/saml-test-support.ts'
 import { type Wiki, closeWikis, startWiki } from './identity-test-support.ts'
 import { samlSignIn } from './saml-http-test-support.ts'
@@ -30,10 +31,10 @@ const openIdProvider = (): void => {
   }) as unknown as typeof fetch
 }
 
-const withOpenId = (): Promise<Wiki> => startWiki({}, {
+const withOpenId = (redirectUri = 'http://localhost/api/auth/oidc/corp/callback'): Promise<Wiki> => startWiki({}, {
   oidcProviders: [{
     id: 'corp', label: 'Corp', issuer: ISSUER, clientId: 'wiki', clientSecret: 'secret',
-    redirectUri: 'http://localhost/api/auth/oidc/corp/callback', scopes: ['openid', 'email'],
+    redirectUri, scopes: ['openid', 'email'],
     allowRegistration: true, allowedEmailDomains: [], defaultRole: 'viewer',
   }],
 })
@@ -87,6 +88,24 @@ describe('OpenID sign-in', () => {
     const accepted = await handOver(wiki, token, given)
     expect(accepted.status).toBe(204)
     expect(setCookie(accepted.headers, 'kawaii_handover')).toContain('Max-Age=0')
+  }, TIMEOUT_MS)
+})
+
+describe('taking a token over', () => {
+  const token = 'a token from a link'
+  const cookie = (name: string): string => `${name}=${hashToken(token)}`
+
+  test('takes no cookie that a sibling subdomain could set, when every provider returns over HTTPS', async () => {
+    // The public origin is the default over plain HTTP, and there is no SAML.
+    const wiki = await withOpenId('https://wiki.example.com/api/auth/oidc/corp/callback')
+    expect((await handOver(wiki, token, cookie('kawaii_handover'))).status).toBe(401)
+    expect((await handOver(wiki, token, cookie('__Host-kawaii_handover'))).status).toBe(204)
+  }, TIMEOUT_MS)
+
+  test('takes no cookie at all where there is no provider', async () => {
+    const wiki = await startWiki({})
+    expect((await handOver(wiki, token, cookie('kawaii_handover'))).status).toBe(401)
+    expect((await handOver(wiki, token, cookie('__Host-kawaii_handover'))).status).toBe(401)
   }, TIMEOUT_MS)
 })
 
