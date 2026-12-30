@@ -216,6 +216,9 @@ describe('a conflict', () => {
     // Rolling the run back gives the page back that the source replaced.
     expect((await run(server, done.id, 'rollBack')).status).toBe('done')
     expect(await contentOf(server, 'a')).toBe('A of this wiki')
+    // The decision to keep goes with it: what the source changed is asked about again, not passed over.
+    const after = await planNewer(server, NEWER, { conflicts: 'review' })
+    expect(await outcomeOf(server, after.id)).toEqual({ a: 'conflicts changed-here', b: 'conflicts changed-here', c: 'conflicts changed-here' })
   }, TIMEOUT_MS)
 
   test('that changed again after it was decided is not overwritten', async () => {

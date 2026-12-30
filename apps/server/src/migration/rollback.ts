@@ -8,10 +8,10 @@ import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
-import type { Planner } from './plan.ts'
+import { KEPT_BY_REVIEW, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { parseJson, type PreviousPage, type StagedAsset } from './staged.ts'
+import { parseJson, type Acknowledged, type PreviousPage, type StagedAsset } from './staged.ts'
 
 const TO_WITHDRAW = ['applied', 'written', 'writing', 'withdrawing', 'staged'] as const
 
@@ -155,6 +155,14 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     await work.change(item, WITHDRAWN)
   }
 
+  /** What a decision to keep a page had noted is forgotten, so that a later run asks again. */
+  const forgetDecision = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.reason !== KEPT_BY_REVIEW) return
+    const { acknowledged } = parseJson<Partial<Acknowledged>>(item.previous ?? '{}')
+    const origin = await work.originOf(item)
+    if (acknowledged !== undefined && origin?.sourceHash === item.sourceHash) await origins.save({ ...origin, sourceHash: acknowledged })
+  }
+
   /** Comments and versions that the job added to pages which were as the source has them. */
   const takeBackFromUnchanged = async (item: MigrationItemRecord): Promise<void> => {
     if (item.reason === 'unchanged' && await target.pageById(item.targetId)) await imported.takeBack(item.targetId, principal)
@@ -162,7 +170,10 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
 
   // Pages first: a file is only taken back when no page uses it any more.
   await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
-  await work.each({ kind: 'page', states: ['skipped'] }, takeBackFromUnchanged, () => ({ message: 'Comments or versions that it added may be left.' }))
+  await work.each({ kind: 'page', states: ['skipped'] }, async (item) => {
+    await forgetDecision(item)
+    await takeBackFromUnchanged(item)
+  }, () => ({ message: 'Comments or versions that it added may be left.' }))
   await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
   // Restrictions last: what they protect has to be gone first.
   await work.each(

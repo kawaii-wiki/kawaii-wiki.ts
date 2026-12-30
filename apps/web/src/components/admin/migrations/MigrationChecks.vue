@@ -13,11 +13,12 @@ const props = defineProps<{
   version: string
   /** The job has begun to write, so there are files in the wiki to read back. */
   written: boolean
+  /** The source is read through a connection, so it shows what one account can see. */
+  connected: boolean
 }>()
 const { formatDateTime, t } = useI18n()
 
 const SHORT = 3
-const verdicts = { blocked: 'migrationChecksBlocked', warnings: 'migrationChecksWarnings', clear: 'migrationChecksClear' } as const
 const severities = { blocker: 'migrationChecksStops', warning: 'migrationWarning', info: 'migrationNote' } as const
 const kinds = {
   pages: 'pages', files: 'migrationFiles', bytes: 'migrationChecksSize', comments: 'comments', versions: 'migrationChecksVersions',
@@ -64,9 +65,23 @@ async function download(): Promise<void> {
   }
 }
 
-const amount = ({ of }: MigrationExpectation, value: number | null): string =>
-  (value === null ? '—' : of === 'bytes' ? formatBytes(value) : String(value))
-const namesOf = ({ examples }: MigrationCheck): string[] => examples.map(({ title, path }) => path ?? title)
+/** Sizes that differ by less than the rounding shows are written out, so that the difference can be seen. */
+const amount = ({ of, expected, read, present }: MigrationExpectation, value: number | null): string => {
+  if (value === null) return '—'
+  if (of !== 'bytes') return String(value)
+  const sizes = [expected, read, present].filter((size) => size !== null)
+  const isRounded = new Set(sizes).size > 1 && new Set(sizes.map(formatBytes)).size === 1
+  return isRounded ? `${value} B` : formatBytes(value)
+}
+/** People and groups are not missing: nobody has said yet who they are here. */
+const stateOf = ({ of, status }: MigrationExpectation): string =>
+  t(status === 'short' && (of === 'people' || of === 'groups') ? 'migrationChecksUnconnected' : statuses[status])
+const verdictOf = ({ verdict, findings }: MigrationChecks): string => {
+  if (verdict === 'clear') return t('migrationChecksClear')
+  const severity = verdict === 'blocked' ? 'blocker' : 'warning'
+  const count = findings.filter((finding) => finding.severity === severity).length
+  return t(verdict === 'blocked' ? 'migrationChecksBlocked' : 'migrationChecksWarnings', { count })
+}
 </script>
 
 <template>
@@ -83,10 +98,13 @@ const namesOf = ({ examples }: MigrationCheck): string[] => examples.map(({ titl
     </div>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <div role="status">
-      <p v-if="checks" class="font-medium">{{ t(verdicts[checks.verdict]) }}</p>
+      <p v-if="checks" class="font-semibold" :class="checks.verdict === 'blocked' ? 'text-red-700 dark:text-red-400' : ''">{{ verdictOf(checks) }}</p>
     </div>
     <template v-if="checks">
-      <p class="max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationChecksVisible', { time: formatDateTime(checks.generatedAt) }) }}</p>
+      <p class="max-w-3xl text-sm text-[var(--c-text-muted)]">
+        {{ t('migrationChecksAt', { time: formatDateTime(checks.generatedAt) }) }}
+        {{ t(connected ? 'migrationChecksVisible' : 'migrationChecksFromExport') }}
+      </p>
       <!-- Five short columns, which wrap rather than scroll on a narrow screen. -->
       <table class="compact-table max-w-3xl text-sm" :aria-label="t('migrationChecksCounts')">
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
@@ -104,7 +122,7 @@ const namesOf = ({ examples }: MigrationCheck): string[] => examples.map(({ titl
             <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.expected) }}</td>
             <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.read) }}</td>
             <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.present) }}</td>
-            <td class="break-normal py-1.5 pl-3" :class="row.status === 'short' ? 'font-semibold' : ''">{{ t(statuses[row.status]) }}</td>
+            <td class="break-normal py-1.5 pl-3" :class="row.status === 'short' ? 'font-semibold' : ''">{{ stateOf(row) }}</td>
           </tr>
         </tbody>
       </table>
@@ -114,11 +132,18 @@ const namesOf = ({ examples }: MigrationCheck): string[] => examples.map(({ titl
             <strong class="font-semibold">{{ t(severities[finding.severity]) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding) }} ({{ finding.count }})
           </p>
           <div v-if="finding.examples.length" class="break-all pl-4 text-[var(--c-text-muted)]">
-            <p v-for="(name, index) in namesOf(finding).slice(0, SHORT)" :key="index">{{ name }}</p>
-            <details v-if="namesOf(finding).length > SHORT">
-              <summary class="cursor-pointer">{{ t('migrationChecksMore', { count: namesOf(finding).length - SHORT }) }}</summary>
-              <p v-for="(name, index) in namesOf(finding).slice(SHORT)" :key="index">{{ name }}</p>
+            <p v-for="(example, index) in finding.examples.slice(0, SHORT)" :key="index">
+              <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`">{{ example.path }}</RouterLink>
+              <template v-else>{{ example.path ?? example.title }}</template>
+            </p>
+            <details v-if="finding.examples.length > SHORT">
+              <summary class="cursor-pointer">{{ t('migrationChecksMore', { count: finding.examples.length - SHORT }) }}</summary>
+              <p v-for="(example, index) in finding.examples.slice(SHORT)" :key="index">
+                <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`">{{ example.path }}</RouterLink>
+                <template v-else>{{ example.path ?? example.title }}</template>
+              </p>
             </details>
+            <p v-if="finding.count > finding.examples.length">{{ t('migrationChecksRest', { count: finding.count - finding.examples.length }) }}</p>
           </div>
         </li>
       </ul>

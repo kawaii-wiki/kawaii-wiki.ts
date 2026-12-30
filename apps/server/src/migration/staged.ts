@@ -80,6 +80,11 @@ export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricte
 }
 
 /** What an updated page was before, and what was known about where it came from. */
+/** In `previous` of a page that was kept by decision: the version of the source that was known before. */
+export interface Acknowledged {
+  readonly acknowledged: string
+}
+
 export interface PreviousPage {
   readonly version: number
   readonly page: {

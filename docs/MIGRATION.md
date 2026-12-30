@@ -47,7 +47,7 @@ instead.
    rules and the Git mirror work for them.
    Nobody is notified because an imported text mentions them.
 5. **Read the report.** Download it as a web page, as CSV or as JSON, and run
-   the [checks](#check-before-a-release).
+   the [checks](#checks-before-a-cut-over).
 
 ### Pages that exist already
 
@@ -67,7 +67,7 @@ made again right before each page is written, because someone may have edited it
 since the preview.
 
 A third choice, **Keep it, and hold the release until each conflict is decided**
-(`review`), writes what "Keep" writes. The [checks](#check-before-a-release) then
+(`review`), writes what "Keep" writes. The [checks](#checks-before-a-cut-over) then
 stop the release until every conflict has been decided.
 
 **Deciding a conflict.** In the preview, **Change** on a page that was changed
@@ -148,7 +148,7 @@ a passing reason can be tried again with **Continue**. Pages that should link to
 it get the link then, unless people have changed them since the import; their
 report keeps the remark that a link leads nowhere. Everything else is not touched.
 
-### Check before a release
+### Checks before a cut-over
 
 **Checks before a cut-over** on the job compares what the source has with what is
 in the wiki, or will be once the plan is applied, and lists what to see to. It
@@ -163,13 +163,16 @@ a source that does not tell a number gets **Unknown**, never **Matched**.
 
 | Severity | What it says |
 | --- | --- |
-| Stops the release | `page-failed`, `file-missing` (not imported, or not in the wiki as it came), `not-written`, `broken-link`, `readable-by-more` (restricted in the source and readable by more people here), `space-readers-wider` (only some could view the space, and nothing says who may read it here), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
-| Warning | `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, `details-removed`, and warnings of the check of the source, as `source-…` |
+| Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `space-readers-wider` (only some could view the space, and nothing says who may read it here), `reading-incomplete` (the source was not read to the end), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
+| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, `details-removed`, and warnings of the check of the source, as `source-…` |
 | Note | `kept-by-decision`, `changed-after-import`, `people-unconnected`, `groups-unconnected` |
 
 The checks look at the wiki as it is when they run: a restriction that somebody
 takes off later shows as `readable-by-more` the next time, and a broken link that
-somebody takes out of its page is gone. With **Also read every imported file back
+somebody takes out of its page is gone. A link that had no target in the source
+became text, so it counts until somebody edits the page. A conflict is decided in
+a preview: once a job is applied, decide it in the preview of a newer import that
+continues that job. With **Also read every imported file back
 and compare it**, each file is read from the storage and compared with the
 SHA-256 of what came from the source; without it, only its size is.
 

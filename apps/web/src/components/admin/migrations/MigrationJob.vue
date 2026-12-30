@@ -39,7 +39,9 @@ let isShown = true
 
 const can = (action: MigrationJobDetails['actions'][number]): boolean => job.value?.actions.includes(action) ?? false
 const isActive = computed(() => job.value?.status === 'active')
-const capabilities = computed(() => props.sources.find(({ id }) => id === job.value?.adapter)?.capabilities ?? [])
+const adapter = computed(() => props.sources.find(({ id }) => id === job.value?.adapter))
+const capabilities = computed(() => adapter.value?.capabilities ?? [])
+const isConnected = computed(() => adapter.value?.input === 'connection')
 const isPlan = computed(() => job.value?.phase === 'stage')
 /** Reading again after every item would be a lot, so the list follows the steps of the job. */
 const itemsVersion = computed(() => [job.value?.phase, job.value?.status, job.value?.updatedAt === undefined || isActive.value ? '' : job.value.updatedAt].join())
@@ -190,6 +192,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <MigrationChecks
+        v-if="job.summary && !isActive" :job-id="job.id" :version="itemsVersion"
+        :written="job.phase === 'apply' || job.phase === 'rollback'" :connected="isConnected"
+      />
+
       <section v-if="job.summary">
         <h3 class="font-semibold">{{ isPlan ? t('migrationPlan') : t('migrationResult') }}</h3>
         <p v-if="isPlan" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationPlanHint') }}</p>
@@ -219,9 +226,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <MigrationChecks v-if="job.summary && !isActive" :job-id="job.id" :version="itemsVersion" :written="job.phase === 'apply' || job.phase === 'rollback'" />
-
-      <MigrationItems v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" @decided="load" />
+      <MigrationItems
+        v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')"
+        :review="job.target.conflicts === 'review'" @decided="load"
+      />
 
       <section v-if="log.length" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationReport') }}</h3>

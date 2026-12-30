@@ -15,6 +15,8 @@ const props = defineProps<{
   version: string
   /** Before the job is applied, someone can still change where a page goes. */
   editable: boolean
+  /** The job was told to wait for a decision on every conflict. */
+  review: boolean
 }>()
 const emit = defineEmits<{ decided: [] }>()
 const { t } = useI18n()
@@ -78,6 +80,12 @@ const choiceOf = ({ kind, reason, issues }: MigrationItemView): Choice | null =>
   if (issues.some(({ code }) => code === 'replaced-by-review')) return 'source'
   if (reason === 'kept-by-review') return 'target'
   return reason === 'changed-here' || reason === 'path-taken' ? '' : null
+}
+
+/** A conflict that somebody has decided, or that waits to be, is told apart from one that is only left alone. */
+const resultOf = (item: MigrationItemView): string => {
+  if (item.reason === 'kept-by-review') return t('migrationResultKept')
+  return props.review && choiceOf(item) === '' ? t('migrationResultWaits') : migrationResultLabel(item.result)
 }
 
 const editing = ref<MigrationItemView | null>(null)
@@ -149,7 +157,7 @@ async function decide(): Promise<void> {
               <RouterLink v-if="isInWiki(item)" class="quiet-link" :to="`/${item.path}`">{{ item.path }}</RouterLink>
               <template v-else>{{ item.path }}</template>
             </td>
-            <td class="p-3">{{ migrationResultLabel(item.result) }}</td>
+            <td class="p-3">{{ resultOf(item) }}</td>
             <td class="p-3 text-[var(--c-text-muted)]">
               <p v-for="(remark, index) in remarksOf(item).slice(0, SHORT)" :key="index" class="break-words">{{ remark }}</p>
               <details v-if="remarksOf(item).length > SHORT">
@@ -172,13 +180,6 @@ async function decide(): Promise<void> {
     <ModalDialog :open="editing !== null" :title="title" panel-class="card max-h-full w-full max-w-lg overflow-y-auto p-4" @close="editing = null">
       <form v-if="editing" class="grid gap-4" @submit.prevent="decide">
         <h2 class="break-words text-lg font-semibold">{{ title }}</h2>
-        <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path">
-          <input id="migration-item-path" v-model.trim="path" class="input" maxlength="500" required />
-        </FormField>
-        <label class="flex items-start gap-2 text-sm">
-          <input v-model="included" class="mt-1" type="checkbox" />
-          <span>{{ t('migrationInclude') }}</span>
-        </label>
         <fieldset v-if="choiceOf(editing) !== null" class="grid gap-2 text-sm" aria-describedby="migration-conflict-hint">
           <legend class="mb-1 font-medium">{{ t('migrationConflictChoice') }}</legend>
           <label class="flex items-start gap-2">
@@ -190,7 +191,18 @@ async function decide(): Promise<void> {
             <span>{{ t('migrationConflictTake') }}</span>
           </label>
           <p id="migration-conflict-hint" class="text-[var(--c-text-muted)]">{{ t('migrationConflictChoiceHint') }}</p>
+          <p v-if="editing.path">
+            <!-- In another tab, so that what was chosen here stays. -->
+            <RouterLink class="quiet-link" :to="`/${editing.path}`" target="_blank">{{ t('migrationConflictOpen') }}</RouterLink>
+          </p>
         </fieldset>
+        <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path">
+          <input id="migration-item-path" v-model.trim="path" class="input" maxlength="500" required />
+        </FormField>
+        <label class="flex items-start gap-2 text-sm">
+          <input v-model="included" class="mt-1" type="checkbox" />
+          <span>{{ t('migrationInclude') }}</span>
+        </label>
         <p v-if="editing.reason === 'restricted'" class="text-sm">{{ t('migrationRestrictedHint') }}</p>
         <p v-if="decideError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ decideError }}</p>
         <div class="flex flex-wrap justify-end gap-2">

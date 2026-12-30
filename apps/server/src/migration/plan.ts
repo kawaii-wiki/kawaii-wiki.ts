@@ -529,11 +529,12 @@ export const createPlanner = (
 
   const isPage = (place: PageRecord | null | MigrationItemChanges): place is PageRecord | null => place === null || 'path' in place
 
-  /** Whether an earlier import of the item stands where more than administrators may read. */
+  /** Whether an earlier import of the item stands where more than administrators may read, and nothing restricts it. */
   const isImportedInTheOpen = async (item: MigrationItemRecord): Promise<boolean> => {
     const origin = await originOf(item.externalId)
     const page = origin && await target.pageById(origin.targetId)
-    return Boolean(page) && !await target.isPrivatePlace(page!.path)
+    if (!page || await target.isPrivatePlace(page.path)) return false
+    return !(await target.restrictionsHolding(page.path)).length || await target.isReadableByViewers(page.path)
   }
 
   /**

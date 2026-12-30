@@ -50,9 +50,14 @@ watch(source, (next) => {
   form.continues = ''
   failure.value = null
 }, { immediate: true })
+// A newer import starts from what the earlier one was told: forgetting one of these changes what it does.
 watch(() => form.continues, (id) => {
   const chosen = earlier.value.find((item) => item.id === id)
-  if (chosen) form.pathPrefix = chosen.pathPrefix
+  if (!chosen) return
+  form.pathPrefix = chosen.pathPrefix
+  if (!chosen.settings) return
+  const { conflicts, defaultStatus, restrictedSpace = '', mapRestrictions = false } = chosen.settings
+  Object.assign(form, { conflicts, defaultStatus, restrictedSpace, mapRestrictions })
 })
 
 /** Credentials go their own way, so that they never end up among the options. */

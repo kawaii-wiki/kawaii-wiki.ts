@@ -65,11 +65,12 @@
       "groups 0 null 0 matched"
     ],
     "findings": [
+      "warning drafts 4",
       "warning simplified 1",
-      "warning source-comments-unavailable 1",
-      "warning source-history-unavailable 1",
       "warning source-html-export-limits 1",
       "warning source-restrictions-assumed-open 1",
+      "warning source-history-unavailable 1",
+      "warning source-comments-unavailable 1",
       "warning source-space-permissions 1"
     ]
   }

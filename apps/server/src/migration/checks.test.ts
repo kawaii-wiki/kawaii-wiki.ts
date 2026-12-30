@@ -33,8 +33,11 @@ afterEach(() => {
 
 type Files = Readonly<Record<string, string | Uint8Array>>
 
+/** Verified, unless a test says otherwise: drafts are a finding of their own. */
+const VERIFIED = { defaultStatus: 'verified' } as const
+
 const plan = async (server: TestProcess, files: Files, target: MigrationJobInput['target'] = {}, continues?: string) =>
-  await stageArchive(server, zipOf(files), { target, continues })
+  await stageArchive(server, zipOf(files), { target: { ...VERIFIED, ...target }, continues })
 const imported = async (server: TestProcess, files: Files, target: MigrationJobInput['target'] = {}) =>
   await run(server, (await plan(server, files, target)).id, 'apply')
 
@@ -62,7 +65,8 @@ const SITE = {
 const cloudJob = async (server: TestProcess, target: MigrationJobInput['target'] = {}, apply = true): Promise<string> => {
   const { service, wiki } = server
   const { id } = valueOf(await service.create({
-    adapter: 'confluence-cloud', options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL, history: true }, secrets: { token: TOKEN }, target,
+    adapter: 'confluence-cloud', options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL, history: true }, secrets: { token: TOKEN },
+    target: { ...VERIFIED, ...target },
   }, wiki.admin))
   await run(server, id, 'check')
   await run(server, id, 'prepare')
@@ -106,8 +110,8 @@ describe('what the source has', () => {
       { type: 'blogpost', read: 1, present: 1 }, { type: 'page', read: 5, present: 3 }, { type: 'whiteboard', read: 1, present: 1 },
     ])
     expect(findingsOf(checks)).toEqual([
-      'blocker space-readers-wider 1', 'warning left-out 2', 'warning simplified 1', 'warning source-space-permissions 1',
-      'warning unsupported 1', 'info groups-unconnected 2', 'info people-unconnected 2',
+      'blocker space-readers-wider 1', 'warning left-out 2', 'warning simplified 1', 'warning unsupported 1',
+      'warning source-space-permissions 1', 'info people-unconnected 2', 'info groups-unconnected 2',
     ])
     expect(checks.verdict).toBe('blocked')
     for (const format of ['json', 'csv', 'html'] as const) {
@@ -127,6 +131,81 @@ describe('what stops a release', () => {
 
     valueOf(await server.wiki.services.pages.update('a', { content: 'No link.' }, server.wiki.admin))
     expect(findingsOf(await checksOf(server, planned.id))).toEqual(['info changed-after-import 1'])
+  }, TIMEOUT_MS)
+
+  test('a link that had no target in the source, until the page is edited here', async () => {
+    const server = await setup()
+    const xml = entitiesXml('<p>See <ac:link><ri:page ri:content-title="Nowhere" /></ac:link>.</p>')
+    const planned = await stageArchive(server, xmlExport({ 'entities.xml': xml }), { adapter: 'confluence-xml', target: VERIFIED })
+    expect(findingsOf(await checksOf(server, planned.id))).toContain('blocker broken-link 1')
+    await run(server, planned.id, 'apply')
+    const applied = await checksOf(server, planned.id)
+    expect(findingsOf(applied)).toContain('blocker broken-link 1')
+
+    // It is text in the page, so only somebody who edits the page can say that it has been seen to.
+    const [path] = applied.findings.find(({ code }) => code === 'broken-link')!.examples.map((example) => example.path!)
+    valueOf(await server.wiki.services.pages.update(path!, { content: 'See nothing.' }, server.wiki.admin))
+    expect(findingsOf(await checksOf(server, planned.id)).join()).not.toContain('broken-link')
+    const newer = await stageArchive(server, xmlExport({ 'entities.xml': xml }), {
+      adapter: 'confluence-xml', target: VERIFIED, continues: await lastImport(server),
+    })
+    expect(findingsOf(await checksOf(server, newer.id)).join()).not.toContain('broken-link')
+  }, TIMEOUT_MS)
+
+  test('not a link to a page that the preview decides about later', async () => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    valueOf(await services.authz.createGroup(admin, { key: 'hr-team', name: 'HR team' }))
+    // A restricted page that links to the one below it, which the preview decides about after it.
+    const xml = entitiesXml().replace('<p>Salaries.</p>', '<p>See <ac:link><ri:page ri:content-title="Inside" /></ac:link>.</p>')
+    const { id } = await stageArchive(server, xmlExport({ 'entities.xml': xml }), {
+      adapter: 'confluence-xml', target: { ...VERIFIED, mapRestrictions: true },
+    })
+    // Whom the source names is connected, so that the pages can be restricted here.
+    const { groups } = await server.service.groups({ limit: 50, offset: 0 })
+    valueOf(await server.service.mapGroup(groups.find(({ name }) => name === 'hr')!.id, 'hr-team', admin))
+    await run(server, id, 'prepare')
+    const planned = valueOf(await server.service.items(id, {}, { limit: 50, offset: 0 }))
+    // The list of the preview still has the remark that was made when the page was reached.
+    expect(planned.find(({ title }) => title === 'Secret')!.issues.map(({ code }) => code)).toContain('link-restricted')
+    expect(findingsOf(await checksOf(server, id)).join()).not.toContain('broken-link')
+    await run(server, id, 'apply')
+    expect(findingsOf(await checksOf(server, id)).join()).not.toContain('broken-link')
+  }, TIMEOUT_MS)
+
+  test('a link taken out here of a page that a newer import leaves alone', async () => {
+    const server = await setup()
+    const files = { 'index.md': 'See [the guide](nope.md).' }
+    await imported(server, files)
+    expect(findingsOf(await checksOf(server, (await plan(server, files, {}, await lastImport(server))).id))).toEqual(['blocker broken-link 1'])
+    valueOf(await server.wiki.services.pages.update('index', { content: 'See nothing.' }, server.wiki.admin))
+    const newer = await plan(server, files, {}, await lastImport(server))
+    expect(findingsOf(await checksOf(server, newer.id)).join()).not.toContain('broken-link')
+  }, TIMEOUT_MS)
+
+  test('a source that was not read to the end', async () => {
+    const server = await setup()
+    const { service, wiki } = server
+    const { id } = valueOf(await service.create({ adapter: 'markdown-zip', target: VERIFIED }, wiki.admin))
+    valueOf(await service.upload(id, 0, zipOf(SITE)))
+    await run(server, id, 'check')
+    const checks = await checksOf(server, id)
+    expect(findingsOf(checks)).toContain('blocker reading-incomplete 1')
+    expect(checks.verdict).toBe('blocked')
+  }, TIMEOUT_MS)
+
+  test('drafts, which others cannot read, and changes made here that applying would replace', async () => {
+    const server = await setup()
+    const first = await imported(server, SITE, { defaultStatus: 'draft' })
+    expect(findingsOf(await checksOf(server, first.id))).toEqual(['warning drafts 2'])
+    valueOf(await server.wiki.services.pages.update('guide', { content: 'Written here.' }, server.wiki.admin))
+    const newer = { ...SITE, 'guide.md': 'Back [home](index.md), and more.' }
+    const replacing = await plan(server, newer, { conflicts: 'replace' }, await lastImport(server))
+    expect(findingsOf(await checksOf(server, replacing.id))).toContain('warning overwrites-changed 1')
+    // A page that is updated keeps the status that it has here.
+    expect(findingsOf(await checksOf(server, replacing.id))).toContain('warning drafts 2')
+    const keeping = await plan(server, newer, {}, await lastImport(server))
+    expect(findingsOf(await checksOf(server, keeping.id)).join()).not.toContain('overwrites-changed')
   }, TIMEOUT_MS)
 
   test('a file that is not in the wiki as it was read', async () => {
@@ -257,6 +336,43 @@ describe('what stops a release', () => {
     const checks = await checksOf(server, newer.id)
     expect(findingsOf(checks)).toContain('warning gone-from-source 1')
     expect(checks.delta.deletedInSource).toBe(1)
+    // By the title that the page has here.
+    expect(checks.findings.find(({ code }) => code === 'gone-from-source')!.examples.map(({ title }) => title)).toEqual(['Launch'])
+  }, TIMEOUT_MS)
+
+  test('not pages that a later import brought, when an earlier job is looked at again', async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    const job = async (xml: string, continues?: string) =>
+      await run(server, (await stageArchive(server, xmlExport({ 'entities.xml': xml }), { adapter: 'confluence-xml', continues })).id, 'apply')
+    const first = await job(entitiesXml())
+    await job(entitiesXml().replace('</hibernate-generic>', [
+      '<object class="BodyContent" package="x"><id name="id">9999</id><property name="body"><![CDATA[<p>Added.</p>]]></property></object>',
+      '<object class="Page" package="x"><id name="id">999</id><property name="title"><![CDATA[Added]]></property>',
+      '<property name="space" class="Space" package="x"><id name="id">1</id></property>',
+      '<collection name="bodyContents" class="java.util.Collection"><element class="BodyContent" package="x"><id name="id">9999</id></element></collection>',
+      '<property name="contentStatus"><![CDATA[current]]></property></object></hibernate-generic>',
+    ].join('')), await lastImport(server))
+    const checks = await checksOf(server, first.id)
+    expect(findingsOf(checks).join()).not.toContain('gone-from-source')
+    expect(checks.delta.deletedInSource).toBe(0)
+  }, TIMEOUT_MS)
+
+  test('and a page that stays restricted here is not said to be readable', async () => {
+    const server = await setup({ adapters: migrationAdapters, fetcher: cloudSite().fetcher })
+    const { services, admin } = server.wiki
+    valueOf(await services.authz.createGroup(admin, { key: 'hr-team', name: 'HR team' }))
+    const first = await cloudJob(server, { mapRestrictions: true }, false)
+    const { groups } = await server.service.groups({ limit: 50, offset: 0 })
+    valueOf(await server.service.mapGroup(groups.find(({ name }) => name === 'hr')!.id, 'hr-team', admin))
+    await run(server, first, 'prepare')
+    await run(server, first, 'apply')
+    // A newer run that was not told to carry restrictions over leaves those pages out.
+    const id = await cloudJob(server, {}, false)
+    const items = valueOf(await server.service.items(id, {}, { limit: 50, offset: 0 }))
+    const secret = items.find(({ title }) => title === 'Secret')!
+    expect(secret.reason).toBe('restricted')
+    expect(secret.issues.map(({ code }) => code)).not.toContain('restricted-since-import')
+    expect(findingsOf(await checksOf(server, id)).join()).not.toContain('readable-by-more')
   }, TIMEOUT_MS)
 })
 
@@ -279,7 +395,7 @@ describe('the report', () => {
 
     const english = await reportOf(server, id, 'html', 'en', { section: 'all' })
     expect(english).toContain('<h2 id="checks">Checks before a cut-over</h2><p>Something stops the release.</p>')
-    expect(english).toContain('Pages with links that lead nowhere here.')
+    expect(english).toContain('Pages with links that lead nowhere. Open the page and put them right.')
     const japanese = await reportOf(server, id, 'html', 'ja', { section: 'checks' })
     expect(japanese).toContain('公開を止める問題があります。')
     expect(japanese).not.toContain('<h2>項目</h2>')

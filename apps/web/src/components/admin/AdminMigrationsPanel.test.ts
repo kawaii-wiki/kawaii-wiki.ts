@@ -134,6 +134,17 @@ describe('AdminMigrationsPanel', () => {
     expect(await create()).not.toHaveProperty('continues')
     await panel.get('#migration-continues').setValue('s1')
     expect(await create()).toMatchObject({ continues: 's1', target: { pathPrefix: 'team/handbook' } })
+    // What else the earlier job was told is filled in too.
+    api.adminMigrationSources.mockResolvedValue({
+      sources: [markdown], imported: [{ ...handbook, settings: { conflicts: 'review', defaultStatus: 'verified' } }],
+    })
+    const again = await mountPanel()
+    await press(again, 'New import job')
+    await again.get('#migration-continues').setValue('s1')
+    api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It is gone', 'validation', 400, undefined, 'continues'))
+    await again.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.adminCreateMigration.mock.lastCall?.[0]).toMatchObject({ target: { conflicts: 'review', defaultStatus: 'verified' } })
     expect(panel.text()).toContain('It is gone')
     expect(panel.find('[role="alert"]').exists()).toBe(false)
   })
@@ -334,22 +345,32 @@ describe('AdminMigrationsPanel', () => {
         { of: 'pages', expected: 5, read: 5, present: 4, status: 'short' },
         { of: 'bytes', expected: 2048, read: 2048, present: 2048, status: 'matched' },
         { of: 'restrictions', expected: null, read: null, present: null, status: 'unknown' },
+        { of: 'people', expected: 2, read: null, present: 0, status: 'short' },
       ],
       findings: [
-        { code: 'broken-link', severity: 'blocker', message: 'x', count: 4, examples: ['a', 'b', 'c', 'd'].map((path) => ({ title: path, path })) },
+        {
+          code: 'broken-link', severity: 'blocker', message: 'x', count: 30,
+          examples: ['a', 'b', 'c', 'd'].map((path) => ({ title: path, path, isInWiki: path === 'a' })),
+        },
         { code: 'source-links-ignored', severity: 'warning', message: 'x', count: 2, examples: [] },
       ],
     })
     await panel.get('section[aria-labelledby="migration-checks-heading"] input[type="checkbox"]').setValue(true)
-    await press(panel, 'Run the checks')
+    await press(panel, 'Run the cut-over checks')
     expect(api.adminMigrationChecks).toHaveBeenCalledWith('j1', true)
     const section = panel.get('section[aria-labelledby="migration-checks-heading"]')
-    expect(section.get('[role="status"]').text()).toBe('Something stops the release.')
+    expect(section.get('[role="status"]').text()).toBe('Problems that stop the release: 1.')
+    // Above the numbers of the job, and only what is there can be opened.
+    expect(panel.findAll('h3').map((heading) => heading.text()).slice(0, 2)).toEqual(['Checks before a cut-over', 'Result'])
+    expect(section.findAll('a').map((link) => link.text())).toEqual(['a'])
+    expect(section.text()).toContain('The numbers of the source are what the export holds.')
     expect(section.findAll('tbody tr').map((row) => row.text())).toEqual([
-      'Pages554Fewer', 'Size of files2 KB2 KB2 KBMatched', 'Restricted pages———Unknown',
+      'Pages554Fewer', 'Size of files2 KB2 KB2 KBMatched', 'Restricted pages———Unknown', 'People connected to an account2—0Not connected',
     ])
     expect(section.findAll('ul[aria-label="What was found"] > li').map((finding) => finding.text())).toEqual([
-      'Stops the release: Pages with links that lead nowhere here. (4) abc1 mored', 'Warning: Symbolic links are ignored. (2)',
+      'Stops the release: Pages with links that lead nowhere. Open the page and put them right. (30) abc1 mored'
+        + '26 more are not listed here. The CSV report of the job names them in its checks column.',
+      'Warning: Symbolic links are ignored. (2)',
     ])
     api.adminMigrationReport.mockResolvedValue(new Blob(['x']))
     await press(panel, 'Checks as a table (CSV)')
@@ -362,6 +383,7 @@ describe('AdminMigrationsPanel', () => {
     const dialog = panel.get('[role="dialog"]')
     expect(dialog.get('legend').text()).toBe('What the page should be')
     expect(dialog.findAll('input[type="radio"]').map((radio) => (radio.element as HTMLInputElement).checked)).toEqual([false, false])
+    expect(dialog.get('a[target="_blank"]').text()).toBe('Open the page as it is in this wiki now')
     api.adminDecideMigrationItem.mockResolvedValue(item('a'))
     await dialog.get('form').trigger('submit')
     await flushPromises()

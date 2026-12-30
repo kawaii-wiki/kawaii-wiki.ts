@@ -481,7 +481,7 @@ What an import does not bring, or only in part:
 - **History:** 200 versions of one page, without their messages.
 - **Permissions of spaces** are not copied. Page restrictions are held back or
   [carried over](#carry-restrictions-over); an HTML export does not name them.
-- **Counts** in the [checks](MIGRATION.md#check-before-a-release) are what the
+- **Counts** in the [checks](MIGRATION.md#checks-before-a-cut-over) are what the
   account can see, or what the export holds. Nothing can tell what it does not
   see.
 

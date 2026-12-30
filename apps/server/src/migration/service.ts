@@ -238,14 +238,24 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     })
   }
 
+  /** What a job was told besides its folder. */
+  const settingsOf = (job: MigrationJobRecord): Omit<TargetOptions, 'pathPrefix'> => {
+    const { pathPrefix: _folder, ...settings } = parseJson<JobOptions>(job.options).target
+    return settings
+  }
+
   const importedSources = async (): Promise<Array<{ readonly source: string; readonly view: MigrationImportedView }>> => {
-    const names = new Map((await jobs.listJobs(RECENT_JOBS, 0)).reverse().flatMap(({ source, phase, name }) =>
-      (source && phase === 'apply' ? [[source, name] as const] : [])))
+    const last = new Map((await jobs.listJobs(RECENT_JOBS, 0)).reverse().flatMap((job) =>
+      (job.source && job.phase === 'apply' ? [[job.source, job] as const] : [])))
     const views = new Map<string, MigrationImportedView>()
     for (const { source, kind, items, importedAt } of await deps.origins.listSources()) {
       const read = readSource(source)
       if (!read) continue
-      const known = views.get(source) ?? { id: sha256Hex(source), ...read, name: names.get(source) ?? null, pages: 0, assets: 0, importedAt: 0 }
+      const job = last.get(source)
+      const known = views.get(source) ?? {
+        id: sha256Hex(source), ...read, name: job?.name ?? null, pages: 0, assets: 0, importedAt: 0,
+        ...(job ? { settings: settingsOf(job) } : {}),
+      }
       views.set(source, { ...known, [kind === 'page' ? 'pages' : 'assets']: items, importedAt: Math.max(known.importedAt, importedAt) })
     }
     return [...views].map(([source, view]) => ({ source, view })).sort((left, right) => right.view.importedAt - left.view.importedAt)

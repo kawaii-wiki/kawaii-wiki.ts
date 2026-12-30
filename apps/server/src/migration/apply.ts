@@ -16,7 +16,7 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type PageContent, type PageDecision, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { fidelityOf, historyFileOf, parseJson, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import { fidelityOf, historyFileOf, parseJson, type Acknowledged, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 
 /** How often a page is planned again because someone was faster. */
@@ -282,12 +282,15 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   /**
    * An administrator chose to keep the page as it is here. That is noted for this version of the source,
-   * so that the next run does not ask again; what the job can roll back stays as it was.
+   * so that the next run does not ask again. A rollback of the job forgets it.
    */
   const acknowledge = async (item: MigrationItemRecord): Promise<void> => {
     if (item.reason !== KEPT_BY_REVIEW) return
     const origin = await work.originOf(item)
-    if (origin && origin.sourceHash !== item.sourceHash) await deps.origins.save({ ...origin, sourceHash: item.sourceHash })
+    if (!origin || origin.sourceHash === item.sourceHash) return
+    // Noted on the item first: a server that stops here would otherwise leave nothing to forget it by.
+    await work.change(item, { previous: JSON.stringify({ acknowledged: origin.sourceHash } satisfies Acknowledged) })
+    await deps.origins.save({ ...origin, sourceHash: item.sourceHash })
   }
 
   /** Another attempt may have brought what a page could not link to when it was written. */

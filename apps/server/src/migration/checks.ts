@@ -28,14 +28,21 @@ export type CheckLanguage = 'en' | 'ja'
 
 type Entry = readonly [severity: CheckSeverity, en: string, ja: string]
 
+/** In the order in which they are listed: the worst first, and among those of one severity the first one here. */
 export const CHECKS = {
-  'page-failed': ['blocker', 'Pages that could not be imported.', 'インポートできなかったページ。'],
-  'file-missing': ['blocker', 'Files that are missing: not imported, or not in the wiki as they came.', '欠けているファイル。インポートできなかったか、取り込んだ内容のままWikiにありません。'],
-  'not-written': ['blocker', 'Items that the job has not written yet.', 'ジョブがまだ書き込んでいない項目。'],
-  'broken-link': ['blocker', 'Pages with links that lead nowhere here.', 'このWikiのどこにもつながらないリンクがあるページ。'],
   'readable-by-more': ['blocker', 'Restricted in the source, and readable by more people here.', '移行元では閲覧が制限されていて、このWikiではより多くの人が読める項目。'],
   'space-readers-wider': ['blocker', 'Only some could view the space in the source, and nothing says who may read it here.', '移行元では一部の人だけがスペースを閲覧でき、このWikiでは読める人を決めていないスペース。'],
-  'needs-review': ['blocker', 'Conflicts that wait for a decision.', '判断を待っている競合。'],
+  'reading-incomplete': ['blocker', 'The source was not read to the end, so nothing is known about the rest.', 'インポート元を最後まで読んでいません。読んでいない分は確認できていません。'],
+  'file-missing': ['blocker', 'Files that are missing: not imported, or not in the wiki as they came.', '欠けているファイル。インポートできなかったか、取り込んだ内容のままWikiにありません。'],
+  'page-failed': ['blocker', 'Pages that could not be imported.', 'インポートできなかったページ。'],
+  'not-written': ['blocker', 'Items that the job has not written yet.', 'ジョブがまだ書き込んでいない項目。'],
+  'broken-link': ['blocker', 'Pages with links that lead nowhere. Open the page and put them right.', 'どこにもつながらないリンクがあるページ。ページを開いて直してください。'],
+  'needs-review': [
+    'blocker', 'Conflicts that wait for a decision. Decide them in the preview, or in that of a newer import that continues this one.',
+    '判断を待っている競合。予行で決めます。実行したあとは、このインポートを更新する新しいインポートの予行で決めます。',
+  ],
+  drafts: ['warning', 'Pages that are drafts: only those who can edit them can read them.', '下書きのページ。編集できる人しか読めません。'],
+  'overwrites-changed': ['warning', 'Changes made in this wiki that applying replaces with the version of the source.', '実行すると、このWikiで直した内容が移行元の内容に置き換わるページ。'],
   conflict: ['warning', 'Left as this wiki has them, which is not what the source has.', '移行元と違う、このWikiの内容のままにした項目。'],
   'deleted-here': ['warning', 'Deleted here, and not brought back.', 'このWikiで削除したため、戻していない項目。'],
   'deleted-after-import': ['warning', 'Imported, and not in the wiki any more.', 'インポートしたあと、Wikiからなくなった項目。'],
@@ -58,6 +65,8 @@ export type CheckCode = keyof typeof CHECKS
 export interface CheckExample {
   readonly title: string
   readonly path: string | null
+  /** There is a page at the path now. */
+  readonly isInWiki?: boolean
 }
 
 export interface MigrationCheck {
@@ -106,7 +115,7 @@ export interface MigrationChecks {
 }
 
 export interface CheckDeps {
-  readonly jobs: Pick<MigrationRepository, 'findItem' | 'findItems' | 'isPathTaken' | 'listItems'>
+  readonly jobs: Pick<MigrationRepository, 'findItem' | 'findItems' | 'findJob' | 'isPathTaken' | 'listItems'>
   readonly origins: Pick<ContentOriginRepository, 'find' | 'listBySource'>
   readonly content: Pick<ImportedContentRepository, 'findIdentities' | 'findGroups' | 'listByPage'>
   readonly target: MigrationTarget
@@ -129,12 +138,21 @@ export interface MigrationInspection {
 
 /** Pages of an earlier import that the source no longer gives, in the spaces that the job read. */
 export const goneFromSource = async (
-  { jobs, origins }: { readonly jobs: Pick<MigrationRepository, 'findItems'>; readonly origins: Pick<ContentOriginRepository, 'listBySource'> },
-  job: Pick<MigrationJobRecord, 'id' | 'source'>,
-): Promise<Array<{ externalId: string; url: string | null }>> => {
-  const known = (await origins.listBySource(job.source ?? '', 'page'))
+  { jobs, origins }: {
+    readonly jobs: Pick<MigrationRepository, 'findItems' | 'findJob'>
+    readonly origins: Pick<ContentOriginRepository, 'listBySource'>
+  },
+  job: Pick<MigrationJobRecord, 'id' | 'source' | 'createdAt'>,
+): Promise<Array<{ externalId: string; url: string | null; targetId: string }>> => {
+  const all = (await origins.listBySource(job.source ?? '', 'page'))
     .map((origin) => ({ ...origin, space: parseJson<{ spaceKey?: string }>(origin.metadata).spaceKey }))
-  if (!known.some(({ space }) => space)) return []
+  if (!all.some(({ space }) => space)) return []
+  // What a later import brought says nothing about what this one was given.
+  const later = new Set<string>()
+  for (const id of new Set(all.map(({ jobId }) => jobId))) {
+    if (id !== job.id && ((await jobs.findJob(id))?.createdAt ?? 0) > job.createdAt) later.add(id)
+  }
+  const known = all.filter(({ jobId }) => !later.has(jobId))
   const found = new Set<string>()
   for (let at = 0; at < known.length; at += LOOKUPS) {
     const items = await jobs.findItems(known.slice(at, at + LOOKUPS).map(({ externalId }) => itemIdOf(job.id, externalId)))
@@ -143,16 +161,22 @@ export const goneFromSource = async (
   // Only spaces that this job reads say anything about their pages.
   const read = new Set(known.filter(({ externalId }) => found.has(externalId)).map(({ space }) => space))
   return known.filter(({ externalId, space }) => !found.has(externalId) && read.has(space))
-    .map(({ externalId, url }) => ({ externalId, url }))
+    .map(({ externalId, url, targetId }) => ({ externalId, url, targetId }))
 }
 
-const LINK_CODES: ReadonlySet<string> = new Set(['broken-link', 'link-restricted', 'link-failed', 'link-excluded', 'link-removed'])
+/** Remarks of the plan about a link whose target is not there. */
+const PLANNED_LINK_CODES: ReadonlySet<string> = new Set(['broken-link', 'link-restricted', 'link-failed', 'link-excluded', 'link-removed'])
+/** With `link-broken`, which a converter notes for a link that had no target in the source. It is text in the page. */
+const LINK_CODES: ReadonlySet<string> = new Set([...PLANNED_LINK_CODES, 'link-broken'])
 /** Remarks that say something else than that content was simplified. */
 const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
   ...LINK_CODES, 'link-anchor', 'restricted-since-import', 'view-restriction-mapped', 'edit-restriction-mapped', 'space-readers-unmapped',
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
 
+const ORDER: readonly string[] = Object.keys(CHECKS)
+/** Where a finding is listed among those of its severity. What the check of the source found comes last. */
+const placeOf = (code: string): number => (ORDER.includes(code) ? ORDER.indexOf(code) : ORDER.length)
 const statusOf = (expected: number | null, present: number): ExpectationStatus =>
   expected === null ? 'unknown' : present >= expected ? 'matched' : 'short'
 
@@ -232,8 +256,17 @@ export const createInspection = (
     return false
   }
 
+  /**
+   * The remarks of a page. Those of the preview about links were made page by page, when what comes after
+   * had not been decided yet, so they are made again now that everything is.
+   */
+  const remarksOf = async (item: MigrationItemSummary, record: MigrationItemRecord, issues: readonly MigrationIssue[]) =>
+    (!isResult && item.action !== 'none' && issues.some(({ code }) => PLANNED_LINK_CODES.has(code) || code === 'link-anchor')
+      ? (await planner.contentOf(record)).issues
+      : issues)
+
   const inspectPage = async (
-    item: MigrationItemSummary, record: MigrationItemRecord, data: StagedPage, issues: readonly MigrationIssue[],
+    item: MigrationItemSummary, record: MigrationItemRecord, data: StagedPage, remarks: readonly MigrationIssue[],
     result: MigrationResult, add: (code: CheckCode) => void,
   ): Promise<void> => {
     const isWritten = !isResult || item.state === 'applied' || item.state === 'skipped'
@@ -249,14 +282,33 @@ export const createInspection = (
     }
     const isPresent = isResult ? Boolean(page) : isMine
     if (isPresent) total.presentPages += 1
-    if (page) {
-      const [origin] = await origins.find([originIdOf(source, item.externalId)])
-      if (origin && origin.targetId === page.id && origin.targetVersion !== page.updatedAt) add('changed-after-import')
-    }
 
-    // A link that somebody has taken out of the page since is no broken link any more.
-    const broken = issues.filter(({ code, position }) => LINK_CODES.has(code) && !(page && position && !page.content.includes(position)))
+    /** The page as it is in the wiki now. In the plan, that of what the job leaves alone. */
+    const left = !isResult && item.action === 'none' ? await target.pageById(item.targetId) : undefined
+    const there = page ?? (left?.lifecycle === 'active' ? left : null)
+    const [origin] = there ? await origins.find([originIdOf(source, item.externalId)]) : []
+    const isEdited = Boolean(there && origin?.targetId === there.id && origin.targetVersion !== there.updatedAt)
+    if (page && isEdited) add('changed-after-import')
+
+    const broken = remarks.filter(({ code, position }) => {
+      if (!LINK_CODES.has(code)) return false
+      // Such a link is text in the page: somebody who has edited the page since has seen to it.
+      if (code === 'link-broken') return !isEdited
+      // A link that somebody has taken out of the page is no broken link any more.
+      return !(there && position && !there.content.includes(position))
+    })
     if (broken.length) add('broken-link')
+
+    if (isPresent) {
+      const existing = there ?? (!isResult && item.action === 'update' ? await target.pageById(item.targetId) : undefined)
+      // A new page gets the status that the source or the job says; one that is updated keeps its own.
+      if ((existing?.status ?? data.status ?? chosen.defaultStatus) === 'draft') add('drafts')
+      // Applying puts the version of the source over what somebody has written here.
+      if (!isResult && item.action === 'update' && existing) {
+        const [known] = await origins.find([originIdOf(source, item.externalId)])
+        if (known?.targetId !== existing.id || known.targetVersion !== existing.updatedAt) add('overwrites-changed')
+      }
+    }
 
     const { metadata = {}, spaceReaders, provenance } = data
     if (typeof metadata.type === 'string') {
@@ -270,7 +322,7 @@ export const createInspection = (
     const comments = data.comments ?? []
     total.readComments += comments.length
     total.comments += Math.max(number(metadata.footerComments) + number(metadata.inlineComments), number(metadata.comments), comments.length)
-    if (issues.some(({ code }) => code === 'comments-capped')) hasCappedComments = true
+    if (remarks.some(({ code }) => code === 'comments-capped')) hasCappedComments = true
     if (isPresent && isBrought && comments.length) {
       if (!page) total.presentComments += comments.length
       else {
@@ -297,12 +349,11 @@ export const createInspection = (
       total.restricted += 1
       if (isPresent) {
         // In the plan, what the job leaves alone is in the wiki already, and is looked at as it is.
-        const there = page ?? (!isResult && item.action === 'none' ? await target.pageById(item.targetId) : undefined)
-        if (await checkRestriction(item, record, there?.lifecycle === 'active' ? there : null, add)) total.guarded += 1
+        if (await checkRestriction(item, record, there, add)) total.guarded += 1
       } else {
         // What this job holds back may be here from an earlier import, as open as it was then.
-        const [origin] = await origins.find([originIdOf(source, item.externalId)])
-        const earlier = origin && await target.pageById(origin.targetId)
+        const [before] = await origins.find([originIdOf(source, item.externalId)])
+        const earlier = before && await target.pageById(before.targetId)
         if (earlier?.lifecycle === 'active') await checkRestriction(item, record, earlier, add)
       }
     }
@@ -388,12 +439,13 @@ export const createInspection = (
       else add(chosen.conflicts === 'review' ? 'needs-review' : 'conflict')
     }
     if (result === 'leftOut') add('left-out')
-    if (issues.some(({ code }) => code === 'link-anchor')) add('link-anchor')
     if (result !== 'leftOut' && result !== 'failed' && issues.some(({ severity, code }) => severity === 'lossy' && !NOT_SIMPLIFIED.has(code))) add('simplified')
     if (issues.some(({ severity }) => severity === 'unsupported')) add('unsupported')
 
     const record = await jobs.findItem(item.id) ?? null
     if (!record?.data) {
+      if (issues.some(({ code }) => code === 'link-anchor')) add('link-anchor')
+      if (issues.some(({ code }) => LINK_CODES.has(code))) add('broken-link')
       isRemoved = true
       return done(record)
     }
@@ -401,7 +453,11 @@ export const createInspection = (
     if (item.state === 'failed' && !item.targetPath) return done(record)
     if (item.kind === 'page') {
       const data = parseJson<StagedPage>(record.data)
-      if (typeof data.content === 'string') await inspectPage(item, record, data, issues, result, add)
+      if (typeof data.content === 'string') {
+        const remarks = await remarksOf(item, record, issues)
+        if (remarks.some(({ code }) => code === 'link-anchor')) add('link-anchor')
+        await inspectPage(item, record, data, remarks, result, add)
+      }
     } else {
       const data = parseJson<StagedAsset>(record.data)
       if (data.filename) await inspectFile(item, record, data, result, add)
@@ -454,15 +510,27 @@ export const createInspection = (
     async finish() {
       const inventory = job.inventory === null ? null : parseJson<MigrationInventory>(job.inventory)
       const gone = await goneFromSource(deps, job)
-      for (const { externalId, url } of gone) note('gone-from-source', { title: url ?? externalId, path: null })
+      for (const { externalId, url, targetId } of gone) {
+        // By the name that it has here, where it is still here.
+        const page = (found.get('gone-from-source')?.examples.length ?? 0) < EXAMPLES ? await target.pageById(targetId) : undefined
+        note('gone-from-source', { title: page?.title ?? url ?? externalId, path: page?.path ?? null })
+      }
+      // While the source is being read, or when that stopped, what was not read says nothing.
+      const isRead = isResult || (job.phase === 'stage' && job.status === 'waiting')
+      if (!isRead) note('reading-incomplete')
       if (isRemoved) note('details-removed')
       const expectations = await expectationsOf(inventory)
+      // Which of the examples can be opened: in a preview, not every path has a page yet.
+      for (const entry of found.values()) {
+        entry.examples = await Promise.all(entry.examples.map(async (example) =>
+          (example.path ? { ...example, isInWiki: Boolean(await target.pageByPath(example.path)) } : example)))
+      }
       const findings: MigrationCheck[] = [
         ...[...found].map(([code, entry]) => ({ code, ...entry })),
         ...(inventory?.findings ?? []).flatMap(({ severity, code, message, count = 1 }): MigrationCheck[] => (severity === 'info' ? [] : [
           { code: `source-${code}`, severity, message, count, examples: [] },
         ])),
-      ].sort((a, b) => RANK[b.severity] - RANK[a.severity] || a.code.localeCompare(b.code))
+      ].sort((a, b) => RANK[b.severity] - RANK[a.severity] || placeOf(a.code) - placeOf(b.code))
       const worst = findings[0]?.severity
       return {
         generatedAt: Date.now(),

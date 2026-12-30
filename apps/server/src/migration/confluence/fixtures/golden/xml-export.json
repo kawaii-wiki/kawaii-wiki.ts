@@ -67,11 +67,12 @@
     ],
     "findings": [
       "blocker space-readers-wider 1",
+      "warning drafts 4",
       "warning left-out 2",
       "warning simplified 1",
       "warning source-space-permissions 1",
-      "info groups-unconnected 2",
-      "info people-unconnected 2"
+      "info people-unconnected 2",
+      "info groups-unconnected 2"
     ]
   }
 }

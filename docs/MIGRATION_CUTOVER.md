@@ -18,7 +18,9 @@ it.
   restoring it once. Back up Confluence as well.
 - Prepare the [spaces](SPACES.md) that the pages go to **for members only**, with
   the people who check the import as members. Nobody else reads it before the
-  release.
+  release. The pages of a Confluence space go under its key (`DOCS` becomes
+  `docs/…`): make the wiki space with that key and leave **Folder** in the job
+  empty, or the key appears twice.
 - See what webhooks, automation rules and the Git mirror of the wiki send when
   pages are written, and pause what must not leave before the release.
 
@@ -26,9 +28,12 @@ it.
 
 1. Import into the members-only spaces, over the source that the cut-over will
    use. Note how long reading takes: the last run before the release reads
-   everything again, so it takes about as long.
+   everything again, so it takes about as long. Choose **Status of new pages**
+   with care: a draft is read only by those who can edit it, so a release of
+   drafts shows readers nothing. A newer import keeps the status that a page has
+   here.
 2. Connect [people and groups](MIGRATION.md#people-and-their-names).
-3. Run the [checks](MIGRATION.md#check-before-a-release), with the files read
+3. Run the [checks](MIGRATION.md#checks-before-a-cut-over), with the files read
    back. See to everything that stops a release, and decide what to do with each
    warning. Compare a few pages with Confluence, and the restricted ones with
    accounts that may and may not read them.
@@ -55,11 +60,14 @@ Check with an ordinary account that nothing can be edited.
 
 ## The last import
 
-1. Create a job for the same source, choose the last import under **Newer version
-   of**, and take **Keep it, and hold the release until each conflict is
-   decided**.
+1. Create a job for the same source and choose the last import under **Newer
+   version of**: its settings are filled in. Take **Keep it, and hold the release
+   until each conflict is decided**, and see that restrictions and the space for
+   restricted content are as in the rehearsal. (An import over a connection has
+   no such choice: it is known by its address, so set these again.)
 2. **Check source**, then **Preview changes**, and run the checks on the preview.
-3. Decide the conflicts. Import into the wiki, and run the checks again.
+3. Decide the conflicts now: after the import they can only be decided in the
+   preview of another one. Import into the wiki, and run the checks again.
 
 If a step stops, choose **Continue**: it goes on where it stopped and writes
 nothing twice. If the source is busy, the job waits by itself. Do not start a
@@ -70,8 +78,9 @@ second job for the same source meanwhile.
 Go ahead when all of this holds:
 
 - [ ] The checks show nothing that stops the release.
-- [ ] Each warning has somebody's decision: `left-out`, `gone-from-source`,
-      `deleted-here`, `conflict`, `unsupported`, `simplified`.
+- [ ] Each warning has somebody's decision, above all drafts, changes that are
+      replaced, items left out, pages gone from the source, pages deleted here,
+      conflicts, and content that came in part only.
 - [ ] Counts that say **Fewer** or **Unknown** are explained.
 - [ ] Spaces that only some could view in Confluence stay for members only.
 - [ ] Restricted pages were tried with an account that may not read them.
@@ -81,8 +90,9 @@ Go ahead when all of this holds:
 
 1. Give the space its readers: change its access, or add members. This changes no
    page, so nobody is notified and no version is added.
-2. Run the checks once more, now that others can read. `readable-by-more` and
-   `space-readers-wider` must still be empty.
+2. Run the checks once more, now that others can read. Nothing may be readable
+   by more people than in Confluence (`readable-by-more` and
+   `space-readers-wider` in the CSV report).
 3. Point people to the new place. The report lists `source_url` and `path` for
    every page: use it for redirects from old Confluence addresses at your reverse
    proxy. The redirects of the wiki itself are between its own paths.
@@ -104,8 +114,8 @@ The rollback point is the backup from before the first import.
 ## After the release
 
 - On the first day and after a week, run the checks on the last job again. Look
-  at `readable-by-more`, `file-missing`, `deleted-after-import` and
-  `broken-link`.
+  for restricted content that more people can read, missing files, pages that
+  are gone since the import, and broken links.
 - Watch the server log for pages that are not found, and the
   [audit log](MIGRATION.md#security) for changes to restrictions and spaces.
 - Ask people to report missing content, with the Confluence address.

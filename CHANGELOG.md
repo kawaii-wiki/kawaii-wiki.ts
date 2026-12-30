@@ -22,6 +22,10 @@ Versioning; API compatibility details are in `docs/API.md`.
   conflicts.
 - A finished import says that everything that was read is imported, not that it
   was imported in full.
+- Choosing the earlier import of an archive fills in its settings, not only its
+  folder.
+- A Confluence export no longer reports a link as broken where it was left out on
+  purpose, because not everyone who reads the page may see its target.
 
 ## [1.15.0] - 2026-12-30
 

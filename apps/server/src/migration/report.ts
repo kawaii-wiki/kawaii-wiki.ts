@@ -158,7 +158,7 @@ const LABELS: Record<ReportLanguage, Record<Label, string>> = {
     severity: 'Severity', check: 'Check', count: 'How many', examples: 'Examples',
     bytes: 'Bytes of files', comments: 'Comments', versions: 'Earlier versions', restrictions: 'Restricted pages',
     people: 'People, connected to an account', groups: 'Groups, connected to a group',
-    matched: 'Matched', short: 'Fewer', unknown: 'Unknown', 'not-imported': 'Not imported',
+    matched: 'Matched', short: 'Fewer', unknown: 'Unknown', 'not-imported': 'Not imported', unconnected: 'Not connected',
   },
   ja: {
     report: 'インポートの報告', plan: 'インポートの計画です。まだ何も書き込んでいません。', source: 'インポート元', hash: 'インポート元のSHA-256', finished: '終了',
@@ -177,7 +177,7 @@ const LABELS: Record<ReportLanguage, Record<Label, string>> = {
     severity: '重要度', check: '確認内容', count: '件数', examples: '例',
     bytes: 'ファイルのバイト数', comments: 'コメント', versions: '過去のバージョン', restrictions: '閲覧制限のあるページ',
     people: 'ユーザー(アカウントに対応づけた数)', groups: 'グループ(このWikiのグループに対応づけた数)',
-    matched: '一致', short: '不足', unknown: '不明', 'not-imported': '対象外',
+    matched: '一致', short: '不足', unknown: '不明', 'not-imported': '対象外', unconnected: '未対応',
   },
 }
 const STYLE = 'body{font:1rem/1.6 system-ui,sans-serif;margin:2rem auto;max-width:72rem;padding:0 1rem;color:#1f1f24;background:#fff}'
@@ -213,7 +213,8 @@ const checksOf = (checks: MigrationChecks, language: ReportLanguage): string => 
   const number = (value: number | null): string => `<td class="n">${value ?? '—'}</td>`
   const expectations = checks.expectations.map(({ of, expected, read, present, status }) =>
     `<tr><th scope="row">${text[of]}</th>${number(expected)}${number(read)}${number(present)}`
-    + `<td>${text[status]}</td></tr>`).join('')
+    // People and groups are not missing: nobody has said yet who they are here.
+    + `<td>${text[status === 'short' && (of === 'people' || of === 'groups') ? 'unconnected' : status]}</td></tr>`).join('')
   const findings = checks.findings.map((finding) => {
     const { severity, count, examples } = finding
     const named = examples.map(({ title, path }) => `<li>${Bun.escapeHTML(path ?? title)}</li>`).join('')
