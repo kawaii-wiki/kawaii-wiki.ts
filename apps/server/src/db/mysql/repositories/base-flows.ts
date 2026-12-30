@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import { baseAutomationRuns, baseAutomations, baseForms } from '../schema.ts'
 import type { BaseAutomationRunRecord, BaseFlowRepository, BaseFormRecord } from '../../../repositories/base-flows.ts'
@@ -26,6 +26,10 @@ export const createMysqlBaseFlowRepository = (db: MysqlDb): BaseFlowRepository =
     const [result] = await db.update(baseForms).set({ submissions: sql`${baseForms.submissions} + 1` })
       .where(and(eq(baseForms.viewId, viewId), lt(baseForms.submissions, baseForms.maxSubmissions)))
     return result.affectedRows > 0
+  },
+
+  async returnAnswer(viewId) {
+    await db.update(baseForms).set({ submissions: sql`${baseForms.submissions} - 1` }).where(and(eq(baseForms.viewId, viewId), gt(baseForms.submissions, 0)))
   },
 
   async listAutomations(baseId) {

@@ -360,7 +360,11 @@ export interface BaseService {
   query(principal: Principal | null, id: string, input: BaseQueryInput): Promise<Result<BaseQueryAnswer, AppError>>
   row(principal: Principal | null, id: string, rowId: string): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
   /** Creates a page below the page of the Base, and makes it a row. */
-  addRow(principal: Principal | null, id: string, input: RowInput, origin?: RowOrigin): Promise<Result<{ page: PageRecord; row: BaseRowView; references: BaseReferences }, AppError>>
+  addRow(
+    principal: Principal | null, id: string, input: RowInput, origin?: RowOrigin,
+    /** Told of the page as soon as it is there: what follows can still be refused. */
+    onMade?: (page: PageRecord) => void,
+  ): Promise<Result<{ page: PageRecord; row: BaseRowView; references: BaseReferences }, AppError>>
   /** Makes a page that exists already a row. */
   adoptPage(principal: Principal | null, id: string, path: string): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
   updateRow(principal: Principal | null, id: string, rowId: string, patch: RowPatch): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
@@ -1225,7 +1229,7 @@ export const createBaseService = ({
   }
 
   /** `origin` says in the audit log where the row came from. Rows of an import set off no automation. */
-  const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin?: RowOrigin) => {
+  const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin?: RowOrigin, onMade?: (page: PageRecord) => void) => {
     const { base, home, properties } = opened
     const given = input.values ?? {}
     const template = await templateFor(opened, input.template)
@@ -1269,6 +1273,7 @@ export const createBaseService = ({
       // Someone else took the path in the meantime.
       if (!created.ok && created.error.kind === 'conflict' && number < 25) continue
       const row = need(created)
+      onMade?.(row)
       await report(principal, opened, 'base.row.create', { ...origin, values: Object.fromEntries(set.map(({ property, value }) => [property.name, brief(value)])) }, row)
       if (origin?.source !== 'csv') {
         await onRowWritten({
@@ -1281,10 +1286,10 @@ export const createBaseService = ({
   }
 
   /** Creates a row, and checks its values again if the properties change while it is being written. */
-  const addRowTo = async (principal: Principal | null, id: string, input: RowInput, origin?: RowOrigin) => {
+  const addRowTo = async (principal: Principal | null, id: string, input: RowInput, origin?: RowOrigin, onMade?: (page: PageRecord) => void) => {
     for (let round = 0; ; round += 1) {
       try {
-        return await takesTurns(id, async () => await createRow(principal, await openForEditing(principal, id), input, origin))
+        return await takesTurns(id, async () => await createRow(principal, await openForEditing(principal, id), input, origin, onMade))
       } catch (error) {
         if (!(error instanceof BaseChangedError)) throw error
         if (round >= 5) refuse(propertiesChanged)
@@ -1639,7 +1644,7 @@ export const createBaseService = ({
       return await showRow(principal, opened, (await openRow(principal, opened, rowId)).id)
     }),
 
-    addRow: (principal, id, input, origin) => attempt(async () => await addRowTo(principal, id, input, origin)),
+    addRow: (principal, id, input, origin, onMade) => attempt(async () => await addRowTo(principal, id, input, origin, onMade)),
 
     adoptPage: (principal, id, path) => attempt(async () => {
       const opened = await openForEditing(principal, id)

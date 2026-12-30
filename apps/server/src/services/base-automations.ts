@@ -265,11 +265,11 @@ export const createBaseAutomationService = ({
         const outcome = await idempotency.once(owner.id, `base-automation:${run.id}:${index}`, 'add-row', async () => {
           const added = await service().addRow(
             owner, row.base, { title: row.title, values: row.values, ...(row.template === undefined ? {} : { template: row.template }) },
-            { source: 'automation', automation: automation.id },
+            { source: 'automation', automation: automation.id }, (page) => { made = page },
           )
-          if (!added.ok) return added
-          made = added.value.page
-          return ok(made.id)
+          // A row that is there is done, also when something after it was refused: it is not added again.
+          if (made) return ok(made.id)
+          return added.ok ? ok(added.value.page.id) : added
         })
         if (made) await onPageMade(made, owner, row.base).catch((error: unknown) => warn('A row of an automation lacks what follows a new page', error))
         if (outcome.kind === 'done') return null

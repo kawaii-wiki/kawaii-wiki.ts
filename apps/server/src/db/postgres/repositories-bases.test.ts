@@ -20,6 +20,7 @@ describe.skipIf(!testPostgresUrl)('postgres Bases', () => {
     await checkBaseRepository(
       createPostgresBaseRepository(harness.db),
       createPostgresPageWriteRepository(harness.db, createPostgresSearchIndexer(harness.client)),
+      createPostgresBaseFlowRepository(harness.db),
     )
   }, 30_000)
 })

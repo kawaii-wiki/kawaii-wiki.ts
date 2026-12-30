@@ -870,7 +870,7 @@ export const baseForms = mysqlTable(
     token: varchar('token', { length: 255 }).notNull().unique(),
     audience: varchar('audience', { length: 32 }).notNull(),
     ownerId: varchar('owner_id', { length: 255 }).notNull(),
-    approved: varchar('approved', { length: 255 }).notNull(),
+    approved: longtext('approved').notNull(),
     submissions: millis('submissions').notNull(),
     maxSubmissions: millis('max_submissions').notNull(),
     createdAt: millis('created_at').notNull(),

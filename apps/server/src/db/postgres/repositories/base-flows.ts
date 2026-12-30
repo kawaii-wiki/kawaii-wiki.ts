@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
 import { baseAutomationRuns, baseAutomations, baseForms } from '../schema.ts'
 import type { BaseAutomationRunRecord, BaseFlowRepository, BaseFormRecord } from '../../../repositories/base-flows.ts'
@@ -27,6 +27,10 @@ export const createPostgresBaseFlowRepository = (db: PostgresDb): BaseFlowReposi
       .where(and(eq(baseForms.viewId, viewId), lt(baseForms.submissions, baseForms.maxSubmissions)))
       .returning({ viewId: baseForms.viewId })
     return taken.length > 0
+  },
+
+  async returnAnswer(viewId) {
+    await db.update(baseForms).set({ submissions: sql`${baseForms.submissions} - 1` }).where(and(eq(baseForms.viewId, viewId), gt(baseForms.submissions, 0)))
   },
 
   async listAutomations(baseId) {

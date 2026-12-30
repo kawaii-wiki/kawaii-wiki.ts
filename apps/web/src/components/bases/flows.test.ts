@@ -78,6 +78,15 @@ describe('BaseFormView', () => {
     expect(changed.mock.calls.at(-1)![0].form.fields.map((field: { property: string }) => field.property)).toEqual(['note', 'title', 'state'])
   })
 
+  test('offers to open again what a change closed', async () => {
+    bases.form.mockResolvedValue({ canEdit: true, audience: 'public', token: 'tok', answers: 1, maxAnswers: 5, owner: 'Ann', closed: 'changed' } satisfies FormPublication)
+    const wrapper = mount(BaseFormView, { attachTo: document.body, props: { state: stateOf(), editable: true } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('has changed since it was opened')
+    await press(wrapper, 'Open again')
+    expect(wrapper.get<HTMLInputElement>('input[value=public]').element.checked).toBe(true)
+  })
+
   test('waits for unsaved questions to be saved, and tells readers only whether it is open', async () => {
     const unsaved = mount(BaseFormView, { attachTo: document.body, props: { state: stateOf(true), editable: true } })
     await flushPromises()

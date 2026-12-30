@@ -12,7 +12,7 @@ export interface BaseFormRecord {
   readonly audience: FormAudience
   /** Answers are written with their rights. */
   readonly ownerId: string
-  /** A hash of the settings of the view as they were when the owner stood behind them. */
+  /** A digest of each piece of the form as it was when the owner stood behind it, separated by spaces. */
   readonly approved: string
   readonly submissions: number
   readonly maxSubmissions: number
@@ -68,6 +68,8 @@ export interface BaseFlowRepository {
   removeForm(viewId: string): Promise<void>
   /** Counts one more answer. False when the form has had all that it takes, also when two ask at once. */
   takeAnswer(viewId: string): Promise<boolean>
+  /** Gives back an answer that was counted and made no row. */
+  returnAnswer(viewId: string): Promise<void>
 
   listAutomations(baseId: string): Promise<BaseAutomationRecord[]>
   findAutomation(id: string): Promise<BaseAutomationRecord | undefined>

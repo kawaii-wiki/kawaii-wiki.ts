@@ -41,7 +41,10 @@ const readAnswer = async ({ request }: { readonly request: Request }, contentTyp
 
 export interface BaseFlowRoutesContext {
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
-  readonly enforceFormLimit: (kind: 'read' | 'submit', token: string, request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
+  /** Counts the requests of one visitor. */
+  readonly enforceFormLimit: (kind: 'read' | 'submit', request: Request, server: RequestIpServer | null | undefined, principal: Principal | null) => void
+  /** Counts an answer to one form, from whomever. False when it has taken enough for now. */
+  readonly admitAnswer: (token: string) => boolean
   /** The other addresses that the web app is served from, besides the one of the request. */
   readonly trustedOrigins: readonly string[]
   readonly trustProxyHeaders: boolean
@@ -77,7 +80,7 @@ const automation = {
   actions: t.Optional(t.Unknown()),
 }
 
-export const createBaseFlowRoutes = ({ pageWriteEffects, enforceFormLimit, trustedOrigins, trustProxyHeaders }: BaseFlowRoutesContext) => (app: BaseApp) =>
+export const createBaseFlowRoutes = ({ pageWriteEffects, enforceFormLimit, admitAnswer, trustedOrigins, trustProxyHeaders }: BaseFlowRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/base-views/:viewId/form', async ({ params, services, principal }) =>
       ({ form: unwrap(await services.baseForms.publication(principal, params.viewId)) }), { params: viewId })
@@ -91,7 +94,7 @@ export const createBaseFlowRoutes = ({ pageWriteEffects, enforceFormLimit, trust
 
     // What whoever has the address of a form can do: see what it asks, and answer it.
     .get('/api/forms/:token', async ({ params, services, principal, request, server, set }) => {
-      enforceFormLimit('read', params.token, request, server, principal)
+      enforceFormLimit('read', request, server, principal)
       set.headers['cache-control'] = 'private, no-store'
       set.headers['x-robots-tag'] = 'noindex'
       return { form: unwrap(await services.baseForms.read(principal, params.token)) }
@@ -100,8 +103,8 @@ export const createBaseFlowRoutes = ({ pageWriteEffects, enforceFormLimit, trust
       if (isFromAnotherSite(request, trustedOrigins, trustProxyHeaders)) {
         throw new HttpError(forbidden('A form can only be sent from the pages of this wiki'))
       }
-      enforceFormLimit('submit', params.token, request, server, principal)
-      const taken = unwrap(await services.baseForms.submit(principal, params.token, body))
+      enforceFormLimit('submit', request, server, principal)
+      const taken = unwrap(await services.baseForms.submit(principal, params.token, body, () => admitAnswer(params.token)))
       if (taken.page && taken.owner) {
         await runPageWrite(pageWriteEffects, {
           action: 'created', page: taken.page, principal: taken.owner, auditAction: 'page.create',

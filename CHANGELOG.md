@@ -11,7 +11,9 @@ Versioning; API compatibility details are in `docs/API.md`.
   people who can see it, or for anyone with its link, and each answer becomes a
   row with the rights of that person. Forms are rate limited, close after a set
   number of answers, check where an answer is sent from, and take files only
-  from signed-in people.
+  from signed-in people. A form closes when a property that it asks changes its
+  type, when a public form would show a new choice, and when its Base is
+  restored.
 - Bases: automations that set values, add rows or tell the webhooks of the site
   when a row is added or changed. They act with the rights of the person who
   saved them last, stop at loops, retry, and are in the audit log.

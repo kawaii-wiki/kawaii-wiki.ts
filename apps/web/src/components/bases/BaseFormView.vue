@@ -74,6 +74,9 @@ const closedTexts = {
   changed: 'formClosedChanged', owner: 'formClosedOwner', archived: 'formClosedArchived', sharing: 'formClosedSharing',
   restricted: 'formClosedRestricted', full: 'formClosedFull', closed: 'formNotTaking',
 } as const
+/** Closed for something that opening it again puts right. */
+const canReopen = computed(() => publication.value?.closed === 'changed' || publication.value?.closed === 'owner')
+const openLabel = computed(() => t(canReopen.value ? 'formReopen' : publication.value?.audience ? 'formChange' : 'formOpen'))
 const blockedTexts = { site: 'formBlockedSite', space: 'formBlockedSpace', restricted: 'formBlockedRestricted', files: 'formBlockedFiles' } as const
 const statusText = computed(() => {
   const found = publication.value
@@ -153,7 +156,7 @@ const text = (event: Event): string => (event.target as HTMLInputElement).value
           </div>
         </form>
         <div v-else-if="publication.canEdit" class="flex flex-wrap items-center gap-2">
-          <button class="btn-ghost" type="button" :disabled="state.dirty.value" @click="choose">{{ publication.audience ? t('formChange') : t('formOpen') }}</button>
+          <button class="btn-ghost" type="button" :disabled="state.dirty.value" @click="choose">{{ openLabel }}</button>
           <button v-if="publication.audience" class="btn-danger" type="button" :disabled="busy" @click="close">{{ t('formClose') }}</button>
           <span v-if="state.dirty.value" class="text-[var(--c-text-muted)]">{{ t('formSaveFirst') }}</span>
         </div>

@@ -67,9 +67,10 @@ const removeBase = (tx: SqliteTx, baseId: string, keepIncoming = false): void =>
   tx.delete(baseViews).where(eq(baseViews.baseId, baseId)).run()
   tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId)).run()
   tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId)).run()
-  // What happens around the rows stays with a Base that is written again.
+  // Which forms are open is no part of a backup: a Base that is written again has its forms closed.
+  tx.delete(baseForms).where(eq(baseForms.baseId, baseId)).run()
+  // Automations stay with a Base that is written again.
   if (!keepIncoming) {
-    tx.delete(baseForms).where(eq(baseForms.baseId, baseId)).run()
     tx.delete(baseAutomationRuns).where(eq(baseAutomationRuns.baseId, baseId)).run()
     tx.delete(baseAutomations).where(eq(baseAutomations.baseId, baseId)).run()
   }

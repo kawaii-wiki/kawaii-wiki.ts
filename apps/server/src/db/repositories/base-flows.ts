@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { baseAutomationRuns, baseAutomations, baseForms } from '../schema.ts'
 import type { BaseAutomationRunRecord, BaseFlowRepository, BaseFormRecord } from '../../repositories/base-flows.ts'
@@ -27,6 +27,11 @@ export const createSqliteBaseFlowRepository = (db: DB): BaseFlowRepository => ({
       .returning({ viewId: baseForms.viewId }).all().length > 0
     await db.$syncAfterWrite?.()
     return taken
+  },
+
+  async returnAnswer(viewId) {
+    db.update(baseForms).set({ submissions: sql`${baseForms.submissions} - 1` }).where(and(eq(baseForms.viewId, viewId), gt(baseForms.submissions, 0))).run()
+    await db.$syncAfterWrite?.()
   },
 
   async listAutomations(baseId) {

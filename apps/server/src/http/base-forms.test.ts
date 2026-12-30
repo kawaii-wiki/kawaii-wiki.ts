@@ -13,8 +13,8 @@ const later = (seconds: number): void => { setSystemTime(new Date(Date.now() + s
 
 interface Answer { readonly status: number; readonly body: any }
 
-const setUp = async () => {
-  const wiki = createWiki()
+const setUp = async (change?: Parameters<typeof createWiki>[0]) => {
+  const wiki = createWiki(change)
   const admin = await wiki.account('admin')
   const owner = await wiki.editor(admin, 'owner')
   const viewer = await wiki.editor(admin, 'viewer')
@@ -201,6 +201,95 @@ describe('a public form', () => {
     expect((await load(token)).status).toBe(429)
   }, TIMEOUT_MS)
 
+  test('counts what a form takes from everyone only for answers that make a row', async () => {
+    const { id, publish, load, send, rows } = await setUp((env) => ({ ...env, trustProxyHeaders: true }))
+    const token = (await publish('public')).body.form.token as string
+    const from = (address: number): Record<string, string> => ({ 'x-real-ip': `203.0.113.${address}` })
+    const values = (title: string): Json => ({ title, [id('Details')]: 'More.' })
+    // Rubbish from many addresses: without a ticket, and with one but no title.
+    for (let address = 1; address <= 7; address += 1) {
+      for (let number = 0; number < 4; number += 1) expect((await send(token, { ticket: 'rubbish', values: {} }, undefined, from(address))).status).toBe(422)
+    }
+    const tickets: string[] = []
+    for (let number = 0; number < 31; number += 1) tickets.push((await load(token)).body.form.ticket)
+    later(3)
+    for (let address = 8; address <= 14; address += 1) expect((await send(token, { ticket: tickets[0]!, values: {} }, undefined, from(address))).status).toBe(422)
+    const statuses: number[] = []
+    for (const [number, ticket] of tickets.entries()) statuses.push((await send(token, { ticket, values: values(`Real ${number}`) }, undefined, from(20 + number))).status)
+    expect(statuses).toEqual([...Array<number>(30).fill(200), 429])
+    expect(await rows()).toHaveLength(30)
+    // What was held back can be sent again a little later.
+    later(61)
+    expect((await send(token, { ticket: tickets[30]!, values: values('Real 30') }, undefined, from(60))).status).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('gives back the place of an answer that made no row', async () => {
+    const { wiki, admin, owner, id, view, publish, publication, answer, rows } = await setUp()
+    const token = (await publish('public', owner, view.id, { maxAnswers: 2 })).body.form.token as string
+    await wiki.must('POST', '/api/admin/page-rules', admin.token, { subjectType: 'user', subjectId: owner.id, action: 'page:create', effect: 'deny', matcher: 'prefix', pattern: 'docs/requests/salary' })
+    const values = (title: string): Json => ({ title, [id('Details')]: 'More.' })
+    for (let number = 0; number < 2; number += 1) expect((await answer(token, values('salary'))).status).toBe(409)
+    expect(await publication()).toMatchObject({ answers: 0 })
+    later(61)
+    expect((await answer(token, values('A chair'))).status).toBe(200)
+    expect((await answer(token, values('A desk'))).status).toBe(200)
+    expect(await publication()).toMatchObject({ answers: 2, closed: 'full' })
+    expect(await rows()).toHaveLength(2)
+  }, TIMEOUT_MS)
+
+  test('closes when a property that it asks becomes another thing or gets choices that nobody approved', async () => {
+    const { wiki, admin, baseId, id, view, addView, saveView, publish, publication, load } = await setUp()
+    for (const name of ['Acme Ltd', 'Secret Client SA']) await wiki.must('POST', `/api/bases/${baseId}/rows`, admin.token, { title: name, values: { [id('Budget code')]: name } })
+    const company = { form: { fields: [{ property: id('Budget code'), label: 'Your company' }, { property: id('Priority') }] } }
+    await saveView(view, company)
+    const members = await addView({ form: { fields: [{ property: id('Priority') }] } })
+    const token = (await publish('public')).body.form.token as string
+    const inside = (await publish('members', admin, members.id)).body.form.token as string
+    const change = async (property: string, patch: Json): Promise<void> => {
+      const current = ((await wiki.must('GET', `/api/bases/${baseId}`, admin.token)).base as any)
+      await wiki.must('PATCH', `/api/bases/${baseId}/properties/${id(property)}`, admin.token, { ...patch, expectedVersion: current.schemaVersion })
+    }
+    const high = { id: 'high', name: 'High', color: 'red' }
+    const low = { id: 'low', name: 'Low', color: 'gray' }
+    const reopen = async (): Promise<void> => { expect((await publish('public')).status).toBe(200) }
+
+    // Fewer choices, another order and another colour show nothing new.
+    await change('Priority', { config: { options: [{ ...low, color: 'blue' }] } })
+    expect((await load(token)).status).toBe(200)
+
+    // The names of clients become the choices of a select: nobody outside gets to see them.
+    await change('Budget code', { type: 'select' })
+    const closed = await load(token)
+    expect(closed.status).toBe(404)
+    expect(JSON.stringify(closed.body)).not.toContain('Secret Client')
+    expect(await publication(admin)).toMatchObject({ closed: 'changed' })
+    // Saving something else about the questions does not approve it; taking the question out does.
+    await saveView(view, { form: { ...company.form, description: 'Please.' } })
+    expect((await load(token)).status).toBe(404)
+    await saveView(view, { form: { fields: [{ property: id('Priority') }] } })
+    expect((await load(token)).status).toBe(200)
+
+    later(61)
+    await change('Priority', { config: { options: [low, high, { id: 'now', name: 'Before the audit of Acme', color: 'red' }] } })
+    expect((await load(token)).status).toBe(404)
+    // Those who see the Base see its choices anyway, so their form stays open.
+    expect((await load(inside, admin)).status).toBe(200)
+    await reopen()
+    expect((await load(token)).body.form.fields[1].options.map((option: any) => option.name)).toEqual(['Low', 'High', 'Before the audit of Acme'])
+    await change('Priority', { config: { options: [{ ...low, name: 'Acme can wait' }, high] } })
+    expect((await load(token)).status).toBe(404)
+
+    await change('Priority', { type: 'multi_select' })
+    expect((await load(inside, admin)).status).toBe(404)
+
+    // Also when a form cannot ask what a property became.
+    await reopen()
+    expect((await load(token)).status).toBe(200)
+    await change('Priority', { type: 'person' })
+    expect((await load(token)).status).toBe(404)
+    expect(await publication(admin)).toMatchObject({ closed: 'changed' })
+  }, TIMEOUT_MS)
+
   test('stops when its owner may no longer change the Base, when the page is restricted, and when it is closed', async () => {
     const { wiki, admin, owner, id, view, publish, publication, load, send, answer, rows, restrict } = await setUp()
     const token = (await publish('public')).body.form.token as string
@@ -331,8 +420,9 @@ describe('a form view', () => {
     const saved = file.bases[0].views.find((item: any) => item.id === view.id)
     expect(saved.config.form.fields).toHaveLength(2)
     expect(JSON.stringify(file)).not.toContain(token)
-    await wiki.must('DELETE', `/api/base-views/${view.id}/form`, admin.token)
+    // Restored over the Base that is there, with the form still open.
     await wiki.must('POST', '/api/import/site', admin.token, file)
     expect((await load(token)).status).toBe(404)
+    expect((await wiki.must('GET', `/api/base-views/${view.id}/form`, admin.token) as any).form.audience).toBeNull()
   }, TIMEOUT_MS)
 })

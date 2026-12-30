@@ -20,6 +20,7 @@ describe.skipIf(!testMysqlUrl)('mysql Bases', () => {
     await checkBaseRepository(
       createMysqlBaseRepository(harness.db),
       createMysqlPageWriteRepository(harness.db, createMysqlSearchIndexer(harness.client)),
+      createMysqlBaseFlowRepository(harness.db),
     )
   }, 30_000)
 })

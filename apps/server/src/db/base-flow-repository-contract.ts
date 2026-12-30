@@ -26,6 +26,13 @@ export const checkBaseFlowRepository = async (flows: BaseFlowRepository): Promis
   await flows.saveForm({ ...form, submissions: 2, maxSubmissions: 3, updatedAt: 2 })
   expect(await flows.takeAnswer('view')).toBe(true)
   expect(await flows.takeAnswer('gone')).toBe(false)
+  // One that made no row is given back, and never more than were taken.
+  await flows.returnAnswer('view')
+  expect((await flows.findForm('view'))?.submissions).toBe(2)
+  for (let times = 0; times < 3; times += 1) await flows.returnAnswer('view')
+  expect((await flows.findForm('view'))?.submissions).toBe(0)
+  await flows.saveForm({ ...form, approved: 'digest '.repeat(20_000) })
+  expect((await flows.findForm('view'))?.approved).toHaveLength(140_000)
   await flows.removeForm('view')
   expect(await flows.findForm('view')).toBeUndefined()
 

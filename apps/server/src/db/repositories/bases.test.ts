@@ -9,8 +9,9 @@ import { createSqlitePageWriteRepository } from './pages.ts'
 import { createFtsSearchIndexer } from './search.ts'
 
 const check = async (db: ReturnType<typeof createDb>): Promise<void> => {
-  await checkBaseRepository(createSqliteBaseRepository(db), createSqlitePageWriteRepository(db, createFtsSearchIndexer(db)))
-  await checkBaseFlowRepository(createSqliteBaseFlowRepository(db))
+  const flows = createSqliteBaseFlowRepository(db)
+  await checkBaseRepository(createSqliteBaseRepository(db), createSqlitePageWriteRepository(db, createFtsSearchIndexer(db)), flows)
+  await checkBaseFlowRepository(flows)
   db.$client.close()
 }
 

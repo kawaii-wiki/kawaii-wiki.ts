@@ -5,6 +5,10 @@
  * with a public link. Answers are written with the rights that this person has when the answer comes,
  * so a form stops by itself when they lose them. Whoever fills it in is told what the form asks and
  * nothing else about the Base.
+ *
+ * Whoever opens a form approves what it shows and takes. A change of the view, of the type of a property
+ * that it asks or, on a public form, of the choices of one closes it until someone who may change the
+ * Base stands behind it again: none of these may bring values of rows to someone outside.
  */
 import { Buffer } from 'node:buffer'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -31,6 +35,7 @@ import {
   notFound,
   ok,
   parseValue,
+  rateLimited,
   readViewConfig,
   restrictionsAt,
   unauthorized,
@@ -112,7 +117,8 @@ export interface BaseFormService {
   open(principal: Principal | null, viewId: string, input: { readonly audience: string; readonly maxAnswers?: number }): Promise<Result<FormPublication, AppError>>
   close(principal: Principal | null, viewId: string): Promise<Result<FormPublication, AppError>>
   read(principal: Principal | null, token: string): Promise<Result<FormToFill, AppError>>
-  submit(principal: Principal | null, token: string, answer: FormAnswer): Promise<Result<TakenAnswer, AppError>>
+  /** `admit` counts an answer that is about to make a row, and says whether the form takes one more now. */
+  submit(principal: Principal | null, token: string, answer: FormAnswer, admit?: () => boolean): Promise<Result<TakenAnswer, AppError>>
   /** A view was saved. Whoever saved it stands behind the form from now on, if they could open it themselves. */
   viewSaved(principal: Principal | null, view: BaseViewRecord): Promise<void>
   viewRemoved(viewId: string): Promise<void>
@@ -143,7 +149,18 @@ const closedForm = (): AppError => notFound('This form is not open')
 const fullForm = (): AppError => conflict('This form has had all the answers that it takes')
 const notTaken = (): AppError => conflict('This form cannot take the answer; tell whoever made it')
 
-const hashOf = (config: string): string => createHash('sha256').update(config).digest('hex')
+const digest = (...parts: readonly string[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('base64url').slice(0, 22)
+
+const viewPiece = (view: BaseViewRecord): string => digest('view', view.config)
+const askedPiece = ({ id }: BaseProperty): string => digest('asked', id)
+const typePiece = ({ id, type }: BaseProperty): string => digest('type', id, type)
+
+/** What a property that is asked shows to a visitor and turns an answer into. */
+const propertyPieces = (property: BaseProperty, audience: FormAudience): string[] => [
+  typePiece(property),
+  // Those who can see the Base see its choices there anyway.
+  ...(audience === 'public' ? (property.config.options ?? []).map((option) => digest('choice', property.id, option.id, option.name)) : []),
+]
 
 interface Standing {
   readonly record: BaseFormRecord
@@ -195,17 +212,35 @@ export const createBaseFormService = ({
     return view && view.type === 'form' && view.pageId === null ? view : undefined
   }
 
+  /** The fields of a form as they are asked now, each with its property. */
+  const questionsOf = (config: FormConfig, { properties }: OpenBase, audience: FormAudience): { field: FormField; property: BaseProperty }[] =>
+    askedFields(config).flatMap((field) => {
+      const property = [TITLE_PROPERTY, ...properties].find(({ id }) => id === field.property)
+      return property && canAsk(property, audience) ? [{ field, property }] : []
+    })
+
+  /** All that whoever opens a form approves. */
+  const piecesOf = (view: BaseViewRecord, opened: OpenBase, audience: FormAudience): string[] => [
+    viewPiece(view),
+    ...questionsOf(configOf(view, opened), opened, audience).flatMap(({ property }) => [askedPiece(property), ...propertyPieces(property, audience)]),
+  ]
+
   /** Whether an opened form takes answers, asked again for every request. */
   const standingOf = async (record: BaseFormRecord): Promise<Standing | null> => {
     const view = await formView(record.viewId)
     if (!view || view.baseId !== record.baseId) return null
-    if (hashOf(view.config) !== record.approved) return { record, view, closed: 'changed' }
+    const approved = new Set(record.approved.split(' '))
+    if (!approved.has(viewPiece(view))) return { record, view, closed: 'changed' }
     const owner = await principalOf(record.ownerId)
     const found = owner ? await service().openBase(owner, record.baseId) : null
     if (!owner || !found?.ok) return { record, view, closed: 'owner' }
     const opened = found.value
     if (opened.base.lifecycle !== 'active') return { record, view, closed: 'archived' }
     if (!opened.canEdit) return { record, view, closed: 'owner' }
+    // What was removed since is no longer shown; what was added or became another thing was never approved,
+    // also when a form cannot ask what it became.
+    const retyped = opened.properties.some((property) => approved.has(askedPiece(property)) && !approved.has(typePiece(property)))
+    if (retyped || !piecesOf(view, opened, record.audience).every((piece) => approved.has(piece))) return { record, view, closed: 'changed' }
     if (record.audience === 'public') {
       const blocked = await publicBlock(opened.home.path)
       if (blocked) return { record, view, closed: blocked === 'restricted' ? 'restricted' : 'sharing' }
@@ -226,13 +261,6 @@ export const createBaseFormService = ({
     if (standing.closed === 'full') return err(fullForm())
     return ok({ ...standing, owner: standing.owner, opened: standing.opened })
   }
-
-  /** The fields of a form as they are asked now, each with its property. */
-  const questionsOf = (config: FormConfig, { properties }: OpenBase, audience: FormAudience): { field: FormField; property: BaseProperty }[] =>
-    askedFields(config).flatMap((field) => {
-      const property = [TITLE_PROPERTY, ...properties].find(({ id }) => id === field.property)
-      return property && canAsk(property, audience) ? [{ field, property }] : []
-    })
 
   const uploadedBy = async (principal: Principal, id: string): Promise<boolean> => {
     const file = await assets.findById(id, principal)
@@ -353,7 +381,7 @@ export const createBaseFormService = ({
       if (refused) return err(refused)
       const at = now()
       await repository.saveForm({
-        viewId, baseId: view.baseId, audience, ownerId: principal!.id, approved: hashOf(view.config),
+        viewId, baseId: view.baseId, audience, ownerId: principal!.id, approved: piecesOf(view, opened, audience).join(' '),
         // Another audience gets another address: the one that was handed out says nothing about who may use it.
         token: before && before.audience === audience ? before.token : randomBytes(24).toString('base64url'),
         submissions: before?.submissions ?? 0, maxSubmissions: maxAnswers, createdAt: before?.createdAt ?? at, updatedAt: at,
@@ -399,7 +427,7 @@ export const createBaseFormService = ({
       })
     },
 
-    async submit(principal, token, answer) {
+    async submit(principal, token, answer, admit = () => true) {
       const found = await answerable(principal, token)
       if (!found.ok) return found
       const { record, view, opened, owner } = found.value
@@ -411,15 +439,21 @@ export const createBaseFormService = ({
       if (!parsed.ok) return parsed
       let page: PageRecord | undefined
       const take = async (): Promise<Result<string, AppError>> => {
+        // Counted only here, after everything that can be refused: rubbish does not use up what others may send.
+        if (!admit()) return err(rateLimited('Too many requests to this form; try again later'))
         if (!await repository.takeAnswer(record.viewId)) return err(fullForm())
-        const added = await service().addRow(owner, record.baseId, parsed.value, { source: 'form', formView: record.viewId, submittedBy: principal?.id ?? null })
-        if (!added.ok) {
+        try {
+          const added = await service().addRow(
+            owner, record.baseId, parsed.value, { source: 'form', formView: record.viewId, submittedBy: principal?.id ?? null },
+            (made) => { page = made },
+          )
           // What is wrong can name what only the owner of the form may know.
-          warn('A form could not take an answer', added.error)
-          return err(notTaken())
+          if (!added.ok) warn('A form could not take an answer', added.error)
+        } finally {
+          // Only an answer that made a row counts towards what the form takes.
+          if (!page) await repository.returnAnswer(record.viewId)
         }
-        page = added.value.page
-        return ok(page.id)
+        return page ? ok(page.id) : err(notTaken())
       }
       // The same ticket makes one row, however often its answer is sent.
       const outcome = await idempotency.once(record.ownerId, `base-form:${record.viewId}:${nonce.value}`, JSON.stringify(parsed.value), take)
@@ -435,13 +469,18 @@ export const createBaseFormService = ({
       const record = await repository.findForm(view.id)
       if (!record) return
       if (view.type !== 'form') return await repository.removeForm(view.id)
+      const approved = new Set(record.approved.split(' '))
       // Renaming or moving the view changes nothing that the form asks.
-      const approved = hashOf(view.config)
-      if (approved === record.approved || !principal) return
+      if (approved.has(viewPiece(view)) || !principal) return
       const found = await openedView(principal, view.id)
       // Otherwise it stays closed until someone who can stand behind it opens it again.
       if (!found.ok || !found.value.opened.canEdit || await refusalFor(view, found.value.opened, record.audience)) return
-      await repository.saveForm({ ...record, ownerId: principal.id, approved, updatedAt: now() })
+      const { opened } = found.value
+      // Saving the questions approves those that are new to them, not what happened to a property behind one that was asked before.
+      const changedBehind = questionsOf(configOf(view, opened), opened, record.audience).some(({ property }) =>
+        approved.has(askedPiece(property)) && propertyPieces(property, record.audience).some((piece) => !approved.has(piece)))
+      if (changedBehind) return
+      await repository.saveForm({ ...record, ownerId: principal.id, approved: piecesOf(view, opened, record.audience).join(' '), updatedAt: now() })
     },
 
     viewRemoved: (viewId) => repository.removeForm(viewId),

@@ -194,11 +194,21 @@ a new one, and closing it ends the address.
 
 **Each answer is added with the rights that the person who opened the form has
 when it arrives.** The form takes no answers once that person can no longer sign
-in, see or edit the Base, or create the row; when the Base is archived; when
-public links are turned off or the page gets a restriction; and when someone who
-could not open it changes the view. If someone who could open it saves the view,
-they stand behind it from then on. Restored backups carry the view and leave the
-form closed.
+in, see or edit the Base, or create the row; when the Base is archived; and when
+public links are turned off or the page gets a restriction. A restore of a Base,
+also over the Base that is there, leaves its forms closed.
+
+**Opening a form approves what it shows and takes.** It closes when
+
+- the view is changed by someone who could not open it;
+- a property that it asks gets another type, whoever changes it;
+- a property that a public form asks gets a new or renamed option, also one that
+  is added while a cell is edited or a CSV file is imported.
+
+This keeps values of rows, which can end up among the options, from reaching
+someone outside without anyone's say. Removed, reordered and recoloured options
+leave the form open. If someone who could open the form saves the view, they
+stand behind it from then on; after a change of a property, open the form again.
 
 A form can ask for text, long text, numbers, select, status, multi-select,
 dates, checkboxes, URLs, email addresses, phone numbers and, from signed-in
@@ -225,7 +235,8 @@ one who answers are accepted.
 - A visitor can load forms 60 times and send 5 answers a minute, and one form
   takes 30 answers a minute from everyone together.
 - A form closes after 500 answers, or after another number up to 10,000 that is
-  given when it is opened.
+  given when it is opened. Only answers that made a row count, towards this and
+  towards the 30 a minute.
 - A long text holds 10,000 characters in a form, and a title 200.
 - The token is left out of the request log, and search engines are asked not to
   index the page.

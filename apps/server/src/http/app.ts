@@ -449,13 +449,10 @@ export const createApp = ({
   const enforceBaseLimit: BaseRoutesContext['enforceBaseLimit'] = (kind, request, server, principal) =>
     enforceRateLimit(baseLimiters[kind], request, server, `base:${kind}`, principal, 'Too many requests to this Base; try again later')
 
-  const enforceFormLimit: BaseFlowRoutesContext['enforceFormLimit'] = (kind, token, request, server, principal) => {
-    const message = 'Too many requests to this form; try again later'
-    // One budget for all addresses: a made-up one must not open a new one, and push out those of others.
-    enforceRateLimit(formLimiters[kind], request, server, `form:${kind}`, principal, message)
-    // Counted after the visitor's own limit, so that one visitor cannot use up what the form takes.
-    if (kind === 'submit' && !formLimiters.total.check(`form:total:${token}`)) throw new HttpError(rateLimitError(message))
-  }
+  // One budget for all addresses: a made-up one must not open a new one, and push out those of others.
+  const enforceFormLimit: BaseFlowRoutesContext['enforceFormLimit'] = (kind, request, server, principal) =>
+    enforceRateLimit(formLimiters[kind], request, server, `form:${kind}`, principal, 'Too many requests to this form; try again later')
+  const admitAnswer = (token: string): boolean => formLimiters.total.check(`form:total:${token}`)
 
   const privateAnonymousReadPaths = new Set([
     '/api/pages',
@@ -784,6 +781,7 @@ export const createApp = ({
     .use(createBaseFlowRoutes({
       pageWriteEffects,
       enforceFormLimit,
+      admitAnswer,
       trustedOrigins: [new URL(env.auth.publicOrigin).origin, ...env.cors.origins ?? []],
       trustProxyHeaders: env.trustProxyHeaders,
     }))

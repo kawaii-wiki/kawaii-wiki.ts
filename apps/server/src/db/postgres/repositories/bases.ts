@@ -72,9 +72,10 @@ const removeBase = async (tx: PostgresTx, baseId: string, keepIncoming = false):
   await tx.delete(baseViews).where(eq(baseViews.baseId, baseId))
   await tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId))
   await tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId))
-  // What happens around the rows stays with a Base that is written again.
+  // Which forms are open is no part of a backup: a Base that is written again has its forms closed.
+  await tx.delete(baseForms).where(eq(baseForms.baseId, baseId))
+  // Automations stay with a Base that is written again.
   if (!keepIncoming) {
-    await tx.delete(baseForms).where(eq(baseForms.baseId, baseId))
     await tx.delete(baseAutomationRuns).where(eq(baseAutomationRuns.baseId, baseId))
     await tx.delete(baseAutomations).where(eq(baseAutomations.baseId, baseId))
   }
