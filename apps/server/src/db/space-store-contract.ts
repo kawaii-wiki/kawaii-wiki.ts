@@ -82,11 +82,13 @@ const move = (paths: ReadonlyArray<readonly [string, string]>, ids: Readonly<Rec
   }),
   rewrittenPages: [],
   leaveRedirects: true,
-  endSharesAt: null,
   endedRows: [],
 })
 
 export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: PageShareRepository): Promise<void> => {
+  const shareAt = async (token: string, path: string): Promise<void> =>
+    await shares.insert({ token, path, createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 })
+  const endOf = async (token: string): Promise<number | null | undefined> => (await shares.findByToken(token))?.revokedAt
   const pathsOf = async (paths: readonly string[]): Promise<Array<string | undefined>> =>
     Promise.all(paths.map(async (path) => (await pages.findByPath(path))?.id))
   const entries = (paths: readonly string[]) => paths.map(page).map((entry) => ({ page: entry, revision: revision(entry, 'created') }))
@@ -97,10 +99,11 @@ export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: Pa
   await expect(pages.createAll(entries(['docs/new', 'docs/new/child', 'docs/link']))).rejects.toBeInstanceOf(DuplicatePagePathError)
   expect(await pathsOf(['docs/new', 'docs/new/child'])).toEqual([undefined, undefined])
 
-  await shares.insert({ token: 'share', path: 'docs/a', createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 })
+  for (const [token, path] of [['left', 'docs/a'], ['below', 'docs/a/b'], ['stale', 'team/a'], ['other', 'docs/link']] as const) await shareAt(token, path)
   await expect(pages.move(move([['docs/a', 'team/a'], ['docs/a/b', 'docs/link']]))).rejects.toBeInstanceOf(DuplicatePagePathError)
   expect(await pathsOf(['docs/a', 'team/a', 'docs/a/b'])).toEqual(['id-docs/a', undefined, 'id-docs/a/b'])
   expect(await pages.findRedirect('docs/a')).toBeNull()
+  expect(await endOf('left')).toBeNull()
 
   // A tree moves together, and the old paths lead to the new ones.
   const link = page('docs/link')
@@ -111,7 +114,8 @@ export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: Pa
   expect(moved.map(({ path, spaceKey }) => [path, spaceKey])).toEqual([['team/a', 'team'], ['team/a/b', 'team'], ['team/a/b/c', 'team']])
   expect((await pages.findByPath('docs/link'))?.content).toBe('[[team/a]]')
   expect(await pages.findRedirect('docs/a/b/c')).toBe('team/a/b/c')
-  expect((await shares.findByToken('share'))?.revokedAt).toBeNull()
+  // Public links end where the pages were, and where they are now.
+  expect(await Promise.all(['left', 'below', 'stale', 'other'].map(endOf))).toEqual([9, 9, 9, null])
 
   // One level up: each path is free when its turn comes.
   const ids = { 'team/a/b': 'id-docs/a/b', 'team/a/b/c': 'id-docs/a/b/c', 'team/a': 'id-docs/a' }
@@ -119,12 +123,20 @@ export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: Pa
   expect(await pathsOf(['team/old', 'team/a', 'team/a/b', 'team/a/b/c'])).toEqual(['id-docs/a', 'id-docs/a/b', 'id-docs/a/b/c', undefined])
   expect(await pages.findRedirect('team/a')).toBeNull()
 
-  // Into a personal space nothing leads there, neither the last path nor older ones, and public links end.
-  await shares.insert({ token: 'second', path: 'team/old', createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 })
+  // Into a personal space nothing leads there, neither the last path nor older ones.
   expect(await pages.findRedirect('docs/a')).toBe('team/old')
-  await pages.move({ ...move([['team/old', '~0000000000000001/old']], { 'team/old': 'id-docs/a' }), leaveRedirects: false, endSharesAt: 42 })
+  await pages.move({ ...move([['team/old', '~0000000000000001/old']], { 'team/old': 'id-docs/a' }), leaveRedirects: false })
   expect(await Promise.all(['team/old', 'docs/a'].map((path) => pages.findRedirect(path)))).toEqual([null, null])
-  expect((await shares.findByToken('second'))?.revokedAt).toBe(42)
+
+  // The history says when a page came to its path. What is gone for good leaves no link behind.
+  expect(await Promise.all([[link.id, 0], ['id-docs/a', 0], ['id-docs/a', 1]].map(([id, since]) => shares.hasMovedSince(id as string, since as number))))
+    .toEqual([false, true, false])
+  await pages.purge(link.id, link.path)
+  expect(await shares.findByToken('other')).toBeUndefined()
+  await shareAt('again', 'docs/link')
+  await shares.revokeForPath('docs/link', 7)
+  await shares.revokeForPath('docs/link', 8)
+  expect(await endOf('again')).toBe(7)
 }
 
 /** What a space leaves behind when it is removed for good, and who else still needs its files. Uses keys of its own. */

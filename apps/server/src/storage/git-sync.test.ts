@@ -85,6 +85,38 @@ describe('git sync runtime wiring', () => {
     db.$client.close()
   })
 
+  test('a public link follows neither a renamed file nor another text at its path', async () => {
+    const db = createDb(':memory:')
+    const services = createServices(db)
+    const handlers = createGitSyncHandlers({ services, bus: createEventBus(), systemPrincipal: admin, authoritative: true })
+    const write = (path: string, content: string) => handlers.upsert(path, { title: path, description: '', content }, true)
+    const share = async (path: string): Promise<string> => {
+      const shared = await services.shares.create({ path }, admin)
+      if (!shared.ok) throw new Error(shared.error.message)
+      return shared.value.token
+    }
+    const open = async (token: string): Promise<string | null> => {
+      const shared = await services.shares.resolve(token)
+      return shared.ok ? shared.value.page.content : null
+    }
+    for (const path of ['renamed', 'replaced', 'missing']) await write(path, `Text of ${path}`)
+    const [renamed, replaced, missing] = [await share('renamed'), await share('replaced'), await share('missing')]
+
+    await handlers.remove('renamed', true)
+    await services.pages.restore('renamed', admin)
+    expect(await open(renamed)).toBeNull()
+
+    // Without a rename nobody knows whether the next file is the same page. The same text says so.
+    for (const path of ['replaced', 'missing']) await handlers.remove(path)
+    expect([await open(replaced), await open(missing)]).toEqual([null, null])
+    await write('replaced', 'Not for everyone')
+    await write('missing', 'Text of missing')
+    expect([await open(replaced), await open(missing)]).toEqual([null, 'Text of missing'])
+    await write('missing', 'A later version')
+    expect(await open(missing)).toBe('A later version')
+    db.$client.close()
+  })
+
   test('a restart with Git as the source of truth keeps drafts private and leaves unchanged pages alone', async () => {
     const root = mkdtempSync(join(tmpdir(), 'kw-git-sync-'))
     const db = createDb(':memory:')

@@ -212,14 +212,14 @@ describe('git storage', () => {
 
     // A second wiki that treats Git as the source of truth keeps every page it does not remove here.
     const upserted: string[] = []
-    const removed: string[] = []
+    const removed: Array<readonly [path: string, isRenamed?: boolean]> = []
     let kept: readonly string[] = []
     const second = createGitStorage({
       ...cfg, dir: join(cfg.root, 'second'), markerFile: join(cfg.root, 'second.json'), remoteUrl: remote, sourceOfTruth: true,
     })
     const handlers = {
       upsert: (path: string) => upserted.push(path),
-      remove: (path: string) => removed.push(path),
+      remove: (path: string, isRenamed?: boolean) => removed.push([path, isRenamed]),
       reconcile: (paths: readonly string[]) => { kept = paths },
     }
     await second.init()
@@ -231,7 +231,7 @@ describe('git storage', () => {
     await first.sync({ upsert: () => {}, remove: () => {} })
     await second.sync(handlers)
     expect(upserted).toEqual(['チーム/連絡先', 'チーム/名簿'])
-    expect(removed).toEqual(['チーム/連絡先'])
+    expect(removed).toEqual([['チーム/連絡先', true]])
     rmSync(cfg.root, { recursive: true, force: true })
   }, GIT_TEST_TIMEOUT_MS)
 

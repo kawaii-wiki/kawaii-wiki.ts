@@ -156,9 +156,10 @@ made completely or not at all. `POST /api/page/move/preview` and
 `POST /api/page/copy/preview` take the same body and change nothing. The preview of
 a move names the `pages`, how many `subpages` there are, what stands in the way
 (`conflicts`, `refused`), how many people gain or lose `access`, and the pages whose
-public link ends (`shares`) or that stop being rows of their Base (`endedRows`). Its
-`links` name the other pages whose links follow (`rewritten`), keep the old path that
-leads to the new one (`redirected`), or lead nowhere (`broken`).
+public link ends (`shares`, also for a move within a space) or that stop being rows
+of their Base (`endedRows`). Its `links` name the other pages whose links follow
+(`rewritten`), keep the old path that leads to the new one (`redirected`), or lead
+nowhere (`broken`).
 
 `POST /api/assets` takes the `path` of the page that the file is for. Send it for a
 page in a members-only or personal space: only then does the file belong to that

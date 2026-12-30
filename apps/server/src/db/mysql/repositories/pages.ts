@@ -1,5 +1,5 @@
 import { spaceKeyOf } from '@kawaii-wiki/core'
-import { and, asc, desc, eq, getTableColumns, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { SearchIndexer } from '../../../services/search.ts'
 import type { MysqlDb } from '../client.ts'
@@ -256,10 +256,8 @@ export const createMysqlPageWriteRepository = (
           } else {
             await tx.delete(pageRedirects).where(or(eq(pageRedirects.toPath, oldPath), eq(pageRedirects.fromPath, oldPath)))
           }
-          if (input.endSharesAt !== null) {
-            await tx.update(pageShares).set({ revokedAt: input.endSharesAt })
-              .where(and(eq(pageShares.path, oldPath), isNull(pageShares.revokedAt)))
-          }
+          await tx.update(pageShares).set({ revokedAt: updatedAt })
+            .where(and(inArray(pageShares.path, [oldPath, newPath]), isNull(pageShares.revokedAt)))
         }
         for (const id of input.endedRows) await endBaseRow(tx, id)
         for (const { pageId, revision, content, renderedHtml, toc, updatedAt } of input.rewrittenPages) {
@@ -316,6 +314,7 @@ export const createMysqlPageWriteRepository = (
         await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath))
         await tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath))
       }
+      await tx.delete(pageShares).where(eq(pageShares.path, path))
       await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))

@@ -118,7 +118,6 @@ const assertPageWriteContract = async (db: DB): Promise<void> => {
     const current = (await repository.findById(original.id))!
     const [moved] = await repository.move({
       leaveRedirects: true,
-      endSharesAt: null,
       endedRows: [],
       pages: [{
         pageId: current.id,

@@ -51,9 +51,8 @@ export const createGitSyncHandlers = ({
       // A previous authoritative reconciliation may have archived this path while
       // the remote was empty or incomplete. Bring it back before applying Git so
       // imports cannot silently conflict with the trash entry forever.
-      if (authoritative && (await services.pages.trash()).some((page) => page.path === path)) {
-        await services.pages.restore(path, systemPrincipal)
-      }
+      const isBack = authoritative && (await services.pages.trash()).some((page) => page.path === path)
+      if (isBack) await services.pages.restore(path, systemPrincipal)
       // A file without a status is a published page. One that nobody has touched since the
       // last sync may predate the status key, so it must not publish a draft on a restart.
       const stored = await services.pages.getByPath(path)
@@ -67,6 +66,8 @@ export const createGitSyncHandlers = ({
         publishAt: file.publishAt ?? (publishing ? null : undefined),
       }
       if (stored.ok && isSamePage(stored.value, file, options)) return
+      // A file that comes back with another text may be about something else, which nobody has shared.
+      if (isBack) await services.shares.endLinksTo(path)
       const result = await services.pages.upsertFromFile(path, file, options, systemPrincipal)
       if (result.ok) {
         const action = result.value.created ? 'created' : 'updated'
@@ -74,9 +75,10 @@ export const createGitSyncHandlers = ({
         else bus.emit({ type: 'page:changed', action, path: result.value.page.path })
       }
     },
-    remove: async (path) => {
+    remove: async (path, isRenamed = false) => {
       const systemPrincipal = await system()
       if ((await services.pages.remove(path, systemPrincipal)).ok) {
+        if (isRenamed) await services.shares.endLinksTo(path)
         if (onPageWrite) onPageWrite({ action: 'deleted', path, principal: systemPrincipal })
         else bus.emit({ type: 'page:changed', action: 'deleted', path })
       }

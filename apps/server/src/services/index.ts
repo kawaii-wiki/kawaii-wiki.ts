@@ -240,6 +240,7 @@ export const createServiceLayer = (
     authz,
   })
   const users = createUserService(repositories.users)
+  const shares = createPageShareService(repositories.pageShares, spaces)
   return {
     pages: pageService,
     pageAccess,
@@ -275,7 +276,7 @@ export const createServiceLayer = (
     authProviders,
     oidc: createOidcService(repositories.oidcStates, repositories.authAccounts, repositories.users, auth, authz),
     passkeys: createPasskeyService(repositories.passkeys, repositories.users, auth),
-    shares: createPageShareService(repositories.pageShares, spaces),
+    shares,
     templates: createPageTemplateService(repositories.pageTemplates),
     preferences: createUserPreferenceService(repositories.userPreferences),
     linkPreviews: createLinkPreviewService(repositories.linkPreviews, {
@@ -314,7 +315,7 @@ export const createServiceLayer = (
     pageMoves: createPageMoveService({
       pages: pageService,
       access: pageAccess,
-      shares: repositories.pageShares,
+      shares,
       users: repositories.admin,
       authz,
       spaces,

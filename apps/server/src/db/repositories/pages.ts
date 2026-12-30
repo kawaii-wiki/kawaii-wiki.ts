@@ -1,5 +1,5 @@
 import { spaceKeyOf } from '@kawaii-wiki/core'
-import { and, asc, desc, eq, getTableColumns, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
   pageAnalytics,
@@ -233,10 +233,8 @@ export const createSqlitePageWriteRepository = (
           } else {
             tx.delete(pageRedirects).where(or(eq(pageRedirects.toPath, oldPath), eq(pageRedirects.fromPath, oldPath))).run()
           }
-          if (input.endSharesAt !== null) {
-            tx.update(pageShares).set({ revokedAt: input.endSharesAt })
-              .where(and(eq(pageShares.path, oldPath), isNull(pageShares.revokedAt))).run()
-          }
+          tx.update(pageShares).set({ revokedAt: updatedAt })
+            .where(and(inArray(pageShares.path, [oldPath, newPath]), isNull(pageShares.revokedAt))).run()
         }
         for (const id of input.endedRows) endBaseRow(tx, id)
         for (const { pageId, revision, content, renderedHtml, toc, updatedAt } of input.rewrittenPages) {
@@ -291,6 +289,7 @@ export const createSqlitePageWriteRepository = (
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath)).run()
         tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath)).run()
       }
+      tx.delete(pageShares).where(eq(pageShares.path, path)).run()
       forgetPageInBases(tx, pageId)
       tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId)).run()
       tx.delete(pageComments).where(eq(pageComments.pageId, pageId)).run()

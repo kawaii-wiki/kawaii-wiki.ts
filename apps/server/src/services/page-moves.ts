@@ -18,11 +18,11 @@ import {
   spaceKeyOf,
 } from '@kawaii-wiki/core'
 import type { AdminRepository } from '../repositories/admin.ts'
-import type { PageShareRepository } from '../repositories/page-shares.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { AuthzService } from './authz.ts'
 import type { PageAccessService } from './page-access.ts'
 import type { PageMove, PageService } from './pages.ts'
+import type { PageShareService } from './shares.ts'
 import type { SpaceService } from './spaces.ts'
 import { isUserActive } from './users.ts'
 
@@ -88,7 +88,7 @@ export interface PageMoveService {
 export interface PageMoveServiceOptions {
   readonly pages: Pick<PageService, 'planMove' | 'planCopy' | 'allActive'>
   readonly access: Pick<PageAccessService, 'visible' | 'canReadPath'>
-  readonly shares: Pick<PageShareRepository, 'findActiveForPath'>
+  readonly shares: Pick<PageShareService, 'isShared'>
   readonly users: Pick<AdminRepository, 'listUsers' | 'listGroupMemberships'>
   readonly authz: Pick<AuthzService, 'principalsForUsers'>
   readonly spaces: Pick<SpaceService, 'isClosed'>
@@ -131,7 +131,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
       const linking = others.filter((page) => linkedPaths(page).some((path) => oldPaths.has(path)))
       const [rewritten, left] = [linking.filter(({ id }) => following.has(id)), linking.filter(({ id }) => !following.has(id))]
       const redirects = !(fromSpace !== toSpace && isPersonalSpaceKey(toSpace))
-      const shared = await Promise.all(moves.map(async ({ page }) => await shares.findActiveForPath(page.path, Date.now()) ? [page] : []))
+      const shared = await Promise.all(moves.map(async ({ page }) => await shares.isShared(page.path) ? [page] : []))
       return ok({
         from,
         to,

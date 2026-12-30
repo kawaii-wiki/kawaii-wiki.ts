@@ -144,14 +144,13 @@ export interface MovedPageWrite {
   readonly revision: PageRevisionRecord
 }
 
+/** Public links to the old and the new paths end: a link is for the page that was at its path then. */
 export interface MovePagesWrite {
   /** In an order in which every new path is free when its turn comes. */
   readonly pages: readonly MovedPageWrite[]
   readonly rewrittenPages: readonly RewrittenPageWrite[]
   /** Whether the old paths lead to the new ones. Otherwise nothing leads there any more. */
   readonly leaveRedirects: boolean
-  /** When set, the public links to these pages end at this time. */
-  readonly endSharesAt: number | null
   /** Pages that are no row of a Base any more. */
   readonly endedRows: readonly string[]
 }

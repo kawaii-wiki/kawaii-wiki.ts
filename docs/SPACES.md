@@ -203,6 +203,10 @@ From a shared space into a personal one nothing leads there afterwards: the old
 addresses stop working and links in shared pages stay as they were. A move within
 a personal space or out of it does leave redirects.
 
+A public link is for the page that was shared, not for its address. It ends when
+the page moves, also within a space, and when the page is deleted for good. A page
+that comes back from the trash keeps its link.
+
 A Base belongs to the space of its page. In a personal space, the Base and its rows
 are all in that space. A move into or out of a personal space that parts them ends
 the row: the page stays, and its values in the Base are deleted.

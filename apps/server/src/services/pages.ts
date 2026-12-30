@@ -692,7 +692,6 @@ export const createPageService = (
     if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
 
     const crossesSpaces = spaceKeyOf(from) !== spaceKeyOf(to)
-    const now = Date.now()
     const rewrites = relinked.map(({ page, content }) => ({ page, content, ...renderPageMarkdown(content) }))
     let moved: PageRecord[]
     try {
@@ -720,7 +719,6 @@ export const createPageService = (
           }
         }),
         leaveRedirects: !(crossesSpaces && isPersonalSpaceKey(spaceKeyOf(to))),
-        endSharesAt: crossesSpaces ? now : null,
         endedRows: parted.map(({ id }) => id),
       })
     } catch (error) {

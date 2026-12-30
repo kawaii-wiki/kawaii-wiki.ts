@@ -120,7 +120,6 @@ describe.skipIf(!testMysqlUrl)('mysql page-write contracts', () => {
 
     const [moved] = await write.move({
       leaveRedirects: true,
-      endSharesAt: null,
       endedRows: [],
       pages: [{
         pageId: 'p1', oldPath: 'docs/a', newPath: 'docs/b', spaceKey: 'main', updatedAt: 10,

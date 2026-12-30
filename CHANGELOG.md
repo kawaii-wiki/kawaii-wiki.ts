@@ -26,7 +26,7 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Changed
 
-- A page that moves to another space loses its public link.
+- A page that moves loses its public link, also within a space.
 - Import jobs leave archived, deleted and personal spaces alone. The files of an
   import into a members-only space belong to that space.
 - A change to somebody's access reaches their open pages and shared editing within
@@ -36,6 +36,12 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - A page that was moved away, or that the reader may no longer see, does not stay
   on the screen.
+
+### Security
+
+- A public link opens only the page that was shared. Before, it opened whatever
+  page came to its path after the page was moved or deleted for good, without
+  signing in. Links that were left behind this way open nothing after the upgrade.
 
 ## [1.4.0] - 2026-12-30
 
