@@ -12,8 +12,9 @@ Versioning; API compatibility details are in `docs/API.md`.
   to its source; a reader without them is told only that the block is not
   available. Public links show a block only when the link opens its source too.
   `docs/SYNCED_BLOCKS.md` describes them.
-- The editors can make a synced block, copy its reference and end it again, and a
-  page says where its blocks are shown, as far as the reader may know.
+- The Markdown editor makes a synced block and ends it again. A page offers the
+  reference of its block to copy into either editor, and says where its blocks are
+  shown, as far as the reader may know.
 - Blocks cannot be saved showing each other, and at most three stand on each
   other.
 - HTML export and print write synced blocks in and say so. Markdown keeps

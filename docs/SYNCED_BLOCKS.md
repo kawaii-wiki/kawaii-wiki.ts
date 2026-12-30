@@ -21,6 +21,10 @@ get **Edit at source**. A reference cannot be typed into: the visual editor show
 it as one thing, which can be moved past or deleted. The text of an offered block
 is changed in its own page like any other text.
 
+To move an offered block, cut it with its two comments in the Markdown editor. In
+the visual editor, let the selection reach into the line after the block before
+cutting; a browser may otherwise move the text without the block.
+
 **Stop syncing**, also in the Markdown editor, works on both sides. In a reference it writes the text of the
 block into the page, after asking: from then on everybody who can read that page
 reads the text, and later changes do not reach it. In the source it removes the
@@ -53,6 +57,11 @@ and shared editing. A block keeps its ID when its page is moved or renamed. A
 region cannot stand inside another region. The database has no new tables or
 columns.
 
+Blocks and references also work inside callouts, cards (`infobox`, `profile`,
+`hero`) and tabs. A reference is a fence, so the fence around it needs more
+backticks, four for example. The visual editor puts a reference that is pasted
+in a callout after the callout.
+
 ## Who sees what
 
 What a reference shows is read when somebody asks for it, with that person's
@@ -62,12 +71,17 @@ webhooks and live events of the referring page only know the reference.
 | The reader | What the place shows |
 | --- | --- |
 | Can read the source | The block, and the title and address of the source |
-| Cannot read the source, or it is a draft, in the trash, archived, or gone | "This synced block is not available." |
+| Cannot read the source, or it is in the trash, archived, or gone | "This synced block is not available." |
 
 The second answer is the same in every case, so it says nothing about the source:
 not its title, not that it exists, not that it changed. This follows
 [spaces and page restrictions](PAGE_ACCESS.md) as they are at the time of the
 request.
+
+A draft, and a page that is scheduled for later, can be read only by people who
+can edit it. A block of such a source is therefore shown to them, and written
+into the files that they download or print. Everybody else is told that it is not
+available.
 
 - **Public links** show a block only when the same link opens the source page
   too. Otherwise the place says that the block is not available, also when the
@@ -87,7 +101,8 @@ request.
 | --- | --- |
 | Edited | Show the new text |
 | Page moved or renamed | Unchanged |
-| Page archived, moved to the trash, or back to draft | Not available until it is back |
+| Page archived or moved to the trash | Not available until it is back |
+| Page set back to draft, or scheduled for later | Shown only to those who can edit it, until it is published |
 | Block no longer offered, or page deleted for good | Not available |
 | An older version without the block is restored | Not available until the block is back |
 | Block cut and pasted into another page | Not available: a reference names the page |
@@ -101,7 +116,11 @@ A block can contain references. They are bounded:
 
 - blocks cannot show each other in a circle;
 - at most 3 blocks stand on each other;
-- one request fills at most 100 different references and 200 places.
+- one request fills at most 100 different references and 200 places;
+- one request, and one page on the screen, holds at most 2,000,000 characters of
+  blocks, counting the places inside them that show nothing.
+
+A place beyond one of these says that there are too many synced blocks.
 
 Saving a page through the editor or the API is refused if a new reference inside
 a block would make a circle or nest too deeply. Only pages that you can read are
@@ -120,6 +139,9 @@ is not refused: the place where a circle or the limit is reached says so instead
 | Markdown ZIP, site and space backup | Stays a reference. Files say `syncedBlocks: references` |
 | Site and space import | Stays, and leads to the imported pages |
 | Git mirror | Stays a reference |
+
+A reference in tabs stays a reference when the block holds a heading, which
+would cut the tabs apart.
 
 Writing blocks out gives the file text of other pages, which its own readers then
 read. That is why it is a separate choice.
