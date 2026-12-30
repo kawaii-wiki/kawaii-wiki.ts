@@ -294,6 +294,13 @@ describe('LDAP sync', () => {
     }
     expect((await wiki.patch(`/Users/${ann}`, [{ op: 'replace', path: 'active', value: true }])).body.active).toBe(true)
     expect((await login('ann')).status).toBe(200)
+
+    // A SCIM change of something else says nothing about it, so the directory still decides.
+    inDirectory('ann', '514')
+    expect(await sync()).toMatchObject({ deactivated: 1 })
+    expect((await wiki.patch(`/Users/${ann}`, [{ op: 'replace', path: 'displayName', value: 'Ann Lee' }])).status).toBe(200)
+    inDirectory('ann', '512')
+    expect(await sync()).toMatchObject({ reactivated: 1 })
   }, TIMEOUT_MS)
 
   test('keeps the last administrator', async () => {

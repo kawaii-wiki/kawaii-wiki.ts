@@ -52,6 +52,8 @@ interface UserState {
   externalId: string | null
   email: string | null
   active: boolean
+  /** The request says whether the account is active, rather than leaving it as it was. */
+  activeSaid: boolean
   displayName: string | null
   givenName: string | null
   familyName: string | null
@@ -158,6 +160,7 @@ const patchAttribute = (state: UserState, op: PatchOperation['op'], path: string
     case 'active':
       if (removing) throw new ScimError(400, 'active cannot be removed', 'mutability')
       state.active = booleanValue(value, 'active')
+      state.activeSaid = true
       return
     case 'username':
       if (removing) throw new ScimError(400, 'userName cannot be removed', 'mutability')
@@ -213,6 +216,7 @@ const resourceState = (body: unknown, current: UserState | null): UserState => {
     externalId: resource.has('externalid') ? optionalString(resource.get('externalid'), 'externalId') : current?.externalId ?? null,
     email: pickEmail(resource.get('emails')) ?? current?.email ?? (userName.includes('@') ? userName : null),
     active: resource.has('active') ? booleanValue(resource.get('active'), 'active') : current?.active ?? true,
+    activeSaid: resource.has('active'),
     displayName: optionalString(resource.get('displayname'), 'displayName', 200),
     givenName: null,
     familyName: null,
@@ -389,13 +393,15 @@ export const createScimService = (
       externalId: row.externalId,
       email: row.email,
       active: row.disabledAt === null,
+      activeSaid: false,
     }
     const state = next(current)
     const user = await users.findById(id)
     if (!user) throw scimNotFound()
     // Before the rest of the request is checked: whatever else is wrong with it,
-    // somebody who is to be switched off is switched off.
-    if (!state.active) await switchOff(id)
+    // somebody who is to be switched off is switched off. A request about something
+    // else leaves it to whoever switched them off to switch them on again.
+    if (state.activeSaid && !state.active) await switchOff(id)
     const email = state.email?.toLowerCase() === row.email ? row.email : allowedEmail(state.email)
     await refuseTaken(state, id)
     const provisioned = await identity.findProvisioned(id)
