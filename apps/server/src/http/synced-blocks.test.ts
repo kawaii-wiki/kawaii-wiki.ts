@@ -298,6 +298,90 @@ describe('blocks that show blocks', () => {
     const nowhere = (await exported('path=docs/nowhere&format=html')).text
     expect([count(nowhere, 'This synced block is not available.'), count(nowhere, 'There are too many synced blocks')]).toEqual([200, 100])
   }, TIMEOUT_MS)
+
+  test('counts the places in a block, also those that show nothing, against the size of an answer', async () => {
+    const { wiki, admin, editor, addPage, save, resolve, exported } = await setUp()
+    const source = await addPage('docs/source', 'x')
+    // "fan" is 2000 places that show nothing, and "top" shows "fan" two hundred times.
+    const fan = Array.from({ length: 2_000 }, () => reference(source, 'gone')).join('\n\n')
+    const top = Array.from({ length: 200 }, () => reference(source, 'fans')).join('\n\n')
+    expect((await save('docs/source', `${syncedSourceMarkdown('fans', fan)}\n\n${syncedSourceMarkdown('tops', top)}`)).status).toBe(200)
+
+    const sizeOf = async (path: string, init: RequestInit = {}): Promise<number> => {
+      const response = await wiki.app.handle(new Request(`http://localhost${path}`, init))
+      expect(response.status).toBe(200)
+      return (await response.arrayBuffer()).byteLength
+    }
+    const [answer] = await resolve(editor, ref(source, 'tops'))
+    expect(answer!.state).toBe('shown')
+    expect((answer!.html as string).length).toBeLessThan(2_000_000)
+    expect(answer!.html as string).toContain('There are too many synced blocks to show this one.')
+    // The same bound for a file that is given away and for somebody with a link and no account.
+    const stored = ((await wiki.must('GET', '/api/page?path=docs/source', admin.token)).page as Json).renderedHtml as string
+    expect((await exported('path=docs/source&format=html')).text.length).toBeLessThan(stored.length + 2_500_000)
+    const token = ((await wiki.must('POST', '/api/page/share', admin.token, { path: 'docs/source' })).share as Json).token as string
+    expect(await sizeOf(`/api/shared/${token}`)).toBeLessThan(3 * stored.length + 3_000_000)
+
+    // A block that would not fit by its places alone is not put together at all.
+    await save('docs/source', syncedSourceMarkdown('huge', Array.from({ length: 12_000 }, () => reference(source, 'gone')).join('\n\n')))
+    expect(await resolve(editor, ref(source, 'huge'))).toEqual([{ ...ref(source, 'huge'), state: 'limit' }])
+  }, TIMEOUT_MS)
+
+  test('counts the Markdown of the blocks that an answer holds', async () => {
+    const { admin, addPage, resolve } = await setUp()
+    const text = 'long text '.repeat(70_000)
+    const source = await addPage('docs/source', `${syncedSourceMarkdown('first', text)}\n\n${syncedSourceMarkdown('second', text)}`)
+    const answers = await resolve(admin, ref(source, 'first'), ref(source, 'second'))
+    expect(answers.map(({ state }) => state)).toEqual(['shown', 'limit'])
+    // A comment or a link reference renders as nothing, and still travels with the answer.
+    const silent = await addPage('docs/silent', block(`[a]: https://example.com/${'x'.repeat(2_100_000)}`))
+    expect((await resolve(admin, ref(silent, 'recipe')))[0]!.state).toBe('limit')
+  }, TIMEOUT_MS)
+})
+
+describe('blocks and references inside callouts, cards and tabs', () => {
+  const callout = (inside: string): string => `\`\`\`\`callout\ntype: info\n\n${inside}\n\`\`\`\``
+
+  test('are read by the server wherever the page shows them', async () => {
+    const { wiki, admin, editor, addPage, resolve, exported } = await setUp()
+    await addPage('box', 'folder')
+    const source = await addPage('box/src', `\`\`\`callout\n\n${block('BOXED-WORDS')}\n\`\`\``)
+    const tabs = `\`\`\`\`tabs\n## One\n\n${reference(source, 'recipe')}\n\`\`\`\``
+    await addPage('box/view', `${callout(reference(source, 'recipe'))}\n\n${tabs}`)
+
+    // A block in a callout is offered, shown, and listed with the pages that show it.
+    expect((await resolve(editor, ref(source, 'recipe')))[0]).toMatchObject({ state: 'shown', markdown: 'BOXED-WORDS' })
+    const offered = await wiki.must('GET', '/api/synced-blocks?path=box/src', editor.token)
+    expect((offered.blocks as Json[]).map(({ id, shownOn }) => [id, shownOn])).toEqual([['recipe', [{ path: 'box/view', title: 'box/view' }]]])
+
+    for (const query of ['path=box/view&format=html', 'path=box/view&synced=expand']) {
+      const file = await exported(query)
+      expect([query, file.mode, count(file.text, 'BOXED-WORDS')]).toEqual([query, 'expanded', 2])
+    }
+    expect((await exported('path=box/view')).mode).toBe('references')
+    const got = await callTool(wiki, await wiki.key(editor), 'get_page', { path: 'box/view' })
+    expect(JSON.stringify(got.data.syncedBlocks)).toContain('BOXED-WORDS')
+
+    // Copies and another wiki lead to their own source.
+    await wiki.must('POST', '/api/page/copy', admin.token, { fromPath: 'box', newPath: 'copy', subtree: true })
+    const read = async (from: typeof wiki, token: string, path: string): Promise<Json> =>
+      (await from.must('GET', `/api/page?path=${path}`, token)).page as Json
+    const copied = await read(wiki, admin.token, 'copy/src')
+    expect(count((await read(wiki, admin.token, 'copy/view')).content as string, `page: ${copied.id}`)).toBe(2)
+    const manifest = await wiki.must('GET', '/api/export/site', admin.token)
+    const next = await setUp()
+    await next.wiki.must('POST', '/api/import/site', next.admin.token, { pages: manifest.pages, conflictPolicy: 'upsert' })
+    const imported = await read(next.wiki, next.admin.token, 'box/src')
+    expect(count((await read(next.wiki, next.admin.token, 'box/view')).content as string, `page: ${imported.id}`)).toBe(2)
+  }, TIMEOUT_MS)
+
+  test('cannot be saved showing each other through a callout', async () => {
+    const { addPage, save } = await setUp()
+    const first = await addPage('docs/first', block('one'))
+    const second = await addPage('docs/second', syncedSourceMarkdown('second', callout(reference(first, 'recipe'))))
+    const refused = await save('docs/first', block(callout(reference(second, 'second'))))
+    expect([refused.status, ((refused.body as Json).error as Json).message]).toEqual([422, 'These synced blocks would show each other'])
+  }, TIMEOUT_MS)
 })
 
 describe('backups and copies', () => {

@@ -3,7 +3,15 @@
  * block stands where; what it says is asked for here, with the rights of whoever
  * is reading, and asked again when something may have changed it.
  */
-import { MAX_SYNCED_REFERENCES, SYNCED_STATE_NOTES, isolateSyncedHtml, syncedRefKey, type SyncedRef } from '@kawaii-wiki/core'
+import {
+  MAX_SYNCED_EXPANSIONS,
+  MAX_SYNCED_OUTPUT,
+  MAX_SYNCED_REFERENCES,
+  SYNCED_STATE_NOTES,
+  isolateSyncedHtml,
+  syncedRefKey,
+  type SyncedRef,
+} from '@kawaii-wiki/core'
 import { Api, getToken, onTokenChange, type SyncedBlockAnswer } from './api'
 import { localizeBlocks } from './blockText'
 import { onAccessChange, onWikiEvent } from './realtime'
@@ -33,6 +41,9 @@ const kept = new Map<string, { readonly at: number; readonly answer: Promise<Syn
 /** What each place shows, so that one that did not change is not drawn again, with its open tab or running video. */
 const drawn = new WeakMap<HTMLElement, string>()
 const enhancers = new WeakMap<HTMLElement, Enhance>()
+/** The text that each place stands in, and what each text holds of other pages. */
+const texts = new WeakMap<HTMLElement, HTMLElement>()
+const held = new WeakMap<HTMLElement, Map<HTMLElement, number>>()
 let waiting: Waiting[] = []
 let instances = 0
 let listening = false
@@ -89,7 +100,32 @@ const linkTo = (href: string, text: string, className = ''): HTMLAnchorElement =
 
 const pathHref = (path: string): string => path.split('/').map(encodeURIComponent).join('/')
 
-const draw = (place: HTMLElement, answer: SyncedBlockAnswer): void => {
+/**
+ * One text can show one block in any number of places, so what it shows of other
+ * pages is bounded on the screen as in a file that is given away.
+ */
+const takeRoom = (place: HTMLElement, size: number): boolean => {
+  const text = texts.get(place)
+  if (!text) return true
+  const shown = held.get(text) ?? new Map<HTMLElement, number>()
+  held.set(text, shown)
+  shown.delete(place)
+  if (!size) return true
+  let used = 0
+  for (const [other, taken] of shown) {
+    if (text.contains(other)) used += taken
+    else shown.delete(other)
+  }
+  if (shown.size >= MAX_SYNCED_EXPANSIONS || used + size > MAX_SYNCED_OUTPUT) return false
+  shown.set(place, size)
+  return true
+}
+
+const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
+  // A block that the text has no room left for is answered like one of too many.
+  const answer: SyncedBlockAnswer = takeRoom(place, found.state === 'shown' ? found.html.length : 0)
+    ? found
+    : { page: found.page, block: found.block, state: 'limit' }
   // The server numbers the anchors by the order it was asked in, which says nothing about a change.
   const shows = answer.state === 'shown'
     ? [answer.html.replace(/sync\d+-/g, ''), answer.source.path, answer.source.title, answer.source.canEdit].join('\n')
@@ -167,6 +203,7 @@ export const enhanceSyncedBlocks = (root: HTMLElement, enhance: Enhance): void =
   for (const place of places) {
     place.dataset.kwSyncedAsked = ''
     enhancers.set(place, enhance)
+    texts.set(place, root)
     const key = `${place.dataset.kwSyncedPage}#${place.dataset.kwSyncedBlock}`
     asked.add(key)
     if (asked.size > MAX_SYNCED_REFERENCES) {

@@ -53,6 +53,22 @@ describe('synced blocks on the screen', () => {
     expect(readBlockText(first!).text).toBe('')
   })
 
+  test('shows no more of other pages than one answer may hold, however often it is referred to', async () => {
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([shown('aaaa1111', `<p>${'x'.repeat(900_000)}</p>`)])
+    const root = textWith('aaaa1111', 'aaaa1111', 'aaaa1111')
+    const states = (): (string | undefined)[] => [...root.querySelectorAll<HTMLElement>('.kw-synced')].map((found) => found.dataset.kwSyncedState)
+    enhanceSyncedBlocks(root, () => {})
+    await flushPromises()
+    expect(states()).toEqual(['shown', 'shown', 'limit'])
+    expect(root.querySelectorAll('.kw-synced-body')).toHaveLength(2)
+
+    // A text that is written anew, as a preview, has all of the room again.
+    root.innerHTML = [place('aaaa1111'), place('aaaa1111')].join('')
+    enhanceSyncedBlocks(root, () => {})
+    await flushPromises()
+    expect(states()).toEqual(['shown', 'shown'])
+  })
+
   test('asks again after a change and takes away what may no longer be read', async () => {
     const resolve = vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValueOnce([shown('aaaa1111', '<p>Before</p>')])
     const root = textWith('aaaa1111')

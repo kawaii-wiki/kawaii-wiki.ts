@@ -15,6 +15,7 @@ import {
   type SyncedUse,
   MAX_SYNC_DEPTH,
   MAX_SYNCED_EXPANSIONS,
+  MAX_SYNCED_OUTPUT,
   MAX_SYNCED_REFERENCES,
   can,
   err,
@@ -31,8 +32,6 @@ import type { PageReadRepository, PageRecord } from '../repositories/pages.ts'
 import type { PageAccessService } from './page-access.ts'
 import type { PageService } from './pages.ts'
 
-/** How much text one answer carries at most. Further places then say that there are too many. */
-const MAX_SYNCED_OUTPUT = 2_000_000
 /** Blocks that a check of new references looks up before it stops looking. */
 const MAX_CHECKED_BLOCKS = 500
 
@@ -110,17 +109,41 @@ interface Filled {
   readonly html?: string
 }
 
+/** The room that a place takes which shows no block. A shown one takes no more around what it shows. */
+const placeSize = (ref: SyncedRef): number =>
+  Math.max(...(['unavailable', 'cycle', 'deep', 'limit'] as const).map((state) => filledSyncedPlace(ref, state).length))
+
+/** A rendered block, and all that one showing of it writes before the blocks in it: its places included. */
+const measured = (html: string) => {
+  const parts = splitAtSyncedPlaces(html)
+  const size = parts.text.reduce((sum, part) => sum + isolateSyncedHtml(part, `sync${MAX_SYNCED_EXPANSIONS}`).length, 0)
+    + parts.places.reduce((sum, place) => sum + placeSize(place), 0)
+  return { ...parts, size }
+}
+
 const revisionOf = (markdown: string): string => new Bun.CryptoHasher('sha256').update(markdown).digest('hex').slice(0, 16)
 
 const isActive = (page: PageRecord): boolean => (page.lifecycle ?? 'active') === 'active'
 
 export const createSyncedBlockService = ({ pages, access, revisions, markdown }: SyncedBlockOptions): SyncedBlockService => {
-  /** One answer to one request: each page is read once, and all of it together is bounded. */
-  const session = (mayRead: (page: PageRecord) => Promise<boolean>) => {
+  /**
+   * One answer to one request: each page is read once, and all of it together is bounded.
+   * What would not fit is not put together first and thrown away.
+   */
+  const session = (maySee: (page: PageRecord) => Promise<boolean>) => {
     const sources = new Map<string, Promise<SourcePage | null>>()
-    const rendered = new Map<string, ReturnType<typeof splitAtSyncedPlaces>>()
+    const rendered = new Map<string, ReturnType<typeof measured>>()
     let expansions = 0
+    // Characters that the answer holds so far, and characters of Markdown that were turned into them.
     let written = 0
+    let read = 0
+
+    /** Turning Markdown into something takes time whether or not the result fits, so that is bounded too. */
+    const mayRead = (text: string): boolean => {
+      if (read + text.length > MAX_SYNCED_OUTPUT) return false
+      read += text.length
+      return true
+    }
 
     /** Asking for places that lead nowhere is bounded too: only so many pages are looked up. */
     const beyond = (id: string): boolean => !sources.has(id) && sources.size >= MAX_SYNCED_EXPANSIONS
@@ -129,14 +152,15 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       const known = sources.get(id)
       if (known) return known
       const loading = pages.findById(id).then(async (page) => {
-        if (!page || !isActive(page) || !await mayRead(page)) return null
+        if (!page || !isActive(page) || !await maySee(page)) return null
         return { page, blocks: new Map(extractSyncedContent(page.content).blocks.map((block) => [block.id, block.markdown])) }
       })
       sources.set(id, loading)
       return loading
     }
 
-    const expand = async (ref: SyncedRef, above: Set<string>): Promise<Filled> => {
+    /** `alongside` is what else the answer holds of the block when it is shown. */
+    const expand = async (ref: SyncedRef, above: Set<string>, alongside: (markdown: string) => number = () => 0): Promise<Filled> => {
       const key = syncedRefKey(ref)
       // Neither of these looks at the page, so neither says anything about it.
       if (above.has(key)) return { state: 'cycle' }
@@ -144,15 +168,18 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       if (expansions >= MAX_SYNCED_EXPANSIONS || written >= MAX_SYNCED_OUTPUT || beyond(ref.page)) return { state: 'limit' }
       const text = (await sourceOf(ref.page))?.blocks.get(ref.block)
       if (text === undefined) return { state: 'unavailable' }
-      expansions += 1
-      const prefix = `sync${expansions}`
       let parts = rendered.get(key)
       if (!parts) {
-        parts = splitAtSyncedPlaces(markdown().render(text))
+        if (!mayRead(text)) return { state: 'limit' }
+        parts = measured(markdown().render(text))
         rendered.set(key, parts)
       }
+      const size = parts.size + alongside(text)
+      if (written + size > MAX_SYNCED_OUTPUT) return { state: 'limit' }
+      written += size
+      expansions += 1
+      const prefix = `sync${expansions}`
       const own = parts.text.map((part) => isolateSyncedHtml(part, prefix))
-      written += own.reduce((size, part) => size + part.length, 0)
       above.add(key)
       let html = own[0]!
       for (const [index, place] of parts.places.entries()) {
@@ -167,6 +194,8 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       const { text, places } = splitAtSyncedPlaces(html)
       let filled = text[0]!
       for (const [index, place] of places.entries()) {
+        // The places of the page take from the same room as what they show.
+        written += placeSize(place)
         const answer = await expand(place, new Set())
         filled += filledSyncedPlace(place, answer.state, answer.html) + text[index + 1]!
       }
@@ -181,7 +210,7 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
         const text = above.has(key) || above.size >= MAX_SYNC_DEPTH || expansions >= MAX_SYNCED_EXPANSIONS || beyond(use.page)
           ? undefined
           : (await sourceOf(use.page))?.blocks.get(use.block)
-        if (text === undefined) {
+        if (text === undefined || written + text.length > MAX_SYNCED_OUTPUT || !mayRead(text)) {
           answers.set(key, null)
           continue
         }
@@ -230,7 +259,10 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       const unique = [...new Map(refs.map((ref) => [syncedRefKey(ref), { page: ref.page, block: ref.block }])).values()]
       const answers: SyncedBlockAnswer[] = []
       for (const [index, ref] of unique.entries()) {
-        const filled = index < MAX_SYNCED_REFERENCES ? await answering.expand(ref, new Set()) : { state: 'limit' as const }
+        // The answer holds the Markdown of a block beside its HTML.
+        const filled = index < MAX_SYNCED_REFERENCES
+          ? await answering.expand(ref, new Set(), (text) => text.length)
+          : { state: 'limit' as const }
         if (filled.state !== 'shown') {
           answers.push({ ...ref, state: filled.state })
           continue
@@ -263,15 +295,20 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       const users = offered.length
         ? await access.visible(reader, (await pages.syncedUses()).filter((other) => other.uses.some((use) => use.page === page.id)))
         : []
+      // One pass over the references answers for every block, however many of both there are.
+      const shownOn = new Map(offered.map((block) => [block.id, new Map<string, { path: string; title: string }>()]))
+      for (const other of users) {
+        for (const use of other.uses) {
+          if (use.page === page.id) shownOn.get(use.block)?.set(other.id, { path: other.path, title: other.title })
+        }
+      }
       return ok({
         page: page.id,
         path: page.path,
         blocks: offered.map((block) => ({
           id: block.id,
           markdown: block.markdown,
-          shownOn: users
-            .filter((other) => other.uses.some((use) => use.page === page.id && use.block === block.id))
-            .map((other) => ({ path: other.path, title: other.title })),
+          shownOn: [...shownOn.get(block.id)!.values()],
         })),
       })
     },
