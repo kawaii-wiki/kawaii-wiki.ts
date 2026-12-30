@@ -5,6 +5,15 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-30
+
+### Fixed
+
+- A page with very many `[` or `[[`, or with a tab heading that holds a long run
+  of spaces, no longer keeps the server busy for minutes: the time to read it
+  grew with the square of their number. Of two wiki links that open before one
+  closes (`[[a [[b]]`), the inner one is now the link.
+
 ## [1.14.0] - 2026-12-30
 
 ### Added
