@@ -24,7 +24,13 @@ const covered = new Set([
   'Page "{}" changed since you opened it; reload the latest version before saving.',
 ])
 /** Passed on from another call, so the pattern below does not find them. */
-const indirect = ['Could not fetch URL', 'Request body could not be read', 'The row has no title']
+const indirect = [
+  'Could not fetch URL',
+  'Link request not found',
+  'Request body could not be read',
+  'The directory could not be reached',
+  'The row has no title',
+]
 
 afterEach(() => setLocale('en'))
 

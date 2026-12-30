@@ -17,7 +17,7 @@ export const createSqliteRealtimeTicketRepository = (db: DB): RealtimeTicketRepo
     return db
       .delete(realtimeTickets)
       .where(eq(realtimeTickets.ticket, ticket))
-      .returning({ userId: realtimeTickets.userId, expiresAt: realtimeTickets.expiresAt })
+      .returning({ userId: realtimeTickets.userId, expiresAt: realtimeTickets.expiresAt, createdAt: realtimeTickets.createdAt })
       .get()
   },
 })
