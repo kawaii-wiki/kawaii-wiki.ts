@@ -20,6 +20,7 @@ const form = reactive({
   conflicts: 'keep' as 'keep' | 'replace',
   defaultStatus: 'draft' as Page['status'],
   restrictedSpace: '',
+  mapRestrictions: false,
 })
 /** Spaces for members only. The server says whether only administrators are in one. */
 const privateSpaces = ref<SpaceView[]>([])
@@ -40,6 +41,8 @@ const earlier = computed(() => (source.value?.input === 'archive' ? props.import
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
 /** Only what comes from Confluence says who may see it. */
 const hasRestrictions = computed(() => form.adapter.startsWith('confluence-'))
+/** An HTML export does not say whom it lets in, so there is nothing to set. */
+const carriesRestrictions = computed(() => hasRestrictions.value && form.adapter !== 'confluence-html')
 const hasOwnField = computed(() => ['pathPrefix', ...(hasRestrictions.value ? ['restrictedSpace'] : []), ...(earlier.value.length ? ['continues'] : []), ...(source.value?.fields.map(({ name }) => name) ?? [])].includes(failure.value?.field ?? ''))
 
 watch(source, (next) => {
@@ -61,11 +64,15 @@ async function create(): Promise<void> {
   saving.value = true
   failure.value = null
   try {
-    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace } = form
+    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions } = form
     const job = await Api.adminCreateMigration({
       adapter,
       name: name || migrationSourceLabel(adapter),
-      target: { pathPrefix, conflicts, defaultStatus, ...(hasRestrictions.value && restrictedSpace ? { restrictedSpace } : {}) },
+      target: {
+        pathPrefix, conflicts, defaultStatus,
+        ...(hasRestrictions.value && restrictedSpace ? { restrictedSpace } : {}),
+        ...(carriesRestrictions.value && mapRestrictions ? { mapRestrictions } : {}),
+      },
       ...(continues ? { continues } : {}),
       options: entered(false),
       secrets: entered(true) as Record<string, string>,
@@ -130,6 +137,13 @@ async function create(): Promise<void> {
         <FormField :label="t('migrationFolder')" for-id="migration-folder" :hint="t('migrationFolderHint')" :error="errorFor('pathPrefix')">
           <input id="migration-folder" v-model.trim="form.pathPrefix" class="input" maxlength="200" />
         </FormField>
+        <div v-if="carriesRestrictions" class="grid gap-1.5">
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="form.mapRestrictions" class="mt-1 shrink-0" type="checkbox" aria-describedby="migration-map-restrictions-hint" />
+            <span>{{ t('migrationMapRestrictions') }}</span>
+          </label>
+          <p id="migration-map-restrictions-hint" class="text-xs text-[var(--c-text-muted)]">{{ t('migrationMapRestrictionsHint') }}</p>
+        </div>
         <FormField
           v-if="hasRestrictions"
           :label="t('migrationRestrictedSpace')"

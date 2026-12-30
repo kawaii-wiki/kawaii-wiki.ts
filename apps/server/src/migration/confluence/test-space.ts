@@ -33,6 +33,7 @@ const COMMENTS = [
 ] as const
 
 const PEOPLE: Readonly<Record<string, string>> = { 'user-1': 'Aoi', 'user-2': 'Ren' }
+const GROUPS: Readonly<Record<string, string>> = { 'group-hr': 'hr', 'group-1': 'staff' }
 
 interface Written {
   readonly id: string
@@ -249,10 +250,11 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
     return paged(url, [{ id: '1', principal: { type: 'group', id: 'group-1' }, operation: { key: 'read', targetType: 'space' } }])
   }
   if (path === '/api/v2/pages/102/permissions') {
-    return paged(url, [
+    const allowed = [
       { operation: 'read', principal: { principalType: 'user', principalId: 'user-2' } },
       { operation: 'read', principal: { principalType: 'group', principalId: 'group-hr' } },
-    ], 250)
+    ]
+    return paged(url, allowed.filter(({ operation }) => operation === (url.searchParams.get('operation') ?? 'read')), 250)
   }
   const cloudComment = (comment: (typeof COMMENTS)[number]) => ({
     id: comment.id,
@@ -293,6 +295,10 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
     if (what === 'footer-comments') return paged(url, pageId === '101' ? [cloudComment(COMMENTS[2])] : [])
     if (what === 'inline-comments') return paged(url, pageId === '101' ? [cloudComment(COMMENTS[0])] : [])
   }
+  if (path === '/rest/api/group/by-id') {
+    const groupId = url.searchParams.get('id') ?? ''
+    return GROUPS[groupId] ? { id: groupId, name: GROUPS[groupId] } : undefined
+  }
   if (path === '/rest/api/user/bulk') {
     return { results: url.searchParams.getAll('accountId').flatMap((accountId) => (PEOPLE[accountId] ? [{ accountId, displayName: PEOPLE[accountId] }] : [])) }
   }
@@ -328,10 +334,13 @@ export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }:
       by: written.id === '101' ? { userKey: 'user-2', displayName: 'Ren' } : { userKey: 'user-1', displayName: 'Aoi' },
     },
     metadata: { labels: { results: written.id === '101' ? [{ name: 'how-to', prefix: 'global' }] : [] } },
-    restrictions: { read: { restrictions: {
-      user: { results: written.id === '102' ? [{ type: 'known', userKey: 'user-2', displayName: 'Ren' }] : [] },
-      group: { results: written.id === '102' ? [{ type: 'group', name: 'hr' }] : [] },
-    } } },
+    restrictions: {
+      read: { restrictions: {
+        user: { results: written.id === '102' ? [{ type: 'known', userKey: 'user-2', displayName: 'Ren' }] : [] },
+        group: { results: written.id === '102' ? [{ type: 'group', name: 'hr' }] : [] },
+      } },
+      update: { restrictions: { user: { results: [] }, group: { results: [] } } },
+    },
     ...(expand.includes('body.storage')
       ? { body: { storage: { value: written.body.replace('ri:account-id="user-1"', 'ri:userkey="user-1"'), representation: 'storage' } } }
       : {}),

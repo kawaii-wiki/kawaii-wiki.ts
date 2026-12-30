@@ -1186,6 +1186,21 @@ export const externalIdentities = sqliteTable(
   },
 )
 
+/** Groups of another system that restrictions name. `groupKey` is set only by an administrator. */
+export const externalGroups = sqliteTable(
+  'external_groups',
+  {
+    id: text('id').primaryKey(),
+    site: text('site').notNull(),
+    externalId: text('external_id').notNull(),
+    name: text('name').notNull(),
+    groupKey: text('group_key'),
+    mappedBy: text('mapped_by'),
+    mappedAt: integer('mapped_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+)
+
 /** Who wrote what of an imported page, as the source says it. */
 export const contentAttributions = sqliteTable(
   'content_attributions',

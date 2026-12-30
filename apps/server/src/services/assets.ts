@@ -231,6 +231,11 @@ export interface AssetService {
    * Whether this reader may have the bytes behind a storage name: through a page that uses the file and
    * that they can see, or, for a file that no page uses, by where it belongs.
    */
+  /**
+   * Note that a page holds a file whose content names it, for an import that
+   * writes the file after the page. The file may still be on its way.
+   */
+  attach(assetId: string, pageId: string): Promise<void>
   canOpen(principal: Principal | null, storageName: string): Promise<boolean>
   accessPaths(storageName: string): Promise<string[]>
   /**
@@ -580,6 +585,11 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       const uses = await repository.listPagesOfAssets([asset.id])
       if (uses.length) return (await Promise.all(uses.map(({ page }) => canSeePage(principal, page)))).some(Boolean)
       return !await isInHiddenSpace(principal, asset) && !await isKeptByRestrictions(principal, asset)
+    },
+    async attach(assetId, pageId) {
+      await repository.insertReferences([pageId], assetId)
+      // The file may still be on its way: reading the page anew now would drop what was just noted.
+      if (await repository.findActive(assetId)) await searchIndexer?.indexPageById(pageId)
     },
     async accessPaths(storageName) {
       return await repository.listAccessPaths(storageName)

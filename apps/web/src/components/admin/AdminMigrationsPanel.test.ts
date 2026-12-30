@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   adminMigrationStep: vi.fn(), adminApplyMigration: vi.fn(), adminDeleteMigration: vi.fn(), adminMigrationItems: vi.fn(),
   adminDecideMigrationItem: vi.fn(), adminMigrationLog: vi.fn(), adminMigrationReport: vi.fn(), listPages: vi.fn(),
   adminMigrationIdentities: vi.fn(), adminMapMigrationIdentity: vi.fn(), adminUsers: vi.fn(), spaces: vi.fn(),
+  adminMigrationGroups: vi.fn(), adminMapMigrationGroup: vi.fn(), adminGroups: vi.fn(),
 }))
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -75,6 +76,8 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigrationIdentities.mockResolvedValue({ total: 0, identities: [] })
     api.adminUsers.mockResolvedValue([])
     api.spaces.mockResolvedValue([])
+    api.adminMigrationGroups.mockResolvedValue({ total: 0, groups: [] })
+    api.adminGroups.mockResolvedValue([])
   })
   afterEach(() => {
     wrapper?.unmount()
@@ -155,6 +158,61 @@ describe('AdminMigrationsPanel', () => {
     expect(api.adminCreateMigration.mock.lastCall?.[0]).toMatchObject({ target: { restrictedSpace: 'vault' } })
     expect(panel.text()).toContain('It has members')
     expect(panel.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  test('carries restrictions over only when somebody asks, and only from sources that name whom they let in', async () => {
+    api.adminMigrationSources.mockResolvedValue({
+      sources: [markdown, { ...markdown, id: 'confluence-html' }, { ...markdown, id: 'confluence-xml' }], imported: [],
+    })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    const box = () => panel.find('input[aria-describedby="migration-map-restrictions-hint"]')
+    for (const [adapter, offered] of [['markdown-zip', false], ['confluence-html', false], ['confluence-xml', true]] as const) {
+      await panel.get('#migration-source').setValue(adapter)
+      expect(box().exists()).toBe(offered)
+    }
+    const create = async (): Promise<unknown> => {
+      api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('No', 'validation', 400))
+      await panel.get('form').trigger('submit')
+      await flushPromises()
+      return api.adminCreateMigration.mock.lastCall?.[0]
+    }
+    expect(await create()).not.toHaveProperty('target.mapRestrictions')
+    await box().setValue(true)
+    expect(await create()).toMatchObject({ target: { mapRestrictions: true } })
+  })
+
+  test('connects a group of an import only when somebody says so', async () => {
+    const group = {
+      id: 'g1', site: 'https://old.example.com', externalId: 'staff-id', name: 'staff', groupKey: null, groupName: null,
+      mappedAt: null, createdAt: 1,
+    }
+    api.adminMigrationGroups.mockResolvedValue({ total: 1, groups: [group] })
+    // A group here of the same name is not taken for it.
+    api.adminGroups.mockResolvedValue([{ key: 'guests', name: 'Guests' }, { key: 'staff', name: 'staff' }])
+    const panel = await mountPanel()
+    const select = panel.get('select[aria-label="Group here for staff"]')
+    expect(select.findAll('option').map((option) => option.text())).toEqual(['Not connected', 'staff (staff)'])
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    const connect = () => panel.get('button[aria-label="Connect staff"]')
+    expect(connect().attributes('disabled')).toBeDefined()
+
+    await select.setValue('staff')
+    // Choosing alone changes nothing: keys that move through a list choose as well.
+    expect(api.adminMapMigrationGroup).not.toHaveBeenCalled()
+    api.adminMapMigrationGroup.mockRejectedValueOnce(new ApiClientError('Unknown group', 'validation', 400))
+    await connect().trigger('submit')
+    await flushPromises()
+    expect(panel.get('[role="alert"]').text()).toContain('Unknown group')
+
+    api.adminMapMigrationGroup.mockResolvedValueOnce({ id: 'g1', groupKey: 'staff' })
+    api.adminMigrationGroups.mockResolvedValue({ total: 1, groups: [{ ...group, groupKey: 'staff', groupName: 'staff' }] })
+    await connect().trigger('submit')
+    await flushPromises()
+    expect(api.adminMapMigrationGroup).toHaveBeenLastCalledWith('g1', 'staff')
+    expect(panel.text()).toContain('Connected to staff')
+    await select.setValue('')
+    expect(panel.find('button[aria-label="Disconnect staff"]').exists()).toBe(true)
   })
 
   test('connects a person of an import to an account only when somebody chooses it', async () => {
