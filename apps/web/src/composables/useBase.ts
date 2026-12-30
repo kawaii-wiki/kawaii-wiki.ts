@@ -6,7 +6,7 @@
  * rows: they are read again, so nothing can be applied twice.
  */
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { type Json, type ViewConfig, readViewConfig } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, type ViewConfig, readViewConfig } from '@kawaii-wiki/core'
 import {
   Api,
   ApiClientError,
@@ -21,6 +21,9 @@ import {
 } from '@/lib/api'
 import { friendlyError, friendlyErrorMessage, isConflict } from '@/lib/friendlyErrors'
 import { onAccessChange, onBaseEvent, onWikiEvent } from '@/lib/realtime'
+import { type TimelineSpan, browserTimeZone, calendarRange, layoutDate, layoutEndDate, timelineRange, today } from '@/lib/baseLayouts'
+import { newId } from '@/lib/bases'
+import { t } from '@/lib/i18n'
 import { useToast } from '@/composables/useToast'
 
 export interface BaseSource {
@@ -33,6 +36,8 @@ export interface BaseSource {
 }
 
 const PAGE = 50
+/** A calendar and a timeline show their days at once, so they ask for as many rows as one answer has. */
+const DATED_PAGE = 200
 const NO_REFERENCES: BaseReferences = { users: {}, pages: {}, files: {} }
 
 const mergeReferences = (one: BaseReferences, other: BaseReferences): BaseReferences => ({
@@ -72,14 +77,39 @@ export const useBase = (source: () => BaseSource) => {
   let draftVersion = 0
   let timer: ReturnType<typeof setTimeout> | null = null
 
+  /** The day whose month, quarter or year a calendar or a timeline shows. */
+  const focus = ref(today(browserTimeZone()))
+  const span = ref<TimelineSpan>('month')
+  const dated = (): boolean => view.value?.type === 'calendar' || view.value?.type === 'timeline'
+
+  /** What the layout of the view asks for besides its settings. */
+  const layoutBody = (): Partial<BaseQueryBody> => {
+    const type = view.value?.type
+    const properties = base.value?.properties ?? []
+    if (type === 'chart') {
+      const group = config.value.groupBy?.[0]
+      return { groupBy: group ? [group] : [], aggregates: config.value.aggregates?.slice(0, 1) ?? [] }
+    }
+    if (!dated()) return {}
+    const date = layoutDate(config.value, properties)
+    const end = type === 'timeline' ? layoutEndDate(config.value, properties) : undefined
+    const range = type === 'calendar' ? calendarRange(focus.value) : timelineRange(focus.value, span.value)
+    return { groupBy: [], aggregates: [], ...(date ? { range: { property: date.id, ...(end ? { end: end.id } : {}), ...range } } : {}) }
+  }
+
   const queryBody = (): BaseQueryBody => ({
     ...(view.value ? { view: view.value.id } : {}),
     ...(draft.value ? {
       filter: draft.value.filter ?? null, sorts: draft.value.sorts ?? [], groupBy: draft.value.groupBy ?? [], aggregates: draft.value.aggregates ?? [],
+      groupDates: draft.value.groupDates ?? 'day',
     } : {}),
+    ...layoutBody(),
     ...(search.value.trim() ? { search: search.value.trim() } : {}),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    timeZone: browserTimeZone(),
   })
+
+  /** A chart draws the groups themselves, so it needs no rows of them. */
+  const limitFor = (wanted: number): number => view.value?.type === 'chart' ? 1 : Math.min(Math.max(wanted, dated() ? DATED_PAGE : PAGE), 200)
 
   const keepReferences = (next: BaseReferences): void => { references.value = mergeReferences(references.value, next) }
 
@@ -89,7 +119,7 @@ export const useBase = (source: () => BaseSource) => {
     if (!current) return
     const mine = ++request
     try {
-      const first = await Api.bases.query(current.id, { ...queryBody(), count: true, limit: Math.min(Math.max(wanted, PAGE), 200) })
+      const first = await Api.bases.query(current.id, { ...queryBody(), count: true, limit: limitFor(wanted) })
       let result = first
       while (!first.groups && result.cursor && result.rows.length < wanted) {
         const more = await Api.bases.query(current.id, { ...queryBody(), cursor: result.cursor, limit: 200 })
@@ -230,7 +260,9 @@ export const useBase = (source: () => BaseSource) => {
   /** Whether the place of a row depends on these properties, so that the list has to be read again. */
   const mattersForOrder = (ids: readonly string[]): boolean => {
     const { filter, sorts = [], groupBy = [], aggregates = [] } = config.value
-    const used = JSON.stringify([filter, sorts, groupBy, aggregates])
+    const properties = base.value?.properties ?? []
+    const placed = dated() ? [layoutDate(config.value, properties)?.id, layoutEndDate(config.value, properties)?.id] : []
+    const used = JSON.stringify([filter, sorts, groupBy, aggregates, placed])
     return ids.some((id) => used.includes(JSON.stringify(id)))
   }
 
@@ -286,10 +318,10 @@ export const useBase = (source: () => BaseSource) => {
     return saved !== null
   }
 
-  const addRow = async (title: string, values: Record<string, Json> = {}, after?: string | null): Promise<BaseRowView | null> => {
+  const addRow = async (title: string, values: Record<string, Json> = {}, after?: string | null, template?: string): Promise<BaseRowView | null> => {
     const current = base.value
     if (!current) return null
-    const added = await attempt(() => Api.bases.addRow(current.id, { title, values, ...(after === undefined ? {} : { after }) }))
+    const added = await attempt(() => Api.bases.addRow(current.id, { title, values, ...(after === undefined ? {} : { after }), ...(template === undefined ? {} : { template }) }))
     if (!added) return null
     keepReferences(added.references)
     await loadRows(rows.value.length + 1)
@@ -341,6 +373,25 @@ export const useBase = (source: () => BaseSource) => {
     return true
   }
 
+  /** Does what a button says. The same press is never sent twice: the button waits for the answer. */
+  const pressButton = async (rowId: string, property: BaseProperty): Promise<void> => {
+    const current = base.value
+    if (!current) return
+    const pressed = await attempt(() => Api.bases.pressButton(current.id, rowId, property.id, newId()))
+    if (!pressed) return
+    accept(pressed)
+    toast.success(pressed.created.length
+      ? t('baseButtonAdded', { name: property.name, count: pressed.created.length })
+      : t('baseButtonDone', { name: property.name }))
+    await loadRows(rows.value.length + pressed.created.length)
+  }
+
+  const showDates = (day: string, length: TimelineSpan = span.value): void => {
+    focus.value = day
+    span.value = length
+    void loadRows()
+  }
+
   const loadMore = async (group?: readonly (string | null)[]): Promise<void> => {
     const current = base.value
     const shown = answer.value
@@ -369,7 +420,7 @@ export const useBase = (source: () => BaseSource) => {
     // Without unsaved settings, the change is made on what is shown now.
     if (!dirty.value) draftVersion = view.value?.version ?? 0
     const next = Object.fromEntries(Object.entries({ ...config.value, ...patch }).filter(([, value]) => value !== undefined && value !== null && !(Array.isArray(value) && !value.length))) as ViewConfig
-    const needsRows = (['filter', 'sorts', 'groupBy', 'aggregates'] as const).some((key) => !same(next[key], config.value[key]))
+    const needsRows = (['filter', 'sorts', 'groupBy', 'aggregates', 'groupDates', 'date', 'endDate'] as const).some((key) => !same(next[key], config.value[key]))
     draft.value = same(next, view.value?.config ?? {}) ? null : next
     if (needsRows) void loadRows()
   }
@@ -436,6 +487,7 @@ export const useBase = (source: () => BaseSource) => {
 
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
+    focus, span, showDates, pressButton,
     findRow, reload, loadMore, attempt, accept, keepReferences,
     setValues, saveValue, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,

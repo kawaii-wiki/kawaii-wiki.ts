@@ -7,6 +7,7 @@ import type { BaseState } from '@/composables/useBase'
 import { groupText, orderedColumns, valueAfterMove, valueForGroup, valueIn, valueLabel } from '@/lib/bases'
 import { useI18n } from '@/lib/i18n'
 import AppIcon from '@/components/AppIcon.vue'
+import BaseButton from './BaseButton.vue'
 import BaseValue from './BaseValue.vue'
 
 const props = defineProps<{ state: BaseState }>()
@@ -20,7 +21,7 @@ const shown = computed(() => orderedColumns(properties.value, props.state.config
 const canEdit = computed(() => props.state.canEditView.value)
 const labelOf = (key: string | null): string => property.value ? groupText(property.value, key, props.state.references.value) : ''
 const colorOf = (key: string | null): string | undefined => property.value?.config.options?.find(({ id }) => id === key)?.color
-const filled = (row: BaseRowView): BaseProperty[] => shown.value.filter((item) => row.errors?.[item.id] || valueLabel(item, valueIn(row, item), props.state.references.value) !== '')
+const filled = (row: BaseRowView): BaseProperty[] => shown.value.filter((item) => item.type === 'button' || row.errors?.[item.id] || valueLabel(item, valueIn(row, item), props.state.references.value) !== '')
 
 const dragged = ref<{ row: BaseRowView; from: string | null } | null>(null)
 const over = ref<string | null | undefined>(undefined)
@@ -54,7 +55,7 @@ const add = async (key: string | null): Promise<void> => {
 
 <template>
   <p v-if="!property" class="rounded-md border border-[var(--c-border)] p-4 text-[var(--c-text-muted)]">{{ t('baseBoardNeedsGroup') }}</p>
-  <div v-else class="flex items-start gap-3 overflow-x-auto pb-2" role="group" :aria-label="state.view.value?.name" :aria-busy="state.loading.value" tabindex="0">
+  <div v-else class="relative flex items-start gap-3 overflow-x-auto pb-2" role="group" :aria-label="state.view.value?.name" :aria-busy="state.loading.value" tabindex="0">
     <section
       v-for="group in groups" :key="String(group.key)" :aria-label="labelOf(group.key)"
       class="flex w-72 max-w-[85vw] shrink-0 flex-col gap-2 rounded-md border bg-[var(--c-surface-muted)] p-2"
@@ -82,8 +83,11 @@ const add = async (key: string | null): Promise<void> => {
           </div>
           <dl v-if="filled(row).length" class="mt-1 grid gap-1 text-sm">
             <div v-for="item in filled(row)" :key="item.id" class="flex min-w-0 gap-2">
-              <dt class="max-w-[40%] shrink-0 truncate text-[var(--c-text-muted)]">{{ item.name }}</dt>
-              <dd class="min-w-0"><BaseValue :property="item" :value="valueIn(row, item)" :references="state.references.value" :error="row.errors?.[item.id]" links wrap /></dd>
+              <dt :class="item.type === 'button' ? 'sr-only' : 'max-w-[40%] shrink-0 truncate text-[var(--c-text-muted)]'">{{ item.name }}</dt>
+              <dd class="min-w-0">
+                <BaseButton v-if="item.type === 'button'" :property="item" :row-title="row.title" :editable="row.canEdit" :press="() => state.pressButton(row.id, item)" />
+                <BaseValue v-else :property="item" :value="valueIn(row, item)" :references="state.references.value" :error="row.errors?.[item.id]" links wrap />
+              </dd>
             </div>
           </dl>
         </li>

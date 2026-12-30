@@ -8,6 +8,7 @@ import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, a
 import type { BaseReferences, BaseRowGroup, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { aggregateLabels, aggregateText, groupText, orderedColumns, titleProperty, typeLabel, valueForGroup, valueIn } from '@/lib/bases'
+import { nestRows, storingRole } from '@/lib/baseLayouts'
 import { useI18n } from '@/lib/i18n'
 import AppIcon from '@/components/AppIcon.vue'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
@@ -25,6 +26,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const canEdit = computed(() => props.state.canEditView.value)
+/** A locked Base keeps its properties; its rows stay open. */
+const canEditSchema = computed(() => canEdit.value && !props.state.base.value?.locked)
 const config = computed(() => props.state.config.value)
 const properties = computed(() => props.state.base.value?.properties ?? [])
 const columns = computed(() => orderedColumns(properties.value, config.value).filter(({ hidden }) => !hidden))
@@ -60,12 +63,21 @@ const isShown = (section: Section): boolean => !section.path.slice(0, -1).some((
 // ── Keyboard ─────────────────────────────────────────────────────────────────
 const table = ref<HTMLTableElement | null>(null)
 const active = ref<{ row: string; column: number } | null>(null)
-const firstRow = computed(() => sections.value.find((section) => section.rows.length && isShown(section) && !closed.value.has(section.key))?.rows[0]?.id)
+/** Sub-items stand below their parents, within each group. */
+const parent = computed(() => storingRole(properties.value, 'subitems')?.id)
+const nested = computed(() => new Map(sections.value.map((section) => [section.key, nestRows(section.rows, parent.value)])))
+const isNested = computed(() => [...nested.value.values()].some((list) => list.some(({ depth }) => depth > 0)))
+const firstRow = computed(() => {
+  const section = sections.value.find((candidate) => candidate.rows.length && isShown(candidate) && !closed.value.has(candidate.key))
+  return section && nested.value.get(section.key)?.[0]?.row.id
+})
 const isStop = (row: string, column: number): boolean =>
   active.value && props.state.findRow(active.value.row) ? active.value.row === row && active.value.column === column : row === firstRow.value && column === 0
 
 /** A cell that only shows a value has nothing in it to focus, so its box takes the focus itself. */
-const hasControl = (row: BaseRowView, property: BaseProperty): boolean => row.canEdit && (isEditableType(property.type) || property.type === 'relation')
+const hasControl = (row: BaseRowView, property: BaseProperty): boolean => property.type === 'button'
+  ? row.canEdit || (property.config.button?.actions.every(({ type }) => type === 'add_row') ?? false)
+  : row.canEdit && (isEditableType(property.type) || property.type === 'relation')
 const onKeydown = (event: KeyboardEvent): void => {
   const target = event.target as HTMLElement
   const cell = target.closest<HTMLElement>('[data-column]')
@@ -135,7 +147,7 @@ const tableWidth = computed(() => `${allColumns.value.reduce((sum, { property, w
 
 // ── Rows ─────────────────────────────────────────────────────────────────────
 /** Rows have an order of their own only while nothing else orders them. */
-const canMove = computed(() => canEdit.value && !config.value.sorts?.length && !config.value.groupBy?.length && !props.state.search.value)
+const canMove = computed(() => canEdit.value && !config.value.sorts?.length && !config.value.groupBy?.length && !props.state.search.value && !isNested.value)
 const dragged = ref<string | null>(null)
 const over = ref<string | null>(null)
 const drop = (target: string): void => {
@@ -188,7 +200,7 @@ const setTotal = (id: string, name: string): void => {
 </script>
 
 <template>
-  <div class="overflow-x-auto rounded-md border border-[var(--c-border)]" tabindex="-1">
+  <div class="relative overflow-x-auto rounded-md border border-[var(--c-border)]" tabindex="-1">
     <table ref="table" class="base-table" :style="{ width: tableWidth }" :role="canEdit ? 'grid' : undefined" :aria-label="state.view.value?.name" :aria-busy="state.loading.value" @keydown="onKeydown">
       <colgroup>
         <col v-if="canEdit" style="width: 40px" />
@@ -212,7 +224,7 @@ const setTotal = (id: string, name: string): void => {
             <span class="base-resizer" aria-hidden="true" @pointerdown.prevent="startResize($event, column.property.id, widthOf(column.width, index === 0))" @pointermove="resize" @pointerup="endResize" @pointercancel="drag = null"></span>
           </th>
           <th scope="col">
-            <button v-if="canEdit" class="btn-ghost px-2" type="button" :aria-label="t('baseAddProperty')" :title="t('baseAddProperty')" @click="emit('addProperty')"><AppIcon name="plus" :size="16" /></button>
+            <button v-if="canEditSchema" class="btn-ghost px-2" type="button" :aria-label="t('baseAddProperty')" :title="t('baseAddProperty')" @click="emit('addProperty')"><AppIcon name="plus" :size="16" /></button>
             <span v-else class="sr-only">{{ t('moreActions') }}</span>
           </th>
         </tr>
@@ -231,7 +243,7 @@ const setTotal = (id: string, name: string): void => {
           </tr>
           <template v-if="!closed.has(section.key) && !section.group?.groups">
             <tr
-              v-for="row in section.rows" :key="row.id" :data-row="row.id" :aria-selected="canEdit ? selected.has(row.id) : undefined"
+              v-for="{ row, depth } in nested.get(section.key)" :key="row.id" :data-row="row.id" :aria-selected="canEdit ? selected.has(row.id) : undefined"
               :class="over === row.id && dragged !== row.id ? 'base-drop' : ''"
               @dragover="dragged && ($event.preventDefault(), over = row.id)" @drop.prevent="drop(row.id)"
             >
@@ -244,8 +256,9 @@ const setTotal = (id: string, name: string): void => {
                 <a
                   :href="`/${row.path}`" data-cell :tabindex="canEdit && !isStop(row.id, 0) ? -1 : 0"
                   class="flex min-h-8 min-w-0 items-center gap-1.5 px-2 py-1.5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"
+                  :style="depth ? { paddingLeft: `${0.5 + Math.min(depth, 8) * 1.25}rem` } : undefined"
                   @focus="onFocus(row.id, 0)" @click.exact.prevent="emit('open', row)"
-                ><span v-if="row.icon" aria-hidden="true">{{ row.icon }}</span><span class="truncate">{{ row.title }}</span></a>
+                ><span v-if="depth" class="sr-only">{{ t('baseSubItemLevel', { level: depth }) }}</span><span v-if="depth" class="text-[var(--c-text-muted)]" aria-hidden="true">└</span><span v-if="row.icon" aria-hidden="true">{{ row.icon }}</span><span class="truncate">{{ row.title }}</span></a>
               </th>
               <td
                 v-for="(column, index) in columns" :key="column.property.id" :data-column="index + 1" class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--c-accent-text)]"
@@ -254,6 +267,7 @@ const setTotal = (id: string, name: string): void => {
                 <BaseCell
                   :base-id="state.base.value!.id" :property="column.property" :value="valueIn(row, column.property)" :references="state.references.value"
                   :row-title="row.title" :row-path="row.path" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" :save="(value, expected, names) => save(row, column.property, value, expected, names)" :error="row.errors?.[column.property.id]"
+                  :press="() => state.pressButton(row.id, column.property)"
                 />
               </td>
               <td class="text-center">
@@ -282,7 +296,7 @@ const setTotal = (id: string, name: string): void => {
           <td v-if="canEdit"></td>
           <td data-column="0" class="px-2 py-1.5 text-[var(--c-text-muted)]">{{ state.answer.value.total === null ? '' : t('baseRowCount', { count: state.answer.value.total }) }}</td>
           <td v-for="column in columns" :key="column.property.id">
-            <label class="relative block min-h-8 px-2 py-1.5 text-[var(--c-text-muted)] focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--c-accent-text)] hover:bg-[var(--c-surface-muted)]">
+            <label v-if="column.property.type !== 'button'" class="relative block min-h-8 px-2 py-1.5 text-[var(--c-text-muted)] focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--c-accent-text)] hover:bg-[var(--c-surface-muted)]">
               <span class="block truncate" :class="totalOf(column.property.id) ? '' : 'base-total-empty'">{{ totalOf(column.property.id) ? totalText(column.property, state.answer.value.aggregates) : t('baseTotal') }}</span>
               <select class="absolute inset-0 h-full w-full cursor-pointer opacity-0" :value="totalOf(column.property.id)?.function ?? ''" :aria-label="t('baseTotalOf', { name: column.property.name })" @change="setTotal(column.property.id, ($event.target as HTMLSelectElement).value)">
                 <option value="">{{ t('baseNoTotal') }}</option>
@@ -299,9 +313,11 @@ const setTotal = (id: string, name: string): void => {
 
   <AnchoredPanel v-if="menu" :key="menu.property.id" :anchor="menu.anchor" :label="menu.property.name" panel-class="w-64" @close="menu = null">
     <p class="px-3 py-1 text-[var(--c-text-muted)]">{{ menu.index === 0 ? t('baseTitleExplain') : typeLabel(menu.property.type) }}</p>
-    <button v-if="canEdit && menu.index > 0" class="menu-item" type="button" @click="emit('editProperty', menu.property); menu = null">{{ t('baseEditProperty') }}</button>
-    <button class="menu-item" type="button" @click="sortBy(menu.property.id, 'asc')">{{ t('baseSortAscending') }}</button>
-    <button class="menu-item" type="button" @click="sortBy(menu.property.id, 'desc')">{{ t('baseSortDescending') }}</button>
+    <button v-if="canEditSchema && menu.index > 0" class="menu-item" type="button" @click="emit('editProperty', menu.property); menu = null">{{ t('baseEditProperty') }}</button>
+    <template v-if="menu.property.type !== 'button'">
+      <button class="menu-item" type="button" @click="sortBy(menu.property.id, 'asc')">{{ t('baseSortAscending') }}</button>
+      <button class="menu-item" type="button" @click="sortBy(menu.property.id, 'desc')">{{ t('baseSortDescending') }}</button>
+    </template>
     <template v-if="menu.index > 0">
       <button class="menu-item" type="button" :disabled="menu.index === 1" @click="moveColumn(menu.property.id, -1)">{{ t('baseMoveLeft') }}</button>
       <button class="menu-item" type="button" :disabled="menu.index === columns.length" @click="moveColumn(menu.property.id, 1)">{{ t('baseMoveRight') }}</button>
@@ -311,6 +327,6 @@ const setTotal = (id: string, name: string): void => {
       <input class="input w-24" type="number" min="60" max="1000" step="20" :value="widthOf(allColumns[menu.index]?.width, menu.index === 0)" @change="setWidth(menu.property.id, Number(($event.target as HTMLInputElement).value))" />
     </label>
     <button v-if="menu.index > 0" class="menu-item" type="button" @click="hideColumn(menu.property.id)">{{ t('baseHideProperty') }}</button>
-    <button v-if="canEdit && menu.index > 0" class="menu-item text-red-700 dark:text-red-400" type="button" @click="emit('removeProperty', menu.property); menu = null">{{ t('baseDeleteProperty') }}</button>
+    <button v-if="canEditSchema && menu.index > 0" class="menu-item text-red-700 dark:text-red-400" type="button" @click="emit('removeProperty', menu.property); menu = null">{{ t('baseDeleteProperty') }}</button>
   </AnchoredPanel>
 </template>

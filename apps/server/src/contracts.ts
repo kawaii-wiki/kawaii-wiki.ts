@@ -80,7 +80,9 @@ export type {
   BaseRowGroup,
   BaseRowView,
   BaseSummary,
+  BaseTemplate,
   BaseView,
+  PressedRow,
   PropertyChange,
 } from './services/bases.ts'
 export type {

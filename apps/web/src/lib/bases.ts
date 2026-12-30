@@ -26,7 +26,7 @@ export const typeLabels: Readonly<Record<(typeof PROPERTY_TYPES)[number], Messag
   text: 'baseTypeText', long_text: 'baseTypeLongText', number: 'baseTypeNumber', select: 'baseTypeSelect', status: 'baseTypeStatus',
   multi_select: 'baseTypeMultiSelect', date: 'baseTypeDate', person: 'baseTypePerson', file: 'baseTypeFile', page: 'baseTypePage',
   checkbox: 'baseTypeCheckbox', url: 'baseTypeUrl', email: 'baseTypeEmail', phone: 'baseTypePhone',
-  relation: 'baseTypeRelation', formula: 'baseTypeFormula', rollup: 'baseTypeRollup',
+  relation: 'baseTypeRelation', formula: 'baseTypeFormula', rollup: 'baseTypeRollup', button: 'baseTypeButton',
   created_at: 'baseTypeCreatedAt', created_by: 'baseTypeCreatedBy', updated_at: 'baseTypeUpdatedAt', updated_by: 'baseTypeUpdatedBy',
 }
 export const typeLabel = (type: string): string => isPropertyType(type) ? t(typeLabels[type]) : t('baseTypeUnknown')

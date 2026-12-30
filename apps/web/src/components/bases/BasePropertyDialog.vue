@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Adds or changes a property. What a change would cost is shown before it happens. */
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   type BaseProperty,
   type FormulaProperty,
@@ -19,12 +19,13 @@ import {
   isPropertyType,
   showFormula,
 } from '@kawaii-wiki/core'
-import { Api, type BaseDetail, type PropertyChange } from '@/lib/api'
+import { Api, type BaseDetail, type BaseReferences, type PropertyChange } from '@/lib/api'
 import { newId, statusConfig, typeLabel } from '@/lib/bases'
 import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
+import BaseButtonSettings from './BaseButtonSettings.vue'
 import BaseFormulaEditor from './BaseFormulaEditor.vue'
 import BaseLinkSettings from './BaseLinkSettings.vue'
 
@@ -33,6 +34,8 @@ const props = defineProps<{
   base: BaseDetail
   /** `null` adds a new one. */
   property: BaseProperty | null
+  /** Names for the ids in the settings of a button. */
+  references?: BaseReferences
 }>()
 const emit = defineEmits<{
   close: []
@@ -61,6 +64,7 @@ const multiple = ref(true)
 const expression = ref('')
 /** The settings of a relation or a rollup, as their own fields have them. */
 const link = ref<Record<string, unknown>>({})
+const button = shallowRef<Record<string, unknown>>({})
 const saving = ref(false)
 const error = ref<string | null>(null)
 const preview = ref<PropertyChange | null>(null)
@@ -68,7 +72,7 @@ const preview = ref<PropertyChange | null>(null)
 const hasOptions = computed(() => ['select', 'status', 'multi_select'].includes(type.value))
 /** Relations, formulas and rollups have settings of their own, and no values to convert. */
 const isLinked = computed(() => type.value === 'relation' || type.value === 'rollup')
-const hasOwnSettings = computed(() => isLinked.value || type.value === 'formula')
+const hasOwnSettings = computed(() => isLinked.value || type.value === 'formula' || type.value === 'button')
 
 /** What a formula reads, in the order in which the server looks up a name. The property itself is not offered. */
 const readable = computed<FormulaProperty[]>(() => [...props.base.properties.filter(({ id }) => id !== props.property?.id), TITLE_PROPERTY]
@@ -111,6 +115,7 @@ watch([options, name], () => { preview.value = null }, { deep: true })
 
 const config = computed<PropertyConfig | Record<string, unknown>>(() => {
   if (isLinked.value) return link.value
+  if (type.value === 'button') return button.value
   if (type.value === 'formula') return { formula: { expression: expression.value } }
   if (hasOptions.value) return { options: options.value, ...(defaultOption.value && type.value !== 'multi_select' ? { default: defaultOption.value } : {}) }
   if (type.value === 'number') {
@@ -222,6 +227,9 @@ const save = async (): Promise<void> => {
       <label v-if="type === 'date'" class="flex items-center gap-2 text-sm"><input v-model="withTime" type="checkbox" />{{ t('baseWithTime') }}</label>
       <label v-if="['person', 'page', 'file'].includes(type)" class="flex items-center gap-2 text-sm"><input v-model="multiple" type="checkbox" />{{ t('baseAllowSeveral') }}</label>
       <BaseFormulaEditor v-if="type === 'formula'" v-model="expression" :properties="readable" />
+      <BaseButtonSettings
+        v-if="open && type === 'button'" :base="base" :property="property" :references="references ?? { users: {}, pages: {}, files: {} }" @update:model-value="button = $event"
+      />
       <BaseLinkSettings v-if="isLinked" :key="type" :base="base" :property="property" :type="type === 'relation' ? 'relation' : 'rollup'" @update:model-value="link = $event" />
 
       <section v-if="preview" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" role="alert">

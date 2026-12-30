@@ -454,7 +454,7 @@ export interface SearchHit {
   attachment?: { id: string; filename: string; mime: string; url: string }
 }
 export type {
-  BaseDetail, BaseOfPage, BaseQueryAnswer, BaseReferences, BaseRowGroup, BaseRowView, BaseSummary, BaseView, PropertyChange,
+  BaseDetail, BaseOfPage, BaseQueryAnswer, BaseReferences, BaseRowGroup, BaseRowView, BaseSummary, BaseTemplate, BaseView, PressedRow, PropertyChange,
 } from '@kawaii-wiki/server/contracts'
 export interface BaseRowAnswer {
   row: BaseRowView
@@ -488,6 +488,22 @@ export interface BaseQueryBody {
   limit?: number
   count?: boolean
   timeZone?: string
+  /** Rows whose dates touch these days. */
+  range?: { property: string; end?: string; from: string; to: string }
+  groupDates?: string
+}
+export interface BaseTemplateBody {
+  name?: string
+  title?: string
+  content?: string
+  values?: Record<string, Json>
+}
+export interface BaseTemplates {
+  templates: BaseTemplate[]
+  references: BaseReferences
+}
+export interface BaseButtonAnswer extends BaseRowAnswer {
+  created: PressedRow[]
 }
 
 /** Which rows go into a file, and which properties. */
@@ -1417,7 +1433,7 @@ export const Api = {
     ofPage: (path: string) => call<PageBases>(client().api.page.bases.get({ query: { path } })),
     create: (body: { page: string; name?: string; kind?: 'page' | 'inline'; viewName?: string; properties?: PropertyBody[] }) =>
       call<{ base: BaseDetail }>(client().api.bases.post(body)).then((d) => d.base),
-    update: (id: string, body: { name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived' }) =>
+    update: (id: string, body: { name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived'; locked?: boolean; defaultTemplate?: string | null }) =>
       call<{ base: BaseDetail }>(client().api.bases({ id }).patch(body)).then((d) => d.base),
     remove: (id: string) => call<{ id: string }>(client().api.bases({ id }).delete()),
 
@@ -1441,8 +1457,16 @@ export const Api = {
       call<{ pages: { id: string; path: string; title: string; icon: string }[] }>(client().api.bases({ id }).pages.get({ query: { q } })).then((d) => d.pages),
 
     row: (id: string, rowId: string) => call<BaseRowAnswer>(client().api.bases({ id }).rows({ rowId }).get()),
-    addRow: (id: string, body: { title: string; content?: string; values?: Record<string, Json>; after?: string | null }) =>
+    addRow: (id: string, body: { title: string; content?: string; values?: Record<string, Json>; after?: string | null; template?: string | null }) =>
       call<BaseRowAnswer>(client().api.bases({ id }).rows.post(body)),
+    templates: (id: string) => call<BaseTemplates>(client().api.bases({ id }).templates.get()),
+    addTemplate: (id: string, body: BaseTemplateBody & { name: string }) =>
+      call<{ template: BaseTemplate; references: BaseReferences }>(client().api.bases({ id }).templates.post(body)),
+    updateTemplate: (id: string, templateId: string, body: BaseTemplateBody) =>
+      call<{ template: BaseTemplate; references: BaseReferences }>(client().api.bases({ id }).templates({ templateId }).patch(body)),
+    removeTemplate: (id: string, templateId: string) => call<{ id: string }>(client().api.bases({ id }).templates({ templateId }).delete()),
+    pressButton: (id: string, rowId: string, propertyId: string, requestId: string) =>
+      call<BaseButtonAnswer>(client().api.bases({ id }).rows({ rowId }).buttons({ propertyId }).post({ requestId })),
     adoptPage: (id: string, path: string) => call<BaseRowAnswer>(client().api.bases({ id }).rows.adopt.post({ path })),
     updateRow: (id: string, rowId: string, body: { values?: Record<string, Json>; expected?: Record<string, Json>; after?: string | null; before?: string }) =>
       call<BaseRowAnswer>(client().api.bases({ id }).rows({ rowId }).patch(body)),
