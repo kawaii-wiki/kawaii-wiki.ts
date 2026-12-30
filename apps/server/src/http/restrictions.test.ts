@@ -87,6 +87,21 @@ describe('a restriction', () => {
     expect((await callTool(wiki, keys.editor, 'get_page', { path: 'docs/plan' })).refusal).toBeNull()
   }, TIMEOUT_MS)
 
+  test('keeps the views that a restricted page holds, also those on an open Base', async () => {
+    const { wiki, admin, editor, other, addPage, restrict } = await setUp()
+    await addPage('docs/table')
+    await addPage('docs/report')
+    const base = (await wiki.must('POST', '/api/bases', admin.token, { page: 'docs/table' })).base as Json
+    const view = (await wiki.must('POST', `/api/bases/${base.id}/views`, admin.token, { name: 'For the report', config: {}, page: 'docs/report' })).view as Json
+    expect((await restrict('docs/report', [user(editor, 'editor')])).status).toBe(200)
+
+    expect((await wiki.request('GET', `/api/base-views/${view.id}`, editor.token)).status).toBe(200)
+    for (const method of ['GET', 'DELETE']) {
+      expect([method, (await wiki.request(method, `/api/base-views/${view.id}`, other.token)).status]).toEqual([method, 404])
+    }
+    expect((await wiki.request('GET', `/api/bases/${base.id}`, other.token)).status).toBe(200)
+  }, TIMEOUT_MS)
+
   test('holds with the ones above, and shows who it names only to those who may change it', async () => {
     const { wiki, admin, editor, other, addPage, restrict, readStatus } = await setUp()
     await addPage('docs/a')
