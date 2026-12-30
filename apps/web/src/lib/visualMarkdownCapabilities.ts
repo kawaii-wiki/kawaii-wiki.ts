@@ -9,7 +9,7 @@ export const unsupportedVisualMarkdownFeatures = (markdown: string): string[] =>
   const normalized = markdown.replace(/\r\n?/g, '\n')
   const fences = [...normalized.matchAll(/^```([^\s`]*)/gm)]
     .map((match) => (match[1] ?? '').toLowerCase())
-    .filter((name) => name && name !== 'callout')
+    .filter((name) => name && name !== 'callout' && name !== 'embed')
   if (fences.length) add(features, t('rawFencedBlocks', { names: [...new Set(fences)].join(', ') }))
   if (/^\s+(?:[-*+] |\d+[.)] )/m.test(normalized)) add(features, t('rawNestedLists'))
   if (/^>\s?/m.test(normalized)) add(features, t('rawBlockQuotes'))

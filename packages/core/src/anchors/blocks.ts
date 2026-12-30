@@ -116,9 +116,12 @@ export const readBlocks = (source: string, rules: BlockRules): BlockDraft[] => {
 
 const HEADING = /^h[1-6]$/
 const WIDGET = /(?:^|\s)wiki-([\w-]+)/
+/** Elements that only lay out the blocks inside them. */
+const LAYOUT = /(?:^|\s)kw-(?:columns?|frame)(?:\s|$)/
 
 const HTML_RULES: BlockRules = {
   begins({ name, attributes }) {
+    if (LAYOUT.test(attributeOf(attributes, 'class') ?? '')) return null
     if (HEADING.test(name)) return { kind: 'heading', prefix: 'h', whole: true }
     if (name === 'p') return { kind: 'paragraph', prefix: 'p', whole: true }
     if (name === 'li') return { kind: 'list-item', prefix: 'li', whole: false }

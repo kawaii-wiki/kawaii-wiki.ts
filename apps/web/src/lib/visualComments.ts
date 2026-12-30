@@ -24,7 +24,7 @@ interface Part {
 /** What the page says at this part, in the order of the page. */
 const wordsOf = (element: HTMLElement, text: BlockText, source: readonly ContentBlock[] | null): string[] => {
   if (source) return source.map((block) => block.text)
-  if (element.dataset.mdBlock === 'callout') {
+  if (element.dataset.mdBlock === 'callout' || element.dataset.mdBlock === 'embed') {
     const holder = document.createElement('div')
     holder.append(element.cloneNode(true))
     return blocksIn(editableDomToMarkdown(holder)).map((block) => block.text)
