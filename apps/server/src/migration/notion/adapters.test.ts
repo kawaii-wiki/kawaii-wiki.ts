@@ -416,6 +416,21 @@ describe('a Notion export', () => {
     expect(pageOf(items, ID.second).row?.values).toEqual({ 'column:Status': 'Open', 'column:Related': null, 'column:Score': null })
   })
 
+  test('reads days that are written with the year first, also in Japanese, and leaves other numbers as text', async () => {
+    const database = `Dates ${hex(ID.tasks)}`
+    const { items } = await readExport(markdownExport({
+      [`${database}.csv`]: [
+        'Name,Japanese,Slashes,Span,Either',
+        'One,2026年3月5日,2026/3/5,2026年3月5日 → 2026年3月9日,03/05/2026',
+        'Two,2026年12月30日,2026/12/30,2026-12-30,12/30/2026',
+        '',
+      ].join('\r\n'),
+    }))
+    expect(baseOf(items).properties.map(({ name, type }) => [name, type])).toEqual([
+      ['Japanese', 'date'], ['Slashes', 'date'], ['Span', 'date'], ['Either', 'long_text'],
+    ])
+  })
+
   test('reads the same logical Base from the API and from an export', async () => {
     const read = async (items: readonly MigrationItem[]) => {
       const base = baseOf(items)

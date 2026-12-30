@@ -238,8 +238,8 @@ does not update them, and the pages of the first import are in the way.
   follows Notion's published reference, also for views, templates and the
   properties of databases.
 - How an export writes dates, checkboxes and relations in a table depends on
-  its language and settings. Dates are recognized in English and as
-  `2026-12-30`; others stay text.
+  its language and settings. Dates are recognized in English and with the year
+  first (`2026-12-30`, `2026/12/30`, `2026年12月30日`); others stay text.
 - The names of files and folders in an export, and the HTML of an HTML export,
   follow Notion's help page and public descriptions of real exports; Notion does
   not document them. Toggles in a Markdown export look like lists and stay lists.

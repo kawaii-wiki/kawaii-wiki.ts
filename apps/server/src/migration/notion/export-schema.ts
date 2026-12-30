@@ -37,7 +37,8 @@ export interface ExportSchema {
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
 const LONG_DAY = /^([A-Za-z]{3,9}) (\d{1,2}), (\d{4})$/
-const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/
+// Year first: `2026-12-30`, `2026/12/30` and `2026年12月30日`. Other forms with numbers only do not say which is the month.
+const YEAR_FIRST = /^(\d{4})(?:-(\d{2})-(\d{2})|\/(\d{1,2})\/(\d{1,2})|年(\d{1,2})月(\d{1,2})日)$/
 // Not a number: what has leading zeros, or more digits than a number keeps.
 const NUMBER = /^-?(?:0|[1-9]\d{0,2}(?:,\d{3}){1,4}|[1-9]\d{0,14})(?:\.\d{1,10})?$/
 const URL_VALUE = /^https?:\/\/\S+$/
@@ -46,11 +47,11 @@ const CHECKED = new Set(['Yes', '☑'])
 const UNCHECKED = new Set(['No', '☐'])
 
 const dayOf = (text: string): string | null => {
-  const iso = ISO_DAY.exec(text)
-  const long = iso ? null : LONG_DAY.exec(text)
-  const month = long ? MONTHS.indexOf(long[1]!.toLowerCase()) + 1 : Number(iso?.[2])
-  const day = Number(iso ? iso[3] : long?.[2])
-  const year = Number(iso ? iso[1] : long?.[3])
+  const numbers = YEAR_FIRST.exec(text)
+  const long = numbers ? null : LONG_DAY.exec(text)
+  const month = long ? MONTHS.indexOf(long[1]!.toLowerCase()) + 1 : Number(numbers?.[2] ?? numbers?.[4] ?? numbers?.[6])
+  const day = Number(long ? long[2] : numbers?.[3] ?? numbers?.[5] ?? numbers?.[7])
+  const year = Number(long ? long[3] : numbers?.[1])
   if (!month || !day || !year) return null
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : null
