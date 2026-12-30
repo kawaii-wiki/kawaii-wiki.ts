@@ -1450,6 +1450,7 @@ export const en = {
   migrationWhyPathTaken: 'Another page of this wiki has this path.',
   migrationWhyPathInTrash: 'A page in the trash has this path.',
   migrationWhyTargetDeleted: 'It was imported before and then deleted here.',
+  migrationWhySpaceClosed: 'An import cannot write there: the space is archived or deleted, or it is a personal space.',
   migrationWhyRestricted: 'Only some people can see it in the source.',
   migrationWhyExcluded: 'An administrator left it out.',
   migrationWhyTooLarge: 'It is too large.',

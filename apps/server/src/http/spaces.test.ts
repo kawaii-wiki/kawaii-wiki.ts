@@ -471,6 +471,25 @@ describe('files of a space for members', () => {
     expect(await uploads(editor)).toEqual([200, 200, 200, 200])
     expect([await statusOf(wiki, '/api/redirects', viewer.token), await statusOf(wiki, '/api/redirects', editor.token)]).toEqual([403, 200])
   }, TIMEOUT_MS)
+
+  test('cannot be put into the folder of another space along with a page elsewhere', async () => {
+    const { wiki, admin, editor, addPage, addSpace, setRole, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    const key = await openPersonal(await wiki.editor(admin, 'other'))
+    await addPage('docs/a')
+    await addSpace('hr', { access: 'members' })
+    const into = async (person: Account, folder: string) => {
+      const { status, body } = await upload(wiki, person, { path: 'docs/a', folder })
+      return status === 200 ? body.folder : reasonOf({ status, body })
+    }
+    const unknown = [422, 'Unknown folder']
+    expect([await into(editor, 'hr/in'), await into(editor, `${key}/in`), await into(admin, `${key}/in`), await into(editor, 'plans')])
+      .toEqual([unknown, unknown, unknown, 'plans'])
+    await setRole('hr', editor, 'viewer')
+    expect(await into(editor, 'hr/in')).toEqual([403, 'You do not have permission to do that'])
+    await setRole('hr', editor, 'editor')
+    expect(await into(editor, 'hr/in')).toBe('hr/in')
+  }, TIMEOUT_MS)
 })
 
 describe('a space that is removed for good', () => {

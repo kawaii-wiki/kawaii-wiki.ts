@@ -1449,6 +1449,7 @@ export const ja = {
   migrationWhyPathTaken: 'このパスにはWikiの別のページがあります。',
   migrationWhyPathInTrash: 'このパスのページがゴミ箱にあります。',
   migrationWhyTargetDeleted: '以前インポートしたあと、このWikiで削除されています。',
+  migrationWhySpaceClosed: 'アーカイブ済みか削除済みのスペース、または個人スペースには、インポートできません。',
   migrationWhyRestricted: 'インポート元では一部の人だけが見られます。',
   migrationWhyExcluded: '管理者が対象から外しました。',
   migrationWhyTooLarge: '大きすぎます。',

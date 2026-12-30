@@ -27,6 +27,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 ### Changed
 
 - A page that moves to another space loses its public link.
+- Import jobs leave archived, deleted and personal spaces alone. The files of an
+  import into a members-only space belong to that space.
 - A change to somebody's access reaches their open pages and shared editing within
   seconds.
 

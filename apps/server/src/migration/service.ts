@@ -2,6 +2,7 @@
 import {
   conflict,
   err,
+  isPersonalPath,
   normalizePath,
   notFound,
   ok,
@@ -118,6 +119,9 @@ export interface MigrationServiceDeps {
 
 const notNow = (): AppError => conflict('The import job is not in a state that allows this. Reload it and try again.')
 
+/** Every administrator can read a job, with the text of its pages. */
+const notPersonal = (field: string): AppError => validationError('An import cannot go into a personal space', field)
+
 const checkField = (field: MigrationField, value: unknown): AppError | null => {
   const isEmpty = value === undefined || value === ''
   if (isEmpty) return field.required ? validationError('A required value is missing', field.name) : null
@@ -196,6 +200,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
   const cleanTarget = (input: Partial<TargetOptions> = {}): Result<TargetOptions, AppError> => {
     const pathPrefix = normalizePath(input.pathPrefix ?? '')
     if (pathPrefix.length > MAX_PREFIX) return err(validationError('The folder for the imported pages is too long', 'pathPrefix'))
+    if (isPersonalPath(pathPrefix)) return err(notPersonal('pathPrefix'))
     return ok({ pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus })
   }
 
@@ -396,6 +401,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       if (!item) return err(notFound('Import job not found'))
       const path = decision.path === undefined ? undefined : normalizePath(decision.path)
       if (path !== undefined && (item.kind !== 'page' || !path || path.length > 500)) return err(validationError('Path is required', 'path'))
+      if (path !== undefined && isPersonalPath(path)) return err(notPersonal('path'))
       const isTaken = path !== undefined && path !== item.targetPath
         && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
       if (isTaken) return err(conflict('Another page of this import already goes to this path'))

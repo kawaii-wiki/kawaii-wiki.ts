@@ -277,6 +277,7 @@ export const ja: LocaleServerErrors = {
 
   'A part of the file has the wrong size': 'ファイルの一部の大きさが正しくありません。もう一度アップロードしてください。',
   'A required value is missing': '必須の値が入力されていません。',
+  'An import cannot go into a personal space': '個人スペースにはインポートできません。',
   'Another page of this import already goes to this path': 'このインポートの別のページが、すでにこのパスを使います。',
   'Confirm that there is a backup of this wiki': 'このWikiのバックアップがあることを確認してください。',
   'Credentials cannot be stored safely. An operator has to set KAWAII_WIKI_MIGRATION_SECRET or JWT_SECRET.': '認証情報を安全に保存できません。サーバーの運用担当者が KAWAII_WIKI_MIGRATION_SECRET か JWT_SECRET を設定する必要があります。',

@@ -6,6 +6,7 @@ import { fileTypeFromBlob } from 'file-type'
 import {
   type Action,
   type AppError,
+  type PermissionPolicy,
   type Principal,
   type Result,
   can,
@@ -381,9 +382,14 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     const isInOwnPages = uses.length > 0 && known.every(allows)
     return decidedThere || canOnSite(principal, action) || isAuthor(principal, asset) || isInOwnPages ? ok(asset) : err(forbidden())
   }
-  const isSpace = (path: string, policy: Awaited<ReturnType<typeof policyNow>>): boolean =>
+  const isSpace = (path: string, policy: PermissionPolicy | undefined): boolean =>
     isPersonalPath(path) || Boolean(policy?.spaces?.has(spaceKeyOf(path)))
   const inSpace = (key: string, folder: string): string => [key, folder].filter(Boolean).join('/')
+  /** The folder, unless it belongs to a space where this person may not add files. */
+  const openFolder = async (principal: Principal | null, folder: string, policy: PermissionPolicy | undefined): Promise<Result<string, AppError>> => {
+    if (folder && await hides(principal, folder)) return err(validationError('Unknown folder', 'folder'))
+    return !isSpace(folder, policy) || can(principal, 'asset:write', { path: folder }) ? ok(folder) : err(forbidden())
+  }
   const folderFor: AssetService['folderFor'] = async (principal, input) => {
     const folder = normalizeAssetFolder(input.folder)
     const policy = await policyNow()
@@ -392,7 +398,8 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     const isAllowed = place ? can(principal, 'asset:write', { path: place }) : canOnSite(principal, 'asset:write')
     if (!isAllowed) return err(place && await hides(principal, place) ? validationError('Unknown folder', 'folder') : forbidden())
     const key = spaceKeyOf(place)
-    return ok(isClosedSpace(place, policy) && spaceKeyOf(folder) !== key ? inSpace(key, folder) : folder)
+    if (spaceKeyOf(folder) === key) return ok(folder)
+    return isClosedSpace(place, policy) ? ok(inSpace(key, folder)) : await openFolder(principal, folder, policy)
   }
   /** Where a file goes when somebody files it elsewhere. One of a space that is not open to the site stays there. */
   const newFolderFor = async (principal: Principal | null, asset: AssetRecord, wanted: string | null): Promise<Result<string, AppError>> => {
@@ -403,7 +410,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     if (isClosedSpace(asset.folder, policy) && spaceKeyOf(folder) !== key) {
       return ok(await isInHiddenSpace(principal, asset) ? asset.folder : inSpace(key, folder))
     }
-    return !isSpace(folder, policy) || can(principal, 'asset:write', { path: folder }) ? ok(folder) : err(forbidden())
+    return await openFolder(principal, folder, policy)
   }
   /** The folder of a file that pages at these paths use, whatever has become of the pages. */
   const settledFolder = async (folder: string, uses: readonly string[]): Promise<string> => {

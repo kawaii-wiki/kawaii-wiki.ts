@@ -55,6 +55,22 @@ described in the next section. An updated page keeps its history. The decision i
 made again right before each page is written, because someone may have edited it
 since the preview.
 
+### Spaces
+
+The first part of a path is the [space](SPACES.md) of the page. An import does not
+set one up or change who can open it, so prepare the space first when the pages are
+not for everybody.
+
+- **Members-only spaces:** when the folder of the import is in one, the files of
+  the import belong to it from the start, like its pages. Without a folder, a file
+  belongs to the space that its own folder in the archive names, and otherwise to
+  the space of the page that uses it, once that page is written.
+- **Archived and deleted spaces:** nothing is written there. The preview says so.
+- **Personal spaces:** no import goes there, not even into your own, because every
+  administrator can read a job with the text of its pages. A page that somebody
+  moved into their personal space after an import counts as gone: a newer version
+  brings a new page, a rollback leaves the moved one alone, and no job says where it is.
+
 ### Import the same source again
 
 Every imported page and file remembers its source and its id there. When you
@@ -109,7 +125,7 @@ It leaves these alone and names them in the report:
 - new pages that have a comment, a review, a share link, a redirect, or that
   have become part of a Base
 - pages that a later job imported again; roll that job back first
-- files that were renamed
+- files that were renamed, or moved to another folder
 - files that are still in use: in a page or its cover, also when that page is in
   the trash, in a comment, a template or a Base, or as the logo of the wiki
 
@@ -121,7 +137,8 @@ through.
 
 `GET /api/export/site` contains `origins` for each page: where it was imported
 from. After `POST /api/import/site`, you can still choose that import under
-**Newer version of**; only its name is gone. The jobs themselves, their reports
+**Newer version of**; only its name is gone. The export of a single space has no
+`origins`. The jobs themselves, their reports
 and their credentials are not part of an export. A backup of the database
 contains the jobs, with encrypted credentials.
 

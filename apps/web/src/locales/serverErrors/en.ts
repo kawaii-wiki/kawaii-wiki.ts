@@ -283,6 +283,7 @@ export const en = [
 
   'A part of the file has the wrong size',
   'A required value is missing',
+  'An import cannot go into a personal space',
   'Another page of this import already goes to this path',
   'Confirm that there is a backup of this wiki',
   'Credentials cannot be stored safely. An operator has to set KAWAII_WIKI_MIGRATION_SECRET or JWT_SECRET.',

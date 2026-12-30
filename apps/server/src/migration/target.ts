@@ -4,12 +4,12 @@
  * reviews and webhooks work for imported pages like for any other.
  */
 import type { AppError, PageInput, Principal, Result } from '@kawaii-wiki/core'
-import { can } from '@kawaii-wiki/core'
+import { can, isClosedSpace, isPersonalPath, spaceKeyOf } from '@kawaii-wiki/core'
 import type { PageWriteEffects } from '../http/page-write.ts'
 import { pageAutomation, removedPagePayload } from '../http/page-write.ts'
 import { assetSnapshot } from '../http/representations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
-import { thumbnailStorageName, type AssetView } from '../services/assets.ts'
+import { normalizeAssetFolder, thumbnailStorageName, type AssetView } from '../services/assets.ts'
 import type { Services } from '../services/index.ts'
 import type { UpdatePagePatch } from '../services/pages.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
@@ -32,6 +32,8 @@ export interface NewAsset {
   readonly filename: string
   readonly storageName: string
   readonly folder: string
+  /** Where the pages of the import go, or an empty string for the top level. */
+  readonly path: string
   readonly mime: string
   readonly bytes: Uint8Array
 }
@@ -39,9 +41,19 @@ export interface NewAsset {
 export interface MigrationTarget {
   /** The permissions that this person has now. Null when they may not import any more. */
   principalFor(actorId: string | null): Promise<Principal | null>
+  /**
+   * In any lifecycle state. A page in a personal space is not found, whoever owns it: every
+   * administrator can read what a job says about its pages.
+   */
   pageById(id: string): Promise<PageRecord | undefined>
-  /** In any lifecycle state. */
+  /** The same by path. */
   pageByPath(path: string): Promise<PageRecord | undefined>
+  /** Whether any page has this id, also one that is not found. */
+  isPageId(id: string): Promise<boolean>
+  /** Whether not even administrators can open a page there. */
+  hides(path: string): Promise<boolean>
+  /** Whether an import can write there. It cannot in a personal, archived or deleted space. */
+  accepts(path: string): Promise<boolean>
   createPage(id: string, input: PageInput, principal: Principal): Promise<Result<PageRecord, AppError>>
   /** Only while the page is as it was passed in. */
   updatePage(page: PageRecord, patch: UpdatePagePatch, principal: Principal): Promise<Result<PageRecord, AppError>>
@@ -58,6 +70,8 @@ export interface MigrationTarget {
   isAssetUsed(asset: AssetView): Promise<boolean>
   storageNameFor(id: string, filename: string, mime: string): string
   assetUrl(storageName: string): string
+  /** Whether the file is where an import with this folder put it. A space that is not open to the site keeps its files in a folder of its own. */
+  isInFolder(asset: AssetView, folder: string): Promise<boolean>
   createAsset(asset: NewAsset, principal: Principal): Promise<Result<AssetView, AppError>>
   /** Moves the file to the trash. */
   trashAsset(id: string, principal: Principal): Promise<Result<AssetView | null, AppError>>
@@ -82,13 +96,18 @@ export const createMigrationTarget = ({
   const fileOf = ({ bytes, filename, mime }: Pick<NewAsset, 'bytes' | 'filename' | 'mime'>): File =>
     new File([Uint8Array.from(bytes)], filename, { type: mime })
 
+  const unlessPersonal = (page: PageRecord | undefined): PageRecord | undefined => (page && isPersonalPath(page.path) ? undefined : page)
+
   return {
     async principalFor(actorId) {
       const principal = actorId ? await principalForActor(actorId) : null
       return principal && can(principal, 'admin:access') ? principal : null
     },
-    pageById: (id) => services.pages.findById(id),
-    pageByPath: (path) => services.pages.findAny(path),
+    pageById: async (id) => unlessPersonal(await services.pages.findById(id)),
+    pageByPath: async (path) => unlessPersonal(await services.pages.findAny(path)),
+    isPageId: async (id) => await services.pages.findById(id) !== undefined,
+    hides: async (path) => await services.pageAccess.hides(await services.authz.systemPrincipal(READER.id), path),
+    accepts: async (path) => can(await services.authz.systemPrincipal(READER.id), 'page:create', { path }),
     createPage: (id, input, principal) => services.pages.create(input, principal, undefined, id),
     updatePage: (page, patch, principal) => services.pages.update(page.path, { ...patch, expectedUpdatedAt: page.updatedAt }, principal),
     deletePage: (page, principal) => services.pages.purge(page.path, principal, page.updatedAt),
@@ -124,13 +143,19 @@ export const createMigrationTarget = ({
       services.settings.public().logoUrl.includes(id) || (await services.assets.accessPaths(storageName)).length > 0,
     storageNameFor: (id, filename, mime) => assetStorage.storageNameForUpload(id, fileOf({ bytes: new Uint8Array(), filename, mime }), mime),
     assetUrl: (storageName) => assetStorage.url(storageName),
-    async createAsset({ id, filename, storageName, folder, mime, bytes }, principal) {
+    async isInFolder(asset, folder) {
+      const wanted = normalizeAssetFolder(folder)
+      if (asset.folder === wanted) return true
+      return isClosedSpace(asset.folder, await services.authz.policy())
+        && asset.folder === [spaceKeyOf(asset.folder), wanted].filter(Boolean).join('/')
+    },
+    async createAsset({ id, filename, storageName, folder, path, mime, bytes }, principal) {
       const file = fileOf({ bytes, filename, mime })
       await assetStorage.put({ storageName, file, contentType: mime })
       const thumbnail = await generateImageThumbnail(file, mime)
       if (thumbnail) await assetStorage.put({ storageName: thumbnailStorageName(storageName), file: thumbnail, contentType: 'image/webp' })
       return services.assets.record({
-        id, filename, storageName, folder, mime, size: bytes.byteLength, authorId: principal.id, isUnused: true,
+        id, filename, storageName, folder, path, mime, size: bytes.byteLength, authorId: principal.id, isUnused: true,
       }, principal)
     },
     trashAsset: (id, principal) => services.assets.remove(id, principal),

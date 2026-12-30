@@ -162,7 +162,8 @@ A file that only pages of a members-only or personal space use belongs to that
 space, also when these pages are in the trash. It lies in a folder that starts
 with the key, and nobody else sees it, even when no page uses it any more. The
 wiki sees to that when a file is uploaded for a page of the space, when a page is
-saved there or moves there, and when a space is closed.
+saved there or moves there, when an [import job](MIGRATION.md#spaces) brings one
+there, and when a space is closed.
 
 - To rename, move or delete such a file, somebody needs that permission in the
   space. Their role on the site does not count there, and neither does having
