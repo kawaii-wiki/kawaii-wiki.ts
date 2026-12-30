@@ -40,7 +40,7 @@ import { parseMarkdownFrontmatter } from './frontmatter.ts'
 import { renderEventCard, type MarkdownDateTimeOptions } from './calendar.ts'
 import { extractMentionedUserIdsWith } from './mentions.ts'
 import { extractPageLinksWith, installWikiLinkRule, type PageLink } from './links.ts'
-import { explicitFenceId, renderBuiltInBlock } from './blocks.ts'
+import { explicitFenceId, fenceBodies, renderBuiltInBlock } from './blocks.ts'
 import { BLOCK_ID_ATTRIBUTE, blockIdFrom, SOURCE_LINE_ATTRIBUTE } from './anchors/blocks.ts'
 import { installRichSyntax } from './rich/index.ts'
 import { readSyncedContent, remapSyncedPages, writeOutSyncedReferences, type SyncedContent, type SyncedUse } from './rich/synced.ts'
@@ -243,15 +243,15 @@ export const renderMarkdown = (content: string): RenderResult => renderMarkdownW
 export const extractPageLinks = (content: string): PageLink[] => extractPageLinksWith(md, content)
 
 /** The blocks that a text offers to other places, and the references to such blocks in it. */
-export const extractSyncedContent = (content: string): SyncedContent => readSyncedContent(md, content)
+export const extractSyncedContent = (content: string): SyncedContent => readSyncedContent(md, content, fenceBodies)
 
 /** The text with references to some pages naming others, as when pages are copied. */
 export const remapSyncedReferences = (content: string, newPageOf: (page: string) => string | undefined): string =>
-  remapSyncedPages(md, content, newPageOf)
+  remapSyncedPages(md, content, fenceBodies, newPageOf)
 
 /** The text with blocks written where they are referred to, for those that `markdownOf` answers for. */
 export const writeOutSynced = (content: string, markdownOf: (use: SyncedUse) => string | null): string =>
-  writeOutSyncedReferences(md, content, markdownOf)
+  writeOutSyncedReferences(md, content, fenceBodies, markdownOf)
 
 export const extractMentionedUserIds = (content: string): string[] => extractMentionedUserIdsWith(md, content)
 

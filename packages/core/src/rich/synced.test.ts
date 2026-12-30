@@ -1,21 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { annotateBlocks } from '../anchors/blocks.ts'
-import { createRenderer, extractPageLinks, renderMarkdown, toPlainText } from '../markdown.ts'
+import { createRenderer, extractPageLinks, extractSyncedContent, remapSyncedReferences, renderMarkdown, toPlainText, writeOutSynced } from '../markdown.ts'
 import {
   filledSyncedPlace,
   isolateSyncedHtml,
   newSyncedBlockId,
   parseSyncedReference,
-  readSyncedContent,
-  remapSyncedPages,
   splitAtSyncedPlaces,
   syncedReferenceMarkdown,
   syncedRefsIn,
   syncedSourceMarkdown,
-  writeOutSyncedReferences,
 } from './synced.ts'
 
-const md = createRenderer().markdown
 const source = syncedSourceMarkdown('steps-1', '## Steps\n\n1. Open\n2. Close')
 const reference = syncedReferenceMarkdown({ page: 'page-1', block: 'steps-1' })
 
@@ -30,28 +26,28 @@ describe('synced block source', () => {
 
   test('is read with its Markdown, also in a list item and a quote', () => {
     const inList = `- item\n\n  <!-- kw:synced v=1 id=abcd -->\n  text\n  more\n  <!-- /kw:synced -->`
-    expect(readSyncedContent(md, inList).blocks).toEqual([{ id: 'abcd', markdown: 'text\nmore', lines: [2, 6] }])
+    expect(extractSyncedContent(inList).blocks).toEqual([{ id: 'abcd', markdown: 'text\nmore', lines: [2, 6] }])
     const inQuote = '> <!-- kw:synced v=1 id=efgh -->\n>\n> quoted\n>\n> <!-- /kw:synced -->'
-    expect(readSyncedContent(md, inQuote).blocks).toEqual([{ id: 'efgh', markdown: 'quoted', lines: [0, 5] }])
+    expect(extractSyncedContent(inQuote).blocks).toEqual([{ id: 'efgh', markdown: 'quoted', lines: [0, 5] }])
   })
 
   test('counts the first of two with one id, and none that is not closed or holds another', () => {
     const twice = `${syncedSourceMarkdown('same', 'one')}\n\n${syncedSourceMarkdown('same', 'two')}`
-    expect(readSyncedContent(md, twice).blocks.map(({ id, markdown }) => [id, markdown])).toEqual([['same', 'one']])
-    expect(readSyncedContent(md, '<!-- kw:synced v=1 id=open -->\n\ntext').blocks).toEqual([])
+    expect(extractSyncedContent(twice).blocks.map(({ id, markdown }) => [id, markdown])).toEqual([['same', 'one']])
+    expect(extractSyncedContent('<!-- kw:synced v=1 id=open -->\n\ntext').blocks).toEqual([])
     const nested = '<!-- kw:synced v=1 id=outer -->\n<!-- kw:synced v=1 id=inner -->\nx\n<!-- /kw:synced -->\n<!-- /kw:synced -->'
-    expect(readSyncedContent(md, nested).blocks.map((block) => block.id)).toEqual(['inner'])
+    expect(extractSyncedContent(nested).blocks.map((block) => block.id)).toEqual(['inner'])
   })
 
   test('is not read from a code example', () => {
     const example = `\`\`\`\`markdown\n${source}\n\n${reference}\n\`\`\`\``
-    expect(readSyncedContent(md, example)).toEqual({ blocks: [], uses: [] })
+    expect(extractSyncedContent(example)).toEqual({ blocks: [], uses: [] })
     expect(renderMarkdown(example).html).not.toContain('class="kw-synced')
   })
 
   test('stands inside columns', () => {
     const columns = `<!-- kw:columns v=1 -->\n\n${source}\n\n<!-- kw:column -->\n\nRight\n\n<!-- /kw:columns -->`
-    expect(readSyncedContent(md, columns).blocks).toHaveLength(1)
+    expect(extractSyncedContent(columns).blocks).toHaveLength(1)
   })
 
   test('has a new id of its own each time', () => {
@@ -79,7 +75,7 @@ describe('synced block reference', () => {
 
   test('is listed with the offered block it stands in', () => {
     const content = `${reference}\n\n<!-- kw:synced v=1 id=mine -->\n\n${syncedReferenceMarkdown({ page: 'page-2', block: 'other' })}\n\n<!-- /kw:synced -->`
-    expect(readSyncedContent(md, content).uses.map((use) => [use.page, use.block, use.within])).toEqual([['page-1', 'steps-1', null], ['page-2', 'other', 'mine']])
+    expect(extractSyncedContent(content).uses.map((use) => [use.page, use.block, use.within])).toEqual([['page-1', 'steps-1', null], ['page-2', 'other', 'mine']])
   })
 
   test('is found in rendered HTML, once each, and filled without being asked for again', () => {
@@ -110,25 +106,81 @@ describe('rewriting references', () => {
   const content = `page: page-1\n\n${reference}\n\n\`\`\`\`\n${reference}\n\`\`\`\`\n\n> ${reference.replace(/\n/g, '\n> ')}`
 
   test('renames pages in references and nowhere else', () => {
-    const renamed = remapSyncedPages(md, content, (page) => page === 'page-1' ? 'copy' : undefined)
-    expect(readSyncedContent(md, renamed).uses.map((use) => use.page)).toEqual(['copy', 'copy'])
+    const renamed = remapSyncedReferences(content, (page) => page === 'page-1' ? 'copy' : undefined)
+    expect(extractSyncedContent(renamed).uses.map((use) => use.page)).toEqual(['copy', 'copy'])
     expect(renamed.match(/page: page-1/g)).toHaveLength(2)
-    expect(remapSyncedPages(md, content, () => undefined)).toBe(content)
+    expect(remapSyncedReferences(content, () => undefined)).toBe(content)
   })
 
   test('writes blocks out where they are shown, and leaves those without an answer', () => {
-    const out = writeOutSyncedReferences(md, content, () => 'one\n\ntwo')
+    const out = writeOutSynced(content, () => 'one\n\ntwo')
     expect(out).toBe(`page: page-1\n\none\n\ntwo\n\n\`\`\`\`\n${reference}\n\`\`\`\`\n\n> one\n>\n> two`)
-    expect(writeOutSyncedReferences(md, content, () => null)).toBe(content)
+    expect(writeOutSynced(content, () => null)).toBe(content)
   })
 
   test('keeps list markers and separates the block from its neighbours', () => {
     const list = `text\n- ${reference.replace(/\n/g, '\n  ')}\nafter`
-    expect(writeOutSyncedReferences(md, list, () => 'first\nsecond')).toBe('text\n\n- first\n  second\n\nafter')
+    expect(writeOutSynced(list, () => 'first\nsecond')).toBe('text\n\n- first\n  second\n\nafter')
   })
 
   test('counts lines below the settings at the head of a text', () => {
     const headed = `---\ntoc: false\n---\n\n${reference}`
-    expect(writeOutSyncedReferences(md, headed, () => 'here')).toBe('---\ntoc: false\n---\n\nhere')
+    expect(writeOutSynced(headed, () => 'here')).toBe('---\ntoc: false\n---\n\nhere')
+  })
+})
+
+describe('synced blocks inside typed fences', () => {
+  const reference = (block: string): string => syncedReferenceMarkdown({ page: 'page-1', block })
+  // One of every typed fence that renders Markdown of its own, with a reference in each.
+  const containers = [
+    `\`\`\`\`callout\ntype: info\n\n${reference('in-callout')}\n\`\`\`\``,
+    `\`\`\`\`infobox\ntitle: Card\nStatus: on\n\n${reference('in-infobox')}\n\`\`\`\``,
+    `\`\`\`\`profile\ntitle: Person\n${reference('in-profile')}\n\`\`\`\``,
+    `\`\`\`\`tabs\n## First\n\ntext\n\n## Second\n\n${reference('in-tabs')}\n\`\`\`\``,
+    `\`\`\`\`hero\ntitle: Welcome\n\n${reference('in-hero')}\n\`\`\`\``,
+    `\`\`\`\`\`callout\n\n\`\`\`\`callout\n${reference('in-two')}\n\`\`\`\`\n\`\`\`\`\``,
+    `> \`\`\`\`callout\n${reference('in-quote').split('\n').map((line) => `> ${line}`).join('\n')}\n> \`\`\`\``,
+  ]
+  const content = `---\ntoc: false\n---\n\n${containers.join('\n\n')}`
+  const found = ['in-callout', 'in-infobox', 'in-profile', 'in-tabs', 'in-hero', 'in-two', 'in-quote']
+
+  test('are read where the page shows them, with their lines', () => {
+    const { uses } = extractSyncedContent(content)
+    expect(uses.map((use) => use.block)).toEqual(found)
+    expect(renderMarkdown(content).html.match(/data-kw-synced-block="/g)).toHaveLength(found.length)
+    const lines = content.split('\n')
+    for (const use of uses) {
+      expect(lines[use.lines[0]]).toContain('```synced')
+      expect(lines.slice(...use.lines).join('\n')).toContain(`block: ${use.block}`)
+    }
+  })
+
+  test('are copied to other pages with the rest of the text', () => {
+    const renamed = remapSyncedReferences(content, () => 'copy')
+    expect(extractSyncedContent(renamed).uses.map((use) => use.page)).toEqual(found.map(() => 'copy'))
+    expect(renamed.replaceAll('page: copy', 'page: page-1')).toBe(content)
+  })
+
+  test('offer the blocks that stand in them', () => {
+    const inside = `\`\`\`callout\n\n${syncedSourceMarkdown('boxed', 'words')}\n\`\`\``
+    expect(extractSyncedContent(inside).blocks).toEqual([{ id: 'boxed', markdown: 'words', lines: [2, 7] }])
+  })
+
+  test('are written out without a fence in them closing one around them', () => {
+    const code = '```js\nrun()\n```'
+    const written = writeOutSynced(content, () => code)
+    expect(extractSyncedContent(written).uses).toEqual([])
+    const html = renderMarkdown(written).html
+    expect(html.match(/<pre class="hljs">/g)).toHaveLength(found.length)
+    expect(html.match(/<aside class="wiki-callout /g)).toHaveLength(4)
+    // A fence of four backticks in the block asks for five around it, and six around that.
+    const nested = writeOutSynced(containers[5]!, () => '````text\nplain\n````')
+    expect(nested.split('\n').filter((line) => line.startsWith('``````'))).toHaveLength(2)
+    expect(renderMarkdown(nested).html.match(/<aside class="wiki-callout /g)).toHaveLength(2)
+  })
+
+  test('leave a reference in tabs that a heading of the block would cut apart', () => {
+    const written = writeOutSynced(content, () => '## Heading\n\nwords')
+    expect(extractSyncedContent(written).uses.map((use) => use.block)).toEqual(['in-tabs'])
   })
 })

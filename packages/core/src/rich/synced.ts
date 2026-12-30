@@ -18,6 +18,7 @@
  *     ```
  */
 import type { MarkdownIt } from 'markdown-it'
+import type { FenceBody } from '../blocks.ts'
 import { parseMarkdownFrontmatter } from '../frontmatter.ts'
 
 export const SYNCED_SYNTAX_VERSION = 1
@@ -29,6 +30,10 @@ export const MAX_SYNC_DEPTH = 3
 export const MAX_SYNCED_REFERENCES = 100
 /** Places that one answer fills, nested ones included. */
 export const MAX_SYNCED_EXPANSIONS = 200
+/** How much text one answer, or one page on the screen, holds of other places. */
+export const MAX_SYNCED_OUTPUT = 2_000_000
+/** Typed fences inside each other that are still read for blocks and references. */
+const MAX_FENCE_LEVELS = 8
 
 export interface SyncedRef {
   /** The id of the source page. It says nothing about the page, unlike a path. */
@@ -163,11 +168,23 @@ export interface SyncedSourceBlock {
   readonly lines: readonly [number, number]
 }
 
+/** A typed fence whose content is Markdown of its own, around something that stands in it. */
+export interface SyncedFence {
+  readonly info: string
+  /** The line of the opening fence, and that of the closing one when there is one. */
+  readonly open: number
+  readonly close: number | null
+  /** The fence itself, as in four backticks. */
+  readonly marker: string
+}
+
 export interface SyncedUse extends SyncedRef {
   /** The id of the block that this page offers and in which the reference stands. */
   readonly within: string | null
   /** The first line of the fence and the line after its last. */
   readonly lines: readonly [number, number]
+  /** The typed fences around it, the outermost first. */
+  readonly around?: readonly SyncedFence[]
 }
 
 export interface SyncedContent {
@@ -177,28 +194,54 @@ export interface SyncedContent {
   readonly uses: SyncedUse[]
 }
 
+/** The parts of a typed fence that are rendered as Markdown of their own. */
+export type FenceBodies = (info: string, content: string) => readonly FenceBody[]
+
 const lineCount = (text: string): number => text.split('\n').length
+const infoOf = (info: string): string => info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+/** Both kinds of mark hold this word, so most texts need no reading. */
+const mayHold = (text: string): boolean => /synced/i.test(text)
 
 /** What a page offers to other places and what it shows from them. */
-export const readSyncedContent = (md: MarkdownIt, content: string): SyncedContent => {
+export const readSyncedContent = (md: MarkdownIt, content: string, bodiesOf: FenceBodies): SyncedContent => {
   const blocks = new Map<string, SyncedSourceBlock>()
   const uses: SyncedUse[] = []
-  // Both kinds of mark hold this word, so most pages need no reading.
-  if (!content.includes('synced')) return { blocks: [], uses }
+  if (!mayHold(content)) return { blocks: [], uses }
+  const lines = content.split('\n')
   const body = parseMarkdownFrontmatter(content).content
-  const offset = lineCount(content) - lineCount(body)
-  let within: string | null = null
-  for (const token of md.parse(body, {})) {
-    if (token.type === 'kw_synced_open' && token.map) {
-      const { id, markdown } = token.meta as Pick<SyncedSourceBlock, 'id' | 'markdown'>
-      within = id
-      if (!blocks.has(id)) blocks.set(id, { id, markdown, lines: [token.map[0] + offset, token.map[1] + offset] })
-    } else if (token.type === 'kw_synced_close') within = null
-    else if (token.type === 'fence' && token.map && token.info.trim().split(/\s+/)[0]?.toLowerCase() === SYNCED_FENCE) {
-      const ref = parseSyncedReference(token.content)
-      if (ref) uses.push({ ...ref, within, lines: [token.map[0] + offset, token.map[1] + offset] })
+
+  // Callouts, tabs and cards render their text as Markdown of its own, so what stands there is read too.
+  const read = (text: string, offset: number, outer: string | null, around: readonly SyncedFence[]): void => {
+    let within = outer
+    for (const token of md.parse(text, {})) {
+      if (token.type === 'kw_synced_close') within = outer
+      if (!token.map) continue
+      const start = token.map[0] + offset
+      const end = token.map[1] + offset
+      if (token.type === 'kw_synced_open') {
+        const { id, markdown } = token.meta as Pick<SyncedSourceBlock, 'id' | 'markdown'>
+        within = id
+        if (!blocks.has(id)) blocks.set(id, { id, markdown, lines: [start, end] })
+      } else if (token.type !== 'fence') continue
+      else if (infoOf(token.info) === SYNCED_FENCE) {
+        const ref = parseSyncedReference(token.content)
+        if (ref) uses.push({ ...ref, within, lines: [start, end], ...(around.length ? { around } : {}) })
+      } else if (around.length < MAX_FENCE_LEVELS && mayHold(token.content)) {
+        const closing = new RegExp(`^[ \\t>]*${token.markup[0]}{${token.markup.length},}[ \\t]*$`)
+        const fence: SyncedFence = {
+          info: infoOf(token.info),
+          open: start,
+          close: end - 1 > start && closing.test(lines[end - 1] ?? '') ? end - 1 : null,
+          marker: token.markup,
+        }
+        for (const part of bodiesOf(fence.info, token.content)) {
+          if (part.body) read(part.body, start + 1 + part.line, within, [...around, fence])
+        }
+      }
     }
   }
+
+  read(body, lineCount(content) - lineCount(body), null, [])
   return { blocks: [...blocks.values()], uses }
 }
 
@@ -206,10 +249,10 @@ export const readSyncedContent = (md: MarkdownIt, content: string): SyncedConten
  * The same text with references to some pages naming others, as when pages are
  * copied or come from another wiki. Nothing else changes.
  */
-export const remapSyncedPages = (md: MarkdownIt, content: string, newPageOf: (page: string) => string | undefined): string => {
+export const remapSyncedPages = (md: MarkdownIt, content: string, bodiesOf: FenceBodies, newPageOf: (page: string) => string | undefined): string => {
   const lines = content.split('\n')
   let changed = false
-  for (const use of readSyncedContent(md, content).uses) {
+  for (const use of readSyncedContent(md, content, bodiesOf).uses) {
     const next = newPageOf(use.page)
     if (!next || next === use.page) continue
     for (let line = use.lines[0] + 1; line < use.lines[1]; line += 1) {
@@ -221,31 +264,71 @@ export const remapSyncedPages = (md: MarkdownIt, content: string, newPageOf: (pa
 }
 
 const FENCE_START = /^(.*?)(?:`{3,}|~{3,})/
+const FENCE_RUN = /^[ \t>]*(`{3,}|~{3,})/
+const HEADING = /^#{1,6}\s+\S/
+
+/**
+ * How long the fences around a written block have to be, so that no fence in it
+ * closes one of them. `lengths` holds them by their opening line.
+ */
+const lengthenAround = (
+  around: readonly SyncedFence[],
+  block: readonly string[],
+  lengths: Map<number, { readonly fence: SyncedFence; readonly length: number }>,
+): void => {
+  const longest: Record<string, number> = { '`': 0, '~': 0 }
+  for (const line of block) {
+    const run = FENCE_RUN.exec(line)?.[1]
+    if (run) longest[run[0]!] = Math.max(longest[run[0]!]!, run.length)
+  }
+  for (const fence of [...around].reverse()) {
+    const mark = fence.marker[0]!
+    const length = Math.max(lengths.get(fence.open)?.length ?? fence.marker.length, longest[mark]! + 1)
+    lengths.set(fence.open, { fence, length })
+    longest[mark] = length
+  }
+}
 
 /**
  * The same text with references replaced by what they name, for those that
  * `markdownOf` answers for. List markers and quote marks stay around the block.
  */
-export const writeOutSyncedReferences = (md: MarkdownIt, content: string, markdownOf: (use: SyncedUse) => string | null): string => {
+export const writeOutSyncedReferences = (md: MarkdownIt, content: string, bodiesOf: FenceBodies, markdownOf: (use: SyncedUse) => string | null): string => {
   const lines = content.split('\n')
+  const written: Array<{ readonly lines: readonly [number, number]; readonly block: readonly string[]; readonly blank: string }> = []
+  const lengths = new Map<number, { readonly fence: SyncedFence; readonly length: number }>()
+
+  for (const use of readSyncedContent(md, content, bodiesOf).uses) {
+    const markdown = markdownOf(use)
+    if (markdown === null) continue
+    const prefix = FENCE_START.exec(lines[use.lines[0]]!)?.[1] ?? ''
+    // Below its first line, a list item goes on with spaces where its marker was.
+    const next = prefix.replace(/[-*+]|\d{1,9}[.)]/g, (marker) => ' '.repeat(marker.length))
+    const blank = next.trimEnd()
+    const block = markdown.split('\n').map((line, index) => line ? `${index ? next : prefix}${line}` : blank)
+    // Tabs are cut at every heading line, so a block with one cannot be written into them.
+    if (use.around?.some((fence) => fence.info === 'tabs') && block.some((line) => HEADING.test(line))) continue
+    if (use.around) lengthenAround(use.around, block, lengths)
+    written.push({ lines: use.lines, block, blank })
+  }
+
+  for (const { fence, length } of lengths.values()) {
+    for (const line of fence.close === null ? [fence.open] : [fence.open, fence.close]) {
+      lines[line] = lines[line]!.replace(/`{3,}|~{3,}/, fence.marker[0]!.repeat(length))
+    }
+  }
+
   const out: string[] = []
   // Lines up to here are written already.
   let done = 0
   const keepTo = (end: number): void => {
     for (; done < end; done += 1) out.push(lines[done]!)
   }
-  for (const use of readSyncedContent(md, content).uses) {
-    const markdown = markdownOf(use)
-    if (markdown === null) continue
-    const [start, end] = use.lines
-    const prefix = FENCE_START.exec(lines[start]!)?.[1] ?? ''
-    // Below its first line, a list item goes on with spaces where its marker was.
-    const next = prefix.replace(/[-*+]|\d{1,9}[.)]/g, (marker) => ' '.repeat(marker.length))
-    const blank = next.trimEnd()
+  for (const { lines: [start, end], block, blank } of written) {
     keepTo(start)
     // Blank lines keep the block from running into what stands around it.
     if (out.at(-1)?.replace(/[ \t>]/g, '')) out.push(blank)
-    for (const [index, line] of markdown.split('\n').entries()) out.push(line ? `${index ? next : prefix}${line}` : blank)
+    for (const line of block) out.push(line)
     if (lines[end]?.replace(/[ \t>]/g, '')) out.push(blank)
     done = end
   }

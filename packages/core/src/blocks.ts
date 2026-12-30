@@ -37,28 +37,39 @@ const FENCES_WITH_FIELDS = new Set(['infobox', 'profile', 'event'])
 /** The id of a block is one word, as in `release-note`. A sentence that begins with `id:` is text. */
 export const isBlockIdValue = (value: string): boolean => /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(value)
 
+/** Markdown that a typed fence renders as text of its own. */
+export interface FenceBody {
+  readonly body: string
+  /** The line of the fence's content on which the body begins. */
+  readonly line: number
+}
+
+const bodyFrom = (lines: readonly string[], from: number): FenceBody => {
+  let line = from
+  while (line < lines.length && !lines[line]!.trim()) line += 1
+  return { body: lines.slice(line).join('\n').trim(), line }
+}
+
 /** Reads the settings at the beginning. Every block can also have an `id`. */
 const parseKeyedBlock = (
   content: string,
   keys: ReadonlySet<string>,
-): { fields: Map<string, string>; body: string } => {
+): { fields: Map<string, string> } & FenceBody => {
   const fields = new Map<string, string>()
-  const body: string[] = []
-  let inBody = false
+  const lines = content.split(/\r?\n/)
 
-  for (const line of content.split(/\r?\n/)) {
-    const match = !inBody ? line.match(/^([A-Za-z][A-Za-z_-]*):\s*(.*)$/) : null
+  for (const [index, line] of lines.entries()) {
+    const match = line.match(/^([A-Za-z][A-Za-z_-]*):\s*(.*)$/)
     const key = match?.[1]?.toLowerCase().replace(/-/g, '')
     const value = match?.[2]?.trim() ?? ''
     if (key && (keys.has(key) || (key === 'id' && isBlockIdValue(value)))) {
       fields.set(key, value)
       continue
     }
-    inBody = true
-    body.push(line)
+    return { fields, ...bodyFrom(lines, index) }
   }
 
-  return { fields, body: body.join('\n').trim() }
+  return { fields, ...bodyFrom(lines, lines.length) }
 }
 
 /** The `id:` that an author gave to a typed fence, or ''. Comments find the block by it. */
@@ -111,6 +122,7 @@ interface InfoboxData {
   readonly caption?: string
   readonly fields: InfoboxField[]
   readonly body: string
+  readonly line: number
 }
 
 /**
@@ -123,24 +135,20 @@ const parseInfobox = (content: string): InfoboxData => {
   let image: string | undefined
   let caption: string | undefined
   const fields: InfoboxField[] = []
-  const body: string[] = []
-  let inBody = false
+  const lines = content.split(/\r?\n/)
+  let bodyStart = lines.length
   let started = false
 
-  for (const line of content.split(/\r?\n/)) {
-    if (inBody) {
-      body.push(line)
-      continue
-    }
+  for (const [index, line] of lines.entries()) {
     if (line.trim() === '') {
-      if (started) inBody = true
-      continue
+      if (!started) continue
+      bodyStart = index + 1
+      break
     }
     const match = line.match(INFOBOX_FIELD)
     if (!match) {
-      inBody = true
-      body.push(line)
-      continue
+      bodyStart = index
+      break
     }
     started = true
     const label = match[1]!.trim()
@@ -152,7 +160,7 @@ const parseInfobox = (content: string): InfoboxData => {
     else fields.push({ label, value })
   }
 
-  return { title, image, caption, fields, body: body.join('\n').trim() }
+  return { title, image, caption, fields, ...bodyFrom(lines, bodyStart) }
 }
 
 /**
@@ -433,22 +441,21 @@ const hashString = (value: string): string => {
   return (hash >>> 0).toString(36)
 }
 
-interface TabItem {
+interface TabItem extends FenceBody {
   readonly title: string
-  readonly body: string
 }
 
 const TABS_HEADING = /^(#{1,6})\s+(.+?)\s*$/
 
 const parseTabsBlock = (content: string): TabItem[] => {
-  const tabs: Array<{ title: string; lines: string[] }> = []
-  let current: { title: string; lines: string[] } | null = null
+  const tabs: Array<{ title: string; start: number; lines: string[] }> = []
+  let current: { title: string; start: number; lines: string[] } | null = null
 
-  for (const line of content.split(/\r?\n/)) {
+  for (const [index, line] of content.split(/\r?\n/).entries()) {
     const heading = line.match(TABS_HEADING)
     if (heading) {
       if (current) tabs.push(current)
-      current = { title: heading[2]!.trim(), lines: [] }
+      current = { title: heading[2]!.trim(), start: index + 1, lines: [] }
       continue
     }
     if (current) current.lines.push(line)
@@ -456,7 +463,10 @@ const parseTabsBlock = (content: string): TabItem[] => {
   if (current) tabs.push(current)
 
   return tabs
-    .map((tab) => ({ title: tab.title, body: tab.lines.join('\n').trim() }))
+    .map((tab) => {
+      const { body, line } = bodyFrom(tab.lines, 0)
+      return { title: tab.title, body, line: tab.start + line }
+    })
     .filter((tab) => tab.title)
 }
 
@@ -584,6 +594,24 @@ const renderBaseBlock = (content: string): string | null => {
   return /^[\w-]{1,64}$/.test(view)
     ? `<div class="wiki-base" data-wiki-base="${escapeAttr(view)}"><p class="wiki-media-note">This table is shown in the wiki.</p></div>`
     : null
+}
+
+/**
+ * The parts of a typed fence that are rendered as Markdown, for those who read
+ * a text without rendering it. Only what the renderers above render counts.
+ */
+export const fenceBodies = (info: string, content: string): readonly FenceBody[] => {
+  switch (info) {
+    case 'callout': return [parseKeyedBlock(content, CALLOUT_KEYS)]
+    case 'infobox':
+    case 'profile': return [parseInfobox(content)]
+    case 'tabs': return parseTabsBlock(content)
+    case 'hero': {
+      const hero = parseKeyedBlock(content, HERO_KEYS)
+      return hero.fields.get('title') ? [hero] : []
+    }
+    default: return []
+  }
 }
 
 export const renderBuiltInBlock = (info: string, content: string, renderer: MarkdownIt): string | null => {
