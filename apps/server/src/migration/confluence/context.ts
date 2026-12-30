@@ -15,6 +15,8 @@ export interface PageTarget {
   readonly id?: string
   readonly title?: string
   readonly spaceKey?: string
+  /** Of a blog post that is named by its title: the day it was posted, `yyyy-mm-dd`. */
+  readonly day?: string
 }
 
 export interface FileLink extends Link {

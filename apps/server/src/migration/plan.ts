@@ -136,7 +136,8 @@ export const createPlanner = (
     const { path, parent, restricted } = parseJson<StagedPage>(data)
     const [above] = parent ? await jobs.findItems([itemIdOf(job.id, parent.externalId)]) : []
     const isRestricted = Boolean(restrictedSpace && restricted)
-    if (parent && above?.kind === 'page' && above.targetPath && (!isRestricted || isStaging(above.targetPath))) {
+    // What is restricted never goes below a page in the open, nor the other way round into the restricted space.
+    if (parent && above?.kind === 'page' && above.targetPath && isStaging(above.targetPath) === isRestricted) {
       const rest = normalizePath(parent.rest)
       if (rest) return `${above.targetPath}/${rest}`
     }

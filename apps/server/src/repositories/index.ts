@@ -25,9 +25,12 @@ import type { TotpRepository } from './totp.ts'
 import type { UserPreferenceRepository } from './user-preferences.ts'
 import type { UserRepository } from './users.ts'
 import type { WebhookAutomationRepository, WebhookDeliveryRepository, WebhookSubscriptionRepository } from './webhooks.ts'
+import type { ImportedContentRepository } from './imported-content.ts'
 
 /** Complete driver-neutral persistence surface consumed by the service layer. */
 export interface ServiceRepositories {
+  /** The names of people in the systems that pages were imported from. */
+  readonly importedContent: ImportedContentRepository
   readonly userPreferences: UserPreferenceRepository
   readonly pageTemplates: PageTemplateRepository
   readonly users: UserRepository

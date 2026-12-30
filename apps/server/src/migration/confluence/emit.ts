@@ -165,7 +165,7 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, 
     if (target.title === '@home') return tree.home(space)
     if (target.title === '@parent') return node.parentId ? tree.byId(node.parentId) : undefined
     if (target.title === '@self') return node
-    return target.title === undefined ? node : tree.byTitle(space, target.title)
+    return target.title === undefined ? node : tree.byTitle(space, target.title, target.day)
   }
   const fileLink = (attachment: Attachment): FileLink => ({
     title: attachment.title,
@@ -197,7 +197,7 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, 
       // A title that the page wrote itself tells its readers nothing new.
       const isWritten = target.id === undefined && target.title !== undefined && !target.title.startsWith('@')
       if (found) {
-        if (isWritten && tree.isAmbiguous(target.spaceKey ?? node.spaceKey, target.title!)) notes.ambiguous.add(target.title!)
+        if (isWritten && tree.isAmbiguous(target.spaceKey ?? node.spaceKey, target.title!, target.day)) notes.ambiguous.add(target.title!)
         return pageLink(found, settings, node, isWritten, notes)
       }
       const title = target.title ?? target.id ?? 'page'
@@ -344,14 +344,19 @@ export const unreadableItem = (node: ContentNode, code: string, message: string,
   ...(restricted ? { restricted } : {}),
 })
 
-/** Where an inline comment stands, as far as the source says. */
-const anchorOf = (comment: { markerRef?: string; originalSelection?: string }, markers: ReadonlyMap<string, CommentAnchor>): CommentAnchor | undefined => {
+/**
+ * Where an inline comment stands, as far as the source says: by the words that
+ * the page marks now, or else by those that were selected when it was written.
+ */
+const anchorOf = (
+  comment: { markerRef?: string; originalSelection?: string }, markers: ReadonlyMap<string, CommentAnchor>,
+): Pick<SourceComment, 'anchor' | 'marked'> => {
   const marked = comment.markerRef ? markers.get(comment.markerRef) : undefined
-  if (marked) return marked
+  if (marked) return { anchor: marked, marked: true }
   const words = comment.originalSelection?.replace(/\s+/g, ' ').trim().slice(0, 1_000)
   return words
-    ? { blockId: '', kind: 'paragraph', quote: words, exact: words, prefix: '', suffix: '', blockText: words, position: 0, lost: false }
-    : undefined
+    ? { anchor: { blockId: '', kind: 'paragraph', quote: words, exact: words, prefix: '', suffix: '', blockText: words, position: 0, lost: false } }
+    : {}
 }
 
 const commentsOf = (data: PageData, settings: EmitSettings, environment: PageEnvironment): SourceComment[] => {
@@ -362,7 +367,7 @@ const commentsOf = (data: PageData, settings: EmitSettings, environment: PageEnv
     const body = comment.body ? convertComment(comment.body, environment) : null
     if (body === null) return []
     const author = personOf(settings, comment.authorId, comment.author)
-    const anchor = comment.kind === 'inline' && !comment.parentId ? anchorOf(comment, markers) : undefined
+    const place = comment.kind === 'inline' && !comment.parentId ? anchorOf(comment, markers) : {}
     return [{
       key: comment.id,
       ...(comment.parentId ? { parentKey: comment.parentId } : {}),
@@ -371,7 +376,7 @@ const commentsOf = (data: PageData, settings: EmitSettings, environment: PageEnv
       ...(comment.updatedAt ? { updatedAt: comment.updatedAt } : {}),
       ...(comment.resolved ? { resolved: true } : {}),
       body,
-      ...(anchor ? { anchor } : {}),
+      ...place,
     }]
   })
 }

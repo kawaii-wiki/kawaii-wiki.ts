@@ -117,6 +117,8 @@ export interface SourceComment {
   readonly body: string
   /** The words that the comment is about, as the source has them. It is matched against the page when it is written. */
   readonly anchor?: CommentAnchor
+  /** The source marks the words of the anchor in the page as it is now. */
+  readonly marked?: boolean
 }
 
 export interface SourcePage extends SourceItem {

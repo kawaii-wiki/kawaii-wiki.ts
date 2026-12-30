@@ -5,7 +5,7 @@
  * job, so that a rollback can tell it from what people wrote.
  */
 import {
-  anchorAt, findAnchor, listBlocks, spaceKeyOf, type CommentAnchor, type ContentBlock, type Principal,
+  anchorAt, findAnchor, listBlocks, spaceKeyOf, type AnchorPlace, type CommentAnchor, type ContentBlock, type Principal,
 } from '@kawaii-wiki/core'
 import type { AttributionKind, ContentAttributionRecord } from '../repositories/imported-content.ts'
 import type { MigrationItemRecord } from '../repositories/migrations.ts'
@@ -53,9 +53,25 @@ const currentRevisionId = (pageId: string, { provenance, times }: StagedPage): s
 const stateOf = ({ body, resolvedAt, updatedAt }: Pick<CommentState, 'body' | 'resolvedAt' | 'updatedAt'>): string =>
   sha256Hex(stableJson([body, resolvedAt, updatedAt]))
 
+/**
+ * The only place of the marked words, when they are on the page just once. The
+ * page as it was converted holds names that the source does not spell out, such
+ * as those of links, so what stands around the words may look different.
+ */
+const onlyPlace = ({ exact }: CommentAnchor, blocks: readonly ContentBlock[]): AnchorPlace | null => {
+  if (!exact) return null
+  const found = blocks.flatMap((block) => {
+    const start = block.text.indexOf(exact)
+    if (start < 0) return []
+    const place = { block, range: { start, end: start + exact.length } }
+    return block.text.indexOf(exact, start + 1) < 0 ? [place] : [place, place]
+  })
+  return found.length === 1 ? found[0]! : null
+}
+
 /** Where the words of a comment are on the page, or the words alone when they are not there. */
-const placed = (anchor: CommentAnchor, blocks: readonly ContentBlock[]): CommentAnchor => {
-  const place = findAnchor(anchor, blocks)
+const placed = (anchor: CommentAnchor, marked: boolean, blocks: readonly ContentBlock[]): CommentAnchor => {
+  const place = findAnchor(anchor, blocks) ?? (marked ? onlyPlace(anchor, blocks) : null)
   return place && (place.range || !anchor.exact) ? anchorAt(place, anchor.quote) : { ...anchor, lost: true }
 }
 
@@ -170,7 +186,7 @@ export const createImportedWork = (
         resolvedAt: root === comment && comment.resolved ? updatedAt : null,
         createdAt,
         updatedAt,
-        anchor: root === comment && comment.anchor ? placed(comment.anchor, blocks) : null,
+        anchor: root === comment && comment.anchor ? placed(comment.anchor, Boolean(comment.marked), blocks) : null,
       }
       return { value, person, written: written ?? null }
     })

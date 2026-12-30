@@ -246,6 +246,10 @@ const readSource = async (run: JobRun, deps: StageDeps, source: OpenedSource, as
   if (!start) {
     await run.pause()
     await deps.jobs.removeItems(run.job.id, run.claimId)
+    // Noted before anything is read, so that a later attempt keeps the files that this one brings. Not through
+    // the run: nothing has come along yet, so this does not count against the attempts that are left.
+    const checkpoint = JSON.stringify({ step: 'read', cursor: null, position: 0 } satisfies StageCheckpoint)
+    await deps.jobs.addItems(run.job.id, run.claimId, [], { checkpoint })
   }
   for await (const { items, cursor } of source.read(start?.step === 'read' ? start.cursor : null)) {
     const records: MigrationItemRecord[] = []

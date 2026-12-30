@@ -168,8 +168,6 @@ export const createApp = ({
     mail: env.mail,
     mailSender,
     logger,
-    importedAuthors: async (pageId) => new Map((await database.importedContent.listByPage(pageId))
-      .flatMap(({ kind, refId, authorName }) => (kind === 'revision' && authorName ? [[refId, authorName] as const] : []))),
     webhookFetcher,
     webhookResolver,
     allowPrivateWebhookTargets: env.webhooks.allowPrivateTargets,
