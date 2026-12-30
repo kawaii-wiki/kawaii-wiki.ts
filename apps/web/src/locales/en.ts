@@ -1554,7 +1554,7 @@ export const en = {
   migrationWhyAppContent: 'Data of apps in the export is not imported.',
   migrationWhyFilesMissing: 'Some files are listed in the export but their content is not in it.',
   migrationWhyFilesOrphaned: 'Some files belong to pages that the export does not contain.',
-  migrationWhyHtmlLimits: 'An HTML export holds what the person who made it could see. It does not say who else could see it, and has no version history or labels.',
+  migrationWhyHtmlLimits: 'An HTML export holds what the person who made it could see. It does not say who else could see it, and has no version history or labels. Exports of Confluence Cloud also leave out comments and blog posts.',
   migrationWhyCsvBackup: 'This is a CSV backup of Confluence, which this importer cannot read. Export the space as XML or HTML.',
   migrationWhyNotConfluence: 'The archive is not a Confluence export of the chosen kind.',
   migrationWhyUnauthorized: 'The source did not accept the credentials.',

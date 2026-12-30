@@ -10,6 +10,10 @@
 | インポート元 | アップロードするもの |
 | --- | --- |
 | MarkdownファイルのZIP | このWikiから書き出したMarkdown ZIP、またはほかのツールのノートをまとめたフォルダ |
+| [Confluence Cloud（REST API）](CONFLUENCE.ja.md#confluence-cloud) | なし。サイトのアドレス、スペース、トークンを入力します |
+| [Confluence Data Center / Server（REST API）](CONFLUENCE.ja.md#confluence-data-center--server) | なし。サーバーのアドレス、スペース、トークンを入力します |
+| [ConfluenceのXMLエクスポート](CONFLUENCE.ja.md#エクスポートファイル) | スペースエクスポートまたはサイトバックアップのZIP |
+| [ConfluenceのHTMLエクスポート](CONFLUENCE.ja.md#エクスポートファイル) | スペースエクスポートのZIP |
 
 この方法では、データベース、コメント、アカウント、ページの履歴は取り込みません。Wikiから書き出したアーカイブにデータベースやコメントのあるページが含まれていれば、報告に示します。Wiki全体を移すときは、代わりに[バックアップ](UPGRADING.ja.md#バックアップと復元の一覧)から復元してください。
 

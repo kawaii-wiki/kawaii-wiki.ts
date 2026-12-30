@@ -1,0 +1,256 @@
+<!-- i18n: language-switcher -->
+[English](CONFLUENCE.md) | [日本語](CONFLUENCE.ja.md)
+
+# Import from Confluence
+
+Four kinds of [import job](MIGRATION.md) bring Confluence spaces into the wiki.
+Confluence is only read: the REST sources send nothing but `GET` requests.
+
+None of this was tried against a real Confluence site. The importers follow the
+descriptions that Atlassian publishes and public examples of exports, and are
+tested with data made for the tests. Read [what is not verified](#not-verified),
+and check the preview and the report before you rely on an import.
+
+## Choose a source
+
+| Source | Use it when | What it lacks |
+| --- | --- | --- |
+| Confluence Cloud (REST API) | The site is in Atlassian's cloud and you can create a token | Comments, earlier versions, restrictions of folders |
+| Confluence Data Center or Server (REST API) | You run Confluence and the wiki can reach it | Comments, earlier versions |
+| Confluence XML export | The wiki cannot reach Confluence, or you want one file that holds everything | Comments, earlier versions |
+| Confluence HTML export | You have nothing else | Also page restrictions, labels, and most details of pages |
+
+Atlassian no longer maintains XML exports of Confluence Cloud, and offers CSV
+backups there. This wiki does not read CSV backups.
+
+## Before you start
+
+- Permissions of spaces are not copied. Everyone who may read the wiki can read
+  the imported pages. Set page rules for the target folder
+  first when that is too wide.
+- Restricted pages, and the pages below them, are held back until an
+  administrator includes them one by one. So are their files. When the
+  restrictions of a page cannot be read, it counts as restricted. An HTML export
+  says nothing about restrictions: it holds what the person who made it could see.
+- New pages are drafts unless you choose another status. Until a page is
+  published, its pictures do not load in the browser.
+
+## Confluence Cloud
+
+| Field | Value |
+| --- | --- |
+| Address of Confluence | `https://example.atlassian.net` |
+| Space keys | For example `DOCS, TEAM` |
+| Sign in with | An API token with the email address of its account, or an OAuth 2.0 or scoped access token |
+| Cloud ID | Only for an access token; `https://example.atlassian.net/_edge/tenant_info` shows it |
+| Format in which pages are read | Storage format (the default) or ADF |
+| Types of app content | Keys of custom content types to list, if you want them named in the report |
+| Address of Jira | To link issue keys |
+
+An access token goes to `https://api.atlassian.com/ex/confluence/{cloudId}` and
+needs these scopes:
+
+`read:space:confluence`, `read:page:confluence`,
+`read:hierarchical-content:confluence`, `read:folder:confluence`,
+`read:whiteboard:confluence`, `read:database:confluence`,
+`read:embed:confluence`, `read:attachment:confluence`,
+`readonly:content.attachment:confluence`, `read:comment:confluence`,
+`read:custom-content:confluence` (when you list app content) and
+`read:confluence-user` or `read:content-details:confluence` (without it,
+mentions have no names).
+
+The importer does not renew tokens. An OAuth 2.0 access token lasts about an
+hour, so use an API token for a large space.
+
+The account sees what it sees: pages that it may not read do not appear and are
+not counted. Use an account that reads everything you want to move.
+
+The importer uses REST API v2, and two requests of v1 for which v2 has no place:
+the download of an attachment and the names of users.
+
+## Confluence Data Center and Server
+
+| Field | Value |
+| --- | --- |
+| Address of Confluence | Such as `https://wiki.example.org/confluence` |
+| Space keys | For example `DOCS` |
+| Sign in with | A personal access token, or a user name and password |
+| Read a version that this importer was not made for | Off, unless the check asks for it |
+| Address of Jira | To link issue keys |
+
+A server in a private network is reached only when an operator sets
+`KAWAII_WIKI_MIGRATION_ALLOW_PRIVATE`. Use `https`: with `http` the token is
+readable on the way.
+
+| Version of the source | What happens |
+| --- | --- |
+| 9.2 to 11.x | Read |
+| 7.19 to 9.1 | Read, with a warning: Atlassian no longer supports it |
+| Older, 12 or newer, or not known | The job stops, unless you allow it |
+
+The same table applies to XML exports of Data Center and Server. It follows
+[Atlassian's end of life policy](https://confluence.atlassian.com/support/atlassian-support-end-of-life-policy-201851003.html)
+as of December 2026. Servers that have no list of content by cursor (before
+7.18) are read by position.
+
+## Exports
+
+Make an export of the space in Confluence, with its attachments, and upload the
+ZIP file as it is.
+
+- **XML**: `entities.xml`, `exportDescriptor.properties` and `attachments/`. A
+  backup of a whole site works as well; leave **Space keys** empty for all
+  spaces, or name the ones you want.
+- **HTML**: `index.html`, one file per page, and `attachments/`. Exports of Cloud
+  leave out blog posts and comments.
+
+`entities.xml` is read object by object, and attachments one file at a time, so a
+large export is never in memory as a whole. An export from another version than
+those above, or one that does not say what made it, stops the job unless you
+allow it. An export of Cloud is read with a warning.
+
+The limits for archives are those of [import jobs](CONFIGURATION.md#import-jobs).
+
+## What comes along
+
+| Content | Cloud API | Data Center API | XML export | HTML export |
+| --- | --- | --- | --- | --- |
+| Pages | Yes | Yes | Yes | Yes |
+| Live docs | As pages | — | As pages | As pages |
+| Blog posts | Yes | Yes | Yes | As plain pages, if the export has them |
+| Folders | As part of paths | — | As part of paths | No |
+| Whiteboards, databases, smart links in the tree, app content | Named in the report | — | Named or counted in the report | No |
+| Attachments | Latest version | Latest version | Latest version | As exported |
+| Labels | Yes | Yes | Yes | No |
+| Page restrictions | Pages; folders cannot be read | Yes | Yes | No |
+| Authors, dates, version number | In the report | In the report | In the report | Author only |
+| Content properties | In the report | In the report | No | No |
+| Comments | Counted | Counted | Counted | Counted |
+| Earlier versions, drafts, pages in the trash | No | No | No | No |
+
+The admin screen shows the same for the source you choose, under **What comes
+along**, and the check lists what was found in your source.
+
+### Where pages go
+
+| In Confluence | Path in the wiki (inside the target folder) |
+| --- | --- |
+| Home page of a space | `KEY` |
+| A page below it | `KEY/parent/page` |
+| A page at the top of the space, beside the home page | `KEY/page` |
+| Blog post | `KEY/blog/yyyy/mm/dd/title` |
+| Attachment | The file list, in the folder `confluence/key` |
+
+The order of pages is kept. Links between imported pages and to their files point
+at the new addresses. A link to something that was not imported keeps its address
+in Confluence, where one is known. Archived pages get the status "outdated".
+
+Each page remembers its id (`page:123`) and each file its page and name
+(`attachment:123/diagram.png`). A second job from the same site with the same
+target folder updates them. For exports, choose the earlier import under **Newer
+version of**.
+
+## Conversion
+
+The converter has version `1`. The report notes it on every page (`converter`).
+When a later version of the wiki converts differently, this number changes.
+
+The storage format (XHTML with `ac:` and `ri:` elements), ADF (version 1) and
+the HTML of exports are read as trees and written as the Markdown of this wiki.
+Text is escaped, so that characters of the source do not turn into formatting.
+
+### Elements
+
+| Confluence | Becomes |
+| --- | --- |
+| Headings, paragraphs, line breaks, rules, quotes | The same |
+| Bold, italic, strikethrough, inline code | The same |
+| Underline, superscript, subscript, colours, fonts, alignment | Plain text, noted in the report |
+| Bulleted, numbered and task lists | The same, nested ones as well |
+| Decision lists | Bulleted lists |
+| Tables | Tables. Merged cells are split, lists and line breaks in cells put on one line |
+| Layouts, sections and columns | One below the other |
+| Info, note, tip, warning, success and error panels | Callouts (error: danger) |
+| Expand | A callout that is always open |
+| Status | Inline code with its text; the colour is dropped |
+| Date | `yyyy-mm-dd` |
+| Emoji and emoticons | The character |
+| Mentions | `@Name`; the account id is in the report |
+| Links to pages, blog posts and attachments | Links to the imported page or file |
+| Anchors and links to headings | Anchors are dropped; links to headings keep working |
+| Images | Images; their size is dropped |
+| Smart links: inline | A link |
+| Smart links: card and embed | An embed block |
+| Inline comment marks | Their text; the id of the mark is in the report |
+| Hints of the editor (placeholders) | Dropped, noted in the report |
+| Content that runs in the browser (`script`, `iframe`, forms, …) | Removed, noted in the report |
+
+### Macros
+
+| Macro | Becomes |
+| --- | --- |
+| `code`, `noformat` | A code block with its language and title |
+| `info`, `note`, `tip`, `warning`, `panel` | A callout with the title (`panel`: note) |
+| `expand` | An open callout with the title |
+| `excerpt`, `details` | Its content |
+| `excerpt-include`, `include` | A link to the page |
+| `section`, `column` | Its content, one column below the other |
+| `status` | Inline code |
+| `anchor` | Dropped |
+| `toc`, `toc-zone` | The table of contents of the page, with the same depth |
+| `jira`, `jiraissues` | A link to the issue, when it names one issue and the address of Jira is known |
+| `children`, `pagetree` | A list of links to the child pages as they are at the import |
+| `attachments` | A list of the files of the page |
+| `gallery` | The pictures of the page |
+| `recently-updated` | A list of recently changed pages of the whole wiki |
+| `multimedia`, `view-file`, `viewpdf`, `viewdoc`, `viewxls`, `viewppt` | A link to the file |
+| `widget` | An embed block of its address |
+| `iframe` | A link to its address |
+| `profile` | `@Name` |
+| `drawio`, `inc-drawio`, `gliffy` | The saved picture of the diagram, if the page has one, and a placeholder |
+| `detailssummary`, `contentbylabel`, `content-by-label`, `blog-posts`, `tasks-report-macro`, `tasklist`, `content-report-table`, `livesearch`, `pagetreesearch` | A placeholder: Confluence works their content out when the page is viewed |
+| `html`, `html-include` | A placeholder; the code is kept as text and never run |
+| Any other macro | A placeholder |
+
+A **placeholder** is a box titled `Confluence macro: name` with the text of the
+macro and its source, so that nothing is lost and you can find these pages later.
+A macro within a line that has no text becomes inline code such as
+`confluence:name key=value`. An ADF node that is not known is kept the same way,
+with its JSON. Each of these is listed in the report with the id of the page and
+the line or position in the source.
+
+In the report, the details of a page also hold the ids of mentioned accounts and
+of inline comment marks, and the number of comments.
+
+## Security
+
+- **XML** is read without DTDs: entities that a file declares are not expanded,
+  and no other file or address is read.
+- **Limits**: nesting deeper than 100 levels is flattened; a page with more than
+  300,000 elements, or with a text larger than a page may be, is left out with
+  that reason. A single object of an XML export may have 16 MiB.
+- **HTML and links**: nothing that runs is taken over. Only `http`, `https` and
+  `mailto` addresses become links, and user names and passwords in addresses are
+  removed. Text of a page cannot pose as a link between imported pages.
+- **Connections**: only `GET`, with a rate limit and retries for `429` and server
+  errors. Private addresses need the permission of an operator. The token is
+  sent only to the configured site (or `api.atlassian.com` for access tokens),
+  not to the host that a download redirects to.
+- **Credentials** are stored encrypted and removed from logs and reports, as for
+  [every import job](MIGRATION.md#security).
+
+## Not verified
+
+No Confluence account was available. In particular:
+
+- the REST requests were not run against a real site, and their answers in the
+  tests follow Atlassian's OpenAPI descriptions
+- Atlassian does not document the format of XML exports; it is read as public
+  examples show it
+- the `ac:adf-extension` element of the storage format is not documented by
+  Atlassian either
+- HTML exports differ between versions; an export whose pages have no
+  `main-content` section leaves those pages out and says so
+
+Please report pages that do not convert well, with the macro name and the line of
+the report, and without content that is not yours to share.

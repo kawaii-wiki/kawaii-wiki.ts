@@ -1553,7 +1553,7 @@ export const ja = {
   migrationWhyAppContent: 'エクスポート内のアプリのデータはインポートしません。',
   migrationWhyFilesMissing: 'エクスポートに記載があるのに中身がないファイルがあります。',
   migrationWhyFilesOrphaned: 'エクスポートに含まれないページのファイルがあります。',
-  migrationWhyHtmlLimits: 'HTML エクスポートには、作成した人が閲覧できた内容が入ります。ほかに誰が閲覧できたかは分からず、版の履歴とラベルもありません。',
+  migrationWhyHtmlLimits: 'HTML エクスポートには、作成した人が閲覧できた内容が入ります。ほかに誰が閲覧できたかは分からず、版の履歴とラベルもありません。Confluence Cloud のエクスポートには、コメントとブログ記事も含まれません。',
   migrationWhyCsvBackup: 'これは Confluence の CSV バックアップで、読み取れません。スペースを XML または HTML でエクスポートしてください。',
   migrationWhyNotConfluence: 'このアーカイブは、選んだ形式の Confluence エクスポートではありません。',
   migrationWhyUnauthorized: '移行元が認証情報を受け付けませんでした。',
