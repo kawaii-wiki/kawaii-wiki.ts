@@ -291,6 +291,34 @@ describe('settings that are not fully understood', () => {
   })
 })
 
+describe('widths of a wide table', () => {
+  const row = (count: number) => Array.from({ length: count }, (_, index) => ({ markdown: `v${index}`, ...(index === 0 ? { header: true } : {}) }))
+  const built = (count: number, widths: number[]) => tableMarkdown({ rows: [row(count), [{ markdown: 'merged', colspan: 2 }, ...row(count - 2)]], widths }).markdown
+
+  test('are left out when a column would be narrower than one percent, and the rest is kept', () => {
+    const even = (count: number): number[] => Array.from({ length: count }, () => 50)
+    expect(built(100, even(100))).toContain('widths=1,1,')
+    for (const markdown of [built(101, even(101)), built(150, even(150)), built(3, [2000, 2000, 10])]) {
+      expect(markdown).not.toContain('widths=')
+      expect(html(markdown)).toContain('colspan="2"')
+      expect(html(markdown)).not.toContain('kw:table')
+    }
+  })
+
+  test('cannot be changed where the comment could not say them', () => {
+    const grid = (count: number) => gridOf(built(count, []))
+    expect(resizeColumn(grid(101), 0, 10)).toBeNull()
+    // Sixty columns share the width in ones and twos: none is taken away entirely.
+    for (let column = 0; column < 60; column += 1) {
+      for (const delta of [10, -10]) {
+        const widths = resizeColumn(grid(60), column, delta)?.widths
+        expect(widths?.every((width) => width >= 1) ?? true).toBe(true)
+      }
+    }
+    expect(insertColumn(gridOf(built(100, Array.from({ length: 100 }, () => 1))), 0).widths).toBeNull()
+  })
+})
+
 describe('long and unfinished input', () => {
   // Each of these took minutes while the work grew with the square of the length.
   test('is read once, not once for every opening', () => {

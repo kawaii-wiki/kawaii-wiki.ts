@@ -23,7 +23,7 @@ export const defaultMarkdownFeatureSettings: MarkdownFeatureSettings = {
 }
 
 let cachedSettings: MarkdownFeatureSettings | null = null
-let pendingSettings: Promise<MarkdownFeatureSettings> | null = null
+let pendingSettings: Promise<MarkdownFeatureSettings | null> | null = null
 const rendererCache = new Map<string, MarkdownRenderer>()
 let mermaidCounter = 0
 
@@ -54,13 +54,14 @@ export const setMarkdownFeatureSettings = (settings: PublicSettings | MarkdownFe
 /** The settings that are already here, or null before the first answer of the server. */
 export const cachedMarkdownFeatureSettings = (): MarkdownFeatureSettings | null => cachedSettings
 
-export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSettings> => {
+/** The site's settings, or null when the server could not be asked. */
+export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSettings | null> => {
   if (cachedSettings) return cachedSettings
   if (import.meta.env.MODE === 'test') return defaultMarkdownFeatureSettings
   pendingSettings ??= Api.publicSettings().then(setMarkdownFeatureSettings).catch(() => {
-    // Asked again the next time.
+    // Asked again the next time. Another request may have brought them meanwhile.
     pendingSettings = null
-    return defaultMarkdownFeatureSettings
+    return cachedSettings
   })
   return pendingSettings
 }

@@ -72,7 +72,7 @@ export const dateRequest = (apply: (markdown: string) => void, current?: string)
 
 export const useRichBlocks = (targets: RichTargets) => {
   const request = shallowRef<RichRequest | null>(null)
-  const { markdownFeatures, featuresReady } = useMarkdownFeatures()
+  const { markdownFeatures, featuresReady, featuresFailed, loadFeatures } = useMarkdownFeatures()
   const open = (next: RichRequest): void => {
     request.value = next
   }
@@ -93,5 +93,5 @@ export const useRichBlocks = (targets: RichTargets) => {
       : []),
   ])
 
-  return { actions, request, open, markdownFeatures, featuresReady }
+  return { actions, request, open, markdownFeatures, featuresReady, featuresFailed, loadFeatures }
 }

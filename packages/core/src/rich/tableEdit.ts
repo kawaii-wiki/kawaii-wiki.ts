@@ -135,11 +135,14 @@ export const setCellColor = (grid: TableGrid, places: readonly TablePosition[], 
 /** Makes a column wider or narrower by some percent, at the cost of the column beside it. */
 export const resizeColumn = (grid: TableGrid, column: number, delta: number): TableGrid | null => {
   if (grid.columns < 2 || column < 0 || column >= grid.columns) return null
-  const widths = [...grid.widths ?? normalizeWidths(Array.from({ length: grid.columns }, () => 1))]
+  const current = grid.widths ?? normalizeWidths(Array.from({ length: grid.columns }, () => 1))
+  if (!current) return null
+  const widths = [...current]
   const beside = column + 1 < grid.columns ? column + 1 : column - 1
   const change = Math.max(MIN_COLUMN_WIDTH - widths[column]!, Math.min(Math.round(delta), widths[beside]! - MIN_COLUMN_WIDTH))
   if (!change) return null
   widths[column]! += change
   widths[beside]! -= change
-  return { ...grid, widths }
+  // A column that is already narrower than the narrowest may not take all of its neighbour.
+  return widths[column]! >= 1 && widths[beside]! >= 1 ? { ...grid, widths } : null
 }

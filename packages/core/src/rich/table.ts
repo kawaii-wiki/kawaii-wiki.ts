@@ -218,15 +218,19 @@ export const isHeaderCell = (grid: Pick<TableGrid, 'headerRow' | 'headerColumn'>
 export const cellAt = (grid: TableGrid, row: number, column: number): GridCell | undefined =>
   grid.cells.find((cell) => row >= cell.row && row < cell.row + cell.rowspan && column >= cell.column && column < cell.column + cell.colspan)
 
-/** Widths as whole percents that add up to 100. */
-export const normalizeWidths = (widths: readonly number[]): number[] => {
+/**
+ * Widths as whole percents that add up to 100. Null when a column would be
+ * narrower than one percent, as among more than a hundred of them: the comment
+ * cannot say that, and the columns are then sized by what they hold.
+ */
+export const normalizeWidths = (widths: readonly number[]): number[] | null => {
   const total = widths.reduce((sum, width) => sum + Math.max(width, MIN_COLUMN_WIDTH), 0)
   const exact = widths.map((width) => (Math.max(width, MIN_COLUMN_WIDTH) / total) * 100)
   const whole = exact.map(Math.floor)
   const rest = 100 - whole.reduce((sum, width) => sum + width, 0)
   const byRemainder = exact.map((width, index) => [width - whole[index]!, index] as const).sort((a, b) => b[0] - a[0] || a[1] - b[1])
   for (const [, index] of byRemainder.slice(0, rest)) whole[index]! += 1
-  return whole
+  return whole.every((width) => width >= 1) ? whole : null
 }
 
 const needsDirective = (grid: TableGrid): boolean =>

@@ -78,6 +78,7 @@ describe('blocks of the visual editor', () => {
 
   test('changes a table with its tools, reached with Alt+F10, and undoes it', async () => {
     const { wrapper, markdown, caretIn, press, tool } = open(TABLE)
+    await flushPromises()
     expect(wrapper.find('[role="toolbar"][aria-label="Table tools"]').exists()).toBe(false)
     await caretIn('td')
     expect(await press('F10', { altKey: true })).toBe(true)
@@ -121,6 +122,7 @@ describe('blocks of the visual editor', () => {
 
   test('changes a label with Enter and takes it away with Delete', async () => {
     const { wrapper, editor, markdown } = open('State :status[Draft]{color=yellow} today\n')
+    await flushPromises()
     const chip = (): HTMLElement => editor.element.querySelector<HTMLElement>('.kw-status')!
     chip().focus()
     chip().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))

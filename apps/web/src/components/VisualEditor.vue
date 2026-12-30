@@ -97,8 +97,9 @@ const rich = useRichBlocks({
 })
 const features = (): typeof rich.markdownFeatures.value => rich.markdownFeatures.value
 // A page drawn without the site's settings can be written back with another meaning, so it
-// cannot be changed before they are here.
+// cannot be changed before they are here, nor when they cannot be had.
 const ready = rich.featuresReady
+const failed = rich.featuresFailed
 
 const currentMarkdown = (): string => {
   return editor.value ? editableDomToMarkdown(editor.value) : ''
@@ -121,6 +122,7 @@ function renderFromMarkdown(markdown: string): void {
 }
 
 function publish(): void {
+  if (!ready.value) return
   const markdown = currentMarkdown()
   edited = true
   lastEmitted = markdown
@@ -498,6 +500,7 @@ function onMentionKey(event: KeyboardEvent): boolean {
 }
 
 function updateMenus(): void {
+  if (!ready.value) return
   updateSlashMenu()
   updateMentions()
 }
@@ -584,6 +587,7 @@ function onClick(event: MouseEvent): void {
   leavingCells = false
   // A link in the page being written is text to change, not a way out of the editor.
   if (target.closest('a')) event.preventDefault()
+  if (!ready.value) return
   const chip = closestIn(root, target, '[data-md-inline]')
   const card = closestIn(root, target, '[data-md-block="embed"]')
   if (chip) editChip(chip)
@@ -596,7 +600,7 @@ function onClick(event: MouseEvent): void {
 
 function onDoubleClick(event: MouseEvent): void {
   const target = event.target
-  if (target instanceof HTMLImageElement && target.dataset.kwDiagram) editDiagram(target)
+  if (ready.value && target instanceof HTMLImageElement && target.dataset.kwDiagram) editDiagram(target)
 }
 
 // ----- the tools of tables, columns and diagrams -----
@@ -628,6 +632,7 @@ function selectedCells(table: HTMLTableElement, first: HTMLTableCellElement, las
 }
 
 function updateContext(): void {
+  if (!ready.value) return
   const root = editor.value
   const selection = window.getSelection()
   const node = selection?.anchorNode
@@ -827,6 +832,7 @@ function onCellKey(event: KeyboardEvent): boolean {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (!ready.value) return
   if (onMentionKey(event) || onSlashKey(event) || onObjectKey(event)) return
   const key = event.key.toLowerCase()
   if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
@@ -1045,6 +1051,10 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
       <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
     </EditorToolbar>
     <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }} {{ t('visualBlockKeys') }}</p>
+    <div v-if="failed" class="flex flex-wrap items-center gap-2 text-sm text-red-700 dark:text-red-400" role="alert">
+      <span>{{ t('visualNoSettings') }}</span>
+      <button type="button" class="btn-ghost" @click="rich.loadFeatures()">{{ t('retry') }}</button>
+    </div>
     <p v-if="uploadError" class="text-sm text-red-700 dark:text-red-400">{{ uploadError }}</p>
     <p v-if="sourceParts" class="text-sm text-[var(--c-text-muted)]" role="status">{{ t('visualSourceParts', { count: sourceParts }) }}</p>
     <p v-if="notice" class="text-sm text-[var(--c-text)]" role="alert">{{ notice }}</p>
@@ -1074,6 +1084,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         role="textbox"
         aria-multiline="true"
         :aria-label="t('contentEditor')"
+        :aria-readonly="!ready"
         :contenteditable="ready"
         spellcheck="true"
         :aria-controls="mentions.length ? mentionList : slashMenuOpen ? menuId : undefined"

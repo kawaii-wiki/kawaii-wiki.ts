@@ -32,7 +32,7 @@ line above it:
 
 | Part | Meaning |
 | --- | --- |
-| `widths=40,30,30` | Width of each column in percent. Without it, columns take what their words need. |
+| `widths=40,30,30` | Width of each column in percent. Without it, columns take what their words need. None are written when a column would be narrower than one percent, as among more than a hundred. |
 | `header=row,column`, `header=none` | Which of the first row and first column are headings. Without the comment, the first row. |
 | `bg=B2:yellow,C3:red` | Cell colours, by column letter and row number as in a spreadsheet. `gray`, `blue`, `green`, `yellow`, `red`, `purple`. |
 | `<` in a cell | The cell belongs to the one on its left. |
@@ -151,6 +151,9 @@ with the arrow keys and Enter.
 
 Table tools add and remove rows and columns, merge and split cells, turn the
 header row and column on and off, change widths and colour cells.
+
+The visual editor needs the site's settings to tell how a page reads: when they
+cannot be loaded, it shows the page without letting it be changed.
 
 The visual editor shows only what it can write back unchanged. A part it would
 change is shown as its Markdown source, and the editor says how many there are.

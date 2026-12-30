@@ -7,6 +7,22 @@ describe('markdown enhancements', () => {
     vi.restoreAllMocks()
   })
 
+  test('tells settings that could not be loaded apart from the defaults, and asks again', async () => {
+    // A module of its own, outside of the test mode in which no server is asked.
+    vi.resetModules()
+    vi.stubEnv('MODE', 'production')
+    const { Api: fresh } = await import('./api')
+    const { loadMarkdownFeatureSettings } = await import('./markdownEnhance')
+    const settings = { ...defaultMarkdownFeatureSettings, enableMath: true }
+    const ask = vi.spyOn(fresh, 'publicSettings')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(settings as Awaited<ReturnType<typeof Api.publicSettings>>)
+    expect(await loadMarkdownFeatureSettings()).toBeNull()
+    expect(await loadMarkdownFeatureSettings()).toMatchObject({ enableMath: true })
+    expect(ask).toHaveBeenCalledTimes(2)
+    vi.unstubAllEnvs()
+  })
+
   test('enhances code blocks and content tabs without duplicating controls', () => {
     const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     const root = document.createElement('div')
