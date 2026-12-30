@@ -28,7 +28,14 @@ export type {
 export type { AssetView, AssetUsagePage, AssetUsageView } from './services/assets.ts'
 export type { AttachmentTextState, AttachmentTextView, AttachmentTextList } from './services/attachment-texts.ts'
 export type { CommentView } from './services/comments.ts'
-export type { PageShareView, SharedPage } from './services/shares.ts'
+export type { ActivePageShareView, PageShareView, ShareBlock, SharedPage, SharedTreeEntry } from './services/shares.ts'
+export type {
+  AccessCheck,
+  RestrictionImpact,
+  RestrictionMemberView,
+  RestrictionSubjectView,
+  RestrictionView,
+} from './services/restrictions.ts'
 export type { PageTemplateMetadata, PageTemplateView } from './services/templates.ts'
 export type {
   AdminUserView,

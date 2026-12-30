@@ -1,4 +1,18 @@
-import { can, denies, err, isPersonalPath, normalizePath, notFound, ok, type AppError, type Principal, type Result, unauthorized, requirePermission } from '@kawaii-wiki/core'
+import {
+  can,
+  denies,
+  err,
+  isPersonalPath,
+  normalizePath,
+  notFound,
+  ok,
+  type AppError,
+  type Principal,
+  type RestrictionMap,
+  type Result,
+  unauthorized,
+  requirePermission,
+} from '@kawaii-wiki/core'
 import type { NotificationRecord, NotificationRepository, NotificationTargetRecord } from '../repositories/notifications.ts'
 import type { PageListingRecord } from '../repositories/pages.ts'
 import {
@@ -42,7 +56,8 @@ export interface NotificationService {
     page: Pick<PageListingRecord, 'path' | 'title'>,
     author: string | null,
   ): Promise<void>
-  pageChanged(action: string, path: string, from: string | undefined, actorId: string | null): Promise<void>
+  /** `held` are the restrictions from before the change, when it may have taken some along or dropped them. */
+  pageChanged(action: string, path: string, from: string | undefined, actorId: string | null, held?: RestrictionMap): Promise<void>
 }
 
 export type ReviewNotificationEvent =
@@ -115,6 +130,22 @@ export const createNotificationService = (
       createdAt: Date.now(),
     }
     await repository.insert(notification)
+  }
+
+  /**
+   * Of the people who watch a page, those who may know of a change to it, now and as things were before.
+   * Nothing is stored for the others: an entry would show them its title once the page is moved or gone.
+   */
+  const readersOfChange = async (
+    ids: readonly string[],
+    page: { readonly path: string; readonly status: string; readonly publishAt: number | null },
+    before: string,
+    held: RestrictionMap | undefined,
+  ): Promise<string[]> => {
+    if (!ids.length) return []
+    const directory = await mentions.directory()
+    const readers = await directory.readersAmong(ids, page)
+    return held ? directory.admittedAmong(readers, before, held) : readers
   }
 
   const requireVisiblePage = async (principal: Principal, path: string): Promise<Result<void, AppError>> => {
@@ -229,19 +260,20 @@ export const createNotificationService = (
       for (const userId of userIds) await repository.insert(reviewNotification(userId, event, page, { author }, now))
     },
 
-    async pageChanged(action, path, from, actorId) {
+    async pageChanged(action, path, from, actorId, held) {
       if (from && from !== path) {
         await repository.moveWatchers(from, path)
       }
       const page = await repository.findPage(path)
       const title = page?.title ?? path
-      const watchers = await repository.listWatchers(path)
-      for (const watcher of watchers) {
-        if (watcher.userId === actorId) continue
+      const watching = (await repository.listWatchers(path)).map(({ userId }) => userId).filter((userId) => userId !== actorId)
+      // A page that was removed for good has no record left, and its path says where it was.
+      const known = { path, status: page?.status ?? 'verified', publishAt: page?.publishAt ?? null }
+      for (const userId of await readersOfChange(watching, known, from ?? path, held)) {
         // Autosaves update a page every few seconds; one unread entry says enough.
-        if (action === 'updated' && (await repository.listByUser(watcher.userId, 50)).some((row) =>
+        if (action === 'updated' && (await repository.listByUser(userId, 50)).some((row) =>
           row.readAt === null && row.kind === 'page' && row.path === path && parsePayload(row.payload).action === 'updated')) continue
-        await insert(watcher.userId, 'page', path, `${title} was ${action}`, { action, from: from && !isPersonalPath(from) ? from : null, title })
+        await insert(userId, 'page', path, `${title} was ${action}`, { action, from: from && !isPersonalPath(from) ? from : null, title })
       }
       if (action === 'deleted') await repository.deleteWatchers(path)
     },

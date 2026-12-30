@@ -4,7 +4,15 @@ import { normalizePath, spaceKeyOf } from '@kawaii-wiki/core'
 import { Api, type CopyPreview, type MovePreview } from '@/lib/api'
 import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
-import { isInsideItself, moveEffects, parentFolder, pathInFolder, pathInSpace, type MoveEffect } from '@/lib/pageMove'
+import {
+  isInsideItself,
+  moveEffects,
+  parentFolder,
+  pathInFolder,
+  pathInSpace,
+  restrictionObstacle,
+  type MoveEffect,
+} from '@/lib/pageMove'
 import { useToast } from '@/composables/useToast'
 import { usePages } from '@/stores/pages'
 import { useSpaces } from '@/stores/spaces'
@@ -59,6 +67,7 @@ const current = computed(() => preview.value?.request === request.value ? previe
 const obstacles = computed(() => current.value ? [
   ...current.value.conflicts.map(({ path, inTrash }) => t(inTrash ? 'pathTakenByTrash' : 'pathTaken', { path })),
   ...current.value.refused.map(({ title, path }) => t(isCopy.value ? 'copyRefusedPage' : 'moveRefusedPage', { title, path })),
+  ...(current.value.restrictionProblem ? [restrictionObstacle(current.value.restrictionProblem)] : []),
 ] : [])
 const effects = computed<MoveEffect[]>(() => {
   const result = current.value

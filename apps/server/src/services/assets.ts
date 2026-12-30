@@ -15,6 +15,8 @@ import {
   forbidden,
   isClosedSpace,
   isDiagramAssetName,
+  isHidden,
+  isHiddenByRestriction,
   isHiddenBySpace,
   isPersonalPath,
   isPersonalSpaceKey,
@@ -24,6 +26,7 @@ import {
   requirePermission,
   spaceKeyOf,
   validationError,
+  restrictionsAt,
 } from '@kawaii-wiki/core'
 import type { AssetRecord, AssetRepository } from '../repositories/assets.ts'
 import type { AssetTextRepository } from '../repositories/asset-texts.ts'
@@ -224,9 +227,12 @@ export interface AssetService {
   /** Those of these assets that the principal would see in a listing: not one that only hidden pages use. */
   findVisible(ids: readonly string[], principal: Principal | null): Promise<AssetView[]>
   findDeletedById(id: string, principal: Principal | null): Promise<Result<AssetView | null, AppError>>
+  /**
+   * Whether this reader may have the bytes behind a storage name: through a page that uses the file and
+   * that they can see, or, for a file that no page uses, by where it belongs.
+   */
+  canOpen(principal: Principal | null, storageName: string): Promise<boolean>
   accessPaths(storageName: string): Promise<string[]>
-  /** Whether a file that no page uses belongs to a space that the reader must not learn about. */
-  isHidden(principal: Principal | null, storageName: string): Promise<boolean>
   /**
    * Call after a page was written. Files that only the pages of a space for members, or of a personal one,
    * use belong to it: they stay out of sight for others when no page uses them any more. A file that a page
@@ -261,8 +267,8 @@ export interface AssetServiceOptions {
   readonly texts?: Pick<AssetTextRepository, 'remove'>
   /** Page visibility for listings. Defaults to the principal's own path rules. */
   readonly canSeePage?: (principal: Principal | null, page: PageVisibility) => Promise<boolean>
-  /** The spaces, for files that belong to one. */
-  readonly authz?: Pick<AuthzService, 'hides' | 'policy'>
+  /** The spaces and restrictions, for files that belong to one. */
+  readonly authz?: Pick<AuthzService, 'hides' | 'hidesSpace' | 'policy'>
 }
 
 const encodeAssetPath = (storageName: string): string =>
@@ -306,19 +312,36 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
   const findDeleted = (id: string) => repository.findDeleted(id)
   const canSeePage = options.canSeePage
     ?? (async (principal: Principal | null, page: PageVisibility) => can(principal, 'page:read', { path: page.path }))
-  const hides = options.authz?.hides ?? (async (principal: Principal | null, path: string) => isHiddenBySpace(principal, path))
+  /** For the path of a page. */
+  const hides = options.authz?.hides ?? (async (principal: Principal | null, path: string) => isHidden(principal, path))
+  /** For a folder, which belongs to a space; restrictions on pages say nothing about it. */
+  const hidesSpace = options.authz?.hidesSpace ?? (async (principal: Principal | null, path: string) => isHiddenBySpace(principal, path))
   /** The folder of a file starts with the key of the space that it belongs to. */
   const isInHiddenSpace = async (principal: Principal | null, asset: AssetRecord): Promise<boolean> =>
-    asset.folder !== '' && await hides(principal, asset.folder)
+    asset.folder !== '' && await hidesSpace(principal, asset.folder)
   const policyNow = async () => await options.authz?.policy()
+  /** What this person may do in the space of a folder. */
+  const canInSpace = (principal: Principal | null, action: Action, folder: string): boolean =>
+    can(principal, action, { path: folder }, principal?.policy && { ...principal.policy, restrictions: undefined })
+  /**
+   * A file that no current page uses is not open to whoever asks, as long as everything that used or
+   * named it is restricted from them: the trash, older versions and comments count.
+   */
+  const isKeptByRestrictions = async (principal: Principal | null, asset: AssetRecord): Promise<boolean> => {
+    const policy = await policyNow()
+    if (!policy?.restrictions?.size) return false
+    const paths = [...await repository.listUsePaths(asset.id), ...await repository.listMentions(asset.storageName)]
+    const rules = principal?.policy ? { ...principal.policy, restrictions: policy.restrictions } : policy
+    return paths.length > 0 && paths.every((path) => path !== '' && isHiddenByRestriction(principal, path, rules))
+  }
   /** A file as this reader may see it. Its folder can name a space that they are not in, when a page elsewhere uses the file too. */
   const viewFor = async (principal: Principal | null, asset: AssetRecord): Promise<AssetView> =>
     toView(await isInHiddenSpace(principal, asset) ? { ...asset, folder: '' } : asset, urlForStorageName)
   const isAuthor = (principal: Principal | null, asset: AssetRecord): boolean => principal !== null && asset.authorId === principal.id
   const mayManageUnused = async (principal: Principal | null, asset: AssetRecord): Promise<boolean> => {
-    if (await isInHiddenSpace(principal, asset)) return false
-    if (isClosedSpace(asset.folder, await policyNow())) return can(principal, 'asset:write', { path: asset.folder })
-    return canOnSite(principal, 'asset:write') || isAuthor(principal, asset) || can(principal, 'space:manage', { path: asset.folder })
+    if (await isInHiddenSpace(principal, asset) || await isKeptByRestrictions(principal, asset)) return false
+    if (isClosedSpace(asset.folder, await policyNow())) return canInSpace(principal, 'asset:write', asset.folder)
+    return canOnSite(principal, 'asset:write') || isAuthor(principal, asset) || canInSpace(principal, 'space:manage', asset.folder)
   }
   /** Deleted files are for administrators, except those of a personal space. */
   const mayManageDeleted = (principal: Principal | null, asset: AssetRecord): boolean =>
@@ -359,6 +382,22 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     const ids = new Set((await Promise.all(records.map((asset) => repository.listAffectedPageIds(asset.id)))).flat())
     for (const id of ids) await searchIndexer?.indexPageById(id)
   }
+  /**
+   * A restriction also holds for what is done to the files of its page: every restricted page that
+   * uses the file must let this person do it. Without a page in use, its trash and versions count.
+   */
+  const allowedByRestrictions = async (
+    principal: Principal | null,
+    action: Action,
+    asset: AssetRecord,
+    policy: PermissionPolicy | undefined,
+  ): Promise<boolean> => {
+    if (!policy?.restrictions?.size) return true
+    const uses = await repository.listUsePaths(asset.id)
+    const paths = uses.length ? uses : (await repository.listMentions(asset.storageName)).filter(Boolean)
+    const rules = principal?.policy && { ...principal.policy, restrictions: policy.restrictions }
+    return paths.every((path) => !restrictionsAt(path, policy.restrictions).length || can(principal, action, { path }, rules))
+  }
   /** An asset that this person may change. One that only hidden pages use does not exist for them. */
   const findChangeable = async (principal: Principal | null, id: string, action: Action): Promise<Result<AssetRecord | null, AppError>> => {
     const allowed = requireAssetPermission(principal, action)
@@ -366,8 +405,9 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     const asset = await findActive(id)
     if (!asset) return ok(null)
     const uses = await repository.listAccessPaths(asset.storageName)
+    if (!uses.length && await isKeptByRestrictions(principal, asset)) return ok(null)
     const places = await Promise.all((uses.length ? uses : [asset.folder].filter(Boolean))
-      .map(async (path) => ({ path, isHidden: await hides(principal, path) })))
+      .map(async (path) => ({ path, isHidden: await (uses.length ? hides : hidesSpace)(principal, path) })))
     if (places.length && places.every(({ isHidden }) => isHidden)) return ok(null)
     const policy = await policyNow()
     // That a personal space uses the file too stays unsaid, so it cannot be a reason to refuse.
@@ -377,8 +417,9 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     }
     // In a space that is not open to the site only the role there counts, not the one on the site or who uploaded the file.
     const isClosed = ({ path }: { path: string }): boolean => isClosedSpace(path, policy)
-    const allows = ({ path }: { path: string }): boolean => can(principal, action, { path })
+    const allows = ({ path }: { path: string }): boolean => uses.length ? can(principal, action, { path }) : canInSpace(principal, action, path)
     if (known.some((place) => place.isHidden || (isClosed(place) && !allows(place)))) return err(forbidden())
+    if (!await allowedByRestrictions(principal, action, asset, policy)) return err(forbidden())
     const decidedThere = known.length > 0 && known.every(isClosed)
     const isInOwnPages = uses.length > 0 && known.every(allows)
     return decidedThere || canOnSite(principal, action) || isAuthor(principal, asset) || isInOwnPages ? ok(asset) : err(forbidden())
@@ -388,16 +429,18 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
   const inSpace = (key: string, folder: string): string => [key, folder].filter(Boolean).join('/')
   /** The folder, unless it belongs to a space where this person may not add files. */
   const openFolder = async (principal: Principal | null, folder: string, policy: PermissionPolicy | undefined): Promise<Result<string, AppError>> => {
-    if (folder && await hides(principal, folder)) return err(validationError('Unknown folder', 'folder'))
-    return !isSpace(folder, policy) || can(principal, 'asset:write', { path: folder }) ? ok(folder) : err(forbidden())
+    if (folder && await hidesSpace(principal, folder)) return err(validationError('Unknown folder', 'folder'))
+    return !isSpace(folder, policy) || canInSpace(principal, 'asset:write', folder) ? ok(folder) : err(forbidden())
   }
   const folderFor: AssetService['folderFor'] = async (principal, input) => {
     const folder = normalizeAssetFolder(input.folder)
     const policy = await policyNow()
-    const place = normalizePath(input.path ?? '') || (isSpace(folder, policy) ? folder : '')
+    const page = normalizePath(input.path ?? '')
+    const place = page || (isSpace(folder, policy) ? folder : '')
     // Without a place the file is for the whole site, and a role in some space is not enough.
-    const isAllowed = place ? can(principal, 'asset:write', { path: place }) : canOnSite(principal, 'asset:write')
-    if (!isAllowed) return err(place && await hides(principal, place) ? validationError('Unknown folder', 'folder') : forbidden())
+    const isAllowed = page ? can(principal, 'asset:write', { path: page })
+      : place ? canInSpace(principal, 'asset:write', place) : canOnSite(principal, 'asset:write')
+    if (!isAllowed) return err(place && await (page ? hides : hidesSpace)(principal, place) ? validationError('Unknown folder', 'folder') : forbidden())
     const key = spaceKeyOf(place)
     if (spaceKeyOf(folder) === key) return ok(folder)
     return isClosedSpace(place, policy) ? ok(inSpace(key, folder)) : await openFolder(principal, folder, policy)
@@ -405,7 +448,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
   /** Where a file goes when somebody files it elsewhere. One of a space that is not open to the site stays there. */
   const newFolderFor = async (principal: Principal | null, asset: AssetRecord, wanted: string | null): Promise<Result<string, AppError>> => {
     const folder = normalizeAssetFolder(wanted)
-    if (folder && await hides(principal, folder)) return err(validationError('Unknown folder', 'folder'))
+    if (folder && await hidesSpace(principal, folder)) return err(validationError('Unknown folder', 'folder'))
     const policy = await policyNow()
     const key = spaceKeyOf(asset.folder)
     if (isClosedSpace(asset.folder, policy) && spaceKeyOf(folder) !== key) {
@@ -529,12 +572,17 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       const asset = await repository.findByStorageName(storageName)
       return asset ? { filename: asset.filename, withheld: asset.deletedAt !== null && !mayManageDeleted(principal, asset) } : null
     },
+    async canOpen(principal, storageName) {
+      const asset = await repository.findByStorageName(storageName)
+      // A thumbnail lies beside its file without a record. It is only reached through the file.
+      if (!asset) return !/(?:^|\/|\.)thumb\.webp$/i.test(storageName)
+      if (asset.deletedAt !== null && !mayManageDeleted(principal, asset)) return false
+      const uses = await repository.listPagesOfAssets([asset.id])
+      if (uses.length) return (await Promise.all(uses.map(({ page }) => canSeePage(principal, page)))).some(Boolean)
+      return !await isInHiddenSpace(principal, asset) && !await isKeptByRestrictions(principal, asset)
+    },
     async accessPaths(storageName) {
       return await repository.listAccessPaths(storageName)
-    },
-    async isHidden(principal, storageName) {
-      const asset = await repository.findByStorageName(storageName)
-      return Boolean(asset) && await isInHiddenSpace(principal, asset!)
     },
     async settle(page) {
       await settleAssets(spaceKeyOf(page.path), [page.id])

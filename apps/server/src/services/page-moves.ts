@@ -15,13 +15,15 @@ import {
   isPersonalSpaceKey,
   normalizeLinkPath,
   ok,
+  restrictionsAt,
   spaceKeyOf,
 } from '@kawaii-wiki/core'
 import type { AdminRepository } from '../repositories/admin.ts'
+import { restrictionsAfterMove } from '../repositories/page-restrictions.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { AuthzService } from './authz.ts'
 import type { PageAccessService } from './page-access.ts'
-import type { PageMove, PageService } from './pages.ts'
+import type { PageMove, PageService, RestrictionProblem } from './pages.ts'
 import type { PageShareService } from './shares.ts'
 import type { SpaceService } from './spaces.ts'
 import { isUserActive } from './users.ts'
@@ -69,13 +71,17 @@ export interface MovePreview {
   readonly access: AccessEffect
   /** Pages whose public link stops working. */
   readonly shares: readonly MovePreviewPage[]
+  /** Pages that a public link of a page above stops opening. */
+  readonly leavingShares: readonly MovePreviewPage[]
   /** Pages that stop being rows of their Base, and lose their values there. */
   readonly endedRows: readonly MovePreviewPage[]
   /** Whether versions from before the move are only shown to people who are in the old space. */
   readonly historyHidden: boolean
+  /** Why the restrictions cannot go along. The move is refused then. */
+  readonly restrictionProblem: RestrictionProblem | null
 }
 
-export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'subpages' | 'conflicts' | 'refused'> {
+export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'subpages' | 'conflicts' | 'refused' | 'restrictionProblem'> {
   /** Whether somebody who is not signed in will be able to read a copy once it is published. */
   readonly publicAfter: boolean
 }
@@ -88,9 +94,9 @@ export interface PageMoveService {
 export interface PageMoveServiceOptions {
   readonly pages: Pick<PageService, 'planMove' | 'planCopy' | 'allActive'>
   readonly access: Pick<PageAccessService, 'visible' | 'canReadPath'>
-  readonly shares: Pick<PageShareService, 'isShared'>
+  readonly shares: Pick<PageShareService, 'isShared' | 'closedByMoving'>
   readonly users: Pick<AdminRepository, 'listUsers' | 'listGroupMemberships'>
-  readonly authz: Pick<AuthzService, 'principalsForUsers'>
+  readonly authz: Pick<AuthzService, 'principalsForUsers' | 'policy'>
   readonly spaces: Pick<SpaceService, 'isClosed'>
 }
 
@@ -103,18 +109,28 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
   const isPublicAt = async (paths: readonly string[]): Promise<boolean> =>
     (await Promise.all(paths.map((path) => access.canReadPath(null, path)))).some(Boolean)
 
-  const accessEffect = async (moves: readonly PageMove[]): Promise<AccessEffect> => {
+  const accessEffect = async (from: string, to: string, moves: readonly PageMove[]): Promise<AccessEffect> => {
     const people = await authz.principalsForUsers((await users.listUsers()).filter(isUserActive), await users.listGroupMemberships())
+    // Restrictions go along with the pages that they are on.
+    const moving = new Set(moves.map(({ page }) => page.id))
+    const after = restrictionsAfterMove(
+      (await authz.policy()).restrictions,
+      { from, to },
+      moves.map(({ page }) => page.path),
+      (await pages.allActive()).filter(({ id }) => !moving.has(id)).map(({ path }) => path),
+    )
     const count = (action: 'page:read' | 'page:update', wins: boolean): number =>
       people.filter((person) => moves.some(({ page, newPath }) =>
-        can(person, action, { path: page.path }) !== wins && can(person, action, { path: newPath }) === wins)).length
+        can(person, action, { path: page.path }) !== wins
+        && can(person, action, { path: newPath }, { ...person.policy, restrictions: after }) === wins)).length
     return {
       gainReading: count('page:read', true),
       loseReading: count('page:read', false),
       gainEditing: count('page:update', true),
       loseEditing: count('page:update', false),
       publicBefore: await isPublicAt(moves.map(({ page }) => page.path)),
-      publicAfter: await isPublicAt(moves.map(({ newPath }) => newPath)),
+      // No restriction lets in somebody who is not signed in.
+      publicAfter: await isPublicAt(moves.map(({ newPath }) => newPath).filter((path) => !restrictionsAt(path, after).length)),
     }
   }
 
@@ -122,7 +138,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
     async previewMove(principal, oldPath, newPath, subtree = false) {
       const plan = await pages.planMove(oldPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: moves, subpages, conflicts, refused, relinked, parted } = plan.value
+      const { from, to, pages: moves, subpages, conflicts, refused, relinked, parted, restrictionProblem } = plan.value
       const [fromSpace, toSpace] = [spaceKeyOf(from), spaceKeyOf(to)]
       const moving = new Set(moves.map(({ page }) => page.id))
       const oldPaths = new Set(moves.map(({ page }) => normalizeLinkPath(page.path)))
@@ -132,6 +148,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
       const [rewritten, left] = [linking.filter(({ id }) => following.has(id)), linking.filter(({ id }) => !following.has(id))]
       const redirects = !(fromSpace !== toSpace && isPersonalSpaceKey(toSpace))
       const shared = await Promise.all(moves.map(async ({ page }) => await shares.isShared(page.path) ? [page] : []))
+      const closed = await shares.closedByMoving(moves.map(({ page, newPath }) => ({ pageId: page.id, oldPath: page.path, newPath })))
       return ok({
         from,
         to,
@@ -151,17 +168,19 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
             .map(({ page }) => summary(page)),
           redirects,
         },
-        access: await accessEffect(moves),
+        access: await accessEffect(from, to, moves),
         shares: shared.flat().map(summary),
+        leavingShares: moves.filter(({ page }) => closed.has(page.id)).map(({ page }) => summary(page)),
         endedRows: (await access.visible(principal, parted)).map(summary),
         historyHidden: fromSpace !== toSpace && await spaces.isClosed(fromSpace),
+        restrictionProblem,
       })
     },
 
     async previewCopy(principal, fromPath, newPath, subtree = false) {
       const plan = await pages.planCopy(fromPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: copies, subpages, conflicts, refused } = plan.value
+      const { from, to, pages: copies, subpages, conflicts, refused, restrictionProblem } = plan.value
       return ok({
         from,
         to,
@@ -169,7 +188,12 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
         subpages,
         conflicts: conflicts.map(obstacleOf),
         refused: refused.map(summary),
-        publicAfter: await isPublicAt(copies.map((copy) => copy.newPath)),
+        restrictionProblem,
+        // A copy is restricted like its source.
+        publicAfter: await (async () => {
+          const { restrictions } = await authz.policy()
+          return await isPublicAt(copies.filter(({ page }) => !restrictionsAt(page.path, restrictions).length).map((copy) => copy.newPath))
+        })(),
       })
     },
   }

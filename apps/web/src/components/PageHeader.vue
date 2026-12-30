@@ -2,7 +2,8 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
 import { starterProperties } from '@/lib/bases'
-import { Api, type Page, type PageExportFormat, type ReviewSummary, type PageInsight, type PageShareView } from '@/lib/api'
+import { isPersonalPath } from '@kawaii-wiki/core'
+import { Api, type CurrentPageShare, type Page, type PageExportFormat, type ReviewSummary, type PageInsight } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
 import ReviewBadge from '@/components/ReviewBadge.vue'
@@ -15,6 +16,8 @@ import { useToast } from '@/composables/useToast'
 import { usePages } from '@/stores/pages'
 import { useSpaces } from '@/stores/spaces'
 import MovePageDialog from '@/components/MovePageDialog.vue'
+import PageAccessDialog from '@/components/PageAccessDialog.vue'
+import PageShareDialog from '@/components/PageShareDialog.vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 
@@ -35,12 +38,17 @@ const copyUrl = useCopyUrl()
 const pagesStore = usePages()
 const spaces = useSpaces()
 
-const share = ref<PageShareView | null>(null)
-const shareBusy = ref(false)
+const sharing = ref<CurrentPageShare | null>(null)
+const shareOpen = ref(false)
+const accessOpen = ref(false)
 const movePath = ref<string | null>(null)
 const moveMode = ref<'move' | 'copy'>('move')
 /** A space can turn public links off. Without a set-up space they are on. */
 const canShare = computed(() => props.canEdit && spaces.at(props.page.path)?.publicSharing !== false)
+/** Personal spaces have no restrictions: only their owner is in them anyway. */
+const canSeeAccess = computed(() => auth.isAuthed && !isPersonalPath(props.page.path))
+const isRestricted = computed(() => Boolean(pagesStore.list.find(({ path }) => path === props.page.path)?.restricted))
+const sharedFrom = computed(() => sharing.value?.openedBy[0] ?? null)
 const insightsOpen = ref(false)
 const insightsLoading = ref(false)
 const insightsError = ref<string | null>(null)
@@ -76,9 +84,6 @@ const childPath = computed(() => `${props.page.path}/new-page`)
 const labels = computed(() => props.page.labels.filter((label) => !label.startsWith('kawaii-wiki-')))
 const reviewDate = computed(() =>
   props.page.reviewAt ? formatDate(props.page.reviewAt) : null,
-)
-const shareUrl = computed(() =>
-  share.value ? `${window.location.origin}/_share/${encodeURIComponent(share.value.token)}` : '',
 )
 const plainText = computed(() =>
   props.page.content
@@ -118,14 +123,17 @@ async function exportPage(format: PageExportFormat): Promise<void> {
 
 async function loadShare(): Promise<void> {
   if (!canShare.value) {
-    share.value = null
+    sharing.value = null
     return
   }
-  try {
-    share.value = await Api.currentPageShare(props.page.path)
-  } catch {
-    share.value = null
-  }
+  const path = props.page.path
+  const found = await Api.currentPageShare(path).catch(() => null)
+  if (path === props.page.path) sharing.value = found
+}
+
+/** A restriction ends links and closes pages, so both are asked for again. */
+async function accessChanged(): Promise<void> {
+  await Promise.all([pagesStore.refresh(), loadShare()])
 }
 
 async function loadWatch(): Promise<void> {
@@ -205,48 +213,13 @@ async function toggleInsights(): Promise<void> {
 
 
 const copyLink = (): Promise<void> => copyUrl(`${window.location.origin}/${props.page.path}`, t('linkCopied'))
-const copyShareLink = (): Promise<void> => copyUrl(shareUrl.value, t('shareLinkCopied'))
-
-async function createShareLink(): Promise<void> {
-  if (!await dialogs.confirm({
-    title: t('share'),
-    message: t('shareConfirm'),
-    confirmLabel: t('createShareLink'),
-  })) return
-  shareBusy.value = true
-  try {
-    share.value = await Api.createPageShare(props.page.path)
-    await copyShareLink()
-  } catch (e) {
-    toast.error(friendlyError(e))
-  } finally {
-    shareBusy.value = false
-  }
-}
-
-async function revokeShareLink(): Promise<void> {
-  const token = share.value?.token
-  if (!token || !await dialogs.confirm({
-    title: t('revokeShare'),
-    message: t('revokeShareConfirm'),
-    danger: true,
-    confirmLabel: t('revokeShare'),
-  })) return
-  shareBusy.value = true
-  try {
-    await Api.revokePageShare(token)
-    share.value = null
-    toast.success(t('shareStopped'))
-  } catch (e) {
-    toast.error(friendlyError(e))
-  } finally {
-    shareBusy.value = false
-  }
-}
 
 watch(() => [props.page.path, canShare.value] as const, () => {
   closeMoreMenu()
   movePath.value = null
+  shareOpen.value = false
+  accessOpen.value = false
+  sharing.value = null
   insightsOpen.value = false
   insights.value = null
   insightsError.value = null
@@ -275,6 +248,15 @@ watch(() => [props.page.path, canShare.value] as const, () => {
         <div class="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--c-text-muted)]">
           <ReviewBadge v-if="review" :review="review" />
           <StatusBadge v-if="showsStatus" :status="page.status" />
+          <button v-if="isRestricted && canSeeAccess" class="quiet-link inline-flex items-center gap-1" type="button" @click="accessOpen = true">
+            <AppIcon name="lock" :size="14" />{{ t('restricted') }}
+          </button>
+          <button v-if="sharing?.share" class="quiet-link inline-flex items-center gap-1" type="button" @click="shareOpen = true">
+            <AppIcon name="link" :size="14" />{{ t('publicLink') }}
+          </button>
+          <button v-else-if="sharedFrom" class="quiet-link inline-flex items-center gap-1 text-left" type="button" @click="shareOpen = true">
+            <AppIcon name="link" :size="14" />{{ t('publicThrough', { title: sharedFrom.title }) }}
+          </button>
           <time :datetime="new Date(page.updatedAt).toISOString()">{{ t('updated', { date: updated }) }}</time>
           <span v-if="reviewDate">{{ t('review', { date: reviewDate }) }}</span>
         </div>
@@ -296,8 +278,8 @@ watch(() => [props.page.path, canShare.value] as const, () => {
             <AppIcon name="eye" :size="16" />
             {{ watching ? t('watching') : t('watch') }}
           </button>
-          <button v-if="canShare" class="btn-ghost" type="button" :disabled="shareBusy" @click="share ? copyShareLink() : createShareLink()">
-            {{ share ? t('copyShareLink') : t('share') }}
+          <button v-if="canShare" class="btn-ghost" type="button" @click="shareOpen = true">
+            {{ t('share') }}
           </button>
           <RouterLink v-if="canEdit" :to="'/_edit/' + page.path" class="btn-primary gap-1.5">
             <AppIcon name="edit" :size="16" />
@@ -308,7 +290,7 @@ watch(() => [props.page.path, canShare.value] as const, () => {
             <summary class="btn-ghost cursor-pointer list-none gap-1.5"><AppIcon name="more" :size="16" />{{ t('moreActions') }}</summary>
             <div class="absolute inset-x-0 z-20 mt-2 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-1 shadow-lg sm:left-auto sm:w-64" @click="closeMoreMenuAfterAction">
               <button class="menu-item" type="button" @click="copyLink">{{ t('copyLink') }}</button>
-              <button v-if="share" class="menu-item" type="button" :disabled="shareBusy" @click="revokeShareLink">{{ t('revokeShare') }}</button>
+              <button v-if="canSeeAccess" class="menu-item" type="button" @click="accessOpen = true">{{ t('pageAccess') }}</button>
               <template v-if="canEdit">
                 <hr class="my-1 border-[var(--c-border)]" />
                 <RouterLink :to="{ name: 'new', query: { path: childPath } }" class="menu-item">{{ t('newChild') }}</RouterLink>
@@ -378,6 +360,8 @@ watch(() => [props.page.path, canShare.value] as const, () => {
         </div>
       </div>
     </div>
+    <PageShareDialog :open="shareOpen" :path="page.path" :current="sharing" @close="shareOpen = false" @changed="loadShare" />
+    <PageAccessDialog :open="accessOpen" :path="page.path" @close="accessOpen = false" @changed="accessChanged" />
     <MovePageDialog
       :path="movePath"
       :mode="moveMode"

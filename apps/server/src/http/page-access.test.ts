@@ -232,6 +232,49 @@ describe('page access', () => {
     expect((await sweep(app, hidden, admin.token)).filter((leak) => !/^\/api\/(spaces|admin|audit|export|assets)/.test(leak))).toEqual([])
   }, TIMEOUT_MS)
 
+  test('a restricted page stays hidden on every route, and changes no answer for those it leaves out', async () => {
+    const app = createFixture()
+    const admin = await register(app, 'admin@example.com')
+    const editor = await register(app, 'editor@example.com')
+    const member = await register(app, 'member@example.com')
+    await send(app, 'PUT', '/api/admin/users/role', { userId: editor.user.id, role: 'editor' }, admin.token)
+    await send(app, 'POST', '/api/pages', { path: 'docs/open', title: 'Open', content: 'open', status: 'verified' }, admin.token)
+    await allowReviews(app, admin)
+    await request(app, 'GET', '/api/page?path=docs/open')
+
+    // Counts give a page away as well as names, so whole answers are compared.
+    const answers = async (token?: string): Promise<Map<string, string>> => {
+      const found = new Map<string, string>()
+      for (const route of readableRoutes(app).filter((path) => path !== '/api/admin/audit')) {
+        for (const url of [urlOf(route), `${urlOf(route)}?q=HIDDEN`, `${urlOf(route)}?path=docs/open`]) {
+          const response = await request(app, 'GET', url, { token })
+          found.set(url, `${response.status} ${(await response.text()).replace(/"(exportedAt|serverTime|generatedAt|views|totalViews|lastViewedAt)":("[^"]*"|\d+)/g, '')}`)
+        }
+      }
+      return found
+    }
+    const before = [await answers(), await answers(editor.token)]
+
+    const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'verified', { oldPath: 'docs/old-hidden-path' })
+    await send(app, 'PUT', '/api/page/access', {
+      path: 'docs/hidden-path', scope: 'subtree', members: [{ subjectType: 'user', subjectId: member.user.id, role: 'viewer' }],
+    }, admin.token)
+
+    for (const [index, token] of [undefined, editor.token].entries()) {
+      expect(await sweep(app, hidden, token)).toEqual([])
+      const after = await answers(token)
+      expect([...after].filter(([url, answer]) => before[index]!.get(url) !== answer).map(([url]) => url)).toEqual([])
+    }
+    // The sweep itself works: somebody whom the restriction names does see the page.
+    expect((await sweep(app, hidden, member.token)).length).toBeGreaterThan(8)
+
+    // Out of the restriction, out of everything, at once.
+    await send(app, 'PUT', '/api/page/access', {
+      path: 'docs/hidden-path', scope: 'subtree', members: [{ subjectType: 'user', subjectId: admin.user.id, role: 'full' }],
+    }, admin.token)
+    expect(await sweep(app, hidden, member.token)).toEqual([])
+  }, TIMEOUT_MS * 2)
+
   test('a personal space changes no answer for anybody else, administrators included', async () => {
     const app = createFixture()
     const admin = await register(app, 'admin@example.com')

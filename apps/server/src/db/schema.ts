@@ -33,6 +33,7 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  RESTRICTION_SCOPES,
   SPACE_ACCESS_MODES,
   SPACE_ROLES,
   SPACE_STATES,
@@ -549,6 +550,38 @@ export const pageShares = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('page_shares_path_idx').on(t.path), index('page_shares_created_by_idx').on(t.createdBy)],
+)
+
+/** Who may open a page, or a page and everything below it. See `restrictions.ts` in core. */
+export const pageRestrictions = sqliteTable(
+  'page_restrictions',
+  {
+    id: text('id').primaryKey(),
+    path: text('path').notNull(),
+    scope: text('scope', { enum: RESTRICTION_SCOPES }).notNull(),
+    /** JSON: the people and groups that get in, each with a role. */
+    members: text('members').notNull(),
+    createdBy: text('created_by'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('page_restrictions_path_idx').on(t.path)],
+)
+
+/** What a public link does besides opening its page. Without a row it opens that page alone and asks search engines to stay away. */
+export const pageShareOptions = sqliteTable('page_share_options', {
+  token: text('token').primaryKey(),
+  includeSubpages: integer('include_subpages', { mode: 'boolean' }).notNull(),
+  allowIndexing: integer('allow_indexing', { mode: 'boolean' }).notNull(),
+})
+
+/** Pages that a public link with subpages does not open, because they moved after it was made. */
+export const pageShareExclusions = sqliteTable(
+  'page_share_exclusions',
+  {
+    token: text('token').notNull(),
+    pageId: text('page_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.token, t.pageId] })],
 )
 
 export const pageTemplates = sqliteTable(

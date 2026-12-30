@@ -181,6 +181,13 @@ test('a room is only the path of a page as the page has it', async () => {
   for (const room of ['team/a', 'Team/a', 'TEAM/A', 'team/A', ' team/a', '/team/a', 'team//a']) {
     expect([room, await closeCode(room)]).toEqual([room, 4403])
   }
+
+  // A restriction is kept by the path too.
+  await call(app, 'POST', '/api/pages', { path: 'docs/plan', title: 'Plan', content: 'restricted' }, admin.token)
+  await call(app, 'PUT', '/api/page/access', { path: 'docs/plan', scope: 'page', members: [{ subjectType: 'user', subjectId: admin.user.id, role: 'full' }] }, admin.token)
+  for (const room of ['docs/plan', 'Docs/plan', 'docs/Plan', ' docs/plan']) {
+    expect([room, await closeCode(room)]).toEqual([room, 4403])
+  }
   const editor = await edit(app, 'team/a', admin.token)
   expect(editor.text()).toBe('for the team')
 }, 30_000)

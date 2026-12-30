@@ -51,6 +51,7 @@ interface Manifest {
   /** By name in the archive. */
   readonly assets: ReadonlyMap<string, Fields>
   readonly bases: ReadonlyArray<readonly [id: string, name: string]>
+  readonly restrictions: readonly Fields[]
 }
 
 interface Loaded {
@@ -73,6 +74,7 @@ const parseManifest = (text: string): Manifest | null => {
       pages: new Map(listOf(value.pages).map((page) => [normalizePath(stringOf(page.path) ?? ''), withoutText(page)])),
       assets: new Map(listOf(value.assets).map((asset) => [stringOf(asset.archivePath) ?? '', asset])),
       bases: [...new Map(listOf(value.bases).map((base) => [stringOf(base.id) ?? '', stringOf(base.name) ?? '']))],
+      restrictions: listOf(value.restrictions),
     }
   } catch {
     return null
@@ -141,9 +143,21 @@ const unknownKeys = (raw: string): string[] => {
   return [...block.matchAll(/^([A-Za-z0-9_-]+)\s*:/gm)].map((match) => match[1] ?? '').filter((key) => !KNOWN_KEYS.has(key))
 }
 
-const issuesOf = (raw: string, fields: Fields | undefined, isIncomplete: boolean): MigrationIssue[] => {
+/** Whether the other wiki restricted who can open the page at this path. */
+const isRestrictedIn = (manifest: Manifest | null, path: string): boolean => {
+  const page = normalizePath(path)
+  return Boolean(manifest?.restrictions.some((restriction) => {
+    const at = normalizePath(stringOf(restriction.path) ?? '')
+    return at === page || (restriction.scope === 'subtree' && page.startsWith(`${at}/`))
+  }))
+}
+
+const issuesOf = (raw: string, fields: Fields | undefined, isIncomplete: boolean, isRestricted: boolean): MigrationIssue[] => {
   const keys = unknownKeys(raw)
   const issues: MigrationIssue[] = []
+  if (isRestricted) {
+    issues.push({ severity: 'lossy', code: 'restriction-dropped', message: 'The page is restricted in the other wiki. It is imported without that restriction.' })
+  }
   if (keys.length) {
     issues.push({
       severity: 'lossy', code: 'frontmatter-dropped', position: keys.join(', ').slice(0, 300),
@@ -181,7 +195,14 @@ const detailsOf = (fields: Fields): Partial<SourcePage> => {
   }
 }
 
-const readPage = (name: string, raw: string, fields: Fields | undefined, index: Index, isIncomplete: boolean): SourcePage => {
+const readPage = (
+  name: string,
+  raw: string,
+  fields: Fields | undefined,
+  index: Index,
+  isIncomplete: boolean,
+  isRestricted: boolean,
+): SourcePage => {
   const file = parsePageFile(raw)
   const content = contentWithTocFrontmatter(file)
   // An export ends every file with a line break, also when the page did not.
@@ -199,7 +220,7 @@ const readPage = (name: string, raw: string, fields: Fields | undefined, index: 
     status: file.status,
     publishAt: file.publishAt ?? null,
     ...(fields ? detailsOf(fields) : {}),
-    issues: issuesOf(raw, fields, isIncomplete),
+    issues: issuesOf(raw, fields, isIncomplete, isRestricted),
   }
 }
 
@@ -232,7 +253,7 @@ async function* read(context: ArchiveContext<unknown>, cursor: string | null): A
     }
     try {
       const raw = await archive.text(name, limits.pageBytes)
-      return readPage(name, raw, manifest?.pages.get(normalizePath(pathOf(name))), index, findings.length > 0)
+      return readPage(name, raw, manifest?.pages.get(normalizePath(pathOf(name))), index, findings.length > 0, isRestrictedIn(manifest, pathOf(name)))
     } catch (error) {
       if (!(error instanceof MigrationSourceError)) throw error
       return { ...base, kind: 'unreadable', of: 'page', code: error.code, message: error.message }

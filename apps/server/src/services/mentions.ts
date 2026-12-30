@@ -8,8 +8,10 @@ import {
   can,
   err,
   forbidden,
+  isHiddenByRestriction,
   type AppError,
   type Principal,
+  type RestrictionMap,
   mentionedHandles,
   mentionedUserIds,
   normalizePath,
@@ -50,6 +52,8 @@ export interface MentionDirectory {
   peopleIn(body: string, page: PageVisibility): Promise<MentionedPeople>
   /** Of these accounts, the active ones that may read the page. */
   readersAmong(ids: Iterable<string>, page: PageVisibility): Promise<string[]>
+  /** Of these accounts, the ones that restrictions as they once were did not keep from the path. */
+  admittedAmong(ids: Iterable<string>, path: string, restrictions: RestrictionMap | undefined): string[]
   /** Of these, the ones that may read its comments, too. */
   commentReadersAmong(ids: Iterable<string>, page: PageVisibility): Promise<string[]>
 }
@@ -122,6 +126,10 @@ export const createMentionService = ({ users, authz, access, pages }: MentionSer
     }
     return {
       readersAmong: among(access.canSee),
+      admittedAmong: (ids, path, restrictions) => [...ids].filter((id) => {
+        const principal = principals.get(id)
+        return principal !== undefined && !isHiddenByRestriction(principal, path, { ...principal.policy!, restrictions })
+      }),
       commentReadersAmong,
       async peopleIn(body, page) {
         const named = new Set(await commentReadersAmong(mentionedUserIds(body), page))

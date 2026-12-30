@@ -11,6 +11,7 @@ import { createMysqlTotpRepository } from './totp.ts'
 import { createMysqlApiKeyRepository } from './api-keys.ts'
 import { createMysqlPersonalApiKeyRepository } from './personal-api-keys.ts'
 import { createMysqlIdempotencyKeyRepository } from './idempotency-keys.ts'
+import { createMysqlPageRestrictionRepository } from './page-restrictions.ts'
 import { createMysqlPageShareRepository } from './page-shares.ts'
 import { createMysqlAnalyticsRepository } from './analytics.ts'
 import { createMysqlLinkPreviewRepository } from './link-previews.ts'
@@ -45,6 +46,7 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   personalApiKeys: createMysqlPersonalApiKeyRepository(db),
   idempotencyKeys: createMysqlIdempotencyKeyRepository(db),
   pageShares: createMysqlPageShareRepository(db),
+  pageRestrictions: createMysqlPageRestrictionRepository(db),
   analytics: createMysqlAnalyticsRepository(db),
   linkPreviews: createMysqlLinkPreviewRepository(db),
   notifications: createMysqlNotificationRepository(db),
