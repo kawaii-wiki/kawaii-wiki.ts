@@ -31,6 +31,7 @@ export const EXPORT_STYLES = [
   'th{background:#f2f2f2}',
   '.kw-columns{display:flex;flex-wrap:wrap;gap:1.5rem}',
   '.kw-column{flex:var(--kw-width,1) 1 0;min-width:min(100%,14rem)}',
+  '.kw-synced{margin:1em 0;border-left:2px solid #bbb;padding-left:.9em}',
   '.kw-status{border:1px solid #777;border-radius:4px;padding:0 .35em;font-weight:600}',
   ...[
     ['gray', '#e5e7eb'], ['blue', '#dbeafe'], ['green', '#dcfce7'], ['yellow', '#fef3c7'], ['red', '#fee2e2'], ['purple', '#ede9fe'],

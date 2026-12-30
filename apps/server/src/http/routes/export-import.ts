@@ -4,6 +4,7 @@ import {
   can,
   cleanSpaceSettings,
   DEFAULT_SPACE_SETTINGS,
+  extractSyncedContent,
   forbidden,
   isPersonalPath,
   isPersonalSpaceKey,
@@ -12,6 +13,7 @@ import {
   parseJsonStringArray,
   parsePageFile,
   redirectPageLinks,
+  remapSyncedReferences,
   requirePermission,
   serializePageFile,
   spaceKeyOf,
@@ -36,6 +38,12 @@ import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../officia
 
 const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
 const optionalNumber = t.Optional(t.Union([t.Number(), t.Null()]))
+
+/** What a Markdown file says about the references it held. */
+const syncedModeOf = (content: string, expanded: boolean): 'references' | 'expanded' | 'partly-expanded' => {
+  if (!expanded) return 'references'
+  return extractSyncedContent(content).uses.length ? 'partly-expanded' : 'expanded'
+}
 
 const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -113,6 +121,8 @@ export const createExportImportRoutes = ({
     return {
       manifestVersion: 1,
       exportedAt: new Date().toISOString(),
+      // An archive holds the references, not copies: a block comes along with the page it is written in.
+      syncedBlocks: 'references' as const,
       pages: pages.map((page) => ({
         id: page.id,
         path: page.path,
@@ -146,7 +156,8 @@ export const createExportImportRoutes = ({
       'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
     }
     for (const page of manifest.pages) {
-      entries[`content/${page.path}.md`] = strToU8(serializePageFile(page))
+      const syncedBlocks = extractSyncedContent(page.content).uses.length ? 'references' as const : undefined
+      entries[`content/${page.path}.md`] = strToU8(serializePageFile({ ...page, syncedBlocks }))
     }
     for (const asset of manifest.assets) {
       const object = await assetStorage.get(asset.storageName)
@@ -161,6 +172,25 @@ export const createExportImportRoutes = ({
     })
   }
 
+  /**
+   * A reference to a synced block names its page by id, and a page is a new one here unless it is
+   * there already. So the ids are settled before the first page is written: `ids` gives the id here
+   * for each id in the file, `fresh` the id to create the page at a path with.
+   */
+  const syncedPageIds = async (services: Services, pages: readonly ImportedPage[]) => {
+    const ids = new Map<string, string>()
+    const fresh = new Map<string, string>()
+    if (!pages.some(({ content }) => extractSyncedContent(content).uses.length)) return { ids, fresh }
+    for (const source of pages) {
+      if (!source.id) continue
+      const existing = await services.pages.findAny(source.path)
+      const here = existing?.id ?? fresh.get(source.path) ?? crypto.randomUUID()
+      ids.set(source.id, here)
+      if (!existing) fresh.set(source.path, here)
+    }
+    return { ids, fresh }
+  }
+
   const importPages = async (
     services: Services,
     pages: readonly ImportedPage[],
@@ -171,6 +201,7 @@ export const createExportImportRoutes = ({
     const results: Array<{ path: string; ok: boolean; error?: string }> = []
     const owners = new Set<string>()
     for (const id of new Set(pages.map(({ ownerId }) => ownerId))) if (id && await services.users.findById(id)) owners.add(id)
+    const synced = await syncedPageIds(services, pages)
     for (const source of pages) {
       try {
         const existing = await services.pages.getByPath(source.path)
@@ -178,7 +209,10 @@ export const createExportImportRoutes = ({
           results.push({ path: source.path, ok: true })
           continue
         }
-        const result = unwrap(await services.pages.upsertFromFile(source.path, parsePageFile(source.content), {
+        const file = parsePageFile(source.content)
+        const content = remapSyncedReferences(file.content, (id) => synced.ids.get(id))
+        const result = unwrap(await services.pages.upsertFromFile(source.path, { ...file, content }, {
+          id: synced.fresh.get(source.path),
           title: source.title,
           description: source.description,
           icon: source.icon,
@@ -251,6 +285,8 @@ export const createExportImportRoutes = ({
       async ({ query, services, principal }) => {
         const reader = principal ?? await consumeRealtimeTicket(query.ticket)
         const page = unwrap(await services.pageAccess.readExact(reader, query.path))
+        // What the file holds where the page shows a block of another place.
+        const synced = extractSyncedContent(page.content).uses.length > 0
         const htmlFormat = query.format === 'html' || query.format === 'print'
         const filename = `${page.path.split('/').at(-1) || 'page'}.${htmlFormat ? 'html' : 'md'}`
         if (htmlFormat) {
@@ -259,13 +295,18 @@ export const createExportImportRoutes = ({
             @page{margin:18mm}body{font:16px/1.6 system-ui,sans-serif;max-width:75ch;margin:auto;color:#111}h1,h2,h3{break-after:avoid}pre,table,blockquote{break-inside:avoid}pre{white-space:pre-wrap;border:1px solid #ddd;padding:1rem}img{max-width:100%}a{color:inherit}header{border-bottom:1px solid #ddd;margin-bottom:2rem}footer{border-top:1px solid #ddd;margin-top:3rem;font-size:.8rem;color:#555}
           </style>` : ''
           const lang = [page.locale, services.settings.public().defaultLocale].find((locale) => locale && locale !== 'und')
-          return new Response(`<!doctype html><html${lang ? ` lang="${htmlText(lang)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${styles}${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p></header>${page.renderedHtml}<footer>/${htmlText(page.path)}</footer></body></html>`, {
+          const body = synced ? await services.syncedBlocks.inline(reader, page.renderedHtml) : page.renderedHtml
+          const note = synced ? '<p>Synced blocks are written into this file as they were when it was exported.</p>' : ''
+          return new Response(`<!doctype html><html${lang ? ` lang="${htmlText(lang)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${styles}${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p>${note}</header>${body}<footer>/${htmlText(page.path)}</footer></body></html>`, {
             headers: {
+              ...(synced ? { 'x-synced-blocks': 'expanded' } : {}),
               'content-type': 'text/html; charset=utf-8',
               'content-disposition': contentDisposition(query.format === 'print' ? 'inline' : 'attachment', filename),
             },
           })
         }
+        const content = synced && query.synced === 'expand' ? await services.syncedBlocks.writeOut(reader, page.content) : page.content
+        const mode = synced ? syncedModeOf(content, query.synced === 'expand') : undefined
         return new Response(
           serializePageFile({
             title: page.title,
@@ -273,12 +314,14 @@ export const createExportImportRoutes = ({
             icon: page.icon,
             coverUrl: page.coverUrl,
             coverPosition: page.coverPosition,
-            content: page.content,
+            content,
             status: page.status,
             publishAt: page.publishAt,
+            syncedBlocks: mode,
           }),
           {
             headers: {
+              ...(mode ? { 'x-synced-blocks': mode } : {}),
               'content-type': 'text/markdown; charset=utf-8',
               'content-disposition': contentDisposition('attachment', filename),
             },
@@ -289,6 +332,8 @@ export const createExportImportRoutes = ({
         query: t.Object({
           path: t.String(),
           format: t.Optional(t.Union([t.Literal('markdown'), t.Literal('html'), t.Literal('print')])),
+          /** `expand` writes synced blocks into a Markdown file instead of the references to them. HTML always has them. */
+          synced: t.Optional(t.Union([t.Literal('references'), t.Literal('expand')])),
           /** One-time ticket, for links that the browser opens without an authorization header. */
           ticket: t.Optional(t.String()),
         }),

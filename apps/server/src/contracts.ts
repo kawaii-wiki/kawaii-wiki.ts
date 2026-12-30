@@ -37,6 +37,7 @@ export type {
   RestrictionView,
 } from './services/restrictions.ts'
 export type { PageTemplateMetadata, PageTemplateView } from './services/templates.ts'
+export type { PageSyncedBlocks, SyncedBlockAnswer } from './services/synced-blocks.ts'
 export type {
   AdminUserView,
   AdminStats,

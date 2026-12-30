@@ -48,6 +48,8 @@ export const en = [
   'A deleted page exists here at "{path}"; restore it from Trash or purge it first.',
   'A page already exists at "{path}"',
   'A redirect already exists at "{path}"',
+  'These synced blocks would show each other',
+  'Synced blocks can be nested at most {max} deep',
   'Path is required',
   'Path must be ≤ {max} characters',
   'Redirect chain is too long for "{path}"',

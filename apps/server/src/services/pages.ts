@@ -25,6 +25,8 @@ import {
   renderMarkdown,
   type RenderResult,
   extractPageLinks,
+  extractSyncedContent,
+  remapSyncedReferences,
   extractCalendarEvents,
   normalizePath,
   normalizeLabels,
@@ -50,6 +52,7 @@ import {
   type PageRestriction,
   type RestrictionMap,
   type ExtractedCalendarEvent,
+  type SyncedUse,
   contentWithTocFrontmatter,
 } from '@kawaii-wiki/core'
 import {
@@ -210,7 +213,18 @@ export interface UpdatePagePatch {
   readonly expectedUpdatedAt?: number | null
 }
 
+export interface ShowingPage {
+  readonly id: string
+  readonly path: string
+  readonly title: string
+  readonly status: PageStatus
+  readonly publishAt: number | null
+  readonly uses: readonly SyncedUse[]
+}
+
 export interface UpsertPageFileOptions {
+  /** The id of the page when there is none at this path yet, so that references to it can be written beforehand. */
+  readonly id?: string
   readonly title?: string
   readonly description?: string
   readonly icon?: string
@@ -302,6 +316,8 @@ export interface PageService {
   createRedirect(fromPath: string, toPath: string, principal: Principal | null): Promise<Result<PageRedirectView, AppError>>
   deleteRedirect(fromPath: string, principal: Principal | null): Promise<Result<{ fromPath: string }, AppError>>
   events(): Promise<ExtractedCalendarEvent[]>
+  /** The active pages that show blocks of other places, with what they show. Who may read each is for the caller to ask. */
+  syncedUses(): Promise<ShowingPage[]>
   /** `include` decides per revision by the path it was made at, for example in a space the reader is not in. */
   history(path: string, include?: (path: string) => Promise<boolean>): Promise<Result<PageRevisionSummary[], AppError>>
   revisionInsights(path: string, include?: (path: string) => Promise<boolean>): Promise<Result<PageRevisionInsight, AppError>>
@@ -399,9 +415,7 @@ export const createPageService = (
   let derivedVersion = 0
   const touchDerived = (): void => { derivedVersion += 1 }
 
-  interface DerivedPageData {
-    readonly path: string
-    readonly title: string
+  interface DerivedPageData extends ShowingPage {
     readonly links: ReturnType<typeof extractPageLinks>
     readonly events: ExtractedCalendarEvent[]
   }
@@ -413,8 +427,12 @@ export const createPageService = (
     const signature = `${derivedVersion}:${activePages.length}:${latest}:${total}`
     if (derivedCache?.signature === signature) return derivedCache.pages
     const indexed = activePages.map((page) => ({
+        id: page.id,
         path: page.path,
         title: page.title,
+        status: page.status,
+        publishAt: page.publishAt,
+        uses: extractSyncedContent(page.content).uses,
         links: extractPageLinks(page.content),
         events: extractCalendarEvents(page.content, page.path),
       }))
@@ -999,6 +1017,10 @@ export const createPageService = (
       return ok({ fromPath: from })
     },
 
+    async syncedUses() {
+      return (await derivedPages()).filter((page) => page.uses.length)
+    },
+
     async events() {
       return (await derivedPages())
         .flatMap((page) => page.events)
@@ -1073,7 +1095,10 @@ export const createPageService = (
       const readable = await requirePagePermission(principal, 'page:read', source.path, fromPath)
       if (!readable.ok) return readable
       if (!canView(principal, source)) return err(notFound(`No page at "${fromPath}"`))
-      const candidate = await candidateFor(copyOf(source, newPath, principal, keepStatus), principal)
+      // A page that shows a block of its own shows that of the copy in the copy.
+      const id = crypto.randomUUID()
+      const content = remapSyncedReferences(source.content, (page) => page === source.id ? id : undefined)
+      const candidate = await candidateFor(copyOf({ ...source, content }, newPath, principal, keepStatus), principal, id)
       if (!candidate.ok) return candidate
       const root = { from: source.path, to: candidate.value.path }
       const problem = await restrictionProblemOf(principal, (held) => restrictionsNeededAt(held, root, [root]))
@@ -1104,11 +1129,13 @@ export const createPageService = (
       if (restrictionProblem) return err(restrictionError(restrictionProblem))
 
       const newPaths = new Map(pages.map((copy) => [normalizeLinkPath(copy.page.path), copy.newPath]))
+      // References to blocks of pages that are copied along lead to the copies, as links do.
+      const newIds = new Map(pages.map((copy) => [copy.page.id, crypto.randomUUID()]))
       const entries: NewPageWrite[] = []
       for (const { page: source, newPath: path } of pages) {
-        const content = redirectPageLinks(source.content, (link) => newPaths.get(link))
+        const content = remapSyncedReferences(redirectPageLinks(source.content, (link) => newPaths.get(link)), (page) => newIds.get(page))
         const input = copyOf({ ...source, content }, path, principal, keepStatus)
-        const candidate = await candidateFor(source.path === from ? input : { ...input, title: source.title }, principal)
+        const candidate = await candidateFor(source.path === from ? input : { ...input, title: source.title }, principal, newIds.get(source.id))
         if (!candidate.ok) return candidate
         entries.push({ page: candidate.value, revision: revisionFor(candidate.value, principal, 'created', candidate.value.createdAt) })
       }
@@ -1210,7 +1237,7 @@ export const createPageService = (
         locale: options.locale,
         navOrder: options.navOrder,
         pinned: options.pinned,
-      }, principal)
+      }, principal, undefined, options.id)
       if (!page.ok) return page
       return ok({ page: page.value, created: true })
     },

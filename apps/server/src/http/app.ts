@@ -59,6 +59,7 @@ import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
 import { createCommentRoutes } from './routes/comments.ts'
 import { createPageRoutes } from './routes/pages.ts'
+import { createSyncedBlockRoutes } from './routes/synced-blocks.ts'
 import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
 import { createNotificationRoutes } from './routes/notifications.ts'
@@ -435,6 +436,7 @@ export const createApp = ({
     '/api/search',
     '/api/spaces',
     '/api/graph',
+    '/api/synced-blocks',
     '/api/events/index',
     '/api/assets',
     '/feed.xml',
@@ -744,6 +746,7 @@ export const createApp = ({
       enforceCommentLimit,
     }))
     .use(createBaseRoutes({ logger, pageWriteEffects, enforceBaseLimit }))
+    .use(createSyncedBlockRoutes())
     .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
     .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))

@@ -40,6 +40,7 @@ import { createNotificationService, type NotificationService } from './notificat
 import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
 import { createReviewService, type ReviewService } from './reviews.ts'
 import { createSpaceService, type SpaceService } from './spaces.ts'
+import { createSyncedBlockService, type SyncedBlockService } from './synced-blocks.ts'
 import { createPageMoveService, type PageMoveService } from './page-moves.ts'
 import {
   createWebhookService,
@@ -73,6 +74,7 @@ export interface ServiceOptions {
 export interface Services {
   readonly pages: PageService
   readonly pageAccess: PageAccessService
+  readonly syncedBlocks: SyncedBlockService
   readonly bases: BaseService
   readonly baseBackup: BaseBackupService
   readonly search: SearchService
@@ -268,6 +270,12 @@ export const createServiceLayer = (
   return {
     pages: pageService,
     pageAccess,
+    syncedBlocks: createSyncedBlockService({
+      pages: pageService,
+      access: pageAccess,
+      revisions: repositories.pageReads,
+      markdown: () => rendererForSettings().markdown,
+    }),
     bases: createBaseService({
       repository: repositories.bases,
       pages: pageService,

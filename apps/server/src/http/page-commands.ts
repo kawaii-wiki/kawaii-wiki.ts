@@ -4,7 +4,7 @@
  * routes and the MCP tools both change pages through here.
  */
 import type { AppError, PageInput, Principal, RestrictionMap, Result } from '@kawaii-wiki/core'
-import { isPersonalPath, normalizePath, ok, spaceKeyOf } from '@kawaii-wiki/core'
+import { can, err, isPersonalPath, normalizePath, ok, spaceKeyOf } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
 import type { createCollabRuntime } from '../realtime/runtime.ts'
@@ -94,6 +94,11 @@ export const createPageCommands = (
 
   return {
     async create(input, principal) {
+      // Someone who may not write here gets the answer for that, whatever the text would do.
+      if (can(principal, 'page:create', { path: normalizePath(input.path) })) {
+        const problem = await services.syncedBlocks.refusal(principal, { pageId: '', content: input.content ?? '', previous: '' })
+        if (problem) return err(problem)
+      }
       const page = await services.pages.create(input, principal)
       if (!page.ok) return page
       return ok(await runPageWrite(pageWriteEffects, {
@@ -107,6 +112,13 @@ export const createPageCommands = (
     },
 
     async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
+      const current = patch.content === undefined ? undefined : valueIfOk(await services.pages.getByPath(path))
+      if (current && can(principal, 'page:update', { path: current.path }) && await services.pageAccess.canSee(principal, current)) {
+        const problem = await services.syncedBlocks.refusal(principal, {
+          pageId: current.id, content: patch.content!, previous: current.content, shared: collabSession !== undefined,
+        })
+        if (problem) return err(problem)
+      }
       const attempt = async () => {
         const previous = valueIfOk(await services.pages.getByPath(path))
         const base = previous
