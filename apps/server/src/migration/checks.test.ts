@@ -189,6 +189,37 @@ describe('what stops a release', () => {
 
     valueOf(await services.restrictions.remove(admin, 'docs/secret', true))
     expect(findingsOf(await checksOf(server, id))).toContain('blocker readable-by-more 2')
+    // The preview of a newer run looks at the wiki as it is, too.
+    const again = await cloudJob(server, { mapRestrictions: true }, false)
+    expect(findingsOf(await checksOf(server, again))).toContain('blocker readable-by-more 2')
+  }, TIMEOUT_MS)
+
+  test('a page imported in the open that the source has restricted since, although nothing new is written', async () => {
+    let isRestricted = false
+    const site = cloudSite()
+    const restricted = cloudSite({
+      answers: {
+        '/api/v2/pages/101/restriction-state': () => ({ state: 'VIEW_RESTRICTED' }),
+        '/api/v2/pages/101/permissions': () => ({
+          results: [{ operation: 'read', principal: { principalType: 'user', principalId: 'user-2' } }], _links: {},
+        }),
+      },
+    })
+    const server = await setup({
+      adapters: migrationAdapters,
+      fetcher: async (address, init) => await (isRestricted ? restricted : site).fetcher(address, init),
+    })
+    await cloudJob(server)
+    isRestricted = true
+    const id = await cloudJob(server, {}, false)
+    const preview = await checksOf(server, id)
+    // The guide and the picture on it, which anybody can still open.
+    expect(preview.findings.find(({ code }) => code === 'readable-by-more')).toMatchObject({ severity: 'blocker', count: 2 })
+    await run(server, id, 'apply')
+    expect(findingsOf(await checksOf(server, id))).toContain('blocker readable-by-more 2')
+
+    valueOf(await server.wiki.services.pages.remove('docs/guide', server.wiki.admin))
+    expect(findingsOf(await checksOf(server, id))).toContain('blocker readable-by-more 1')
   }, TIMEOUT_MS)
 
   test('a conflict that waits for a decision, and only when the job was told to wait', async () => {

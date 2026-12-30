@@ -16,6 +16,7 @@ import { createPlanner, KEPT_BY_REVIEW, RESTRICTION_MAPPED, STAGED_RESTRICTED } 
 import { identityIdOf, itemIdOf, originIdOf, parseJson, stableId, type JobOptions, type StagedAsset, type StagedPage } from './staged.ts'
 import { resultOf, type MigrationResult } from './summary.ts'
 import type { MigrationTarget } from './target.ts'
+import type { AssetView } from '../services/assets.ts'
 
 const BATCH = 200
 const LOOKUPS = 500
@@ -294,8 +295,16 @@ export const createInspection = (
 
     if (data.restricted) {
       total.restricted += 1
-      // What is not here at all is read by nobody.
-      if (isPresent && await checkRestriction(item, record, page, add)) total.guarded += 1
+      if (isPresent) {
+        // In the plan, what the job leaves alone is in the wiki already, and is looked at as it is.
+        const there = page ?? (!isResult && item.action === 'none' ? await target.pageById(item.targetId) : undefined)
+        if (await checkRestriction(item, record, there?.lifecycle === 'active' ? there : null, add)) total.guarded += 1
+      } else {
+        // What this job holds back may be here from an earlier import, as open as it was then.
+        const [origin] = await origins.find([originIdOf(source, item.externalId)])
+        const earlier = origin && await target.pageById(origin.targetId)
+        if (earlier?.lifecycle === 'active') await checkRestriction(item, record, earlier, add)
+      }
     }
 
     if (spaceReaders?.length && item.targetPath) {
@@ -306,6 +315,16 @@ export const createInspection = (
     }
   }
 
+  /** Whether somebody can open a file whom no restriction and no space keeps out. */
+  const isOpenFile = async ({ folder, storageName }: AssetView): Promise<boolean> => {
+    if (await target.isPrivatePlace(folder)) return false
+    // A file that pages show has their readers, and one that none shows has those of its folder.
+    const paths = await target.accessPaths(storageName)
+    const isOpenAt = async (path: string): Promise<boolean> =>
+      !await target.isPrivatePlace(path) && !(await target.restrictionsHolding(path)).length
+    return paths.length ? (await Promise.all(paths.map(isOpenAt))).includes(true) : true
+  }
+
   const inspectFile = async (
     item: MigrationItemSummary, record: MigrationItemRecord, data: StagedAsset, result: MigrationResult, add: (code: CheckCode) => void,
   ): Promise<void> => {
@@ -313,14 +332,20 @@ export const createInspection = (
     const isMine = isWritten && (result === 'created' || result === 'updated' || result === 'unchanged')
     total.bytes += item.size
     let isPresent = isMine
-    const asset = isResult && isMine ? await target.assetById(item.targetId) : null
+    const asset = isMine && (isResult || item.action === 'none') ? await target.assetById(item.targetId) : null
     if (isResult && isMine) {
       const { sha256 } = data.metadata ?? {}
       isPresent = asset !== null && asset.size === item.size
         && !(hashFiles && sha256 && await target.assetSha256(asset) !== sha256)
       if (!isPresent) add('file-missing')
     }
-    if (!isPresent) return
+    if (!isPresent) {
+      if (!data.restricted) return
+      const [origin] = await origins.find([originIdOf(source, item.externalId)])
+      const earlier = origin && await target.assetById(origin.targetId)
+      if (earlier && await isOpenFile(earlier)) add('readable-by-more')
+      return
+    }
     total.presentFiles += 1
     total.presentBytes += item.size
     if (!data.restricted) return
@@ -329,13 +354,7 @@ export const createInspection = (
       if (data.includedByAdmin && !await target.isPrivatePlace(await planner.folderPathOf(record))) add('readable-by-more')
       return
     }
-    if (await target.isPrivatePlace(asset.folder)) return
-    // A file that pages show has their readers, and one that none shows has those of its folder.
-    const paths = await target.accessPaths(asset.storageName)
-    const isOpenAt = async (path: string): Promise<boolean> =>
-      !await target.isPrivatePlace(path) && !(await target.restrictionsHolding(path)).length
-    const open = paths.length ? (await Promise.all(paths.map(isOpenAt))).includes(true) : true
-    if (open) add('readable-by-more')
+    if (await isOpenFile(asset)) add('readable-by-more')
   }
 
   const inspect = async (item: MigrationItemSummary): Promise<ItemInspection> => {
