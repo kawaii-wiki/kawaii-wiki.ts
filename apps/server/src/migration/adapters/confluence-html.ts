@@ -311,7 +311,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
         message: 'An HTML export holds what the person who made it could see. It has no labels, and says only on which day a page was written or changed. Exports of Confluence Cloud also leave out comments and blog posts.',
       },
       {
-        severity: 'warning', code: 'restrictions-unavailable',
+        severity: 'warning', code: allPagesOpen ? 'restrictions-assumed-open' : 'restrictions-unavailable',
         message: allPagesOpen
           ? 'An HTML export does not say who may see its pages. You confirmed that everyone who can read where they go may read all of them.'
           : 'An HTML export does not say who may see its pages, so every page counts as restricted.',

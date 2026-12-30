@@ -82,11 +82,11 @@ const xmlTime = (value: string) => value.replace('T', ' ').replace('Z', '')
 
 const xmlHistory = () => HISTORY.flatMap(({ version, title, body, by, at }) => [
   object(
-    'Page', `${200 + version}`, property('title', title), reference('originalVersion', 'Page', '101'), property('version', version),
+    'Page', `${210 + version}`, property('title', title), reference('originalVersion', 'Page', '101'), property('version', version),
     property('lastModificationDate', xmlTime(at)), reference('lastModifier', 'ConfluenceUserImpl', by), property('contentStatus', 'current'),
-    collection('bodyContents', 'BodyContent', [`9${200 + version}`]),
+    collection('bodyContents', 'BodyContent', [`9${210 + version}`]),
   ),
-  object('BodyContent', `9${200 + version}`, property('body', body), reference('content', 'Page', `${200 + version}`), property('bodyType', 2)),
+  object('BodyContent', `9${210 + version}`, property('body', body), reference('content', 'Page', `${210 + version}`), property('bodyType', 2)),
 ]).join('\n')
 
 const xmlComments = () => COMMENTS.flatMap((comment) => [

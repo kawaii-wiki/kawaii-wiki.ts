@@ -214,7 +214,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     if (isPersonalPath(pathPrefix)) return err(notPersonal('pathPrefix'))
     const restrictedSpace = input.restrictedSpace?.trim() ?? ''
     if (restrictedSpace && !await deps.target.isPrivateSpace(restrictedSpace)) {
-      return err(validationError('The space for restricted content must be a team space for members only, with no members', 'restrictedSpace'))
+      return err(validationError('The space for restricted content must be a team space for members only, and every member an administrator', 'restrictedSpace'))
     }
     return ok({
       pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus,

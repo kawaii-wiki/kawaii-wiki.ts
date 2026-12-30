@@ -63,7 +63,7 @@ export const inventory = (
     all.push({ severity: 'blocker', code: 'too-many-items', message: `The source has more than ${limits.items} pages and files. Import fewer spaces at a time.`, count: total })
   }
   if (restricted) {
-    all.push({ severity: 'info', code: 'restricted-pages', message: 'Some pages are restricted. They are held back until an administrator includes them.', count: restricted })
+    all.push({ severity: 'info', code: 'restricted-pages', message: 'Some pages are restricted. Without a space for restricted content, they are held back until an administrator includes them.', count: restricted })
   }
   if (counted.standIns) {
     all.push({
@@ -117,7 +117,7 @@ export const readersFinding = (readers: readonly SpaceReaders[]): MigrationFindi
     return who.length ? [`${spaceKey}: ${who.join('; ')}`] : []
   })
   return described.length
-    ? [{ severity: 'info', code: 'space-readers', message: `Who could view in Confluence — ${described.join(' | ')}` }]
+    ? [{ severity: 'info', code: 'space-readers', message: `Who could view in Confluence: ${described.join(' | ')}` }]
     : []
 }
 

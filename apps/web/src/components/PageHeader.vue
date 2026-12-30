@@ -363,10 +363,10 @@ watch(() => [props.page.path, canShare.value] as const, () => {
               <ul v-if="insights?.contributors.length" class="space-y-1">
                 <li
                   v-for="contributor in insights.contributors"
-                  :key="contributor.authorId ?? 'unknown'"
+                  :key="contributor.authorId ?? `name:${contributor.authorName}`"
                   class="flex items-center justify-between gap-3"
                 >
-                  <span class="min-w-0 truncate">{{ contributor.authorName }}</span>
+                  <span class="min-w-0 break-words">{{ contributor.imported ? t('nameFromSource', { name: contributor.authorName }) : contributor.authorName }}</span>
                   <span class="shrink-0 text-xs text-[var(--c-text-muted)]">
                     {{ t('contributorRevisions', { count: contributor.revisions }) }} · {{ formatDate(contributor.lastContributionAt) }}
                   </span>

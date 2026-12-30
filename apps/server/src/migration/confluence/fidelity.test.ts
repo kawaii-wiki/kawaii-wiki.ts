@@ -329,6 +329,25 @@ describe('what is private', () => {
     expect(JSON.parse(metadata)).toMatchObject({ restrictedUsers: 'Ren', restrictedGroups: 'hr', restrictedBy: '102' })
   }, TIMEOUT_MS)
 
+  test('only administrators may be in the space for restricted content', async () => {
+    const server = await setup()
+    server.db.$client.run("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('a1', 'admin@example.com', 'Admin', 'x', 'admin', 1)")
+    server.db.$client.run("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('e1', 'editor@example.com', 'Editor', 'x', 'editor', 1)")
+    const { spaces, authz } = server.wiki.services
+    const admin = await authz.renewed({ id: 'a1', role: 'admin' }, null)
+    const usable = async () => (await server.service.create({ adapter: 'confluence-xml', target: { restrictedSpace: 'vault' } }, server.wiki.admin)).ok
+    // As the web client makes it: whoever creates a space is in it.
+    valueOf(await spaces.create(admin, { name: 'Vault', key: 'vault', access: 'members' }))
+    expect((await spaces.members(admin, 'vault'))).toMatchObject({ ok: true, value: [{ subjectId: 'a1', role: 'full' }] })
+    expect(await usable()).toBe(true)
+    valueOf(await spaces.setMember(admin, 'vault', { subjectType: 'user', subjectId: 'e1' }, 'viewer'))
+    expect(await usable()).toBe(false)
+    valueOf(await spaces.removeMember(admin, 'vault', { subjectType: 'user', subjectId: 'e1' }))
+    // Who is in a group can change without anybody looking at the space.
+    valueOf(await spaces.setMember(admin, 'vault', { subjectType: 'group', subjectId: 'viewers' }, 'viewer'))
+    expect(await usable()).toBe(false)
+  }, TIMEOUT_MS)
+
   test('a space that was opened after the plan takes nothing restricted', async () => {
     const server = await setup()
     const vault = await privateSpace(server)

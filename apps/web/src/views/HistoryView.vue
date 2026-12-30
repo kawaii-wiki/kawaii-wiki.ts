@@ -38,6 +38,8 @@ const selectedIndex = computed(() =>
 const selectedRevision = computed(() =>
   selectedIndex.value >= 0 ? revisions.value[selectedIndex.value] : null,
 )
+const authorOf = ({ authorName, imported }: PageRevision): string | null =>
+  imported && authorName ? t('nameFromSource', { name: authorName }) : authorName
 const contentFor = (id: string | null): string =>
   id === 'current'
     ? page.value?.content ?? ''
@@ -138,7 +140,7 @@ watch(path, load, { immediate: true })
         >
           <div class="font-semibold">{{ revisionActionLabel(revision.action) }}</div>
           <div class="text-xs text-[var(--c-text-muted)]">
-            {{ formatDateTime(revision.createdAt) }}<span v-if="revision.authorName"> · {{ revision.authorName }}</span>
+            {{ formatDateTime(revision.createdAt) }}<span v-if="revision.authorName"> · {{ authorOf(revision) }}</span>
           </div>
           <div class="mt-1 text-xs font-mono text-[var(--c-text-muted)] truncate">/{{ revision.path }}</div>
         </button>
@@ -150,7 +152,7 @@ watch(path, load, { immediate: true })
           <div class="min-w-0">
             <h2 class="font-semibold truncate">{{ selectedRevision?.title ?? page?.title ?? t('currentPage') }}</h2>
             <p v-if="selectedRevision" class="text-xs text-[var(--c-text-muted)]">
-              {{ formatDateTime(selectedRevision.createdAt) }}<span v-if="selectedRevision.authorName"> · {{ t('byAuthor', { name: selectedRevision.authorName }) }}</span>
+              {{ formatDateTime(selectedRevision.createdAt) }}<span v-if="selectedRevision.authorName"> · {{ t('byAuthor', { name: authorOf(selectedRevision) }) }}</span>
             </p>
           </div>
           <div class="flex items-center gap-3 text-xs">
