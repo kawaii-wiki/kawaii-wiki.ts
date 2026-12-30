@@ -3,12 +3,12 @@
  * the services that the web client uses, so that revisions, links, search,
  * reviews and webhooks work for imported pages like for any other.
  */
-import type { AppError, PageInput, Principal, Result, SpaceMember } from '@kawaii-wiki/core'
+import type { AppError, PageInput, Principal, Result, RestrictionScope, SpaceMember } from '@kawaii-wiki/core'
 import { can, isClosedSpace, isPersonalPath, spaceKeyOf } from '@kawaii-wiki/core'
 import type { PageWriteEffects } from '../http/page-write.ts'
 import { pageAutomation, removedPagePayload } from '../http/page-write.ts'
 import { assetSnapshot } from '../http/representations.ts'
-import { isAtOrBelow } from '../repositories/page-restrictions.ts'
+import { isAtOrBelow, type PageRestrictionRecord } from '../repositories/page-restrictions.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { normalizeAssetFolder, thumbnailStorageName, type AssetView } from '../services/assets.ts'
 import type { Services } from '../services/index.ts'
@@ -89,6 +89,17 @@ export interface MigrationTarget {
   /** Whether the file is where an import with this folder put it. A space that is not open to the site keeps its files in a folder of its own. */
   isInFolder(asset: AssetView, folder: string): Promise<boolean>
   createAsset(asset: NewAsset, principal: Principal): Promise<Result<AssetView, AppError>>
+  /** Note that a page holds a file that its content names, so that the file has the readers of the page. */
+  attachAsset(assetId: string, pageId: string): Promise<void>
+  /** Whether there is a group with this key that a restriction can name. */
+  isGroup(key: string): Promise<boolean>
+  /** What stands at exactly this path. */
+  restrictionsAt(path: string): Promise<PageRestrictionRecord[]>
+  /** Everything that holds at this path, from above too. */
+  restrictionsHolding(path: string): Promise<PageRestrictionRecord[]>
+  /** Puts these in the place of what stands at the path. */
+  setRestrictions(path: string, restrictions: readonly PageRestrictionRecord[]): Promise<void>
+  isRestrictionInUse(path: string, scope: RestrictionScope, exceptPageId?: string): Promise<boolean>
   /** Moves the file to the trash. */
   trashAsset(id: string, principal: Principal): Promise<Result<AssetView | null, AppError>>
   announceAsset(action: 'uploaded' | 'deleted', asset: AssetView, jobId: string, eventId: string, principal: Principal): Promise<void>
@@ -201,6 +212,17 @@ export const createMigrationTarget = ({
         id, filename, storageName, folder, path, mime, size: bytes.byteLength, authorId: principal.id, isUnused: true,
       }, principal)
     },
+    attachAsset: (assetId, pageId) => services.assets.attach(assetId, pageId),
+    async isGroup(key) {
+      // Anonymous readers get into no restriction.
+      if (key === 'guests') return false
+      const groups = await services.authz.listGroups(await services.authz.systemPrincipal(READER.id))
+      return groups.ok && groups.value.some((group) => group.key === key)
+    },
+    restrictionsAt: (path) => services.restrictions.standingAt(path),
+    restrictionsHolding: (path) => services.restrictions.holdingAt(path),
+    setRestrictions: (path, restrictions) => services.restrictions.place(path, restrictions),
+    isRestrictionInUse: (path, scope, exceptPageId) => services.restrictions.isInUse(path, scope, exceptPageId),
     trashAsset: (id, principal) => services.assets.remove(id, principal),
     async announceAsset(action, asset, jobId, eventId, principal) {
       await publishAutomation({

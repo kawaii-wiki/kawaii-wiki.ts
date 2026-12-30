@@ -20,6 +20,12 @@ const props = defineProps<{
   property: BaseProperty | null
   /** Names for the ids among the values. */
   references: BaseReferences
+  /** Another list of actions than a button's: it has words of its own. */
+  heading?: string
+  explain?: string
+  tokenNames?: Partial<Record<ButtonToken, string>>
+  /** Whether the list may be empty. */
+  optional?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [config: Record<string, unknown>] }>()
 const { t } = useI18n()
@@ -84,6 +90,7 @@ const propertyOf = (id: string | undefined): BaseProperty | undefined => settabl
 const tokensFor = (property: BaseProperty | undefined): ButtonToken[] => property?.type === 'person' ? ['me']
   : property?.type === 'date' ? property.config.withTime ? ['today', 'now'] : ['today'] : []
 const tokenLabels = { today: 'baseTokenToday', now: 'baseTokenNow', me: 'baseTokenMe' } as const
+const tokenLabel = (token: ButtonToken): string => props.tokenNames?.[token] ?? t(tokenLabels[token])
 const setValue = (key: number) => (value: Json, _: Json, found?: BaseReferences): Promise<string | null> => {
   change(key, { value })
   if (found) {
@@ -110,15 +117,15 @@ const chosen = (event: Event): string => (event.target as HTMLSelectElement).val
 
 <template>
   <fieldset class="grid gap-3 text-sm">
-    <legend class="mb-1.5 font-medium">{{ t('baseButtonActions') }}</legend>
-    <p class="text-[var(--c-text-muted)]">{{ t('baseButtonExplain') }}</p>
+    <legend class="mb-1.5 font-medium">{{ heading ?? t('baseButtonActions') }}</legend>
+    <p class="text-[var(--c-text-muted)]">{{ explain ?? t('baseButtonExplain') }}</p>
     <div v-for="(action, index) in actions" :key="action.key" class="grid gap-2 rounded-md border border-[var(--c-border)] p-2" role="group" :aria-label="t('baseButtonAction', { number: index + 1 })">
       <div class="flex items-center gap-2">
         <select class="input min-w-0 flex-1" :value="action.type" :aria-label="t('baseButtonAction', { number: index + 1 })" @change="setType(action, chosen($event))">
           <option value="set" :disabled="!settable.length">{{ t('baseButtonSetValue') }}</option>
           <option value="add_row">{{ t('baseButtonAddRow') }}</option>
         </select>
-        <button v-if="actions.length > 1" class="btn-ghost" type="button" :aria-label="t('baseRemoveItem', { name: t('baseButtonAction', { number: index + 1 }) })" @click="actions = actions.filter(({ key }) => key !== action.key)">×</button>
+        <button v-if="optional || actions.length > 1" class="btn-ghost" type="button" :aria-label="t('baseRemoveItem', { name: t('baseButtonAction', { number: index + 1 }) })" @click="actions = actions.filter(({ key }) => key !== action.key)">×</button>
       </div>
 
       <template v-if="action.type === 'set'">
@@ -133,7 +140,7 @@ const chosen = (event: Event): string => (event.target as HTMLSelectElement).val
             <span>{{ t('baseButtonValue') }}</span>
             <select class="input" :value="action.token ?? ''" @change="change(action.key, { token: (chosen($event) || undefined) as ButtonToken | undefined, value: null })">
               <option value="">{{ t('baseButtonFixedValue') }}</option>
-              <option v-for="token in tokensFor(propertyOf(action.property))" :key="token" :value="token">{{ t(tokenLabels[token]) }}</option>
+              <option v-for="token in tokensFor(propertyOf(action.property))" :key="token" :value="token">{{ tokenLabel(token) }}</option>
             </select>
           </label>
           <div v-if="!action.token" class="rounded-md border border-[var(--c-border)]">

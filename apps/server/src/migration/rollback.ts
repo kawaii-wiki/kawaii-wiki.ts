@@ -2,13 +2,14 @@
  * Takes back what a job wrote, and only that. A page that people have changed,
  * commented on or linked to since then stays, and the report says so.
  */
-import type { AppError, Principal } from '@kawaii-wiki/core'
+import { isPersonalPath, type AppError, type Principal } from '@kawaii-wiki/core'
 import type { MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { Planner } from './plan.ts'
+import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
 import { parseJson, type PreviousPage, type StagedAsset } from './staged.ts'
 
@@ -25,6 +26,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   const { target, jobs, origins } = deps
   const work = createItemWork(run, deps)
   const imported = createImportedWork(run, deps, planner)
+  const restrictions = createRestrictionWork(run, deps)
 
   /** Null when the page is as this job left it, otherwise why it stays. A later job puts the version right when it is rolled back. */
   const whyKept = async (item: MigrationItemRecord, page: PageRecord): Promise<MigrationItemChanges | null> => {
@@ -115,9 +117,18 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
       return void await work.change(start, start.state === 'writing' ? NEVER_WRITTEN : { ...WITHDRAWN, reason: 'already-gone' })
     }
     if (asset) {
-      const { filename, folder } = parseJson<StagedAsset>(start.data)
-      if (asset.filename !== filename || !await target.isInFolder(asset, folder)) return void await work.change(start, keep('changed-here'))
-      if (await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)) return void await work.change(start, keep('in-use'))
+      const { filename, folder, heldByPage } = parseJson<StagedAsset>(start.data)
+      const isChanged = asset.filename !== filename || !await target.isInFolder(asset, folder)
+      const isShown = await target.isAssetUsed(asset)
+      const isMentioned = !isShown && await jobs.isFileMentioned(asset.id)
+      // A file that the restriction of its page kept from others loses that with the page. A mention restricts
+      // nothing, so where no page shows it and others could then open it, it is trashed, whatever was done to it.
+      const isExposed = Boolean(heldByPage) && !isShown && !isPersonalPath(asset.folder) && !await target.isPrivatePlace(asset.folder)
+      if (isChanged && !isExposed) return void await work.change(start, keep('changed-here'))
+      if (isShown || (isMentioned && !isExposed)) return void await work.change(start, keep('in-use'))
+      if (isExposed && (isChanged || isMentioned)) {
+        await run.log('warning', 'restricted-file-trashed', `Renamed, moved or mentioned here, but nothing would restrict it without its page, so it went to the trash: ${asset.filename}`)
+      }
     }
     const item = await work.change(start, { state: 'withdrawing' })
     if (asset) {
@@ -139,4 +150,9 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
   await work.each({ kind: 'page', states: ['skipped'] }, takeBackFromUnchanged, () => ({ message: 'Comments or versions that it added may be left.' }))
   await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
+  // Restrictions last: what they protect has to be gone first.
+  await work.each(
+    { kind: 'page' }, async (item) => { if (item.data) await restrictions.revert(item) },
+    () => ({ message: 'The restriction that it set may be left.' }),
+  )
 }

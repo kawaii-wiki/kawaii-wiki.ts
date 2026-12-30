@@ -31,6 +31,11 @@ export interface ContentTree {
   isRestricted(node: ContentNode): boolean
   /** The id of the page whose restrictions this one is under, itself or a parent; `?…` when that cannot be known. */
   restrictedBy(node: ContentNode): string | null
+  /**
+   * The node and everything above it, outermost first. Null when not everything
+   * above is there to be asked: something is missing, is a loop, or lies too deep.
+   */
+  chainOf(node: ContentNode): readonly ContentNode[] | null
   /** Whether the title of `other` may stand on the page of `node`: whoever may see that page may see `other`. */
   mayName(other: ContentNode, node: ContentNode): boolean
 }
@@ -137,6 +142,10 @@ export const createContentTree = (spaces: readonly Space[], nodes: readonly Cont
     rankOf: (node) => ranks.get(node.id) ?? 0,
     isRestricted: (node) => barrierOf(node) !== null,
     restrictedBy: barrierOf,
+    chainOf(node) {
+      const above = ancestors(node)
+      return (above[0] ?? node).parentId === undefined ? [...above, node] : null
+    },
     mayName(other, node) {
       const barrier = barrierOf(other)
       return barrier === null || barrier === barrierOf(node)

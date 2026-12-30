@@ -259,6 +259,7 @@ describe('import jobs', () => {
       ['GET', `${base}/items`], ['PATCH', `${base}/items/${item!.id}`, { included: false }], ['GET', `${base}/log`], ['GET', `${base}/log?format=text`],
       ['GET', `${base}/report`], ['GET', `${base}/report?format=html`],
       ['GET', '/api/admin/migration-identities'], ['PUT', '/api/admin/migration-identities/anyone', { userId: null }],
+      ['GET', '/api/admin/migration-groups'], ['PUT', '/api/admin/migration-groups/any', { groupKey: null }],
     ]
     for (const [method, path, body] of routes) {
       for (const token of [undefined, editor]) expect([path, (await request(app, method, path, token, body)).status]).toEqual([path, 403])

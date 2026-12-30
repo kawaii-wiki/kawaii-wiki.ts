@@ -4,11 +4,13 @@
  * https://developer.atlassian.com/server/confluence/rest/
  */
 import { err, ok, validationError } from '@kawaii-wiki/core'
-import type { ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory } from '../adapter.ts'
+import type { ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory, SourcePrincipal } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
 import { contentItems, namedAttachments, textSize, type EmitSettings } from '../confluence/emit.ts'
-import { MAX_COMMENTS, type Attachment, type Comment, type ContentNode, type PageData, type PageVersion, type Restriction, type Space } from '../confluence/model.ts'
+import {
+  MAX_COMMENTS, type Attachment, type Comment, type ContentNode, type OwnRestriction, type PageData, type PageVersion, type Restriction, type Space,
+} from '../confluence/model.ts'
 import {
   after, createRestClient, cursorPages, decodeCursor, encodeCursor, jsonOf, listOf, numberOr, offsetPages, parseSiteUrl,
   textOr, unknownAnswer, type Auth, type Json, type ListPage, type RestClient,
@@ -25,7 +27,8 @@ const API = '/rest/api'
 const CONTENT = `${API}/content`
 const NAMES = 100
 const TEXTS = 10
-const RESTRICTIONS = 'restrictions.read.restrictions.user,restrictions.read.restrictions.group'
+const RESTRICTIONS = 'restrictions.read.restrictions.user,restrictions.read.restrictions.group,'
+  + 'restrictions.update.restrictions.user,restrictions.update.restrictions.group'
 const TYPES = ['page', 'blogpost'] as const
 
 interface Options {
@@ -101,12 +104,29 @@ const nodeOf = (result: Json, type: (typeof TYPES)[number], spaceKey: string, ba
 /** A person as answers of this API describe one. */
 const personId = (user: unknown): string | undefined => textOr(jsonOf(user).userKey) ?? textOr(jsonOf(user).username)
 
-/** Who the view restrictions of a page name; nothing when it has none. */
-const principalsOf = (restrictions: unknown): Restriction | undefined => {
-  const lists = jsonOf(jsonOf(jsonOf(restrictions).read).restrictions)
-  const users = listOf(jsonOf(lists.user).results).flatMap((user) => textOr(user.displayName) ?? textOr(user.username) ?? textOr(user.userKey) ?? [])
-  const groups = listOf(jsonOf(lists.group).results).flatMap((group) => textOr(group.name) ?? [])
-  return users.length || groups.length ? { users, groups } : undefined
+/** Whom the restriction of one operation names; null when the answer does not say. */
+const namedBy = (restrictions: unknown, operation: 'read' | 'update'): SourcePrincipal[] | null => {
+  const lists = jsonOf(jsonOf(jsonOf(restrictions)[operation]).restrictions)
+  const users = jsonOf(lists.user).results
+  const groups = jsonOf(lists.group).results
+  if (!Array.isArray(users) || !Array.isArray(groups)) return null
+  return [
+    ...listOf(users).flatMap((user): SourcePrincipal[] => {
+      const key = personId(user)
+      const name = textOr(user.displayName) ?? textOr(user.username)
+      return key ? [{ kind: 'user', key, ...(name ? { name } : {}) }] : []
+    }),
+    ...listOf(groups).flatMap((group): SourcePrincipal[] => {
+      const name = textOr(group.name)
+      return name ? [{ kind: 'group', key: name, name }] : []
+    }),
+  ]
+}
+
+/** Who the view restrictions of a page name, for the report; nothing when it has none. */
+const principalsOf = (view: readonly SourcePrincipal[] = []): Restriction | undefined => {
+  const names = (kind: SourcePrincipal['kind']): string[] => view.flatMap((each) => (each.kind === kind ? each.name ?? each.key : []))
+  return view.length ? { users: names('user'), groups: names('group') } : undefined
 }
 
 const typeOf = (result: Json): (typeof TYPES)[number] | null => (result.type === 'page' || result.type === 'blogpost' ? result.type : null)
@@ -117,8 +137,8 @@ interface Site {
   readonly missing: readonly string[]
   /** Pages whose restrictions could not be read, and count as restricted. */
   readonly unknownRestrictions: number
-  /** Whom the restrictions of each page name. */
-  readonly principals: ReadonlyMap<string, Restriction>
+  /** The restrictions of each page that has any itself, and null where they cannot be known. */
+  readonly access: ReadonlyMap<string, OwnRestriction | null>
 }
 
 const readSite = async (client: RestClient, context: Context): Promise<Site> => {
@@ -133,7 +153,7 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
   const listings = await listingsOf(client, spaces)
   const nodes = new Map<string, ContentNode>()
   const above = new Map<string, readonly string[]>()
-  const principals = new Map<string, Restriction>()
+  const access = new Map<string, OwnRestriction | null>()
   let unknownRestrictions = 0
   for (const listing of listings) {
     const expand = `ancestors,extensions.position,history,${RESTRICTIONS}`
@@ -144,21 +164,30 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
         if (!type) continue
         const node = nodeOf(result, type, listing.space.key, options.base)
         let restricted = restrictedIn(result.restrictions)
-        let named = principalsOf(result.restrictions)
-        if (restricted === undefined) {
+        let view = namedBy(result.restrictions, 'read')
+        let edit = namedBy(result.restrictions, 'update')
+        if (restricted === undefined || !edit) {
           const answer = await client.get(`${CONTENT}/${encodeURIComponent(node.id)}/restriction/byOperation`, { expand: RESTRICTIONS }, [403, 404])
-          restricted = restrictedIn(answer)
-          named = principalsOf(answer)
-          if (restricted === undefined) unknownRestrictions += 1
+          if (restricted === undefined) {
+            restricted = restrictedIn(answer)
+            view = namedBy(answer, 'read')
+            if (restricted === undefined) unknownRestrictions += 1
+          }
+          edit ??= namedBy(answer, 'update')
         }
-        // Without the list of its ancestors, a page may lie below a restricted one.
-        if (type === 'page' && restricted === false && !Array.isArray(result.ancestors)) {
+        // Without the list of its ancestors, a page may lie below a restricted one, and below more of them than
+        // its own restriction says.
+        if (type === 'page' && !Array.isArray(result.ancestors)) {
+          if (restricted !== undefined) unknownRestrictions += 1
           restricted = undefined
-          unknownRestrictions += 1
         }
         // What cannot be known is treated as restricted.
         nodes.set(node.id, { ...node, restricted: restricted ?? true })
-        if (named) principals.set(node.id, named)
+        if (restricted === undefined) access.set(node.id, null)
+        // Where it cannot be said who may edit, nobody is named.
+        else if (restricted || !edit || edit.length) {
+          access.set(node.id, { ...(restricted ? { view: view ?? [] } : {}), ...(!edit || edit.length ? { edit: edit ?? [] } : {}) })
+        }
         above.set(node.id, listOf(result.ancestors).map((ancestor) => textOr(ancestor.id) ?? ''))
       }
     }
@@ -168,7 +197,7 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
     const node = nodes.get(id)!
     if (!node.restricted && ancestors.some((ancestor) => nodes.get(ancestor)?.restricted !== false)) nodes.set(id, { ...node, restricted: true })
   }
-  return { tree: createContentTree(spaces, [...nodes.values()]), listings, missing, unknownRestrictions, principals }
+  return { tree: createContentTree(spaces, [...nodes.values()]), listings, missing, unknownRestrictions, access }
 }
 
 const attachmentsOf = async (client: RestClient, options: Options, node: ContentNode): Promise<Attachment[]> => {
@@ -312,7 +341,17 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   await refuseUnknownVersion(client, options)
   const site = await readSite(client, context)
   const people = createPeople(client)
-  const settings: EmitSettings = { tree: site.tree, limits, base: options.base, jiraUrl: options.jiraUrl, userName: people.nameOf }
+  const readers = new Map<string, SourcePrincipal[]>()
+  for (const { spaceKey, groups } of await readersOf(client, options.spaces)) {
+    // The answer gives no keys for people here, so only groups can be connected.
+    const key = site.tree.spaces.find((space) => space.key.toLowerCase() === spaceKey.toLowerCase())?.key ?? spaceKey
+    readers.set(key, groups.map((name) => ({ kind: 'group', key: name, name })))
+  }
+  const settings: EmitSettings = {
+    tree: site.tree, limits, base: options.base, jiraUrl: options.jiraUrl, userName: people.nameOf,
+    restrictionsOf: (node) => site.access.get(node.id),
+    spaceReaders: (key) => readers.get(key),
+  }
   const start = decodeCursor(cursor)
 
   const dataOf = async (node: ContentNode, result: Json): Promise<PageData> => {
@@ -322,7 +361,7 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     const author = jsonOf(history.createdBy)
     if (typeof value === 'string') await people.learn(value)
     const number = numberOr(version.number)
-    const restriction = site.principals.get(node.id)
+    const restriction = principalsOf(site.access.get(node.id)?.view)
     return {
       body: typeof value === 'string' && value ? { format: 'storage', value } : null,
       authorId: people.note(author),

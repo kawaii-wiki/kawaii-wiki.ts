@@ -842,6 +842,70 @@ export const baseTemplates = sqliteTable(
   (t) => [index('base_templates_base_idx').on(t.baseId)],
 )
 
+/** A form view that is open for answers. Its fields are settings of the view. */
+export const baseForms = sqliteTable(
+  'base_forms',
+  {
+    viewId: text('view_id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    token: text('token').notNull().unique(),
+    audience: text('audience').notNull(),
+    /** Answers are written with their rights. */
+    ownerId: text('owner_id').notNull(),
+    /** What the settings of the view were when they opened it. */
+    approved: text('approved').notNull(),
+    submissions: integer('submissions').notNull(),
+    maxSubmissions: integer('max_submissions').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('base_forms_base_idx').on(t.baseId)],
+)
+
+export const baseAutomations = sqliteTable(
+  'base_automations',
+  {
+    id: text('id').primaryKey(),
+    baseId: text('base_id').notNull(),
+    name: text('name').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    config: text('config').notNull(),
+    /** It acts with their rights. */
+    ownerId: text('owner_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('base_automations_base_idx').on(t.baseId)],
+)
+
+export const baseAutomationRuns = sqliteTable(
+  'base_automation_runs',
+  {
+    id: text('id').primaryKey(),
+    automationId: text('automation_id').notNull(),
+    baseId: text('base_id').notNull(),
+    rowId: text('row_id').notNull(),
+    actorId: text('actor_id'),
+    /** The change by a person that it goes back to, and the automations that ran since. */
+    originId: text('origin_id').notNull(),
+    chain: text('chain').notNull(),
+    status: text('status').notNull(),
+    attempts: integer('attempts').notNull(),
+    /** How many of the actions are done, so that a retry does not do them again. */
+    done: integer('done').notNull(),
+    nextAttemptAt: integer('next_attempt_at'),
+    errorKind: text('error_kind'),
+    error: text('error'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [
+    index('base_automation_runs_base_idx').on(t.baseId, t.createdAt),
+    index('base_automation_runs_due_idx').on(t.nextAttemptAt),
+    index('base_automation_runs_origin_idx').on(t.originId),
+  ],
+)
+
 export const searchOutbox = sqliteTable(
   'search_outbox',
   {
@@ -1116,6 +1180,21 @@ export const externalIdentities = sqliteTable(
     name: text('name').notNull(),
     deactivated: integer('deactivated', { mode: 'boolean' }).notNull(),
     userId: text('user_id'),
+    mappedBy: text('mapped_by'),
+    mappedAt: integer('mapped_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+)
+
+/** Groups of another system that restrictions name. `groupKey` is set only by an administrator. */
+export const externalGroups = sqliteTable(
+  'external_groups',
+  {
+    id: text('id').primaryKey(),
+    site: text('site').notNull(),
+    externalId: text('external_id').notNull(),
+    name: text('name').notNull(),
+    groupKey: text('group_key'),
     mappedBy: text('mapped_by'),
     mappedAt: integer('mapped_at'),
     createdAt: integer('created_at').notNull(),

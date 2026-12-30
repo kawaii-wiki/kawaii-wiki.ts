@@ -28,6 +28,7 @@ import { createSqliteAssetTextRepository } from './asset-texts.ts'
 import { createSqliteAttachmentSearchRepository } from './attachment-search.ts'
 import { createSqliteSettingsRepository } from './settings.ts'
 import { createSqliteBaseRepository } from './bases.ts'
+import { createSqliteBaseFlowRepository } from './base-flows.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
 import { createSqliteReviewRepository } from './reviews.ts'
 import { createSqliteSpaceRepository } from './spaces.ts'
@@ -70,6 +71,7 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   settings: createSqliteSettingsRepository(db),
   pageReads: createSqlitePageReadRepository(db),
   bases: createSqliteBaseRepository(db),
+  baseFlows: createSqliteBaseFlowRepository(db),
   reviews: createSqliteReviewRepository(db),
   spaces: createSqliteSpaceRepository(db),
 })
