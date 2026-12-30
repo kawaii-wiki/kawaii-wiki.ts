@@ -87,9 +87,15 @@ export interface RestoreScope {
   readonly everything?: boolean
 }
 
+/** Why a restore of less than the whole site leaves a Base alone. */
+export const lockedAgainstRestore = (): AppError => conflict('This Base is locked; unlock it before you restore it')
+
 export interface BaseBackupService {
-  /** The Bases of these pages, with the rows and views that belong to them. */
-  export(reader: Principal | null, pages: readonly Pick<PageRecord, 'id' | 'path'>[]): Promise<BackedUpBase[]>
+  /**
+   * The Bases of these pages, with the rows and views that belong to them. Templates go along only where the
+   * reader may add rows, unless the file is of the `wholeSite`, which takes all of them.
+   */
+  export(reader: Principal | null, pages: readonly Pick<PageRecord, 'id' | 'path'>[], options?: { readonly wholeSite?: boolean }): Promise<BackedUpBase[]>
   /**
    * Replaces the Base with this id, or creates it. `pathOf` tells the path of a page by the id it had in the
    * backup. What the backup cannot tell stays as it is: links to pages that it does not carry, relations with
@@ -98,6 +104,8 @@ export interface BaseBackupService {
   restore(principal: Principal | null, backup: BackedUpBase, pathOf: (oldId: string) => string | undefined, scope?: RestoreScope): Promise<Result<RestoredBase, AppError>>
   /** The path of the page that the Base with this id belongs to, or null when there is none. */
   homeOf(id: string): Promise<string | null>
+  /** Whether there is a Base with this id that is locked. */
+  isLocked(id: string): Promise<boolean>
 }
 
 /** Whether the links of a relation are stored under this property, not under the one on the other side. */
@@ -118,7 +126,11 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       return base ? (await repository.findPages([base.pageId]))[0]?.path ?? '' : null
     },
 
-    async export(reader, exported) {
+    async isLocked(id) {
+      return (await repository.findSettings(id))?.locked === true && await repository.find(id) !== null
+    },
+
+    async export(reader, exported, { wholeSite = false } = {}) {
       const paths = new Map(exported.map(({ id, path }) => [id, path]))
       const backups: BackedUpBase[] = []
       for (const base of await repository.list()) {
@@ -137,9 +149,11 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
           values.set(rowId, row)
           row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
         }
-        // Templates are for those who may add rows, and so are their copies.
+        // Templates are for those who may add rows, and so are their copies. A backup of the whole site is not a
+        // copy for its maker: it has to bring back everything, also what they may not edit.
         const settings = await repository.findSettings(base.id)
-        const stored = can(reader, 'page:update', { path: page }) ? await repository.listTemplates(base.id) : []
+        const takesTemplates = wholeSite || can(reader, 'page:update', { path: page })
+        const stored = takesTemplates ? await repository.listTemplates(base.id) : []
         const templates = stored.map((template) => ({ ...template, values: JSON.parse(template.cells) as Record<string, Json> }))
         const paged = properties.filter(namesPages)
         const linkedIds = [...new Set(templates.flatMap(({ values }) => paged.flatMap(({ id }) => (values[id] ?? []) as string[])))]
@@ -151,7 +165,8 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         }))
         backups.push({
           locked: settings?.locked ?? false,
-          defaultTemplate: templates.some(({ id }) => id === settings?.defaultTemplate) ? settings!.defaultTemplate : null,
+          // Where the templates are left out, the file says nothing about the default, so a restore keeps the one that is there.
+          ...(takesTemplates ? { defaultTemplate: templates.some(({ id }) => id === settings?.defaultTemplate) ? settings!.defaultTemplate : null } : {}),
           templates: templates.map(({ id, name, title, content, values }) => ({ id, name, title, content, values: carriedValues(values) })),
           id: base.id, page, name: base.name, description: base.description, kind: base.kind, lifecycle: base.lifecycle, createdAt: base.createdAt,
           properties,
@@ -208,7 +223,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const existing = await repository.find(backup.id)
       const settings = await repository.findSettings(backup.id)
       const everything = scope.everything === true
-      if (existing && settings?.locked && !everything) return err(conflict('This Base is locked; unlock it before you restore it'))
+      if (existing && settings?.locked && !everything) return err(lockedAgainstRestore())
       const templates = backup.templates ?? []
       const templateIds = templates.map(({ id }) => id)
       if (templates.length > TEMPLATE_LIMITS.templates || new Set(templateIds).size !== templateIds.length

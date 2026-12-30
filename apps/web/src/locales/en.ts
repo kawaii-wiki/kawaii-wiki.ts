@@ -2179,6 +2179,7 @@ export const en = {
   baseDateGroups: 'Group dates by',
   baseByDay: 'Day',
   baseByWeek: 'Week',
+  baseWeekOf: 'Week of {day}',
   baseByMonth: 'Month',
   baseByQuarter: 'Quarter',
   baseByYear: 'Year',

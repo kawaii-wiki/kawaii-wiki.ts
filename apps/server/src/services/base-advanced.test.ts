@@ -114,6 +114,30 @@ test('a locked Base keeps its properties and shared views, also through the API'
   expect(await failure(create(tasks.id, 'Extra', 'text'))).toBe('ok')
 })
 
+test('a change that is refused does not unlock a Base or change its default', async () => {
+  const { bases, tasks, detail, changes } = await setup()
+  const { template } = value(await bases.saveTemplate(editor, tasks.id, null, { name: 'Weekly' }))
+  value(await bases.update(editor, tasks.id, { locked: true }))
+  const said = changes.length
+  expect(await failure(bases.update(editor, tasks.id, { locked: false, name: ' ', defaultTemplate: template.id }))).toStartWith('validation')
+  expect(await detail(tasks.id)).toMatchObject({ locked: true, defaultTemplate: null })
+  expect(changes).toHaveLength(said)
+})
+
+test('a check of an import into a locked Base says which options it cannot add', async () => {
+  const { bases, tasks, property, id, read } = await setup()
+  const kind = await property(tasks.id, 'Kind', 'select', { options: [{ id: 'task', name: 'Task', color: 'blue' }] })
+  value(await bases.update(editor, tasks.id, { locked: true }))
+  const file = { columns: ['title', kind.id], rows: [['Fix', 'Bug'], ['Do', 'Task']] }
+  const check = value(await bases.importCsv(editor, tasks.id, { ...file, dryRun: true }))
+  expect(check).toMatchObject({ created: 2, newOptions: [[], []], problems: [{ row: 1, column: 1, text: 'Bug', message: '"Kind" needs one of its options' }] })
+  // Nothing that the check promised is missing afterwards: the rows are made, without the value that cannot be.
+  const imported = value(await bases.importCsv(editor, tasks.id, file))
+  expect(imported).toMatchObject({ created: 2, problemCount: 1 })
+  expect(await Promise.all(imported.pages.map(async (page) => Object.keys(await read(tasks.id, page.id))))).toEqual([[], ['Kind']])
+  expect(await id(tasks.id, 'Kind')).toBe(kind.id)
+})
+
 test('new rows start from a template, and what is given to them comes first', async () => {
   const { bases, tasks, detail, id, byName, add, read, changes } = await setup()
   const values = await byName(tasks.id, { Notes: 'From the template', Done: true })

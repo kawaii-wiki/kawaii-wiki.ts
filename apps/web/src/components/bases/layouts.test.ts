@@ -123,4 +123,13 @@ describe('layouts', () => {
     expect(counted.findAll('tbody td').map((cell) => cell.text())).toEqual(['3', '1'])
     expect(counted.find('[role="img"]').exists()).toBe(true)
   })
+
+  test('a chart and a list name a group of dates by how long it is', () => {
+    const groups = [{ key: '2026-12-01', total: 1, rows: [rows[0]!], cursor: null, aggregates: [] }]
+    const state = stateWith('chart', { groupBy: ['due'], groupDates: 'month' }, { groups } as unknown as Partial<BaseQueryAnswer>)
+    expect(mount(BaseChart, { props: { state } }).get('tbody th').text()).toBe('December 2026')
+    const list = mount(BaseCards, { props: { state: stateWith('list', { groupBy: ['due'], groupDates: 'year' }, { groups } as unknown as Partial<BaseQueryAnswer>), layout: 'list' } })
+    expect(list.text()).toContain('2026')
+    expect(list.text()).not.toContain('Dec 1, 2026')
+  })
 })

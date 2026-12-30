@@ -339,8 +339,13 @@ export interface BaseService {
   /** Creates a template, or with `templateId` changes it. */
   saveTemplate(principal: Principal | null, id: string, templateId: string | null, input: TemplateInput): Promise<Result<{ template: BaseTemplate; references: BaseReferences }, AppError>>
   removeTemplate(principal: Principal | null, id: string, templateId: string): Promise<Result<{ id: string }, AppError>>
-  /** Does what the button of a row says, with the rights of the one who presses it. */
-  pressButton(principal: Principal | null, id: string, rowId: string, propertyId: string): Promise<Result<{ row: BaseRowView; references: BaseReferences; created: readonly PressedRow[]; pages: readonly PageRecord[] }, AppError>>
+  /**
+   * Does what the button of a row says, with the rights of the one who presses it. `made` hears of each new row
+   * at once: a later action can still fail, and the rows before it stay.
+   */
+  pressButton(
+    principal: Principal | null, id: string, rowId: string, propertyId: string, made?: (page: PageRecord) => Promise<void>,
+  ): Promise<Result<{ row: BaseRowView; references: BaseReferences; created: readonly PressedRow[] }, AppError>>
   /** The rows that a query finds, in its order, as a file. Groups and totals are left out. */
   exportCsv(principal: Principal | null, id: string, input: BaseQueryInput & { readonly columns?: readonly string[] }): Promise<Result<CsvExport, AppError>>
   /** Creates a row for each row of a file, or says what would become of it. */
@@ -1350,13 +1355,14 @@ export const createBaseService = ({
       if (patch.defaultTemplate && !(await repository.listTemplates(id)).some((template) => template.id === patch.defaultTemplate)) {
         refuse(notFound('Template not found'))
       }
-      if (patch.locked !== undefined || patch.defaultTemplate !== undefined) await repository.saveSettings(settings)
       const changes = {
         ...(patch.name === undefined ? {} : { name: cleanName(patch.name, 'name') }),
         ...(patch.description === undefined ? {} : { description: patch.description.trim().slice(0, BASE_LIMITS.description) }),
         ...(patch.kind === undefined ? {} : { kind: patch.kind }),
         ...(patch.lifecycle === undefined ? {} : { lifecycle: patch.lifecycle }),
       }
+      // Nothing is written before all of it is checked: a refused change must not unlock the Base.
+      if (patch.locked !== undefined || patch.defaultTemplate !== undefined) await repository.saveSettings(settings)
       await repository.update(id, { ...changes, updatedAt: Date.now() })
       const before = Object.fromEntries(Object.keys(changes).map((key) => [key, opened.base[key as keyof typeof changes]]))
       const changed = (['locked', 'defaultTemplate'] as const).filter((key) => patch[key] !== undefined)
@@ -1696,7 +1702,7 @@ export const createBaseService = ({
       return { id: templateId }
     }),
 
-    pressButton: (principal, id, rowId, propertyId) => attempt(async () => {
+    pressButton: (principal, id, rowId, propertyId, made) => attempt(async () => {
       const opened = await open(principal, id)
       const entry = await openRow(principal, opened, rowId)
       const button = opened.properties.find((property) => property.id === propertyId && isActionType(property.type)) ?? refuse(notFound('Property not found'))
@@ -1704,14 +1710,19 @@ export const createBaseService = ({
       const plan = await planPress(buttons, principal, opened, entry, button, timeZone())
       if (Object.keys(plan.values).length) need(await service.updateRow(principal, id, rowId, { values: plan.values }))
       const created: PressedRow[] = []
-      const made: PageRecord[] = []
-      for (const row of plan.rows) {
-        const { page } = await addRowTo(principal, row.base, { title: row.title, values: row.values, ...(row.template === undefined ? {} : { template: row.template }) })
-        created.push({ base: row.base, id: page.id, path: page.path, title: page.title })
-        made.push(page)
+      try {
+        for (const row of plan.rows) {
+          const { page } = await addRowTo(principal, row.base, { title: row.title, values: row.values, ...(row.template === undefined ? {} : { template: row.template }) })
+          created.push({ base: row.base, id: page.id, path: page.path, title: page.title })
+          await made?.(page)
+        }
+      } finally {
+        // Also after a later action failed: what was done until then stays, and the log says so.
+        if (created.length || Object.keys(plan.values).length) {
+          await report(principal, opened, 'base.button.run', { propertyId, button: button.name, rows: created.length }, entry)
+        }
       }
-      await report(principal, opened, 'base.button.run', { propertyId, button: button.name, rows: created.length }, entry)
-      return { ...await showRow(principal, await open(principal, id), rowId), created, pages: made }
+      return { ...await showRow(principal, await open(principal, id), rowId), created }
     }),
 
     exportCsv: (principal, id, { columns, ...input }) => attempt(async () => {
@@ -1752,7 +1763,7 @@ export const createBaseService = ({
       const opened = await openForEditing(principal, id)
       const origin = { source: 'csv', ...(input.importId ? { importId: input.importId } : {}) }
       const result = need(await importBaseCsv(
-        { name: opened.base.name, properties: opened.properties, timeZone: timeZone() },
+        { name: opened.base.name, properties: opened.properties, timeZone: timeZone(), locked: opened.settings.locked },
         input,
         async (types) => await importLookup(principal, types),
         async (row) => await attempt(async () => {

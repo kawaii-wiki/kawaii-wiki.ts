@@ -27,7 +27,7 @@ const points = computed(() => {
     const text = total.value
       ? aggregateText(measured.value ?? property, total.value.function, value)
       : numberText(item.total, { numberFormat: 'comma' })
-    return { key: String(item.key), label: groupText(property, item.key, props.state.references.value), value, text }
+    return { key: String(item.key), label: groupText(property, item.key, props.state.references.value, config.value.groupDates), value, text }
   })
 })
 /** The lengths are measured from zero, also where some numbers are below it. */

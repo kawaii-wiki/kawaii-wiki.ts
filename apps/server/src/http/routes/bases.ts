@@ -221,15 +221,16 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
     .post('/api/bases/:id/rows/:rowId/buttons/:propertyId', async ({ params, body, services, principal, request, server }) => {
       enforceBaseLimit('button', request, server, principal)
       const press = async () => {
-        const result = await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId)
-        if (!result.ok) return result
-        const { pages, ...answer } = result.value
-        for (const page of pages) {
+        let made = 0
+        const result = await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId, async (page) => {
+          made += 1
           await runPageWrite(pageWriteEffects, {
             action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'button', base: params.id }, automationType: 'page.created',
           })
-        }
-        return { ok: true as const, value: answer }
+        })
+        // Rows that were made stay. Thrown, the refusal leaves the requestId taken, so that sending it again makes none twice.
+        if (!result.ok && made) throw new HttpError(result.error)
+        return result
       }
       if (!body.requestId || !principal) return unwrap(await press())
       let answer: Extract<Awaited<ReturnType<typeof press>>, { ok: true }>['value'] | undefined

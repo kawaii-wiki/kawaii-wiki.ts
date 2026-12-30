@@ -50,7 +50,7 @@ const sections = computed<Section[]>(() => {
 const groupProperty = (depth: number): BaseProperty | undefined => properties.value.find(({ id }) => id === config.value.groupBy?.[depth])
 const groupLabel = (section: Section): string => {
   const property = groupProperty(section.depth)
-  return property ? groupText(property, section.group!.key, props.state.references.value) : ''
+  return property ? groupText(property, section.group!.key, props.state.references.value, props.state.config.value.groupDates) : ''
 }
 const closed = ref(new Set<string>())
 const toggleGroup = (key: string): void => {

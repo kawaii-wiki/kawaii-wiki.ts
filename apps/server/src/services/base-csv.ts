@@ -115,6 +115,8 @@ export interface BaseCsvContext {
   readonly name: string
   readonly properties: readonly BaseProperty[]
   readonly timeZone: string
+  /** Whether the properties stay as they are, so that no option can be added for an import. */
+  readonly locked?: boolean
 }
 
 export const exportBaseCsv = (
@@ -139,7 +141,7 @@ export const exportBaseCsv = (
 
 /** Reads the rows of a file and hands each one that has a title to `create`. */
 export const importBaseCsv = async (
-  { properties, timeZone }: BaseCsvContext,
+  { properties, timeZone, locked = false }: BaseCsvContext,
   input: CsvImportInput,
   lookup: (types: ReadonlySet<string>) => Promise<ImportLookup>,
   create: (row: NewCsvRow) => Promise<Result<PageRecord, AppError>>,
@@ -182,9 +184,10 @@ export const importBaseCsv = async (
           complain({ row, column, text: cell, message: `"${target.name}" needs ${reading.error}` })
           continue
         }
-        for (const name of reading.value.newOptions) newOptions[column]!.add(name)
+        if (!locked) for (const name of reading.value.newOptions) newOptions[column]!.add(name)
         // Options are added before the rows are created, so one that is missing now was removed in the meantime.
-        if (!dryRun && reading.value.newOptions.length) complain({ row, column, text: cell, message: `"${target.name}" needs ${target.type === 'multi_select' ? 'some' : 'one'} of its options` })
+        // A locked Base gets none, which the check says already.
+        if ((!dryRun || locked) && reading.value.newOptions.length) complain({ row, column, text: cell, message: `"${target.name}" needs ${target.type === 'multi_select' ? 'some' : 'one'} of its options` })
         values[target.id] = dryRun ? reading.value.value : await names.settle(target, reading.value.value)
       }
     }

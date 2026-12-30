@@ -30,7 +30,7 @@ const sections = computed<Section[]>(() => {
   const flatten = (groups: readonly BaseRowGroup[], path: readonly (string | null)[], labels: readonly string[]): Section[] => groups.flatMap((group) => {
     const here = [...path, group.key]
     const property = properties.value.find(({ id }) => id === config.value.groupBy?.[path.length])
-    const names = [...labels, property ? groupText(property, group.key, props.state.references.value) : '']
+    const names = [...labels, property ? groupText(property, group.key, props.state.references.value, props.state.config.value.groupDates) : '']
     return group.groups
       ? flatten(group.groups, here, names)
       : [{ key: JSON.stringify(here), path: here, label: names.join(' / '), group, rows: group.rows }]

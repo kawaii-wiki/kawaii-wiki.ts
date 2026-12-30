@@ -2178,6 +2178,7 @@ export const ja = {
   baseDateGroups: '日付をまとめる単位',
   baseByDay: '日',
   baseByWeek: '週',
+  baseWeekOf: '{day}の週',
   baseByMonth: '月',
   baseByQuarter: '四半期',
   baseByYear: '年',

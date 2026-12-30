@@ -19,7 +19,7 @@ const property = computed<BaseProperty | undefined>(() => properties.value.find(
 const groups = computed<readonly BaseRowGroup[]>(() => props.state.answer.value?.groups ?? [])
 const shown = computed(() => orderedColumns(properties.value, props.state.config.value).filter(({ property: item, hidden }) => !hidden && item.id !== property.value?.id).map(({ property: item }) => item))
 const canEdit = computed(() => props.state.canEditView.value)
-const labelOf = (key: string | null): string => property.value ? groupText(property.value, key, props.state.references.value) : ''
+const labelOf = (key: string | null): string => property.value ? groupText(property.value, key, props.state.references.value, props.state.config.value.groupDates) : ''
 const colorOf = (key: string | null): string | undefined => property.value?.config.options?.find(({ id }) => id === key)?.color
 const filled = (row: BaseRowView): BaseProperty[] => shown.value.filter((item) => item.type === 'button' || row.errors?.[item.id] || valueLabel(item, valueIn(row, item), props.state.references.value) !== '')
 

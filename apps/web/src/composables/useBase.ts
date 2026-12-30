@@ -378,7 +378,8 @@ export const useBase = (source: () => BaseSource) => {
     const current = base.value
     if (!current) return
     const pressed = await attempt(() => Api.bases.pressButton(current.id, rowId, property.id, newId()))
-    if (!pressed) return
+    // An action can fail after others were carried out, so the rows are read again.
+    if (!pressed) return scheduleReload(0)
     accept(pressed)
     toast.success(pressed.created.length
       ? t('baseButtonAdded', { name: property.name, count: pressed.created.length })

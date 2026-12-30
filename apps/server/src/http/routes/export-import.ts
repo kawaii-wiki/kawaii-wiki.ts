@@ -29,7 +29,7 @@ import type { AssetView } from '../../services/assets.ts'
 import type { Services } from '../../services/index.ts'
 import { replaceMissingSpaceAdmins } from './spaces.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
-import type { RestoredBase } from '../../services/base-backup.ts'
+import { lockedAgainstRestore, type RestoredBase } from '../../services/base-backup.ts'
 import { exportOrigins, importOrigins } from '../../migration/origin-transfer.ts'
 import type { ContentOriginRepository } from '../../repositories/migrations.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
@@ -112,7 +112,9 @@ export const createExportImportRoutes = ({
   consumeRealtimeTicket,
   contentOrigins,
 }: ExportImportRoutesContext) => {
-  const manifestOf = async (services: Services, principal: Principal | null, pages: readonly PageRecord[], assets: readonly AssetView[]) => {
+  const manifestOf = async (
+    services: Services, principal: Principal | null, pages: readonly PageRecord[], assets: readonly AssetView[], options?: { readonly wholeSite?: boolean },
+  ) => {
     const reviews = await services.reviews.exportFor(pages, publicOrigin)
     const comments = await services.comments.exportAll()
     return {
@@ -142,7 +144,7 @@ export const createExportImportRoutes = ({
         comments: comments.get(page.id) ?? [],
       })),
       assets: assets.map((asset) => ({ ...asset, archivePath: `assets/${asset.storageName}` })),
-      bases: await services.baseBackup.export(principal, pages),
+      bases: await services.baseBackup.export(principal, pages, options),
     }
   }
 
@@ -227,10 +229,12 @@ export const createExportImportRoutes = ({
     const paths = new Map(pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
     const carried = new Set(pages.map(({ path }) => path))
     // What becomes of each Base is decided first: a relation is restored as the Bases on both its sides are.
-    const plans: ('refused' | 'kept' | 'restore')[] = []
+    const plans: ('refused' | 'kept' | 'locked' | 'restore')[] = []
     for (const base of bases) {
       plans.push(mayRestore !== 'site' && !await mayRestore(base) ? 'refused'
-        : conflictPolicy === 'skip' && await services.baseBackup.homeOf(base.id) !== null ? 'kept' : 'restore')
+        : conflictPolicy === 'skip' && await services.baseBackup.homeOf(base.id) !== null ? 'kept'
+          // A locked Base stays as it is, so the others must be restored as beside one that the file does not hold.
+          : mayRestore !== 'site' && await services.baseBackup.isLocked(base.id) ? 'locked' : 'restore')
     }
     const scope = {
       bases: bases.filter((_, index) => plans[index] === 'restore'), carries: (path: string) => carried.has(path), everything: mayRestore === 'site',
@@ -242,6 +246,8 @@ export const createExportImportRoutes = ({
         results.push({ id, name, ok: false, error: forbidden('This Base belongs to a page that you cannot change here').message })
       } else if (plans[index] === 'kept') {
         results.push({ id, name, ok: true })
+      } else if (plans[index] === 'locked') {
+        results.push({ id, name, ok: false, error: lockedAgainstRestore().message })
       } else {
         const restored = await services.baseBackup.restore(principal, base, (oldId) => paths.get(oldId), scope)
         results.push({ id, name, ...(restored.ok ? { ok: true, ...restored.value } : { ok: false, error: restored.error.message }) })
@@ -310,7 +316,7 @@ export const createExportImportRoutes = ({
           owners: spaces.filter(({ type }) => type === 'personal').map(({ ownerId }) => ownerId),
         })
       }
-      const exported = await manifestOf(services, principal, pages, unwrap(await services.assets.backup(principal, { personal })))
+      const exported = await manifestOf(services, principal, pages, unwrap(await services.assets.backup(principal, { personal })), { wholeSite: true })
       const origins = await exportOrigins(contentOrigins, pages)
       const manifest = {
         ...exported,
