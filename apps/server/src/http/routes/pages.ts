@@ -6,6 +6,7 @@ import {
   notFound,
   parseJsonStringArray,
   type Principal,
+  restrictionsAt,
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import type { PageSummary } from '../../services/pages.ts'
@@ -53,6 +54,12 @@ const madeInSight = (services: Services, principal: Principal | null) =>
 const shareTokenAuditId = (token: string): string =>
   createHash('sha256').update(token).digest('hex').slice(0, 12)
 
+/** Marks the pages that a restriction holds on, in a list of pages that the reader can see anyway. */
+const markRestricted = async <T extends { readonly path: string }>(services: Services, listed: readonly T[]): Promise<Array<T & { restricted?: true }>> => {
+  const { restrictions } = await services.authz.policy()
+  return listed.map((page) => restrictionsAt(page.path, restrictions).length ? { ...page, restricted: true as const } : page)
+}
+
 /** Pages that a link to them must not give away: to this reader, such a link leads nowhere. */
 const hiddenPaths = async (services: Services, principal: Principal | null): Promise<Set<string>> => {
   const policy = principal?.policy ?? await services.authz.policy()
@@ -99,7 +106,7 @@ export const createPageRoutes = ({
         listed = await listedPages(services, principal, query.fields)
       }
       const result = pageOf(listed, query.limit, query.offset)
-      return { pages: result.items, total: result.total, limit: result.limit, offset: result.offset }
+      return { pages: await markRestricted(services, result.items), total: result.total, limit: result.limit, offset: result.offset }
     }, {
       query: t.Object({
         limit: t.Optional(t.Numeric()),
@@ -360,6 +367,7 @@ export const createPageRoutes = ({
       async ({ query, services, principal }) => ({
         share: unwrap(await services.shares.activeForPath(query.path, principal)),
         openedBy: unwrap(await services.shares.openedBy(query.path, principal)),
+        blockedBy: unwrap(await services.shares.blockedBy(query.path, principal)),
       }),
       { query: t.Object({ path: t.String() }) },
     )

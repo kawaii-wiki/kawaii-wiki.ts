@@ -244,7 +244,8 @@ export const createServiceLayer = (
   const users = createUserService(repositories.users)
   const apiKeys = createApiKeyService(repositories.apiKeys, authz)
   const shares = createPageShareService(repositories.pageShares, {
-    allowsSharing: async (path) => settings.public().publicSharing && await spaces.allowsSharing(path),
+    siteAllowsSharing: () => settings.public().publicSharing,
+    spaceAllowsSharing: spaces.allowsSharing,
     policy: authz.policy,
     principalOf: async (actorId) => {
       if (actorId.startsWith('api-key:')) return apiKeys.principalFor(actorId.slice('api-key:'.length))

@@ -303,5 +303,18 @@ export const ja: LocaleServerErrors = {
   'Enter the key of at least one space': 'スペースキーを 1 つ以上入力してください',
   'The address of Jira must start with http:// or https://': 'Jira のアドレスは http:// か https:// で始めてください',
 
+  'A path is required': 'パスを指定してください。',
+  'A personal space has no restrictions': '個人スペースのページは制限できません。入れるのは持ち主だけです。',
+  'A restricted page cannot have a public link': '制限されたページには公開リンクを作れません。',
+  'A restriction can name 100 people and groups at most': '制限に指定できる人とグループは100件までです。',
+  'A restriction needs at least one person or group': '制限には、人かグループを1件以上指定してください。',
+  'Everyone can have the editor role at most': '全員に指定できるのは「編集可」までです。',
+  'Only people who manage the space can restrict all of it': 'スペース全体を制限できるのは、スペースを管理する人だけです。',
+  'Public links are turned off on this site': 'このサイトでは公開リンクが許可されていません。',
+  'This change takes away some of your own access; confirm it to go on': 'この変更で自分の権限の一部がなくなります。続けるには確認してください。',
+  'Unknown person or group': '人かグループが見つかりません。',
+  'Unknown restriction scope': '制限の範囲が正しくありません。',
+  'You do not have permission to change who can open this page': 'このページを開ける人を変更する権限がありません。',
+
   'Request body could not be read': '送信した内容を読み取れませんでした。もう一度試してください。',
 }

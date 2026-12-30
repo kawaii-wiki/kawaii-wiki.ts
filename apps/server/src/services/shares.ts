@@ -54,6 +54,9 @@ export interface SharedTreeEntry {
   readonly parentId: string | null
 }
 
+/** Why no public link can be made for a page. */
+export type ShareBlock = 'site' | 'space' | 'restricted'
+
 export interface SharedPage {
   readonly share: PageShareView
   readonly page: PageRecord
@@ -77,6 +80,7 @@ export interface UpdatePageShareInput {
 
 export interface PageShareService {
   activeForPath(path: string, principal: Principal | null): Promise<Result<ActivePageShareView | null, AppError>>
+  blockedBy(path: string, principal: Principal | null): Promise<Result<ShareBlock | null, AppError>>
   /** The pages above whose link with subpages opens this one too. */
   openedBy(path: string, principal: Principal | null): Promise<Result<Array<{ path: string; title: string }>, AppError>>
   /** Returns the link that there is, as it is, when there is one already. */
@@ -123,8 +127,10 @@ const toView = (share: PageShareRecord): PageShareView => ({
 })
 
 export interface PageShareOptions {
-  /** Whether public links are allowed for a page. When they are not, the ones that exist stop working. */
-  readonly allowsSharing: (path: string) => Promise<boolean>
+  /** Whether public links are allowed on the site. When they are not, the ones that exist stop working. */
+  readonly siteAllowsSharing: () => boolean
+  /** The same for the space of a page. */
+  readonly spaceAllowsSharing: (path: string) => Promise<boolean>
   /** The rules of access as they are now. */
   readonly policy: () => Promise<PermissionPolicy>
   /** The person or key behind a link, with the rights of now. Null once they can no longer sign in. */
@@ -134,12 +140,14 @@ export interface PageShareOptions {
 const linkGone = (): AppError => notFound('Share link not found')
 const pageGone = (): AppError => notFound('Shared page not found')
 const restricted = (): AppError => forbidden('A restricted page cannot have a public link')
-const turnedOff = (): AppError => forbidden('Public links are turned off in this space')
+const turnedOffOnSite = (): AppError => forbidden('Public links are turned off on this site')
+const turnedOffInSpace = (): AppError => forbidden('Public links are turned off in this space')
 
 export const createPageShareService = (
   repository: PageShareRepository,
-  { allowsSharing, policy, principalOf }: PageShareOptions,
+  { siteAllowsSharing, spaceAllowsSharing, policy, principalOf }: PageShareOptions,
 ): PageShareService => {
+  const allowsSharing = async (path: string): Promise<boolean> => siteAllowsSharing() && await spaceAllowsSharing(path)
   const canManageShare = (path: string, principal: Principal | null): principal is Principal =>
     Boolean(principal && requirePermission(principal, 'page:update', { path }).ok)
 
@@ -249,6 +257,15 @@ export const createPageShareService = (
       return ok({ ...toView(share), subpages: share.includeSubpages ? { open: shown, closed: known.length - shown } : null })
     },
 
+    async blockedBy(path, principal) {
+      const normalized = normalizePath(path)
+      const allowed = ensureManageShare(normalized, principal)
+      if (!allowed.ok) return allowed
+      if (!siteAllowsSharing()) return ok('site')
+      if (!await spaceAllowsSharing(normalized)) return ok('space')
+      return ok(await isRestricted(normalized) ? 'restricted' : null)
+    },
+
     async openedBy(path, principal) {
       const normalized = normalizePath(path)
       const allowed = ensureManageShare(normalized, principal)
@@ -271,7 +288,7 @@ export const createPageShareService = (
       const page = await repository.findActivePage(path)
       if (!page) return err(notFound(`No page at "${path}"`))
       if (await isRestricted(path)) return err(restricted())
-      if (!await allowsSharing(path)) return err(turnedOff())
+      if (!await allowsSharing(path)) return err(siteAllowsSharing() ? turnedOffInSpace() : turnedOffOnSite())
 
       const expiresAt = checkExpiry(input.expiresAt ?? null)
       if (!expiresAt.ok) return expiresAt
