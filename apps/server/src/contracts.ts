@@ -106,3 +106,17 @@ export type {
 export type { MigrationGroupList, MigrationIdentityList } from './migration/service.ts'
 export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
 export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'
+export type {
+  AiAdminView,
+  AiAnswer,
+  AiAssistResult,
+  AiCitation,
+  AiConversation,
+  AiConversationMessage,
+  AiConversationSummary,
+  AiEndpointView,
+  AiProviderDescription,
+  AiSearchHit,
+  AiSearchResult,
+  AiStatus,
+} from './ai/types.ts'

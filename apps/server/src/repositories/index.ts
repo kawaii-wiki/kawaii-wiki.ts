@@ -13,6 +13,7 @@ import type { BaseFlowRepository } from './base-flows.ts'
 import type { BaseRepository } from './bases.ts'
 import type { CommentRepository } from './comments.ts'
 import type { LinkPreviewRepository } from './link-previews.ts'
+import type { AiRepository } from './ai.ts'
 import type { NotificationRepository } from './notifications.ts'
 import type { OidcStateRepository } from './oidc-states.ts'
 import type { PageReadRepository, PageWriteRepository } from './pages.ts'
@@ -49,6 +50,7 @@ export interface ServiceRepositories {
   readonly pageRestrictions: PageRestrictionRepository
   readonly analytics: AnalyticsRepository
   readonly linkPreviews: LinkPreviewRepository
+  readonly ai: AiRepository
   readonly notifications: NotificationRepository
   readonly comments: CommentRepository
   readonly admin: AdminRepository

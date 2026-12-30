@@ -124,6 +124,12 @@ const headingLevel = (tag: string): number => Number.parseInt(tag.slice(1), 10) 
 
 const registeredFenceRenderers = new Map<string, FenceRenderer>()
 
+/** Whether a fence with this info only shows its text, as plain or highlighted code. */
+export const isPlainCodeFence = (language: string): boolean => {
+  const name = language.trim().toLowerCase()
+  return !name || (!registeredFenceRenderers.has(name) && hljs.getLanguage(name) !== undefined)
+}
+
 export const registerFenceRenderer = (info: string, render: FenceRenderer): void => {
   const key = info.trim().toLowerCase()
   if (key) registeredFenceRenderers.set(key, render)

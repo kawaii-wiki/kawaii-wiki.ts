@@ -68,6 +68,9 @@ import {
   ATTRIBUTION_KINDS,
   CONTENT_ORIGIN_KINDS,
   BLOCK_KINDS,
+  AI_MESSAGE_ROLES,
+  AI_USAGE_KINDS,
+  AI_USAGE_STATUSES,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -1237,4 +1240,57 @@ export const contentAttributions = mysqlTable(
     index('content_attributions_identity_idx').on(t.identityId),
     index('content_attributions_job_idx').on(t.jobId),
   ],
+)
+
+/** Vectors of the parts of a page, for search by meaning. No text of the page. */
+export const aiIndex = mysqlTable('ai_index', {
+  pageId: varchar('page_id', { length: 255 }).primaryKey(),
+  version: millis('version').notNull(),
+  model: varchar('model', { length: 255 }).notNull(),
+  attempts: millis('attempts').notNull(),
+  nextAttemptAt: millis('next_attempt_at').notNull(),
+  chunks: longtext('chunks').notNull(),
+})
+
+export const aiUsage = mysqlTable(
+  'ai_usage',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    userId: varchar('user_id', { length: 255 }),
+    kind: varchar('kind', { length: 32, enum: AI_USAGE_KINDS }).notNull(),
+    provider: varchar('provider', { length: 32 }).notNull(),
+    model: varchar('model', { length: 255 }).notNull(),
+    createdAt: millis('created_at').notNull(),
+    durationMs: millis('duration_ms'),
+    inputTokens: millis('input_tokens'),
+    outputTokens: millis('output_tokens'),
+    status: varchar('status', { length: 32, enum: AI_USAGE_STATUSES }).notNull(),
+  },
+  (t) => [index('ai_usage_created_idx').on(t.createdAt), index('ai_usage_user_idx').on(t.userId, t.createdAt)],
+)
+
+export const aiConversations = mysqlTable(
+  'ai_conversations',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    userId: varchar('user_id', { length: 255 }).notNull(),
+    title: text('title').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('ai_conversations_user_idx').on(t.userId, t.updatedAt)],
+)
+
+export const aiMessages = mysqlTable(
+  'ai_messages',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    conversationId: varchar('conversation_id', { length: 255 }).notNull(),
+    position: millis('position').notNull(),
+    role: varchar('role', { length: 32, enum: AI_MESSAGE_ROLES }).notNull(),
+    content: longtext('content').notNull(),
+    sources: longtext('sources').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('ai_messages_conversation_idx').on(t.conversationId, t.position)],
 )

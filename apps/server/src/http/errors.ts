@@ -4,6 +4,7 @@
  * single `.onError` hook turns into a typed JSON body + status code.
  */
 import { type AppError, type Result, httpStatus, internal, notFound } from '@kawaii-wiki/core'
+import { AiError } from '../ai/transport.ts'
 
 export class HttpError extends Error {
   constructor(readonly appError: AppError) {
@@ -26,6 +27,10 @@ export interface ErrorBody {
 export const toErrorResponse = (error: unknown): { status: number; body: ErrorBody } => {
   if (error instanceof HttpError) {
     return { status: httpStatus(error.appError), body: { error: error.appError } }
+  }
+  // A provider that fails is a bad gateway, told in our words and with nothing it sent.
+  if (error instanceof AiError) {
+    return { status: error.code === 'timeout' ? 504 : 502, body: { error: { kind: 'internal', message: error.publicMessage } } }
   }
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
   // Elysia schema validation failure.

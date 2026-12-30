@@ -50,6 +50,9 @@ import {
   ATTRIBUTION_KINDS,
   CONTENT_ORIGIN_KINDS,
   BLOCK_KINDS,
+  AI_MESSAGE_ROLES,
+  AI_USAGE_KINDS,
+  AI_USAGE_STATUSES,
 } from './schema-enums'
 
 export const schemaMigrations = sqliteTable('schema_migrations', {
@@ -1260,3 +1263,56 @@ export type AutomationRule = typeof automationRules.$inferSelect
 export type AuditLogRow = typeof auditLog.$inferSelect
 export type SpaceRow = typeof spaces.$inferSelect
 export type SpaceMemberRow = typeof spaceMembers.$inferSelect
+
+/** Vectors of the parts of a page, for search by meaning. No text of the page. */
+export const aiIndex = sqliteTable('ai_index', {
+  pageId: text('page_id').primaryKey(),
+  version: integer('version').notNull(),
+  model: text('model').notNull(),
+  attempts: integer('attempts').notNull(),
+  nextAttemptAt: integer('next_attempt_at').notNull(),
+  chunks: text('chunks').notNull(),
+})
+
+export const aiUsage = sqliteTable(
+  'ai_usage',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id'),
+    kind: text('kind', { enum: AI_USAGE_KINDS }).notNull(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    createdAt: integer('created_at').notNull(),
+    durationMs: integer('duration_ms'),
+    inputTokens: integer('input_tokens'),
+    outputTokens: integer('output_tokens'),
+    status: text('status', { enum: AI_USAGE_STATUSES }).notNull(),
+  },
+  (t) => [index('ai_usage_created_idx').on(t.createdAt), index('ai_usage_user_idx').on(t.userId, t.createdAt)],
+)
+
+export const aiConversations = sqliteTable(
+  'ai_conversations',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    title: text('title').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('ai_conversations_user_idx').on(t.userId, t.updatedAt)],
+)
+
+export const aiMessages = sqliteTable(
+  'ai_messages',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id').notNull(),
+    position: integer('position').notNull(),
+    role: text('role', { enum: AI_MESSAGE_ROLES }).notNull(),
+    content: text('content').notNull(),
+    sources: text('sources').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('ai_messages_conversation_idx').on(t.conversationId, t.position)],
+)
