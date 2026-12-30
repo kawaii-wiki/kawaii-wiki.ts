@@ -26,6 +26,7 @@ import { isUniqueConstraintError } from '../errors.ts'
 import type { SearchIndexer } from '../../services/search.ts'
 import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import { deleteReview, deleteRevision } from './revisions.ts'
+import { endCoveredLinks } from './page-restrictions.ts'
 import { newRevision } from './spaces.ts'
 import { carriedRestrictions, isAtOrBelow, linkExclusionsFor } from '../../repositories/page-restrictions.ts'
 import type { MovePagesWrite } from '../../repositories/pages.ts'
@@ -143,6 +144,7 @@ const carryRestrictions = (tx: Tx, { root, pages: moves }: MovePagesWrite): void
   for (const { restriction, toPath, stays } of carried) {
     if (stays) tx.insert(pageRestrictions).values({ ...restriction, id: crypto.randomUUID(), path: toPath }).run()
     else tx.update(pageRestrictions).set({ path: toPath }).where(eq(pageRestrictions.id, restriction.id)).run()
+    endCoveredLinks(tx, { ...restriction, path: toPath }, Date.now())
   }
   newRevision(tx)
 }
@@ -228,6 +230,7 @@ export const createSqlitePageWriteRepository = (
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path)).run()
         if (restrictions?.length) {
           tx.insert(pageRestrictions).values([...restrictions]).run()
+          for (const restriction of restrictions) endCoveredLinks(tx, restriction, Date.now())
           newRevision(tx)
         }
         tx.insert(pages).values(page).run()

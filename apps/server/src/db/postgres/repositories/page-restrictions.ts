@@ -7,7 +7,7 @@ import { coversPath, type PageRestrictionRecord, type PageRestrictionRepository 
 type Tx = Parameters<Parameters<PostgresDb['transaction']>[0]>[0]
 
 /** A public link never opens a restricted page, so the links of these pages are over. */
-const endCoveredLinks = async (tx: Tx, restriction: PageRestrictionRecord, at: number): Promise<void> => {
+export const endCoveredLinks = async (tx: Tx, restriction: Pick<PageRestrictionRecord, 'path' | 'scope'>, at: number): Promise<void> => {
   const covered = (await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares)
     .where(and(like(pageShares.path, `${restriction.path}%`), isNull(pageShares.revokedAt))))
     .filter(({ path }) => coversPath(restriction, path))

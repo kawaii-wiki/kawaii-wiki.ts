@@ -8,6 +8,17 @@ import {
   type PageShareRepository,
 } from '../../repositories/page-shares.ts'
 
+const treeColumns = {
+  id: pages.id,
+  path: pages.path,
+  title: pages.title,
+  icon: pages.icon,
+  coverUrl: pages.coverUrl,
+  status: pages.status,
+  publishAt: pages.publishAt,
+  navOrder: pages.navOrder,
+}
+
 /** SQLite/libSQL implementation of the driver-neutral page-share contract. */
 export const createSqlitePageShareRepository = (db: DB): PageShareRepository => {
   const selectShares = (reader: Pick<DB, 'select'>) => reader
@@ -47,7 +58,7 @@ export const createSqlitePageShareRepository = (db: DB): PageShareRepository => 
 
     async listActivePagesBelow(path) {
       // The database compares less exactly than paths do, so what it finds is compared again.
-      return db.select().from(pages)
+      return db.select(treeColumns).from(pages)
         .where(and(like(pages.path, `${path}/%`), eq(pages.lifecycle, 'active')))
         .all()
         .filter((page) => page.path.startsWith(`${path}/`))
@@ -78,11 +89,12 @@ export const createSqlitePageShareRepository = (db: DB): PageShareRepository => 
       await db.$syncAfterWrite?.()
     },
 
-    async update(token, { expiresAt, includeSubpages, allowIndexing }, forgetExclusions) {
+    async update(token, { expiresAt, includeSubpages, allowIndexing, createdBy }, forgetExclusions) {
       const updated = db.transaction((tx) => {
         const share = findByToken(tx, token)
         if (!share) return undefined
         if (expiresAt !== undefined) tx.update(pageShares).set({ expiresAt }).where(eq(pageShares.token, token)).run()
+        if (createdBy !== undefined) tx.update(pageShares).set({ createdBy }).where(eq(pageShares.token, token)).run()
         const options = {
           includeSubpages: includeSubpages ?? share.includeSubpages,
           allowIndexing: allowIndexing ?? share.allowIndexing,

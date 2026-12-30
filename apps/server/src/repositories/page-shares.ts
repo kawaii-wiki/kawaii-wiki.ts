@@ -13,7 +13,10 @@ export interface PageShareRecord {
   readonly allowIndexing: boolean
 }
 
-export type PageShareChanges = Partial<Pick<PageShareRecord, 'expiresAt' | 'includeSubpages' | 'allowIndexing'>>
+export type PageShareChanges = Partial<Pick<PageShareRecord, 'expiresAt' | 'includeSubpages' | 'allowIndexing' | 'createdBy'>>
+
+/** What the tree of a link needs of a page: not its text, which would load for every page below at each request. */
+export type PageShareTreePage = Pick<PageRecord, 'id' | 'path' | 'title' | 'icon' | 'coverUrl' | 'status' | 'publishAt' | 'navOrder'>
 
 export class DuplicatePageShareTokenError extends Error {
   constructor() {
@@ -26,7 +29,7 @@ export interface PageShareRepository {
   findActivePage(path: string): Promise<PageRecord | undefined>
   findActivePageById(id: string): Promise<PageRecord | undefined>
   /** The active pages below a path, at any depth. */
-  listActivePagesBelow(path: string): Promise<PageRecord[]>
+  listActivePagesBelow(path: string): Promise<PageShareTreePage[]>
   findByToken(token: string): Promise<PageShareRecord | undefined>
   findActiveForPath(path: string, now: number): Promise<PageShareRecord | undefined>
   /** The links that are neither revoked nor expired. */

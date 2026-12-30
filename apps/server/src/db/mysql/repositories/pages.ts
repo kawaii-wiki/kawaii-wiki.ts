@@ -26,6 +26,7 @@ import {
 } from '../schema.ts'
 import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import { deleteReview, deleteRevision } from './revisions.ts'
+import { endCoveredLinks } from './page-restrictions.ts'
 import { newRevision } from './spaces.ts'
 import { carriedRestrictions, isAtOrBelow, linkExclusionsFor } from '../../../repositories/page-restrictions.ts'
 import type { MovePagesWrite } from '../../../repositories/pages.ts'
@@ -151,6 +152,7 @@ const carryRestrictions = async (tx: MysqlTx, { root, pages: moves }: MovePagesW
   for (const { restriction, toPath, stays } of carried) {
     if (stays) await tx.insert(pageRestrictions).values({ ...restriction, id: crypto.randomUUID(), path: toPath })
     else await tx.update(pageRestrictions).set({ path: toPath }).where(eq(pageRestrictions.id, restriction.id))
+    await endCoveredLinks(tx, { ...restriction, path: toPath }, Date.now())
   }
   await newRevision(tx)
 }
@@ -256,6 +258,7 @@ export const createMysqlPageWriteRepository = (
           await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path))
           if (restrictions?.length) {
             await tx.insert(pageRestrictions).values([...restrictions])
+            for (const restriction of restrictions) await endCoveredLinks(tx, restriction, Date.now())
             await newRevision(tx)
           }
           await tx.insert(pages).values(page)

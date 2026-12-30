@@ -7,7 +7,7 @@ import { coversPath, type PageRestrictionRecord, type PageRestrictionRepository 
 type Tx = Parameters<Parameters<DB['transaction']>[0]>[0]
 
 /** A public link never opens a restricted page, so the links of these pages are over. */
-const endCoveredLinks = (tx: Tx, restriction: PageRestrictionRecord, at: number): void => {
+export const endCoveredLinks = (tx: Tx, restriction: Pick<PageRestrictionRecord, 'path' | 'scope'>, at: number): void => {
   const covered = tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares)
     .where(and(like(pageShares.path, `${restriction.path}%`), isNull(pageShares.revokedAt))).all()
     .filter(({ path }) => coversPath(restriction, path))

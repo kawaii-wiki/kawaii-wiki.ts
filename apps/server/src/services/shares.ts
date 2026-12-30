@@ -23,7 +23,7 @@ import {
   validationError,
 } from '@kawaii-wiki/core'
 import { isAtOrBelow, linkExclusionsFor } from '../repositories/page-restrictions.ts'
-import type { PageShareRecord, PageShareRepository } from '../repositories/page-shares.ts'
+import type { PageShareRecord, PageShareRepository, PageShareTreePage } from '../repositories/page-shares.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { assetStorageNamesFromContent } from './asset-references.ts'
 import { isPublished } from './page-access.ts'
@@ -177,19 +177,18 @@ export const createPageShareService = (
   }
 
   /**
-   * What a link with subpages opens of the pages below it. Each one has to be published, not moved
+   * Of pages below a link with subpages, those that it opens. Each one has to be published, not moved
    * since the link was made, free of restrictions, not kept from visitors by a page rule, and
-   * readable by whoever made the link, who has to be able to sign in still.
+   * readable by whoever stands behind the link, who has to be able to sign in still.
    */
-  const treeOf = async (share: PageShareRecord): Promise<{ below: PageRecord[]; open: PageRecord[] }> => {
-    if (!share.includeSubpages) return { below: [], open: [] }
-    const [below, excluded, rules, creator] = await Promise.all([
-      repository.listActivePagesBelow(share.path),
+  const openAmong = async (share: PageShareRecord, below: readonly PageShareTreePage[]): Promise<PageShareTreePage[]> => {
+    if (!below.length) return []
+    const [excluded, rules, creator] = await Promise.all([
       repository.listExcludedPageIds(share.token).then((ids) => new Set(ids)),
       policy(),
       principalOf(share.createdBy),
     ])
-    const open = creator
+    return creator
       ? below.filter((page) =>
           isPublished(page)
           && !excluded.has(page.id)
@@ -197,7 +196,11 @@ export const createPageShareService = (
           && !denies(null, 'page:read', { path: page.path }, rules)
           && can(creator, 'page:read', { path: page.path }))
       : []
-    return { below, open }
+  }
+
+  const treeOf = async (share: PageShareRecord): Promise<{ below: PageShareTreePage[]; open: PageShareTreePage[] }> => {
+    const below = share.includeSubpages ? await repository.listActivePagesBelow(share.path) : []
+    return { below, open: await openAmong(share, below) }
   }
 
   /** A link and its page, when the link works now. */
@@ -225,7 +228,7 @@ export const createPageShareService = (
       ? err(validationError('Share expiration must be in the future', 'expiresAt'))
       : ok(expiresAt)
 
-  const entriesOf = (pages: readonly PageRecord[]): SharedTreeEntry[] => {
+  const entriesOf = (pages: readonly PageShareTreePage[]): SharedTreeEntry[] => {
     const sorted = [...pages].sort((a, b) =>
       (a.navOrder ?? Number.MAX_SAFE_INTEGER) - (b.navOrder ?? Number.MAX_SAFE_INTEGER) || a.path.localeCompare(b.path))
     const idByPath = new Map(sorted.map(({ path, id }) => [path, id]))
@@ -316,9 +319,16 @@ export const createPageShareService = (
         const expiresAt = checkExpiry(input.expiresAt)
         if (!expiresAt.ok) return expiresAt
       }
-      // Turning subpages on is a new decision about all the pages that are below now.
+      // Turning subpages on is a new decision about all the pages that are below now. Whoever takes it
+      // stands behind the link from then on, so that it opens nothing below that they cannot read.
       const startsOver = input.includeSubpages === true && !found.value.includeSubpages
-      const updated = await repository.update(found.value.token, input, startsOver)
+      const { expiresAt, includeSubpages, allowIndexing } = input
+      const updated = await repository.update(found.value.token, {
+        expiresAt,
+        includeSubpages,
+        allowIndexing,
+        ...(startsOver ? { createdBy: principal!.id } : {}),
+      }, startsOver)
       return updated ? ok(toView(updated)) : err(linkGone())
     },
 
@@ -392,7 +402,9 @@ export const createPageShareService = (
       if (!found.ok) return found
       const { share, page: root } = found.value
       const { open } = await treeOf(share)
-      const page = pageId === undefined || pageId === root.id ? root : open.find(({ id }) => id === pageId)
+      const page = pageId === undefined || pageId === root.id
+        ? root
+        : open.some(({ id }) => id === pageId) ? await repository.findActivePageById(pageId) : undefined
       if (!page) return err(pageGone())
       return ok({
         share: toView(share),
@@ -405,9 +417,14 @@ export const createPageShareService = (
     async opensFile(token, storageName, usedAt) {
       const found = await openShare(token)
       if (!found.ok) return false
-      const shown = [found.value.page, ...(await treeOf(found.value.share)).open]
+      const { share, page: root } = found.value
       const uses = new Set(usedAt)
-      return shown.some((page) => uses.has(page.path) || assetStorageNamesFromContent(page.coverUrl).includes(storageName))
+      const usesFile = (page: Pick<PageRecord, 'path' | 'coverUrl'>): boolean =>
+        uses.has(page.path) || assetStorageNamesFromContent(page.coverUrl).includes(storageName)
+      if (usesFile(root)) return true
+      // A page with pictures asks for each of them, so only the pages that use this one are looked into.
+      const using = share.includeSubpages ? (await repository.listActivePagesBelow(share.path)).filter(usesFile) : []
+      return (await openAmong(share, using)).length > 0
     },
   }
 }

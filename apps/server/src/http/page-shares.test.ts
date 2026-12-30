@@ -283,6 +283,26 @@ describe('a public link with subpages', () => {
     expect((await shell()).html).not.toContain('noindex')
   }, TIMEOUT_MS)
 
+  test('opens below only what whoever switched subpages on can read', async () => {
+    const { wiki, admin, editor, add, share, change, below } = await setUpTree()
+    for (const path of ['docs/a', 'docs/a/open', 'docs/a/kept']) await add(path)
+    await wiki.must('POST', '/api/admin/page-rules', admin.token, {
+      subjectType: 'group', subjectId: 'editors', action: 'page:read', effect: 'deny', matcher: 'prefix', pattern: 'docs/a/kept',
+    })
+    const link = await share('docs/a', { includeSubpages: false })
+    const asEditor = (more: Json) => wiki.must('PATCH', `/api/page/share/${link}`, editor.token, more)
+
+    // Nobody takes the link over with another change, or by naming themselves.
+    await asEditor({ allowIndexing: true, createdBy: editor.id })
+    expect((await wiki.must('GET', '/api/page/share?path=docs/a', admin.token)).share).toMatchObject({ createdBy: admin.id })
+
+    await asEditor({ includeSubpages: true })
+    expect(await below(link)).toEqual(['docs/a/open'])
+    await change(link, { includeSubpages: false })
+    await change(link, { includeSubpages: true })
+    expect(await below(link)).toEqual(['docs/a/kept', 'docs/a/open'])
+  }, TIMEOUT_MS)
+
   test('limits how often links are changed', async () => {
     const { wiki, admin, add, share } = await setUpTree()
     await add('docs/a')

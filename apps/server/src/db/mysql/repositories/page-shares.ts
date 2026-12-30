@@ -10,6 +10,17 @@ import {
 
 type Tx = Parameters<Parameters<MysqlDb['transaction']>[0]>[0]
 
+const treeColumns = {
+  id: pages.id,
+  path: pages.path,
+  title: pages.title,
+  icon: pages.icon,
+  coverUrl: pages.coverUrl,
+  status: pages.status,
+  publishAt: pages.publishAt,
+  navOrder: pages.navOrder,
+}
+
 /** MySQL implementation of the driver-neutral page-share contract. */
 export const createMysqlPageShareRepository = (db: MysqlDb): PageShareRepository => {
   const selectShares = (reader: MysqlDb | Tx) => reader
@@ -47,7 +58,7 @@ export const createMysqlPageShareRepository = (db: MysqlDb): PageShareRepository
 
     async listActivePagesBelow(path) {
       // The database compares less exactly than paths do, so what it finds is compared again.
-      const rows = await db.select().from(pages).where(and(like(pages.path, `${path}/%`), eq(pages.lifecycle, 'active')))
+      const rows = await db.select(treeColumns).from(pages).where(and(like(pages.path, `${path}/%`), eq(pages.lifecycle, 'active')))
       return rows.filter((page) => page.path.startsWith(`${path}/`))
     },
 
@@ -75,11 +86,12 @@ export const createMysqlPageShareRepository = (db: MysqlDb): PageShareRepository
       }
     },
 
-    async update(token, { expiresAt, includeSubpages, allowIndexing }, forgetExclusions) {
+    async update(token, { expiresAt, includeSubpages, allowIndexing, createdBy }, forgetExclusions) {
       return await db.transaction(async (tx) => {
         const share = await findByToken(tx, token)
         if (!share) return undefined
         if (expiresAt !== undefined) await tx.update(pageShares).set({ expiresAt }).where(eq(pageShares.token, token))
+        if (createdBy !== undefined) await tx.update(pageShares).set({ createdBy }).where(eq(pageShares.token, token))
         const options = {
           includeSubpages: includeSubpages ?? share.includeSubpages,
           allowIndexing: allowIndexing ?? share.allowIndexing,

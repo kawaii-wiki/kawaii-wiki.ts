@@ -138,6 +138,18 @@ export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: Pa
   await shares.revokeForPath('docs/link', 7)
   await shares.revokeForPath('docs/link', 8)
   expect(await endOf('again')).toBe(7)
+
+  // A restriction that arrives with a copy or a move ends the links that it covers, like any other.
+  const members = '[{"subjectType":"user","subjectId":"u1","role":"full"}]'
+  await shareAt('copied-over', 'kept/old')
+  await shareAt('beside', 'keptx')
+  await pages.createAll(entries(['kept']).map((entry) => ({
+    ...entry, restrictions: [{ id: 'r1', path: 'kept', scope: 'subtree' as const, members, createdBy: 'u1', createdAt: 1 }],
+  })))
+  expect([await endOf('copied-over'), await endOf('beside')]).toEqual([expect.any(Number), null])
+  await shareAt('carried-over', 'held/old')
+  await pages.move(move([['kept', 'held']]))
+  expect(await endOf('carried-over')).toEqual(expect.any(Number))
 }
 
 /** What a space leaves behind when it is removed for good, and who else still needs its files. Uses keys of its own. */
