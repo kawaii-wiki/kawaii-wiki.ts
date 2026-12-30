@@ -186,9 +186,11 @@ export const createApp = ({
     formSecret: env.jwtSecret,
     automationRetry: { maxAttempts: env.webhooks.maxAttempts, backoffMs: env.webhooks.backoffMs },
     // Both are defined further down, and only used once rows are written.
-    onAutomationPage: (page, principal, baseId) => runPageWrite(pageWriteEffects, {
-      action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'automation', base: baseId }, automationType: 'page.created',
-    }),
+    onAutomationPage: async (page, principal, baseId) => {
+      await runPageWrite(pageWriteEffects, {
+        action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'automation', base: baseId }, automationType: 'page.created',
+      })
+    },
     onBaseChange: ({ action, actorId, baseId, home, row, related = [], data }) => {
       const isPersonal = [home, row?.path, data?.page].some((path) => typeof path === 'string' && isPersonalPath(path))
       if (!isPersonal) audit(logger, action, { userId: actorId, path: row?.path ?? home, baseId, ...(row ? { rowId: row.id } : {}), ...data })

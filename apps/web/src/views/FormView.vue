@@ -196,8 +196,9 @@ const loginLink = computed(() => ({ name: 'login', query: { redirect: route.full
             :label="question.required ? `${labelOf(question)} ${t('formRequired')}` : labelOf(question)"
           >
             <textarea
-              v-if="question.type === 'long_text'" :id="`form-field-${question.id}`" v-model="answers[question.id]" class="input min-h-28" rows="5"
+              v-if="question.type === 'long_text'" :id="`form-field-${question.id}`" class="input min-h-28" rows="5"
               :required="question.required" :maxlength="FORM_LIMITS.longText"
+              :value="String(answers[question.id] ?? '')" @input="answers[question.id] = ($event.target as HTMLTextAreaElement).value"
             ></textarea>
             <select
               v-else-if="question.type === 'select' || question.type === 'status'" :id="`form-field-${question.id}`" class="input" :required="question.required"

@@ -223,7 +223,7 @@ describe('automations that set each other off', () => {
       if (waited > 100) throw new Error('Rows are still being added')
     }
     // Fifty runs were noted, some of them as skipped, and one note says that there is no more.
-    const noted = wiki.db.$client.query('select status, error_kind as problem, count(*) as count from base_automation_runs group by 1, 2').all() as { status: string; problem: string | null; count: number }[]
+    const noted = wiki.db.$client.prepare('select status, error_kind as problem, count(*) as count from base_automation_runs group by 1, 2').all() as { status: string; problem: string | null; count: number }[]
     expect(noted.reduce((total, { count }) => total + count, 0)).toBe(51)
     expect(noted.find(({ problem }) => problem === 'limit')?.count).toBe(1)
     const ran = noted.find(({ status }) => status === 'succeeded')!.count
@@ -239,7 +239,7 @@ describe('a run that fails', () => {
     const { wiki, admin, owner, member, log, made, addRow, set, rows, listed, runs, id, events } = context
     await made({ name: 'Close', trigger: whenDone(context), actions: [logLine(context), { type: 'webhook' }] })
     // The step that tells the webhooks breaks.
-    wiki.db.$client.run('ALTER TABLE webhook_subscriptions RENAME TO elsewhere')
+    wiki.db.$client.exec('ALTER TABLE webhook_subscriptions RENAME TO elsewhere')
     const row = await addRow('Ship it')
     await set(row, { [id('Status')]: 'done' })
     const pending = async (attempts: number): Promise<any> => {
@@ -255,7 +255,7 @@ describe('a run that fails', () => {
     expect((await listed(member)).runs[0].error).toBeUndefined()
     expect(await rows(log)).toHaveLength(1)
 
-    wiki.db.$client.run('ALTER TABLE elsewhere RENAME TO webhook_subscriptions')
+    wiki.db.$client.exec('ALTER TABLE elsewhere RENAME TO webhook_subscriptions')
     setSystemTime(new Date(Date.now() + 2 * 60_000))
     // Another change starts the worker, which takes up what is due.
     const other = await addRow('Other')
@@ -271,7 +271,7 @@ describe('a run that fails', () => {
     const context = await setUp()
     const { wiki, owner, made, addRow, set, listed, id, events, tasks, admin } = context
     await made({ name: 'Tell', trigger: whenDone(context), actions: [{ type: 'webhook' }] })
-    wiki.db.$client.run('ALTER TABLE webhook_subscriptions RENAME TO elsewhere')
+    wiki.db.$client.exec('ALTER TABLE webhook_subscriptions RENAME TO elsewhere')
     const row = await addRow('Ship it')
     await set(row, { [id('Status')]: 'done' })
     const after = async (attempts: number): Promise<any> => {
@@ -290,7 +290,7 @@ describe('a run that fails', () => {
       await after(attempts)
     }
     expect((await listed(owner)).runs.find((item) => item.row.id === row.id)).toMatchObject({ status: 'failed', attempts: 3, problem: 'internal' })
-    wiki.db.$client.run('ALTER TABLE elsewhere RENAME TO webhook_subscriptions')
+    wiki.db.$client.exec('ALTER TABLE elsewhere RENAME TO webhook_subscriptions')
 
     // The option that it writes is taken out of the property: no attempt will mend that.
     const automation = await made({ name: 'Reopen', trigger: { type: 'row_added' }, actions: [{ type: 'set', property: id('Status'), value: 'todo' }] })

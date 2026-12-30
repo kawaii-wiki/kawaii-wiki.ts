@@ -1713,7 +1713,7 @@ export const createBaseService = ({
         if (changed.length) {
           await onRowWritten({
             baseId: id, rowId, kind: 'changed', changed: Object.fromEntries(changed.map(({ property, value }) => [property.id, value])),
-            version, at: Date.now(), actorId: principal?.id ?? null,
+            version: version!, at: Date.now(), actorId: principal?.id ?? null,
           })
         }
         return await showRow(principal, opened, rowId)
