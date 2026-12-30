@@ -117,3 +117,9 @@ export const restrictionsNeededAt = (
   }
   return [...needed.values()]
 }
+
+/** Whether a restriction that held at this path before no longer does: it was taken along, or dropped. */
+export const wasLiftedAt = (before: RestrictionMap | undefined, now: RestrictionMap | undefined, path: string): boolean => {
+  const still = new Set(restrictionsAt(path, now).map(keyOf))
+  return restrictionsAt(path, before).some((restriction) => !still.has(keyOf(restriction)))
+}

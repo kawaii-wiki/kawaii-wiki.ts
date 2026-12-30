@@ -23,7 +23,7 @@ import { restrictionsAfterMove } from '../repositories/page-restrictions.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { AuthzService } from './authz.ts'
 import type { PageAccessService } from './page-access.ts'
-import type { PageMove, PageService } from './pages.ts'
+import type { PageMove, PageService, RestrictionProblem } from './pages.ts'
 import type { PageShareService } from './shares.ts'
 import type { SpaceService } from './spaces.ts'
 import { isUserActive } from './users.ts'
@@ -77,9 +77,11 @@ export interface MovePreview {
   readonly endedRows: readonly MovePreviewPage[]
   /** Whether versions from before the move are only shown to people who are in the old space. */
   readonly historyHidden: boolean
+  /** Why the restrictions cannot go along. The move is refused then. */
+  readonly restrictionProblem: RestrictionProblem | null
 }
 
-export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'subpages' | 'conflicts' | 'refused'> {
+export interface CopyPreview extends Pick<MovePreview, 'from' | 'to' | 'pages' | 'subpages' | 'conflicts' | 'refused' | 'restrictionProblem'> {
   /** Whether somebody who is not signed in will be able to read a copy once it is published. */
   readonly publicAfter: boolean
 }
@@ -136,7 +138,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
     async previewMove(principal, oldPath, newPath, subtree = false) {
       const plan = await pages.planMove(oldPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: moves, subpages, conflicts, refused, relinked, parted } = plan.value
+      const { from, to, pages: moves, subpages, conflicts, refused, relinked, parted, restrictionProblem } = plan.value
       const [fromSpace, toSpace] = [spaceKeyOf(from), spaceKeyOf(to)]
       const moving = new Set(moves.map(({ page }) => page.id))
       const oldPaths = new Set(moves.map(({ page }) => normalizeLinkPath(page.path)))
@@ -171,13 +173,14 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
         leavingShares: moves.filter(({ page }) => closed.has(page.id)).map(({ page }) => summary(page)),
         endedRows: (await access.visible(principal, parted)).map(summary),
         historyHidden: fromSpace !== toSpace && await spaces.isClosed(fromSpace),
+        restrictionProblem,
       })
     },
 
     async previewCopy(principal, fromPath, newPath, subtree = false) {
       const plan = await pages.planCopy(fromPath, newPath, principal, { subtree })
       if (!plan.ok) return plan
-      const { from, to, pages: copies, subpages, conflicts, refused } = plan.value
+      const { from, to, pages: copies, subpages, conflicts, refused, restrictionProblem } = plan.value
       return ok({
         from,
         to,
@@ -185,6 +188,7 @@ export const createPageMoveService = ({ pages, access, shares, users, authz, spa
         subpages,
         conflicts: conflicts.map(obstacleOf),
         refused: refused.map(summary),
+        restrictionProblem,
         // A copy is restricted like its source.
         publicAfter: await (async () => {
           const { restrictions } = await authz.policy()

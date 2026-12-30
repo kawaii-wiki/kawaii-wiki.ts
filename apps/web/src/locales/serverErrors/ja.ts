@@ -310,6 +310,7 @@ export const ja: LocaleServerErrors = {
   'A restriction needs at least one person or group': '制限には、人かグループを1件以上指定してください。',
   'Everyone can have the editor role at most': '全員に指定できるのは「編集可」までです。',
   'Only people who manage the space can restrict all of it': 'スペース全体を制限できるのは、スペースを管理する人だけです。',
+  'This would restrict pages that are already there. Choose another path.': 'すでにあるページにも制限がかかります。別のパスを選んでください。',
   'Public links are turned off on this site': 'このサイトでは公開リンクが許可されていません。',
   'This change takes away some of your own access; confirm it to go on': 'この変更で自分の権限の一部がなくなります。続けるには確認してください。',
   'Unknown person or group': '人かグループが見つかりません。',

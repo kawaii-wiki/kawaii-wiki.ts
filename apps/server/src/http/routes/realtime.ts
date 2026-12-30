@@ -1,5 +1,5 @@
 import { t } from 'elysia'
-import { type Principal, can, isHidden, unauthorized } from '@kawaii-wiki/core'
+import { type Principal, can, unauthorized } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import { isPublished } from '../../services/page-access.ts'
 import type { BaseEvent, EventBus, PageEvent, WikiEvent } from '../../realtime/bus.ts'
@@ -24,26 +24,15 @@ export interface RealtimeRoutesContext {
 export const COLLAB_REFUSED = 4403
 export const COLLAB_ROOM_GONE = 4409
 
-/**
- * The event as this principal may see it, or null when it would reveal a hidden page. `before` is
- * the reader with the rules of the previous event: a move takes a restriction along with its page,
- * and whoever could not know of the page at the old path must not learn that it has left.
- */
-const visibleEvent = async (
-  services: Services,
-  principal: Principal,
-  event: PageEvent | BaseEvent,
-  before: Principal,
-): Promise<PageEvent | BaseEvent | null> => {
+/** The event as this principal may see it, or null when it would reveal a hidden page. */
+const visibleEvent = async (services: Services, principal: Principal, event: PageEvent | BaseEvent): Promise<PageEvent | BaseEvent | null> => {
   // An event about a hidden row would tell that the row exists.
   if (event.type === 'base:changed') return await services.bases.canSee(principal, event.base, event.row) ? event : null
   const page = await services.pages.findAny(event.path)
   const known = page
     ? await services.pageAccess.canKnow(principal, page)
     : await services.pageAccess.canReadPath(principal, event.path)
-  const fromReadable = event.from !== undefined
-    && !isHidden(before, event.from)
-    && await services.pageAccess.canReadPath(principal, event.from)
+  const fromReadable = Boolean(event.from) && await services.pageAccess.canReadPath(principal, event.from)
   if (known) return event.from && !fromReadable ? { type: event.type, action: 'created', path: event.path } : event
   // Moved out of sight: to this reader, the page at the old path is gone.
   return event.action === 'moved' && event.from && fromReadable && (!page || isPublished(page))
@@ -126,9 +115,8 @@ export const createRealtimeRoutes = ({
               return sse(`data: ${JSON.stringify(event)}\n\n`)
             }
             // Not every change of the rules is announced, so decide by the ones of now.
-            const before = reader
             reader = { ...reader, policy: await services.authz.policy() }
-            const visible = await visibleEvent(services, reader, event, before)
+            const visible = await visibleEvent(services, reader, event)
             if (visible) sse(`data: ${JSON.stringify(visible)}\n\n`)
           }
           sse(': connected\n\n')

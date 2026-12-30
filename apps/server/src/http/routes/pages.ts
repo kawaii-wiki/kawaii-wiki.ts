@@ -575,10 +575,12 @@ export const createPageRoutes = ({
       '/api/page/purge',
       async ({ query, services, principal }) => {
         const previous = valueIfOk(await services.pages.getByPath(query.path))
+        const held = (await services.authz.policy()).restrictions
         const result = unwrap(await services.pages.purge(query.path, principal))
         await pageWriteEffects({
           action: 'deleted',
           path: result.path,
+          held,
           principal,
           auditAction: 'page.purge',
           automation: {

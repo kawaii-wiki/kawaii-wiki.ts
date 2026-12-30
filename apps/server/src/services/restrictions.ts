@@ -28,6 +28,7 @@ import {
   isRestrictionScope,
   isSpaceRole,
   isSpaceSubjectType,
+  mayRestrictScope,
   normalizePath,
   notFound,
   ok,
@@ -225,9 +226,7 @@ export const createRestrictionService = ({
     if (isPersonalPath(path)) return err(conflict('A personal space has no restrictions'))
     if (!canRestrict(principal, path, policy)) return err(forbidden('You do not have permission to change who can open this page'))
     if (!policy.restrictions?.has(path) && !await hasContent(principal, path)) return err(missing(path))
-    // Restricting the first page of a set-up space with everything below it closes the space, which is for its managers.
-    const key = spaceKeyOf(path)
-    if (scope === 'subtree' && path === key && policy.spaces?.has(key) && spaceRoleAt(principal, key, policy) !== 'full') {
+    if (!mayRestrictScope(principal, path, scope, policy)) {
       return err(forbidden('Only people who manage the space can restrict all of it'))
     }
     return ok({ principal, policy })

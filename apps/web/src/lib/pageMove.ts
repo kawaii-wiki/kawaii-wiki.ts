@@ -24,6 +24,10 @@ export interface MoveEffect {
   readonly pages?: ReadonlyArray<{ readonly path: string; readonly title: string }>
 }
 
+/** Why a move or copy would be refused for the restrictions that go with it. */
+export const restrictionObstacle = (problem: NonNullable<MovePreview['restrictionProblem']>): string =>
+  t(problem === 'space' ? 'restrictionWouldCloseSpace' : 'restrictionWouldTakePages')
+
 const when = (condition: unknown, effect: () => MoveEffect): MoveEffect[] => condition ? [effect()] : []
 
 /** What a move does apart from the new address, first what somebody loses by it. */

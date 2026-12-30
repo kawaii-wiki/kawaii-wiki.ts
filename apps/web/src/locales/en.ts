@@ -1777,6 +1777,8 @@ export const en = {
   copyOutsideSubtree: 'Duplicate the pages to a place outside their own subtree.',
   moveRefusedPage: 'You cannot move "{title}" (/{path}) there.',
   copyRefusedPage: 'You cannot copy "{title}" (/{path}) there.',
+  restrictionWouldCloseSpace: 'The restrictions of this page would close that whole space, which only people who manage the space can do.',
+  restrictionWouldTakePages: 'The restrictions of this page would also restrict pages that are already there. Choose another path.',
   pathTakenByTrash: 'A page in the trash uses /{path}. Restore or purge it, or choose another place.',
   moveChangesSpace: 'The space changes from {from} to {to}.',
   moveLosesReading: { one: '{count} person can no longer read it.', other: '{count} people can no longer read it.' },

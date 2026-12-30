@@ -25,6 +25,7 @@ import {
   requirePermission,
   spaceKeyOf,
   validationError,
+  restrictionsAt,
 } from '@kawaii-wiki/core'
 import type { AssetRecord, AssetRepository } from '../repositories/assets.ts'
 import type { AssetTextRepository } from '../repositories/asset-texts.ts'
@@ -380,6 +381,22 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     const ids = new Set((await Promise.all(records.map((asset) => repository.listAffectedPageIds(asset.id)))).flat())
     for (const id of ids) await searchIndexer?.indexPageById(id)
   }
+  /**
+   * A restriction also holds for what is done to the files of its page: every restricted page that
+   * uses the file must let this person do it. Without a page in use, its trash and versions count.
+   */
+  const allowedByRestrictions = async (
+    principal: Principal | null,
+    action: Action,
+    asset: AssetRecord,
+    policy: PermissionPolicy | undefined,
+  ): Promise<boolean> => {
+    if (!policy?.restrictions?.size) return true
+    const uses = await repository.listUsePaths(asset.id)
+    const paths = uses.length ? uses : (await repository.listMentions(asset.storageName)).filter(Boolean)
+    const rules = principal?.policy && { ...principal.policy, restrictions: policy.restrictions }
+    return paths.every((path) => !restrictionsAt(path, policy.restrictions).length || can(principal, action, { path }, rules))
+  }
   /** An asset that this person may change. One that only hidden pages use does not exist for them. */
   const findChangeable = async (principal: Principal | null, id: string, action: Action): Promise<Result<AssetRecord | null, AppError>> => {
     const allowed = requireAssetPermission(principal, action)
@@ -401,6 +418,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     const isClosed = ({ path }: { path: string }): boolean => isClosedSpace(path, policy)
     const allows = ({ path }: { path: string }): boolean => uses.length ? can(principal, action, { path }) : canInSpace(principal, action, path)
     if (known.some((place) => place.isHidden || (isClosed(place) && !allows(place)))) return err(forbidden())
+    if (!await allowedByRestrictions(principal, action, asset, policy)) return err(forbidden())
     const decidedThere = known.length > 0 && known.every(isClosed)
     const isInOwnPages = uses.length > 0 && known.every(allows)
     return decidedThere || canOnSite(principal, action) || isAuthor(principal, asset) || isInOwnPages ? ok(asset) : err(forbidden())

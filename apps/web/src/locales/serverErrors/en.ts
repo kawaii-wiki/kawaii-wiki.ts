@@ -316,6 +316,7 @@ export const en = [
   'A restriction needs at least one person or group',
   'Everyone can have the editor role at most',
   'Only people who manage the space can restrict all of it',
+  'This would restrict pages that are already there. Choose another path.',
   'Public links are turned off on this site',
   'This change takes away some of your own access; confirm it to go on',
   'Unknown person or group',

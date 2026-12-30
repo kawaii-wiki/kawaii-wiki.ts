@@ -1,4 +1,4 @@
-import { type AppError, type Principal, type Result, isPersonalPath } from '@kawaii-wiki/core'
+import { type AppError, type Principal, type RestrictionMap, type Result, isPersonalPath } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
 import { pageSnapshot } from './representations.ts'
@@ -18,6 +18,11 @@ export interface PageWriteEffectsInput {
   readonly mirror?: 'save' | 'delete' | 'move' | 'none'
   /** Nobody could see the page any more, so open pages are not told. */
   readonly unseen?: boolean
+  /**
+   * The restrictions as they were before a move or a purge, which take them along or drop them.
+   * Whoever they left out is not told more about the old path afterwards than before.
+   */
+  readonly held?: RestrictionMap
   /**
    * The effects may have happened already, before the server stopped. People are
    * not notified again. The git mirror and an automation event with an id do

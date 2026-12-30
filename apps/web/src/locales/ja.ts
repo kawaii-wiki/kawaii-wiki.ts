@@ -1776,6 +1776,8 @@ export const ja = {
   copyOutsideSubtree: '複製先には、このページの下以外の場所を選んでください。',
   moveRefusedPage: '「{title}」(/{path}) をそこへ移動する権限がありません。',
   copyRefusedPage: '「{title}」(/{path}) をそこへ複製する権限がありません。',
+  restrictionWouldCloseSpace: 'このページの制限がそのスペース全体にかかります。そうできるのは、スペースを管理する人だけです。',
+  restrictionWouldTakePages: 'このページの制限が、そこにすでにあるページにもかかります。別のパスを選んでください。',
   pathTakenByTrash: 'ゴミ箱にあるページが /{path} を使っています。復元するか完全に削除するか、別の場所を選んでください。',
   moveChangesSpace: 'スペースが {from} から {to} に変わります。',
   moveLosesReading: { other: '{count}人が読めなくなります。' },

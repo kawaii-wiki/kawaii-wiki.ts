@@ -8,6 +8,24 @@ import { callTool, closeWikis, createWiki, type Account, type Json } from './mcp
 const TIMEOUT_MS = 30_000
 afterEach(closeWikis)
 
+/** The live updates of this reader, up to the one about `last`. */
+const liveUpdates = async (wiki: ReturnType<typeof createWiki>, { token }: Account) => {
+  const response = await wiki.app.handle(new Request('http://localhost/api/events', { headers: { authorization: `Bearer ${token}` } }))
+  const reader = response.body!.getReader()
+  await reader.read() // the connection comment
+  return async (last: string): Promise<Json[]> => {
+    const events: Json[] = []
+    while (!events.some((event) => event.path === last)) {
+      const { value } = await reader.read()
+      for (const line of new TextDecoder().decode(value).split('\n')) {
+        if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)) as Json)
+      }
+    }
+    await reader.cancel()
+    return events
+  }
+}
+
 type Role = 'viewer' | 'editor' | 'full'
 const user = ({ id }: Account, role: Role): Json => ({ subjectType: 'user', subjectId: id, role })
 
@@ -192,23 +210,61 @@ describe('a restriction', () => {
     const { wiki, admin, editor, other, addPage, restrict } = await setUp()
     await addPage('docs/plan')
     await restrict('docs/plan', [user(editor, 'full')])
-    const response = await wiki.app.handle(new Request('http://localhost/api/events', { headers: { authorization: `Bearer ${other.token}` } }))
-    const reader = response.body!.getReader()
-    await reader.read() // the connection comment
+    const until = await liveUpdates(wiki, other)
 
     await wiki.must('PUT', '/api/page?path=docs/plan', admin.token, { content: 'new' })
     await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'docs/plan', newPath: 'docs/elsewhere' })
+    await wiki.must('POST', '/api/page/copy', admin.token, { fromPath: 'docs/elsewhere', newPath: 'docs/copy' })
     await addPage('docs/open')
 
-    const events: unknown[] = []
-    while (!events.some((event) => (event as Json).path === 'docs/open')) {
-      const { value } = await reader.read()
-      for (const line of new TextDecoder().decode(value).split('\n')) {
-        if (line.startsWith('data: ')) events.push(JSON.parse(line.slice(6)))
-      }
+    // Whoever may have something open there is told to look again, and nothing more.
+    expect(await until('docs/open')).toEqual([
+      { type: 'access:changed' },
+      { type: 'access:changed' },
+      { type: 'page:changed', action: 'created', path: 'docs/open' },
+    ])
+  }, TIMEOUT_MS)
+
+  test('says nothing about the old paths of pages that take it along, in a subtree move and a purge', async () => {
+    const { wiki, admin, editor, other, addPage, restrict } = await setUp()
+    for (const path of ['docs/hr', 'docs/hr/layoffs', 'docs/hr/salary', 'docs/gone']) await addPage(path)
+    await restrict('docs/hr', [user(editor, 'full')], { scope: 'subtree' })
+    await restrict('docs/gone', [user(editor, 'full')])
+    await wiki.must('DELETE', '/api/page?path=docs/gone', admin.token)
+    const until = await liveUpdates(wiki, other)
+
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'docs/hr', newPath: 'docs/people', subtree: true })
+    await wiki.must('DELETE', '/api/page/purge?path=docs/gone', admin.token)
+    await addPage('docs/open')
+
+    expect((await until('docs/open')).filter((event) => event.type === 'page:changed')).toEqual([
+      { type: 'page:changed', action: 'created', path: 'docs/open' },
+    ])
+  }, TIMEOUT_MS)
+
+  test('leaves nothing in the notifications of a watcher whom it left out', async () => {
+    const { wiki, admin, editor, other, addPage, restrict } = await setUp()
+    const messagesFor = async (account: Account): Promise<unknown[]> =>
+      ((await wiki.must('GET', '/api/notifications', account.token)).notifications as Json[]).map(({ message }) => message).sort()
+    for (const path of ['docs/moved', 'docs/gone', 'closed', 'closed/leaving']) {
+      await addPage(path)
+      for (const account of [editor, other]) await wiki.must('POST', '/api/page/watch', account.token, { path, watching: true })
     }
-    await reader.cancel()
-    expect(events).toEqual([{ type: 'page:changed', action: 'created', path: 'docs/open' }])
+    for (const path of ['docs/moved', 'docs/gone']) await restrict(path, [user(editor, 'full')])
+    await restrict('closed', [user(editor, 'full')], { scope: 'subtree' })
+    await wiki.must('PUT', '/api/page?path=docs/moved', admin.token, { title: 'Layoffs' })
+
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'docs/moved', newPath: 'docs/moved-on' })
+    await wiki.must('DELETE', '/api/page?path=docs/gone', admin.token)
+    await wiki.must('DELETE', '/api/page/purge?path=docs/gone', admin.token)
+    // Out of the folder that restricted it, the page is open to them, but what it was called stays unsaid.
+    await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'closed/leaving', newPath: 'docs/left' })
+
+    expect(await messagesFor(other)).toEqual([])
+    expect(await messagesFor(editor)).toContain('Layoffs was moved')
+    expect(await messagesFor(editor)).toContain('docs/gone was deleted')
+    await wiki.must('PUT', '/api/page?path=docs/left', admin.token, { content: 'new' })
+    expect(await messagesFor(other)).toEqual(['closed/leaving was updated'])
   }, TIMEOUT_MS)
 
   test('goes along with its page, and a copy of it stays restricted', async () => {
@@ -235,6 +291,68 @@ describe('a restriction', () => {
     expect((out.access as Json).gainReading).toBeGreaterThan(0)
     await wiki.must('POST', '/api/page/move', admin.token, { oldPath: 'team/plan/part', newPath: 'docs/part' })
     expect(await readStatus('docs/part', other)).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('does not come to close a space, or to take in other pages, by a move or copy', async () => {
+    const { wiki, admin, editor, other, addPage, restrict, readStatus } = await setUp()
+    await wiki.must('POST', '/api/spaces', admin.token, { key: 'team', name: 'Team' })
+    for (const path of ['team/roadmap', 'shared/notes']) await addPage(path)
+    await addPage('scratch/mine', {}, editor)
+    expect((await restrict('scratch/mine', [user(editor, 'full')], { scope: 'subtree', by: editor, confirm: true })).status).toBe(200)
+
+    for (const [newPath, problem, refusal] of [
+      ['team', 'space', [403, 'Only people who manage the space can restrict all of it']],
+      ['shared', 'pages', [422, 'This would restrict pages that are already there. Choose another path.']],
+    ] as const) {
+      for (const [way, body] of [
+        ['move', { oldPath: 'scratch/mine', newPath }],
+        ['move', { oldPath: 'scratch/mine', newPath, subtree: true }],
+        ['copy', { fromPath: 'scratch/mine', newPath }],
+        ['copy', { fromPath: 'scratch/mine', newPath, subtree: true }],
+      ] as const) {
+        const preview = (await wiki.must('POST', `/api/page/${way}/preview`, editor.token, body)).preview as Json
+        expect([way, newPath, preview.restrictionProblem]).toEqual([way, newPath, problem])
+        expect([way, newPath, ...messageOf(await wiki.request('POST', `/api/page/${way}`, editor.token, body))]).toEqual([way, newPath, ...refusal])
+      }
+    }
+    expect([await readStatus('team/roadmap', other), await readStatus('shared/notes', other), await readStatus('scratch/mine', editor)]).toEqual([200, 200, 200])
+
+    // Who manages the space may close it, and a restriction from above takes in what it already held.
+    expect((await wiki.request('POST', '/api/page/copy', admin.token, { fromPath: 'scratch/mine', newPath: 'team' })).status).toBe(422)
+    await wiki.must('POST', '/api/spaces', admin.token, { key: 'next', name: 'Next' })
+    await wiki.must('POST', '/api/page/copy', admin.token, { fromPath: 'scratch/mine', newPath: 'next' })
+    await addPage('closed/a')
+    await addPage('closed/a/b')
+    expect((await restrict('closed/a', [user(editor, 'full')], { scope: 'subtree' })).status).toBe(200)
+    await wiki.must('POST', '/api/page/move', editor.token, { oldPath: 'closed/a', newPath: 'closed/a/c' })
+    expect([await readStatus('closed/a/b', editor), await readStatus('closed/a/c', editor), await readStatus('closed/a/c', other)]).toEqual([200, 200, 404])
+  }, TIMEOUT_MS)
+
+  test('"Can view" changes no file of its page, in use or in the trash', async () => {
+    const { wiki, admin, editor, other, addPage, restrict } = await setUp()
+    await addPage('docs/plan')
+    await addPage('docs/old')
+    const upload = async (path: string, name: string): Promise<Json> => {
+      const form = new FormData()
+      form.set('file', new File([name], `${name}.txt`, { type: 'text/plain' }))
+      form.set('path', path)
+      const headers = { authorization: `Bearer ${admin.token}` }
+      const file = await (await wiki.app.handle(new Request('http://localhost/api/assets', { method: 'POST', headers, body: form }))).json() as Json
+      await wiki.must('PUT', `/api/page?path=${path}`, admin.token, { content: `[${name}](${file.url})` })
+      return file
+    }
+    const inUse = await upload('docs/plan', 'contract')
+    const inTrash = await upload('docs/old', 'minutes')
+    for (const path of ['docs/plan', 'docs/old']) expect((await restrict(path, [user(editor, 'editor'), user(other, 'viewer')])).status).toBe(200)
+    await wiki.must('DELETE', '/api/page?path=docs/old', admin.token)
+
+    for (const file of [inUse, inTrash]) {
+      for (const [method, body] of [['PATCH', { filename: 'new.txt' }], ['PATCH', { folder: 'elsewhere' }], ['DELETE', undefined]] as const) {
+        expect([method, (await wiki.request(method, `/api/assets/${file.id}`, other.token, body)).status]).toEqual([method, 403])
+      }
+    }
+    expect((await wiki.request('PATCH', `/api/assets/${inUse.id}`, editor.token, { filename: 'renamed.txt' })).status).toBe(200)
+    expect((await wiki.request('DELETE', `/api/assets/${inUse.id}`, editor.token)).status).toBe(200)
   }, TIMEOUT_MS)
 
   test('ends with its page when that is deleted for good', async () => {

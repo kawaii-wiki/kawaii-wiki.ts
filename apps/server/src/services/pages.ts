@@ -36,15 +36,19 @@ import {
   isPersonalPath,
   isPersonalSpaceKey,
   isReadOnlySpace,
+  mayRestrictScope,
   normalizeLinkPath,
   redirectPageLinks,
   requirePermission,
+  restrictionsAt,
   spaceKeyOf,
   isPageStatus,
   normalizeLocale,
   type PageStatus,
   type PermissionPolicy,
   type PageFileData,
+  type PageRestriction,
+  type RestrictionMap,
   type ExtractedCalendarEvent,
   contentWithTocFrontmatter,
 } from '@kawaii-wiki/core'
@@ -60,7 +64,13 @@ import {
   type PageRevisionWithAuthorRecord,
   type PageWriteRepository,
 } from '../repositories/pages.ts'
-import { restrictionRecord, restrictionsNeededAt, type PageRestrictionRecord } from '../repositories/page-restrictions.ts'
+import {
+  carriedRestrictions,
+  coversPath,
+  restrictionRecord,
+  restrictionsNeededAt,
+  type PageRestrictionRecord,
+} from '../repositories/page-restrictions.ts'
 import type { BaseRowEntry, BaseRowWrite } from '../repositories/bases.ts'
 import { isPublished } from './page-access.ts'
 
@@ -213,6 +223,12 @@ export interface PageMove {
   readonly newPath: string
 }
 
+/**
+ * Why the restrictions of the pages cannot go where the pages would: they would close a space that
+ * the person does not manage, or take in pages that are already there.
+ */
+export type RestrictionProblem = 'space' | 'pages'
+
 /** What a move would do. The move itself follows the same plan. */
 export interface PageMovePlan {
   readonly from: string
@@ -228,6 +244,7 @@ export interface PageMovePlan {
   readonly relinked: ReadonlyArray<{ readonly page: PageRecord; readonly content: string }>
   /** Pages that would stop being rows of their Base. */
   readonly parted: readonly BaseRowEntry[]
+  readonly restrictionProblem: RestrictionProblem | null
 }
 
 /** What a copy would do. */
@@ -239,6 +256,7 @@ export interface PageCopyPlan {
   readonly conflicts: readonly PageRecord[]
   /** Pages whose copies this person may not create. */
   readonly refused: readonly PageRecord[]
+  readonly restrictionProblem: RestrictionProblem | null
 }
 
 export interface MovedPage {
@@ -603,6 +621,35 @@ export const createPageService = (
       : restriction, principal?.id ?? null, now))
   }
 
+  /**
+   * Whether restrictions may come to stand where a move or copy would put them. `moving` are the pages
+   * that the restrictions belong with; every other page must stay as open as it is.
+   */
+  const restrictionProblemOf = async (
+    principal: Principal | null,
+    landingUnder: (restrictions: RestrictionMap | undefined) => ReadonlyArray<Pick<PageRestriction, 'path' | 'scope' | 'members'>>,
+    moving: ReadonlySet<string> = new Set(),
+  ): Promise<RestrictionProblem | null> => {
+    const current = await options.policy?.() ?? principal?.policy
+    const landing = landingUnder(current?.restrictions)
+    if (!landing.length) return null
+    const policy = principal?.policy && { ...principal.policy, spaces: current?.spaces, restrictions: current?.restrictions }
+    if (landing.some(({ path, scope }) => !mayRestrictScope(principal, path, scope, policy))) return 'space'
+    const others = [...await pageReads.listActive(), ...await pageReads.listInactive()].filter(({ id }) => !moving.has(id))
+    const admitted = ({ members }: Pick<PageRestriction, 'members'>): string =>
+      members.map(({ subjectType, subjectId, role }) => `${subjectType}:${subjectId}:${role}`).sort().join()
+    return landing.some((restriction) => others.some(({ path }) => coversPath(restriction, path)
+      // One that admits the same people already holds there changes nothing for this page.
+      && !restrictionsAt(path, current?.restrictions).some((held) => admitted(held) === admitted(restriction))))
+      ? 'pages'
+      : null
+  }
+
+  const restrictionError = (problem: RestrictionProblem): AppError => problem === 'space'
+    ? forbidden('Only people who manage the space can restrict all of it')
+    // Not a conflict, which the editor and the dialogs read as a path that is taken.
+    : validationError('This would restrict pages that are already there. Choose another path.', 'newPath')
+
   /** The pages that go along, each with its new path. What this person cannot see stays out of it without a word. */
   const treeFor = async (
     from: string,
@@ -654,6 +701,7 @@ export const createPageService = (
     const allowedThere = await requirePagePermission(principal, 'page:create', to)
     if (!allowedThere.ok) return allowedThere
     const { conflicts, blocked } = await obstaclesOf(principal, pages)
+    const steps = pages.map((copy) => ({ from: copy.page.path, to: copy.newPath }))
     return ok({
       from,
       to,
@@ -661,6 +709,7 @@ export const createPageService = (
       subpages,
       conflicts,
       refused: pages.filter(({ page, newPath }) => blocked.has(page.id) || !can(principal, 'page:create', { path: newPath })).map(({ page }) => page),
+      restrictionProblem: await restrictionProblemOf(principal, (held) => restrictionsNeededAt(held, { from, to }, steps)),
     })
   }
 
@@ -680,7 +729,7 @@ export const createPageService = (
     if (!tree.ok) return tree
     const { to, pages, subpages } = tree.value
     if (!pages.length) return missing
-    if (to === from) return ok({ from, to, pages: [], subpages, conflicts: [], refused: [], relinked: [], parted: [] })
+    if (to === from) return ok({ from, to, pages: [], subpages, conflicts: [], refused: [], relinked: [], parted: [], restrictionProblem: null })
     if (subtree && isInTree(to, from)) return err(validationError('A page cannot be moved below itself', 'newPath'))
     const allowedThere = await requirePagePermission(principal, 'page:move', to)
     if (!allowedThere.ok) return allowedThere
@@ -709,13 +758,23 @@ export const createPageService = (
         .map(({ page }) => page),
       relinked,
       parted: await options.partedRows?.(pages) ?? [],
+      restrictionProblem: await restrictionProblemOf(
+        principal,
+        (held) => carriedRestrictions([...held?.values() ?? []].flat(), { from, to }, pages.map(({ page }) => page.path), [])
+          .map(({ restriction, toPath }) => ({ ...restriction, path: toPath })),
+        new Set(pages.map(({ page }) => page.id)),
+      ),
     })
   }
 
-  const carryOut = async ({ from, to, pages, conflicts, refused, relinked, parted }: PageMovePlan, principal: Principal | null): Promise<Result<MovedPage[], AppError>> => {
+  const carryOut = async (
+    { from, to, pages, conflicts, refused, relinked, parted, restrictionProblem }: PageMovePlan,
+    principal: Principal | null,
+  ): Promise<Result<MovedPage[], AppError>> => {
     if (refused.length) return err(pages.length > 1 ? forbidden('You do not have permission to move every page below this one') : forbidden())
     const [inTheWay] = conflicts
     if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
+    if (restrictionProblem) return err(restrictionError(restrictionProblem))
 
     const crossesSpaces = spaceKeyOf(from) !== spaceKeyOf(to)
     const rewrites = relinked.map(({ page, content }) => ({ page, content, ...renderPageMarkdown(content) }))
@@ -973,6 +1032,8 @@ export const createPageService = (
       const candidate = await candidateFor(copyOf(source, newPath, principal, keepStatus), principal)
       if (!candidate.ok) return candidate
       const root = { from: source.path, to: candidate.value.path }
+      const problem = await restrictionProblemOf(principal, (held) => restrictionsNeededAt(held, root, [root]))
+      if (problem) return err(restrictionError(problem))
       try {
         const [page] = await pageWrites.createAll([{
           page: candidate.value,
@@ -992,10 +1053,11 @@ export const createPageService = (
     async copyTree(fromPath, newPath, principal, keepStatus = false) {
       const plan = await planCopy(fromPath, newPath, principal, { subtree: true })
       if (!plan.ok) return plan
-      const { from, to, pages, conflicts, refused } = plan.value
+      const { from, to, pages, conflicts, refused, restrictionProblem } = plan.value
       if (refused.length) return err(pages.length > 1 ? forbidden('You do not have permission to create every one of these pages') : forbidden())
       const [inTheWay] = conflicts
       if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
+      if (restrictionProblem) return err(restrictionError(restrictionProblem))
 
       const newPaths = new Map(pages.map((copy) => [normalizeLinkPath(copy.page.path), copy.newPath]))
       const entries: NewPageWrite[] = []

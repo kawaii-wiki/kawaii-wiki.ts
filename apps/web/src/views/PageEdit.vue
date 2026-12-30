@@ -11,7 +11,7 @@ import { useSpaces } from '@/stores/spaces'
 import { usePresence } from '@/composables/usePresence'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { assetFolderFromPagePath, attachmentsForPage } from '@/lib/assets'
-import { moveEffects } from '@/lib/pageMove'
+import { moveEffects, restrictionObstacle } from '@/lib/pageMove'
 import { baseInsertionKey } from '@/lib/editorActions'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useDialogs } from '@/composables/useDialogs'
@@ -603,6 +603,10 @@ async function save(): Promise<void> {
         const preview = await Api.previewMove(originalPath.value, path.value, false)
         if (preview.conflicts.length) {
           error.value = t('pathTaken', { path: preview.to })
+          return
+        }
+        if (preview.restrictionProblem) {
+          error.value = restrictionObstacle(preview.restrictionProblem)
           return
         }
         const effects = moveEffects(preview, spaces.nameOf).map(({ text }) => text)

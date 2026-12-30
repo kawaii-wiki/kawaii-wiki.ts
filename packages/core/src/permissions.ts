@@ -464,6 +464,20 @@ export const spaceRoleAt = (
 }
 
 /**
+ * Whether a restriction with this scope may come to stand at this path. One that takes in everything
+ * below the first page of a set-up space closes the space, which only those who manage it may do.
+ */
+export const mayRestrictScope = (
+  principal: Principal | null,
+  path: string,
+  scope: RestrictionScope,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => {
+  const key = spaceKeyOf(path)
+  return scope !== 'subtree' || path !== key || !policy?.spaces?.has(key) || spaceRoleAt(principal, key, policy) === 'full'
+}
+
+/**
  * Whether a rule, a grant, a restriction, or the limits of a key take this action away. Where only
  * the role does not mention it, this is false. Visitors, for example, may see comments without a
  * grant for them.

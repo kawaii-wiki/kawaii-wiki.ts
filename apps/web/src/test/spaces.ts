@@ -37,5 +37,6 @@ export const movePreview = (from: string, to: string, changes: Partial<MovePrevi
   leavingShares: [],
   endedRows: [],
   historyHidden: false,
+  restrictionProblem: null,
   ...changes,
 })
