@@ -97,7 +97,7 @@ const start = async (more: Record<string, string> = {}) => {
   return { ...wiki, directory, login, sync }
 }
 
-const userDnBinds = (binds: ReadonlyArray<{ dn: string }>) => binds.filter(({ dn }) => dn !== SERVICE_DN)
+const userDnBinds = <T extends { dn: string }>(binds: readonly T[]): T[] => binds.filter(({ dn }) => dn !== SERVICE_DN)
 
 describe('LDAP sign-in', () => {
   test('makes an account for the person and maps their groups', async () => {

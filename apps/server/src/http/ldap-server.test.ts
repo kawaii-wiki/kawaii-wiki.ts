@@ -47,7 +47,11 @@ describe.skipIf(!URL_TLS)('LDAP against a server', () => {
   }, TIMEOUT_MS)
 
   test('does not talk to a server whose certificate it cannot check', async () => {
-    for (const more of [{ LDAP_CA_CERT: '' }, { LDAP_CA_CERT: '', LDAP_URL: URL_STARTTLS, LDAP_STARTTLS: 'true' }]) {
+    const attempts: Array<Record<string, string>> = [
+      { LDAP_CA_CERT: '' },
+      { LDAP_CA_CERT: '', LDAP_URL: URL_STARTTLS, LDAP_STARTTLS: 'true' },
+    ]
+    for (const more of attempts) {
       const wiki = await start(more)
       const answer = await login(wiki, 'user0001')
       expect(answer.status).toBe(500)

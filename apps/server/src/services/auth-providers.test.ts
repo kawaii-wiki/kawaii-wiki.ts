@@ -98,7 +98,7 @@ describe('auth provider service', () => {
     try {
       const repositories = createDatabaseRepositories(db)
       const resembling = await createUserService(repositories.users)
-        .create({ email: 'persón@example.com', name: 'Somebody else', password: 'password' })
+        .create({ email: 'persón@example.com', name: 'Somebody else', password: 'password', role: 'viewer' })
       expect(resembling.ok).toBe(true)
       // As the usual collation of MySQL and MariaDB answers, which takes é for e.
       const lenient: typeof repositories.users = {
