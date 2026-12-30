@@ -104,6 +104,7 @@ export type {
   MigrationAdapterView,
   MigrationCheck,
   MigrationChecks,
+  MigrationExpectation,
   MigrationCapability,
   MigrationField,
   MigrationGroupList,

@@ -137,7 +137,7 @@ describe('what stops a release', () => {
     // Same size, other bytes: only reading it back can tell.
     const other = new Uint8Array(PNG)
     other[other.length - 1] = other.at(-1)! ^ 0xff
-    await storage.put({ storageName: asset!.storageName, file: new File([other], asset!.filename), contentType: asset!.contentType })
+    await storage.put({ storageName: asset!.storageName, file: new File([other], asset!.filename), contentType: asset!.mime })
     expect((await checksOf(server, id)).verdict).toBe('clear')
     expect(findingsOf(await checksOf(server, id, true))).toEqual(['blocker file-missing 1'])
 

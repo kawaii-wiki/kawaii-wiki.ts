@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
-import type { WebhookFetcher } from '../../webhooks/delivery.ts'
+import type { WebhookFetcher } from '../../services/webhooks.ts'
 import { migrationAdapters } from '../adapters/index.ts'
 import type { MigrationChecks } from '../checks.ts'
 import {
@@ -180,28 +180,21 @@ describe('when the source limits how fast it may be asked', () => {
 
   test('the job waits as long as it is told, and then goes on without writing anything twice', async () => {
     const site = cloudSite()
-    let isLimited = false
-    const server = await setup(async (address, init) => (isLimited
+    /** From this many requests on, the site turns everything away for an hour. */
+    let limitAt = Number.POSITIVE_INFINITY
+    const server = await setup(async (address, init) => (site.seen.length >= limitAt
       ? new Response('', { status: 429, headers: { 'retry-after': '3600' } })
       : await site.fetcher(address, init)))
     const id = await start(server, cloud)
     await run(server, id, 'check')
     // The limit starts in the middle of the reading.
-    const checked = site.seen.length
-    const { fetcher } = site
-    Object.assign(site, {
-      fetcher: async (...request: Parameters<WebhookFetcher>) => {
-        isLimited = site.seen.length >= checked + 40
-        return await fetcher(...request)
-      },
-    })
+    limitAt = site.seen.length + 40
     const before = Date.now()
     const waiting = await run(server, id, 'prepare')
     expect(waiting).toMatchObject({ phase: 'stage', status: 'active', reason: 'source-busy' })
     expect(waiting.retryAt!).toBeGreaterThanOrEqual(before + 3_600_000)
 
-    isLimited = false
-    Object.assign(site, { fetcher })
+    limitAt = Number.POSITIVE_INFINITY
     server.db.$client.prepare('UPDATE migration_jobs SET next_attempt_at = 0').run()
     await workOff(server)
     expect(valueOf(await server.service.get(id))).toMatchObject({ phase: 'stage', status: 'waiting' })
