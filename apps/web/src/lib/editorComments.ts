@@ -33,4 +33,6 @@ export interface AssistableEditor extends CommentableEditor {
   selectedText(): { from: number; text: string } | null
   /** Takes in a change made beside the editor as a step that can be undone, where the editor needs telling. */
   apply?(markdown: string): void
+  /** Puts the cursor back, after such a change in an editor that takes it in by itself. */
+  focus?(): void
 }

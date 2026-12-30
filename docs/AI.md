@@ -26,7 +26,7 @@ Three people decide, and all three have to say yes:
    each is on your network, what is sent, the limits, the search index and the use of the last 30 days.
    It also shows which spaces allow AI, and changes them.
 3. For each space, someone with full access to it chooses in the space's settings which providers may
-   receive its text: **None** (the default), **Only providers on this network**, or **Any provider**.
+   receive its text: **None** (the default), **This network only**, or **Also outside services**.
    A space that nobody has set up counts as None. Personal spaces are never used.
 
 ## Providers
@@ -103,13 +103,16 @@ the request (`store: false`); that does not replace the provider's terms.
 
 ## What people see
 
-- **Writing help** shows what will be sent, and the suggestion beside it; a rewrite can be compared
-  with the old text. Nothing changes until a button that puts it into the page is pressed, and the
-  editor can undo it. Where the selected words cannot be told apart in the Markdown (the visual
-  editor, a selection across formatting), the dialog says that the whole page is the target.
-- **Ask the wiki** is reached from search and from the command palette (Ctrl+K). Each answer lists
-  its pages with the words that were used, marks drafts, and links the older version when a page has
-  changed since. A kept chat is still there after you leave the page.
+- **Writing help** shows what will be sent, then the suggestion; a rewrite is compared with the old
+  text. Nothing changes until a button that puts it into the page is pressed, and the editor can
+  undo it. Closing the dialog stops nothing and keeps the suggestion. In the visual editor the
+  selected words are matched to the Markdown; where they cannot be told apart, the dialog says that
+  the whole page is the target and offers copying first.
+- **Ask the wiki** is reached from the sidebar, from search and from the command palette (Ctrl+K).
+  Each answer lists its pages with the words that were used, opens them at that heading, marks
+  drafts, and links the older version when a page has changed since. The spaces that are not looked
+  in are named. You can go elsewhere in the wiki while an answer is written; reloading stops it.
+  While AI is off, kept chats can still be read and deleted.
 
 ## Who may use it, and permissions
 

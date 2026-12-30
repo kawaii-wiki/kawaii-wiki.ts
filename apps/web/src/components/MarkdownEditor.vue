@@ -116,6 +116,7 @@ watch(() => props.comments, () => showMarks(view, markedText()))
 defineExpose<AssistableEditor>({
   currentPlace: () => (view ? placeAtCursor(view.state, markedText()) : null),
   selectedText: () => selectedText(view),
+  focus: () => view?.focus(),
   showMark: (mark) => {
     mode.value = 'write'
     void nextTick(() => scrollToMark(view, mark, markedText()))

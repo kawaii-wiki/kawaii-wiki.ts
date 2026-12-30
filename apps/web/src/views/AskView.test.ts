@@ -27,6 +27,7 @@ const status: AiStatus = {
   maxInputChars: 1000,
   allowedHere: null,
   spaces: [{ key: 'docs', name: 'Docs' }],
+  excludedSpaces: [{ key: 'hr', name: 'Personnel' }],
 }
 
 const open = async (at = '/_ask') => {
@@ -51,17 +52,47 @@ beforeEach(() => {
 describe('AskView', () => {
   test('says where text goes before anything is asked', async () => {
     const wrapper = await open()
-    expect(wrapper.text()).toContain('Text is sent to ai.example, outside this network.')
+    expect(wrapper.text()).toContain('Your question and parts of related pages are sent to ai.example, outside this network.')
+    expect(wrapper.text()).toContain('Spaces AI does not look in: Personnel')
     expect(wrapper.text()).toContain('deleted 30 days after the last message')
     expect(api.aiAsk).not.toHaveBeenCalled()
   })
 
-  test('offers nothing where AI is off', async () => {
+  test('asks nothing where AI is off, and still shows the kept chats to read and delete', async () => {
     api.aiStatus.mockResolvedValue({ ...status, available: false, reason: 'disabled', provider: null })
+    api.aiConversations.mockResolvedValue([{ id: 'c1', title: 'Old question', updatedAt: 1 }])
     const wrapper = await open()
     expect(wrapper.text()).toContain('AI is turned off on this site.')
     expect(wrapper.find('textarea').exists()).toBe(false)
-    expect(api.aiConversations).not.toHaveBeenCalled()
+    expect(wrapper.get('aside').text()).toContain('Old question')
+    expect(wrapper.get('aside').text()).toContain('Delete')
+  })
+
+  test('finds the question that was on its way when the view was left', async () => {
+    let arrive: (value: unknown) => void = () => {}
+    api.aiAsk.mockImplementation(() => new Promise((resolve) => { arrive = resolve }))
+    const first = await open()
+    await first.get('#ai-question').setValue('Where?')
+    await first.get('form').trigger('submit')
+    const signal = api.aiAsk.mock.calls[0]![1] as AbortSignal
+    first.unmount()
+    expect(signal.aborted).toBe(false)
+
+    const second = await open()
+    expect(second.get('article').text()).toContain('Where?')
+    expect(second.get('[role="status"]').text()).toContain('The AI is writing')
+    api.aiConversation.mockResolvedValue({
+      id: 'c1', title: 'Where?', updatedAt: 1,
+      messages: [
+        { id: 'm1', role: 'user', content: 'Where?', citations: [], withheld: false },
+        { id: 'm2', role: 'assistant', content: 'There.', citations: [], withheld: false },
+      ],
+    })
+    arrive({ conversationId: 'c1', answer: 'There.', citations: [], truncated: false })
+    await flushPromises()
+    // Read again from the server, not shown from what the browser held.
+    expect(api.aiConversation).toHaveBeenCalledWith('c1')
+    expect(second.text()).toContain('There.')
   })
 
   test('shows an answer that loads nothing and links only to what it cites', async () => {
@@ -82,6 +113,7 @@ describe('AskView', () => {
     expect(wrapper.findAll('article a').map((link) => link.attributes('href'))).toContain('/_history/docs/a?revision=r1')
     expect(wrapper.text()).toContain('The words used')
     expect(wrapper.text()).toContain('Draft, not published')
+    expect(wrapper.text()).toContain('Includes text from drafts that are not published.')
   })
 
   test('opens the chat that its address names, and names the one that was opened', async () => {
@@ -94,7 +126,7 @@ describe('AskView', () => {
     expect(api.aiConversation).toHaveBeenCalledWith('c1')
     expect(wrapper.get('article').text()).toContain('Old question')
 
-    await wrapper.findAll('aside button').find((button) => button.text() === 'New chat')!.trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'New chat')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('article').exists()).toBe(false)
     expect(wrapper.vm.$route.query).toEqual({})

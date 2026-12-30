@@ -12,6 +12,7 @@ import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
 import { useAiStatus } from '@/composables/useAiStatus'
 import AiProviderNotice from '@/components/ai/AiProviderNotice.vue'
+import { destinationOf } from '@/lib/aiSources'
 import FileInput from '@/components/FileInput.vue'
 import FormField from '@/components/FormField.vue'
 import SpaceAccessField from '@/components/SpaceAccessField.vue'
@@ -87,8 +88,20 @@ const accessQuestion = (space: SpaceView): string => {
   return [t('closeSpaceConfirm', { name: space.name }), ...links].join(' ')
 }
 
+/** Where the text of the space goes under a choice, as far as AI is on. */
+const destinations = (policy: SpaceView['aiPolicy']): string[] => [...new Set([ai.value?.provider, ai.value?.embedding]
+  .flatMap((endpoint) => (endpoint && (policy === 'any' || (policy === 'local' && endpoint.locality === 'local'))
+    ? [destinationOf(t, endpoint)]
+    : [])))]
+
 async function save(): Promise<void> {
   const { space } = props
+  const added = destinations(aiPolicy.value).filter((to) => !destinations(space.aiPolicy).includes(to))
+  if (!isPersonal.value && added.length && space.pages && !await dialogs.confirm({
+    title: t('aiAllowSending'),
+    message: t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) }),
+    confirmLabel: t('aiAllowSending'),
+  })) return
   if (access.value !== space.access && !await dialogs.confirm({
     title: t('changeSpaceAccess'),
     message: accessQuestion(space),
@@ -185,7 +198,7 @@ async function importPages(files: FileList | null): Promise<void> {
         </FormField>
         <div v-if="ai?.provider || ai?.reason === 'disabled'" class="text-sm text-[var(--c-text-muted)]">
           <AiProviderNotice v-if="ai.provider" :provider="ai.provider" sentence="aiProviderNow" />
-          <p v-if="ai.embedding">{{ t('aiDraftsSent') }}</p>
+          <p v-if="ai.embedding && aiPolicy !== 'off'">{{ t('aiDraftsSent') }}</p>
           <p v-if="ai.reason === 'disabled'">{{ t('aiDisabled') }}</p>
         </div>
       </template>

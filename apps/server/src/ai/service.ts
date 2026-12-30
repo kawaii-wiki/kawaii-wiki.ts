@@ -196,6 +196,17 @@ const excerptOf = (passage: string, question: string): string => {
   return `${start > 0 ? '…' : ''}${excerpt}${start + EXCERPT_CHARS < text.length ? '…' : ''}`
 }
 
+/** The id of the heading above the words that are quoted, to open the page there. */
+const anchorOf = (content: string, passage: string, question: string): string => {
+  const from = content.indexOf(passage.split('\n')[0]!)
+  if (from < 0) return ''
+  const lower = content.toLocaleLowerCase()
+  const found = termsOf(question).map((term) => lower.indexOf(term, from)).filter((at) => at >= 0 && at < from + passage.length)
+  const lineEnd = content.indexOf('\n', found.length ? Math.min(...found) : from)
+  const above = plain.renderMarkdown(content.slice(0, lineEnd < 0 ? content.length : lineEnd)).html
+  return [...above.matchAll(/<h[1-3][^>]*\sid="([^"]*)"/g)].at(-1)?.[1] ?? ''
+}
+
 /** Numbers the cited documents from 1 in the order in which the answer names them. */
 const renumbered = (answer: string, documents: number): { readonly text: string; readonly from: readonly number[] } => {
   const from: number[] = []
@@ -462,7 +473,8 @@ export const createAiService = ({
   return {
     async status(principal, path) {
       const unavailable = (reason: AiStatus['reason']): AiStatus => ({
-        available: false, reason, provider: null, embedding: null, retentionDays: 0, maxInputChars: 0, allowedHere: null, spaces: [],
+        available: false, reason, provider: null, embedding: null, retentionDays: 0, maxInputChars: 0, allowedHere: null,
+        spaces: [], excludedSpaces: [],
       })
       if (!env) return unavailable('not_configured')
       if (!signedIn(principal).ok) return unavailable('sign_in')
@@ -472,15 +484,17 @@ export const createAiService = ({
       const here = path === undefined ? null : normalizePath(path)
       const writes = Boolean(here) && (can(principal!, 'page:update', { path: here! }) || can(principal!, 'page:create', { path: here! }))
       const allowed = []
+      const excluded = []
       for (const space of await spaces.list(principal)) {
-        if (space.type !== 'personal' && spaceAllowsAi(space.aiPolicy, provider.locality)) {
-          allowed.push({ key: space.key, name: space.name })
-        }
+        const named = { key: space.key, name: space.name }
+        if (space.type !== 'personal' && spaceAllowsAi(space.aiPolicy, provider.locality)) allowed.push(named)
+        else excluded.push(named)
       }
       return {
         available: true,
         reason: null,
         spaces: allowed,
+        excludedSpaces: excluded,
         provider,
         embedding: env.embedding ? await described(env.embedding) : null,
         retentionDays: env.retentionDays,
@@ -606,6 +620,7 @@ export const createAiService = ({
             title: page.title,
             revisionId: await revisionOf(page),
             excerpt: excerptOf(text, asked),
+            anchor: anchorOf(page.content, text, asked),
             draft: !isPublished(page),
             changed: false,
           })
@@ -660,6 +675,7 @@ export const createAiService = ({
           path: page.path,
           title: page.title,
           snippet: excerptOf(passage, asked),
+          anchor: anchorOf(page.content, passage, asked),
           draft: !isPublished(page),
           match: words.includes(pageId) ? near.includes(pageId) ? 'both' as const : 'words' as const : 'meaning' as const,
         })
@@ -701,6 +717,7 @@ export const createAiService = ({
           const page = (await look(pageId))!
           const cited = (await pageReads.listRevisions(page.id)).find((revision) => revision.id === revisionId)
           const changed = Boolean(cited) && cited!.content !== page.content
+          const passage = changed ? '' : passageOf(page, question, undefined, DOCUMENT_CHARS)
           citations.push({
             n,
             pageId,
@@ -708,7 +725,8 @@ export const createAiService = ({
             title: page.title,
             revisionId,
             // What the page says now would pass for the words that were used; the version is linked instead.
-            excerpt: changed ? '' : excerptOf(passageOf(page, question, undefined, DOCUMENT_CHARS), question),
+            excerpt: passage && excerptOf(passage, question),
+            anchor: passage && anchorOf(page.content, passage, question),
             draft: !isPublished(page),
             changed,
           })

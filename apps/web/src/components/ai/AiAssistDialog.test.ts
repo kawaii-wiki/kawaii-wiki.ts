@@ -1,10 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AiStatus } from '@/lib/api'
 import AiAssistDialog from './AiAssistDialog.vue'
 
 const aiAssist = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/api', () => ({ Api: { aiAssist } }))
+vi.mock('@/lib/api', () => ({ Api: { aiAssist }, getToken: () => null }))
 
 const status: AiStatus = {
   available: true,
@@ -15,20 +16,28 @@ const status: AiStatus = {
   maxInputChars: 20,
   allowedHere: true,
   spaces: [],
+  excludedSpaces: [],
 }
 
-const open = (text = 'Some text') => mount(AiAssistDialog, {
-  props: { open: true, status, path: 'docs/a', target: { whole: true, from: 0, text } },
-  global: { stubs: { teleport: true, transition: true } },
+const open = (text = 'Some text', extra: Record<string, unknown> = {}) => mount(AiAssistDialog, {
+  props: { open: true, status, path: 'docs/a', target: { whole: true, from: 0, text }, ...extra },
+  global: { plugins: [createPinia()], stubs: { teleport: true, transition: true, RouterLink: true } },
 })
 
-beforeEach(() => vi.resetAllMocks())
+type Dialog = ReturnType<typeof open>
+const button = (wrapper: Dialog, label: string) => wrapper.findAll('button').find((found) => found.text() === label)!
+const offered = (wrapper: Dialog) => wrapper.findAll('section[aria-live] button').map((found) => found.text())
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  window.localStorage?.clear()
+})
 
 describe('AiAssistDialog', () => {
   test('sends nothing until asked, then shows the suggestion as text to take or leave', async () => {
     aiAssist.mockResolvedValue({ text: '<img src=x> better', removed: ['https[:]//evil[.]example'], truncated: true })
     const wrapper = open()
-    expect(wrapper.text()).toContain('Text is sent to a server on this network.')
+    expect(wrapper.text()).toContain('The text above and your instruction are sent to a server on this network.')
     expect(aiAssist).not.toHaveBeenCalled()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -36,15 +45,16 @@ describe('AiAssistDialog', () => {
     expect(aiAssist.mock.calls[0]![0]).toEqual({ action: 'rewrite', path: 'docs/a', text: 'Some text' })
     expect(wrapper.find('img').exists()).toBe(false)
     // A rewrite is first shown by what it changes.
-    expect(wrapper.get('pre').text()).toContain('better')
-    await wrapper.findAll('button').find((button) => button.text() === 'Suggestion')!.trigger('click')
+    expect(wrapper.get('ins').text()).toContain('better')
+    expect(wrapper.get('del').text()).toContain('Some text')
+    await button(wrapper, 'Suggestion').trigger('click')
     expect(wrapper.get<HTMLTextAreaElement>('textarea[readonly]').element.value).toBe('<img src=x> better')
     expect(wrapper.text()).toContain('https[:]//evil[.]example')
     expect(wrapper.emitted('apply')).toBeUndefined()
 
     // Cut off, so replacing is possible but not what is offered first.
     expect(wrapper.get('section[aria-live] .btn-primary').text()).toBe('Add to end of page')
-    await wrapper.findAll('button').find((button) => button.text() === 'Replace page text')!.trigger('click')
+    await button(wrapper, 'Replace page text').trigger('click')
     expect(wrapper.emitted('apply')).toEqual([['<img src=x> better', 'replace']])
   })
 
@@ -54,8 +64,9 @@ describe('AiAssistDialog', () => {
     await wrapper.get('#ai-action').setValue('continue')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.findAll('section[aria-live] button').map((button) => button.text()))
-      .toEqual(['Add to end of page', 'Copy suggestion', 'Discard suggestion'])
+    expect(offered(wrapper)).toEqual(['Add to end of page', 'Copy suggestion', 'Change the request', 'Discard suggestion', 'Close'])
+    // The form makes room for the suggestion until it is asked for again.
+    expect(wrapper.find('form').exists()).toBe(false)
 
     await wrapper.setProps({ open: false })
     await wrapper.setProps({ open: true, target: { whole: true, from: 0, text: 'Some text' } })
@@ -65,22 +76,46 @@ describe('AiAssistDialog', () => {
     expect(wrapper.find('textarea[readonly]').exists()).toBe(false)
   })
 
+  test('keeps the suggestion while another is written, and after that one fails', async () => {
+    aiAssist.mockResolvedValueOnce({ text: 'First.', removed: [], truncated: false })
+    aiAssist.mockRejectedValueOnce(new Error('No luck'))
+    const wrapper = open()
+    await wrapper.get('#ai-action').setValue('summarize')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await button(wrapper, 'Change the request').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('No luck')
+    expect(wrapper.get<HTMLTextAreaElement>('textarea[readonly]').element.value).toBe('First.')
+  })
+
+  test('offers copying first when the selection could not be found in the page', async () => {
+    aiAssist.mockResolvedValue({ text: 'Better.', removed: [], truncated: false })
+    const wrapper = open('Some text', { selectionUnused: true })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('section[aria-live] .btn-primary').text()).toBe('Copy suggestion')
+  })
+
   test('says why nothing can be done where the space does not allow it', () => {
-    const wrapper = mount(AiAssistDialog, {
-      props: { open: true, status: { ...status, allowedHere: false }, path: 'docs/a', target: { whole: true, from: 0, text: 'x' } },
-      global: { stubs: { teleport: true, transition: true, RouterLink: true } },
-    })
+    const wrapper = open('x', { status: { ...status, allowedHere: false } })
     expect(wrapper.text()).toContain('does not let its text go to the AI')
+    expect(wrapper.text()).toContain('Somebody who manages the space can change this.')
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
-  test('can be stopped, and then shows nothing of what arrives', async () => {
+  test('goes on when it is closed, and is stopped by its button', async () => {
     let arrive: (value: unknown) => void = () => {}
     aiAssist.mockImplementation(() => new Promise((resolve) => { arrive = resolve }))
     const wrapper = open()
     await wrapper.get('form').trigger('submit')
-    await wrapper.findAll('button').find((button) => button.text() === 'Stop')!.trigger('click')
-    expect((aiAssist.mock.calls[0]![1] as AbortSignal).aborted).toBe(true)
+    const signal = aiAssist.mock.calls[0]![1] as AbortSignal
+    await wrapper.setProps({ open: false })
+    expect(signal.aborted).toBe(false)
+    await wrapper.setProps({ open: true })
+    await button(wrapper, 'Stop').trigger('click')
+    expect(signal.aborted).toBe(true)
     arrive({ text: 'late', removed: [], truncated: false })
     await flushPromises()
     expect(wrapper.find('textarea[readonly]').exists()).toBe(false)

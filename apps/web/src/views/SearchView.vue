@@ -166,7 +166,8 @@ const navigation = useListNavigation(computed(() => search.hits.value.length), o
 watch(() => search.hits.value.length, () => navigation.reset())
 
 const resultSummary = computed(() => {
-  if (!search.q.value.trim() || search.loading.value) return ''
+  // Nothing found is said once, above; a count of zero under other results reads as a contradiction.
+  if (!search.q.value.trim() || search.loading.value || !search.hits.value.length) return ''
   return t('searchResultCount', { count: search.total.value })
 })
 

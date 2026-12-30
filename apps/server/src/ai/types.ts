@@ -24,6 +24,8 @@ export interface AiStatus {
   readonly allowedHere: boolean | null
   /** The spaces that the person sees and whose text the provider may receive. */
   readonly spaces: ReadonlyArray<{ readonly key: string; readonly name: string }>
+  /** Spaces that the person sees and that nothing is taken from, so that no answer passes for "not written". */
+  readonly excludedSpaces: ReadonlyArray<{ readonly key: string; readonly name: string }>
 }
 
 export interface AiAssistResult {
@@ -42,6 +44,8 @@ export interface AiCitation {
   readonly revisionId: string | null
   /** A few words of the page around what was asked for, as the page reads now. */
   readonly excerpt: string
+  /** The heading above those words, or empty. */
+  readonly anchor: string
   /** The page is not published yet. */
   readonly draft: boolean
   /** The page was changed after the answer was written. */
@@ -61,6 +65,8 @@ export interface AiSearchHit {
   readonly path: string
   readonly title: string
   readonly snippet: string
+  /** The heading above the quoted words, or empty. */
+  readonly anchor: string
   readonly match: 'words' | 'meaning' | 'both'
   /** The page is not published yet. */
   readonly draft: boolean

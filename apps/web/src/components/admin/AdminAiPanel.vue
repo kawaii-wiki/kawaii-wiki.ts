@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Api, type AiAdminView, type SpaceView } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
+import { aiSettingsChanged } from '@/composables/useAiStatus'
 import { useAsyncData } from '@/composables/useAsyncData'
 import { useDialogs } from '@/composables/useDialogs'
 import AdminAsyncState from './AdminAsyncState.vue'
@@ -36,10 +37,14 @@ const building = computed(() => {
   const index = view.value?.enabled ? view.value.index : null
   return Boolean(index && index.indexed + index.failed < index.pages)
 })
-const totals = computed(() => (view.value?.usage ?? []).reduce((sum, usage) => ({
-  requests: sum.requests + usage.requests,
-  failed: sum.failed + (usage.status === 'error' ? usage.requests : 0),
-}), { requests: 0, failed: 0 }))
+/** What people asked for, apart from the requests that build the index by themselves. */
+const totals = computed(() => (view.value?.usage ?? []).reduce((sum, usage) => (usage.kind === 'index'
+  ? { ...sum, index: sum.index + usage.requests }
+  : {
+      ...sum,
+      requests: sum.requests + usage.requests,
+      failed: sum.failed + (usage.status === 'error' ? usage.requests : 0),
+    }), { requests: 0, failed: 0, index: 0 }))
 const limits = computed(() => {
   const value = view.value?.limits
   if (!value) return []
@@ -75,9 +80,26 @@ onBeforeUnmount(() => {
   if (refresh) clearTimeout(refresh)
 })
 
+type Policy = SpaceView['aiPolicy']
+
+/** Where text goes under a space's choice. */
+const destinations = (policy: Policy): string[] => [...new Set(endpoints.value
+  .filter((endpoint) => policy === 'any' || (policy === 'local' && endpoint.locality === 'local'))
+  .map(where))]
+const pagesOf = (list: readonly SpaceView[]): number => list.reduce((sum, space) => sum + space.pages, 0)
+
 async function toggle(): Promise<void> {
   const enabled = view.value!.enabled
-  if (enabled && !await dialogs.confirm({ message: t('aiConfirmTurnOff'), confirmLabel: t('aiTurnOff'), danger: true })) return
+  const open = spaces.value.filter((space) => destinations(space.aiPolicy).length)
+  if (enabled) {
+    const off = { title: t('aiConfirmTurnOffTitle'), message: t('aiConfirmTurnOff'), confirmLabel: t('aiTurnOff'), danger: true }
+    if (!await dialogs.confirm(off)) return
+  } else if (pagesOf(open)) {
+    // Turning it on starts sending what spaces allowed before.
+    const where = [...new Set(open.flatMap((space) => destinations(space.aiPolicy)))].join(t('listSeparator'))
+    const message = t('aiConfirmTurnOn', { count: pagesOf(open), where })
+    if (!await dialogs.confirm({ message, confirmLabel: t('aiTurnOn') })) return
+  }
   await change(() => Api.adminSetAiEnabled(!enabled))
 }
 
@@ -88,9 +110,18 @@ async function rebuild(): Promise<void> {
 
 async function allow(space: SpaceView, event: Event): Promise<void> {
   const select = event.target as HTMLSelectElement
+  const policy = select.value as Policy
+  const added = destinations(policy).filter((to) => !destinations(space.aiPolicy).includes(to))
+  if (view.value!.enabled && added.length && space.pages) {
+    const message = t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) })
+    if (!await dialogs.confirm({ message, confirmLabel: t('aiAllowSending') })) {
+      select.value = space.aiPolicy
+      return
+    }
+  }
   await change(async () => {
     try {
-      await Api.updateSpace(space.key, { aiPolicy: select.value as SpaceView['aiPolicy'] })
+      await Api.updateSpace(space.key, { aiPolicy: policy })
     } finally {
       await loadSpaces()
       // Refused or not, the list shows what is stored.
@@ -105,6 +136,7 @@ async function change(work: () => Promise<AiAdminView>): Promise<void> {
   error.value = null
   try {
     view.value = await work()
+    aiSettingsChanged()
   } catch (cause) {
     error.value = friendlyError(cause)
   } finally {
@@ -143,31 +175,6 @@ const averageSeconds = (usage: Usage): string =>
           {{ t('aiNoSpaceYet') }}
         </p>
 
-        <h3 class="mt-6 font-semibold">{{ t('aiAdminSpaces') }}</h3>
-        <p class="mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">
-          {{ t('aiSpacesAllowed', { allowed: allowedSpaces, total: spaces.length }) }} {{ t('aiSpacePolicyHint') }}
-        </p>
-        <table class="compact-table mt-2 max-w-2xl text-sm">
-          <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
-            <tr>
-              <th class="py-2 pr-3 font-medium">{{ t('aiSpaceColumn') }}</th>
-              <th class="py-2 font-medium">{{ t('aiSpacePolicy') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="space in spaces" :key="space.key" class="border-b border-[var(--c-border)]">
-              <th class="break-words py-2 pr-3 text-left font-normal">{{ space.name }}</th>
-              <td class="py-2">
-                <select class="input text-sm" :value="space.aiPolicy" :disabled="busy" :aria-label="t('aiPolicyOf', { name: space.name })" @change="allow(space, $event)">
-                  <option value="off">{{ t('aiSpacePolicyOff') }}</option>
-                  <option value="local">{{ t('aiSpacePolicyLocal') }}</option>
-                  <option value="any">{{ t('aiSpacePolicyAny') }}</option>
-                </select>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
         <h3 class="mt-6 font-semibold">{{ t('aiWhatIsSent') }}</h3>
         <div class="mt-2 overflow-x-auto">
           <table class="w-full min-w-[44rem] text-sm">
@@ -197,7 +204,32 @@ const averageSeconds = (usage: Usage): string =>
           <p v-if="outside">{{ t('aiProviderTerms') }}</p>
         </div>
 
-        <template v-if="view.enabled && view.index">
+        <h3 class="mt-6 font-semibold">{{ t('aiAdminSpaces') }}</h3>
+        <p class="mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">
+          {{ t('aiSpacesAllowed', { allowed: allowedSpaces, total: spaces.length }) }} {{ t('aiSpacePolicyHint') }}
+        </p>
+        <table class="compact-table mt-2 max-w-2xl text-sm">
+          <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
+            <tr>
+              <th class="py-2 pr-3 font-medium">{{ t('aiSpaceColumn') }}</th>
+              <th class="py-2 font-medium">{{ t('aiSpacePolicy') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="space in spaces" :key="space.key" class="border-b border-[var(--c-border)]">
+              <th class="break-words py-2 pr-3 text-left font-normal">{{ space.name }}</th>
+              <td class="py-2">
+                <select class="input text-sm" :value="space.aiPolicy" :disabled="busy" :aria-label="t('aiPolicyOf', { name: space.name })" @change="allow(space, $event)">
+                  <option value="off">{{ t('aiSpacePolicyOff') }}</option>
+                  <option value="local">{{ t('aiSpacePolicyLocal') }}</option>
+                  <option value="any">{{ t('aiSpacePolicyAny') }}</option>
+                </select>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <template v-if="view.enabled && view.index && allowedSpaces">
           <h3 class="mt-6 font-semibold">{{ t('aiIndex') }}</h3>
           <p class="mt-1 text-sm" role="status">
             {{ building
@@ -205,7 +237,7 @@ const averageSeconds = (usage: Usage): string =>
               : t('aiIndexStatus', { indexed: view.index.indexed, pages: view.index.pages, failed: view.index.failed }) }}
           </p>
           <div class="mt-2 flex flex-wrap gap-2">
-            <button class="btn-ghost" type="button" :disabled="busy" @click="rebuild">{{ t('aiRebuild') }}</button>
+            <button class="btn-ghost" type="button" :disabled="busy || building" @click="rebuild">{{ t('aiRebuild') }}</button>
             <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>
           </div>
         </template>
@@ -214,14 +246,17 @@ const averageSeconds = (usage: Usage): string =>
         <p class="mt-1 text-sm">{{ t('aiRequestsToday', { count: view.requestsToday, limit: view.limits?.dailyRequests ?? 0 }) }}</p>
         <p class="mt-1 text-sm">{{ view.retentionDays ? t('aiRetentionDays', { count: view.retentionDays }) : t('aiRetentionNone') }}</p>
         <p class="mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('aiLimitsHint') }}</p>
-        <table class="compact-table mt-2 max-w-xl text-sm">
-          <tbody>
-            <tr v-for="[label, value] in limits" :key="label" class="border-b border-[var(--c-border)]">
-              <th class="py-1.5 pr-3 text-left font-normal">{{ t(label) }}</th>
-              <td class="py-1.5 text-right tabular-nums">{{ value.toLocaleString(activeLocale()) }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <details class="mt-2">
+          <summary class="cursor-pointer text-sm">{{ t('aiAllLimits') }}</summary>
+          <table class="compact-table mt-2 max-w-xl text-sm">
+            <tbody>
+              <tr v-for="[label, value] in limits" :key="label" class="border-b border-[var(--c-border)]">
+                <th class="py-1.5 pr-3 text-left font-normal">{{ t(label) }}</th>
+                <td class="py-1.5 text-right tabular-nums">{{ value.toLocaleString(activeLocale()) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </details>
       </template>
 
       <h3 class="mt-6 font-semibold">{{ t('aiUsage') }}</h3>

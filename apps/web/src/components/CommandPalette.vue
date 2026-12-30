@@ -95,13 +95,13 @@ const items = computed<CommandItem[]>(() => {
   for (const hit of search.hits.value) pushPage(hit.path, hit.title, `/${hit.path}`, pageByPath.value.get(hit.path)?.icon ?? '')
   for (const page of localPages.value) pushPage(page.path, page.title, `/${page.path}`, page.icon)
 
-  // Whatever was typed can be asked as it is.
+  // Whatever was typed can be asked as it is. With nothing typed it comes first, where it is seen.
   const typed = search.q.value.trim()
   if (ai.value?.available) {
-    out.push({
+    out[typed ? 'push' : 'unshift']({
       key: 'ask',
       label: typed ? t('aiAskQuery', { query: typed }) : t('aiAskWiki'),
-      detail: t('aiAnswerBy'),
+      detail: t('aiOpensAsk'),
       run: () => router.push({ path: '/_ask', ...(typed ? { query: { q: typed } } : {}) }),
     })
   }

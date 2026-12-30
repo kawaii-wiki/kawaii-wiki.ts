@@ -13,10 +13,12 @@ import ToastHost from '@/components/ToastHost.vue'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
 import { useSpaces } from '@/stores/spaces'
+import { useAiStatus } from '@/composables/useAiStatus'
 import { useI18n } from '@/lib/i18n'
 import AppIcon from '@/components/AppIcon.vue'
 
 const auth = useAuth()
+const ai = useAiStatus(() => auth.user?.id)
 const pages = usePages()
 const spaces = useSpaces()
 const route = useRoute()
@@ -78,6 +80,9 @@ watch(() => route.path, async () => {
           <AppIcon name="plus" :size="14" />{{ t('newPage') }}
         </RouterLink>
       </div>
+      <RouterLink v-if="ai?.available" to="/_ask" class="btn-ghost mb-2 w-full justify-start" @click="mobileNavOpen = false">
+        {{ t('aiAskWiki') }}
+      </RouterLink>
       <PageTree v-if="pages.list.length || spaces.list.length" :pages="pages.list" />
       <EmptyState
         v-else
@@ -123,6 +128,9 @@ watch(() => route.path, async () => {
             </button>
           </div>
         </div>
+        <RouterLink v-if="desktopSidebarOpen && ai?.available" to="/_ask" class="btn-ghost mb-2 w-full justify-start">
+          {{ t('aiAskWiki') }}
+        </RouterLink>
         <PageTree v-if="desktopSidebarOpen && (pages.list.length || spaces.list.length)" :pages="pages.list" />
         <EmptyState
           v-else-if="desktopSidebarOpen"

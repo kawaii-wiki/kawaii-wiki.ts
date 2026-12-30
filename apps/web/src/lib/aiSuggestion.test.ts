@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { changesOf } from './aiChanges'
 import { applySuggestion, targetOf } from './aiSuggestion'
 
 const selected = { whole: false, from: 4, text: 'two' }
@@ -31,8 +32,30 @@ describe('applySuggestion', () => {
   test('takes a selection without a place only where it can be told apart', () => {
     expect(targetOf('one two three', { from: -1, text: 'two' })).toEqual({ target: { whole: false, from: 4, text: 'two' }, selectionUnused: false })
     expect(targetOf('two two', { from: -1, text: 'two' })).toEqual({ target: { whole: true, from: 0, text: 'two two' }, selectionUnused: true })
-    expect(targetOf('a **b** c', { from: -1, text: 'a b c' })).toMatchObject({ target: { whole: true }, selectionUnused: true })
     expect(targetOf('text', null)).toEqual({ target: { whole: true, from: 0, text: 'text' }, selectionUnused: false })
+  })
+
+  test('finds the Markdown behind words selected as they read, marks included', () => {
+    const page = '## Steps\n\n- Take the **red** key\n- Open [the box](/docs/box) slowly\n\nDone.\n'
+    const sent = (selected: string) => targetOf(page, { from: -1, text: selected }).target.text
+    expect(sent('Take the red key\nOpen the box slowly')).toBe('- Take the **red** key\n- Open [the box](/docs/box) slowly')
+    expect(sent('red key')).toBe('red** key')
+    expect(sent('Steps')).toBe('## Steps')
+  })
+
+  test('appends to a page that changed meanwhile, but does not replace it', () => {
+    const target = { whole: true, from: 0, text: 'old' }
+    expect(applySuggestion('newer', target, 'x', 'insert')).toBe('newer\n\nx')
+    expect(applySuggestion('newer', target, 'x', 'replace')).toBeNull()
+  })
+
+  test('shows a change as what went and what came, not as scattered pieces', () => {
+    expect(changesOf('We will go to the office.', 'We go to the office.', 'en').filter(({ kind }) => kind !== 'same'))
+      .toEqual([{ kind: 'removed', text: 'will ' }])
+    const changed = changesOf('登録していただくようお願いいたします。', '登録してください。', 'ja')
+    expect(changed.filter(({ kind }) => kind === 'removed')).toHaveLength(1)
+    expect(changed.filter(({ kind }) => kind === 'added')).toHaveLength(1)
+    expect(changesOf('a\nb', 'a\n\nb', 'en').every(({ kind }) => kind === 'same')).toBe(true)
   })
 
   test('inserts after what was sent, as a paragraph of its own', () => {

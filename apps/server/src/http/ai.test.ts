@@ -133,13 +133,14 @@ describe('access rules', () => {
     await wiki.page('docs/a', 'Text')
     await wiki.page('other/b', 'Text')
     await wiki.allow('docs')
-    const { spaces } = await wiki.must('GET', '/api/ai/status', wiki.author.token) as { spaces: Json[] }
+    const { spaces, excludedSpaces } = await wiki.must('GET', '/api/ai/status', wiki.author.token) as { spaces: Json[]; excludedSpaces: Json[] }
     expect(spaces.map(({ key }) => key)).toEqual(['docs'])
+    expect(excludedSpaces.map(({ key }) => key)).toEqual(['other'])
   })
 
   test('citations are numbered as they are named, show the words used, and mark drafts and later changes', async () => {
     const wiki = await createAiWiki()
-    await wiki.page('docs/a', 'An old note. The router password is kept in the blue cabinet.')
+    await wiki.page('docs/a', '## Network\n\nAn old note. The router password is kept in the blue cabinet.')
     await wiki.page('docs/b', 'The router password changes monthly.', wiki.admin, { status: 'draft' })
     await wiki.allow('docs')
     await wiki.index()
@@ -150,6 +151,7 @@ describe('access rules', () => {
     expect(citations.map(({ n }) => n)).toEqual([1, 2])
     expect(citations.every(({ excerpt, changed }) => String(excerpt).includes('router password') && changed === false)).toBe(true)
     expect(citations.map(({ path, draft }) => [path, draft]).sort()).toEqual([['docs/a', false], ['docs/b', true]])
+    expect(citations.map(({ path, anchor }) => [path, anchor]).sort()).toEqual([['docs/a', 'network'], ['docs/b', '']])
 
     await wiki.must('PUT', '/api/page?path=docs/a', wiki.admin.token, { content: 'The router password moved to the desk.' })
     const kept = answerOf(await conversation(wiki, wiki.admin.token, body.conversationId)).citations as Json[]

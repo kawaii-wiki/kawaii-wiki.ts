@@ -52,8 +52,10 @@ export const createWikiRouter = () => {
   const router = createRouter({
     history: createWebHistory(),
     routes,
-    scrollBehavior(to) {
+    scrollBehavior(to, from) {
       if (to.hash) return { el: to.hash, behavior: 'smooth' }
+      // Only the address of the open chat changed: the reader stays where they are.
+      if (to.name === 'ask' && from.name === 'ask') return false
       return { top: 0 }
     },
   })

@@ -307,6 +307,7 @@ const assistTarget = ref<AiTarget | null>(null)
 const assistOpen = ref(false)
 const assistSelectionUnused = ref(false)
 const assistProblem = ref<string | null>(null)
+const assistDialog = ref<{ readonly holding: boolean } | null>(null)
 // Another page in the same editor starts afresh.
 watch(() => originalPath.value, () => {
   assistOpen.value = false
@@ -314,10 +315,14 @@ watch(() => originalPath.value, () => {
 })
 
 function openAssist(): void {
-  const { target, selectionUnused } = targetOf(content.value, editorElement.value?.selectedText?.() ?? null)
+  const selected = editorElement.value?.selectedText?.() ?? null
+  // With nothing newly selected, what was asked for before is still there, with what it was asked about.
+  if (selected || !assistTarget.value || !assistDialog.value?.holding) {
+    const { target, selectionUnused } = targetOf(content.value, selected)
+    assistTarget.value = target
+    assistSelectionUnused.value = selectionUnused
+  }
   assistProblem.value = null
-  assistTarget.value = target
-  assistSelectionUnused.value = selectionUnused
   assistOpen.value = true
 }
 
@@ -331,8 +336,14 @@ async function useSuggestion(suggestion: string, mode: AiSuggestionMode): Promis
   // The dialog gives the focus back first, so that the editor can then take it.
   assistOpen.value = false
   await nextTick()
-  if (editorElement.value?.apply) editorElement.value.apply(next)
-  else content.value = next
+  if (editorElement.value?.apply) {
+    editorElement.value.apply(next)
+  } else {
+    content.value = next
+    await nextTick()
+    // Where it was before the dialog, so that undo works right away.
+    editorElement.value?.focus?.()
+  }
   assistTarget.value = null
 }
 const titlePathSegment = (): string => normalizePath(title.value || 'new-page') || 'new-page'
@@ -1046,6 +1057,7 @@ async function archive(): Promise<void> {
     </div>
     <AiAssistDialog
       v-if="assistTarget && ai"
+      ref="assistDialog"
       :open="assistOpen"
       :status="ai"
       :path="assistPath"
