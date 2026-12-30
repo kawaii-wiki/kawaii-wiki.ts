@@ -41,6 +41,19 @@ describe('block ids', () => {
     expect(ids(page)).toEqual(ids(page.replace('Ship on Friday.', 'Ship   on\nFriday.')))
   })
 
+  test('are those of what stands in columns, frames and tables, so comments stay when text moves into them', () => {
+    const plain = 'Ship on Friday.\n\n- Write notes'
+    const laidOut = [
+      '<!-- kw:columns v=1 -->', 'Ship on Friday.', '<!-- kw:column -->', '- Write notes', '<!-- /kw:columns -->', '',
+      '<!-- kw:table v=1 bg=A2:blue -->', '| Step |', '| --- |', '| Tell :status[People]{color=blue} |', '',
+      '```embed', 'url: https://vimeo.com/76979871', 'title: The talk', 'display: frame', '```',
+    ].join('\n')
+    expect(blocksOf(laidOut).map(({ kind }) => kind)).toEqual(['paragraph', 'list-item', 'table', 'embed'])
+    expect(ids(laidOut).slice(0, 2)).toEqual(ids(plain))
+    expect(see(commentOn(plain, 'Friday'), laidOut)).toEqual({ state: 'attached', block: 'Ship on Friday.', words: 'Friday' })
+    expect(see(commentOn(laidOut, 'People'), laidOut)).toMatchObject({ state: 'attached', words: 'People' })
+  })
+
   test('take the `id:` of a fence, and otherwise its type and content', () => {
     expect(ids('```callout\nid: Rate_limit\ntype: warning\n\nNot too often\n```')).toEqual(['rate-limit'])
     expect(renderMarkdown('```callout\nid: rate-limit\n\nNot too often\n```').html).not.toContain('id: rate-limit')
