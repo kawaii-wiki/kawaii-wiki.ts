@@ -11,7 +11,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   people and groups, each at most as viewer, editor or with full access. A
   restriction only takes access away, and people with full access to the space
   are never held by one. A preview shows what a change does before it is saved,
-  and a change that takes away your own access asks first.
+  and a change that takes away your own access asks first. A move or copy that
+  would carry a restriction onto a whole space or onto other pages is refused.
   `docs/PAGE_ACCESS.md` has the tables.
 - Administrators and people with full access to a space can check why a person,
   or a visitor, may or may not do something with a page.
@@ -37,6 +38,7 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - Files of a shared page are served through the link, so a private wiki does not
   have to open them to everybody, and a link opens no other files.
+- Watchers are only notified about pages that they may read.
 - The small preview of an uploaded image is no longer served from an address that
   nothing in the wiki points to, which gave it out without the check of the image.
 

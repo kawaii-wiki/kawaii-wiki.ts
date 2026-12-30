@@ -95,7 +95,12 @@ that is restricted is not listed or counted.
 A file that restricted pages use is opened only by somebody who can see a page
 that uses it. A page elsewhere that uses the same file opens it to its readers.
 When a page is in the trash, or a file is used no longer, it stays out of reach of
-those whom the restriction leaves out.
+those whom the restriction leaves out. To rename, refile or delete such a file,
+you need to be able to do that on every restricted page that uses it: **Can view**
+is not enough.
+
+Somebody who watches a page and is left out gets no notification about it, also
+not later, when the page moves or is deleted for good.
 
 ### Moves, copies, deletion
 
@@ -104,6 +109,9 @@ those whom the restriction leaves out.
 - A restriction that a page has from a page **above** it does not go along. A page
   that moves out from under a restricted one is open to whoever can read its new
   place, and the move dialog says how many more people that is.
+- A move or copy is refused when the restrictions that would go with it close a
+  whole space that you do not manage, or would also hold on pages that are already
+  at the destination. The dialog says so before anything happens.
 - A copy is restricted like its source, including what the source has from above.
   Whoever copies gets Full access to the copy.
 - A file that is renamed in the [Git mirror](CONFIGURATION.md) keeps what held
@@ -140,7 +148,8 @@ is asked again for every request.
 - The page is published: not a draft, and not scheduled for later.
 - It has no restriction, of its own or from above.
 - No page rule keeps it from visitors who are not signed in.
-- The person who made the link can read it, and can still sign in.
+- The person behind the link can read it, and can still sign in. That is whoever
+  made the link, or whoever last switched **Include the pages below** on.
 - It has not moved since the link was made. A page that moves in, out, or within
   the tree is left out. To take it in, save the link once without the pages
   below and then include them again, or stop sharing and make a new link.

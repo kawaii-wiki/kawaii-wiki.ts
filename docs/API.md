@@ -159,7 +159,10 @@ a move names the `pages`, how many `subpages` there are, what stands in the way
 public link ends (`shares`, also for a move within a space) or that stop being rows
 of their Base (`endedRows`). Its `links` name the other pages whose links follow
 (`rewritten`), keep the old path that leads to the new one (`redirected`), or lead
-nowhere (`broken`).
+nowhere (`broken`). Both previews have `restrictionProblem`: `null`, or why the
+restrictions of the pages cannot go along. With `space` they would close a space
+that the caller does not manage, and the move or copy answers `403`. With `pages`
+they would also hold on pages that are already there, and it answers `422`.
 
 `POST /api/assets` takes the `path` of the page that the file is for. Send it for a
 page in a members-only or personal space: only then does the file belong to that
