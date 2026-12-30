@@ -9,6 +9,7 @@ import {
   diagramMarkdown,
   isRichColor,
   nearestRichColor,
+  type RichColor,
   statusMarkdown,
   tableMarkdown,
   type TableCellInput,
@@ -51,10 +52,10 @@ const hexOf = (color: string): string | null => {
   return /^#[0-9a-f]{6}$/i.test(color) ? color : null
 }
 
-const backgroundOf = (element: Element): string | null => {
+const backgroundOf = (element: Element): RichColor | null => {
   const style = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i.exec(element.getAttribute('style') ?? '')?.[1]
   const hex = hexOf((style ?? element.getAttribute('bgcolor') ?? '').trim())
-  return hex && nearestRichColor(hex)
+  return hex ? nearestRichColor(hex) : null
 }
 
 interface Reading {

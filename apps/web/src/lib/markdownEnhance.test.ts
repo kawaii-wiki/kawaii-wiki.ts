@@ -72,7 +72,7 @@ title: Demo
   })
 
   test('renders Mermaid fences as inert SVG and flags invalid ones', async () => {
-    const settings = { enableMath: false, enableEmoji: true, enableMermaid: true, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' } as const
+    const settings = { ...defaultMarkdownFeatureSettings, enableMermaid: true }
     const root = document.createElement('div')
     root.innerHTML = rendererForMarkdownFeatures(settings).renderMarkdown(`\`\`\`mermaid
 flowchart LR
