@@ -3,6 +3,7 @@ import type { ServiceRepositories } from '../../repositories/index.ts'
 import { createSqlitePageTemplateRepository } from './page-templates.ts'
 import { createSqliteUserRepository } from './users.ts'
 import { createSqliteAuthAccountRepository } from './auth-accounts.ts'
+import { createSqliteIdentityRepository } from './identity.ts'
 import { createSqliteAuthRecoveryRepository } from './auth-recovery.ts'
 import { createSqliteUserPreferenceRepository } from './user-preferences.ts'
 import { createSqliteAuthzRepository } from './authz.ts'
@@ -41,6 +42,7 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   pageTemplates: createSqlitePageTemplateRepository(db),
   users: createSqliteUserRepository(db),
   authAccounts: createSqliteAuthAccountRepository(db),
+  identity: createSqliteIdentityRepository(db),
   authRecovery: createSqliteAuthRecoveryRepository(db),
   authz: createSqliteAuthzRepository(db),
   oidcStates: createSqliteOidcStateRepository(db),

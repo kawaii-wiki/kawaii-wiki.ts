@@ -356,6 +356,8 @@ export const createAdminRoutes = ({
       '/api/admin/groups/members',
       async ({ body, services, principal }) => {
         const member = unwrap(await services.authz.addUserToGroup(principal, body.userId, body.groupKey))
+        // Added by hand: a directory sync or SCIM leaves it in place from now on.
+        await services.identity.accounts.keepMembership(member.userId, member.groupKey)
         audit(logger, 'admin.group.member.add', { userId: principal?.id ?? null, targetUserId: member.userId, group: member.groupKey })
         return member
       },

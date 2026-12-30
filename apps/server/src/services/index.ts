@@ -23,6 +23,9 @@ import { createSettingsService, type SettingsService } from './settings.ts'
 import { createAuthzService, type AuthzService } from './authz.ts'
 import { createAuthProviderService, type AuthProviderService } from './auth-providers.ts'
 import { createOidcAuthProviders, createOidcService, type OidcService } from './oidc.ts'
+import { NO_IDENTITY } from './identity/config.ts'
+import { createIdentityService, type IdentityService } from './identity/index.ts'
+import type { LdapConnector } from './identity/ldap-client.ts'
 import { createPasskeyService, type PasskeyService } from './passkeys.ts'
 import { createPageShareService, type PageShareService } from './shares.ts'
 import { createPageTemplateService, type PageTemplateService } from './templates.ts'
@@ -67,6 +70,8 @@ export interface ServiceOptions {
   readonly webhookPolicy?: Omit<WebhookEnv, 'allowPrivateTargets'>
   /** Told about every change to a Base, for the audit log and for everyone who has it open. */
   readonly onBaseChange?: (change: BaseChange) => void
+  /** How LDAP directories are reached, in place of the network. */
+  readonly ldapConnector?: LdapConnector
 }
 
 export interface Services {
@@ -84,6 +89,8 @@ export interface Services {
   readonly settings: SettingsService
   readonly authz: AuthzService
   readonly authProviders: AuthProviderService
+  /** SAML, LDAP and SCIM. */
+  readonly identity: IdentityService
   readonly oidc: OidcService
   readonly passkeys: PasskeyService
   readonly shares: PageShareService
@@ -229,9 +236,31 @@ export const createServiceLayer = (
   })
   const mentions = createMentionService({ users: repositories.admin, authz, access: pageAccess, pages: repositories.pageReads })
   const reviewPeople = { users: repositories.admin, groups: repositories.authz, authz, access: pageAccess }
-  const authProviders = createAuthProviderService(repositories.authAccounts, repositories.users, auth, authz, createOidcAuthProviders(repositories.oidcStates, auth), {
+  const identity = createIdentityService({
+    env: auth.identity ?? NO_IDENTITY,
+    publicOrigin: auth.publicOrigin,
+    oidcProviders: auth.oidcProviders,
+    identity: repositories.identity,
+    users: repositories.users,
+    authAccounts: repositories.authAccounts,
+    groups: repositories.authz,
+    admin: repositories.admin,
+    authz,
+    spaces,
     registration: () => settings.public().registration,
+    requireEmailVerification: () => settings.public().requireEmailVerification,
+    logger: options.logger,
+    connect: options.ldapConnector,
   })
+  const authProviders = createAuthProviderService(
+    repositories.authAccounts,
+    repositories.users,
+    auth,
+    authz,
+    [...createOidcAuthProviders(repositories.oidcStates, auth), ...identity.providers],
+    { registration: () => settings.public().registration },
+    identity.accounts,
+  )
   const assets = createAssetService(repositories.assets, {
     urlForStorageName: options.assetUrl,
     searchIndexer,
@@ -268,13 +297,14 @@ export const createServiceLayer = (
     users,
     assets,
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),
-    admin: createAdminService(repositories.admin, authz),
+    admin: createAdminService(repositories.admin, authz, identity.accounts),
     comments: createCommentService({ comments: repositories.comments, pages: pageService, access: pageAccess, authz, mentions, searchIndexer }),
     mentions,
     analytics: createAnalyticsService(repositories.analytics),
     settings,
     authz,
     authProviders,
+    identity,
     oidc: createOidcService(repositories.oidcStates, repositories.authAccounts, repositories.users, auth, authz),
     passkeys: createPasskeyService(repositories.passkeys, repositories.users, auth),
     shares,

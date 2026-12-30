@@ -3,6 +3,7 @@ import type { AnalyticsRepository } from './analytics.ts'
 import type { ApiKeyRepository } from './api-keys.ts'
 import type { PersonalApiKeyRepository } from './personal-api-keys.ts'
 import type { IdempotencyKeyRepository } from './idempotency-keys.ts'
+import type { IdentityRepository } from './identity.ts'
 import type { AssetRepository } from './assets.ts'
 import type { AssetTextRepository } from './asset-texts.ts'
 import type { AttachmentSearchRepository } from './attachment-search.ts'
@@ -32,6 +33,7 @@ export interface ServiceRepositories {
   readonly pageTemplates: PageTemplateRepository
   readonly users: UserRepository
   readonly authAccounts: AuthAccountRepository
+  readonly identity: IdentityRepository
   readonly authRecovery: AuthRecoveryRepository
   readonly authz: AuthzRepository
   readonly oidcStates: OidcStateRepository

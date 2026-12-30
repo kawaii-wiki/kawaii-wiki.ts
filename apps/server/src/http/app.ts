@@ -54,6 +54,9 @@ import { createAssetRoutes } from './routes/assets.ts'
 import { createAuthRoutes } from './routes/auth.ts'
 import { type BaseRoutesContext, createBaseRoutes } from './routes/bases.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
+import { createIdentityRoutes } from './routes/identity.ts'
+import { createScimRoutes } from './routes/scim.ts'
+import { createSsoRoutes } from './routes/sso.ts'
 import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
 import { createCommentRoutes } from './routes/comments.ts'
@@ -109,6 +112,7 @@ const ASSET_UPLOAD_RATE_LIMIT_ATTEMPTS = 20
 const UNFURL_RATE_LIMIT_ATTEMPTS = 30
 const PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS = 120
 const COMMENT_RATE_LIMIT_ATTEMPTS = 10
+const SSO_RATE_LIMIT_ATTEMPTS = 100
 /** Each can keep the server busy for seconds. The web app asks again after changes, so queries come often. */
 const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
@@ -208,6 +212,7 @@ export const createApp = ({
   const unfurlLimiter = createAppRateLimiter(UNFURL_RATE_LIMIT_ATTEMPTS)
   const privateAnonReadLimiter = createAppRateLimiter(PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS)
   const commentLimiter = createAppRateLimiter(COMMENT_RATE_LIMIT_ATTEMPTS)
+  const ssoLimiter = createAppRateLimiter(SSO_RATE_LIMIT_ATTEMPTS)
   const baseLimiters = {
     query: createAppRateLimiter(BASE_RATE_LIMITS.query),
     export: createAppRateLimiter(BASE_RATE_LIMITS.export),
@@ -370,6 +375,14 @@ export const createApp = ({
     )
   }
 
+  const enforceSsoLimit = (
+    request: Request,
+    server: RequestIpServer | null | undefined,
+    scope: string,
+  ): void => {
+    enforceRateLimit(ssoLimiter, request, server, `sso:${scope}`, null, 'Too many authentication attempts; try again later')
+  }
+
   const enforceAssetUploadLimit = (
     request: Request,
     server: RequestIpServer | null | undefined,
@@ -477,6 +490,15 @@ export const createApp = ({
       }))
   }, 60_000)
   unrefTimer(reviewReminderTimer)
+
+  for (const directory of services.identity.ldap.values()) {
+    if (!directory.syncIntervalMs) continue
+    unrefTimer(setInterval(() => {
+      void services.identity.runScheduledSync(directory.id).catch((error) => logger.warn({
+        type: 'ldap', action: 'sync_failed', provider: directory.id, error: error instanceof Error ? error.message : String(error),
+      }))
+    }, directory.syncIntervalMs))
+  }
 
   const bus = database.createRealtimeBus(env.realtime)
   services.authz.onAccessChange(() => bus.emit({ type: 'access:changed' }))
@@ -705,7 +727,23 @@ export const createApp = ({
       enforceAuthLimit,
       enforceCredentialLimit,
       publishAutomation,
+      publicOrigin: env.auth.publicOrigin,
     }))
+    .use(createSsoRoutes({
+      authPolicy,
+      logger,
+      publicOrigin: env.auth.publicOrigin,
+      publishAutomation,
+      enforceAuthLimit,
+      enforceSsoLimit,
+    }))
+    .use(createScimRoutes({
+      services,
+      logger,
+      createRateLimiter: createAppRateLimiter,
+      clientIp: (request, server) => clientIp(request, server, env.trustProxyHeaders),
+    }))
+    .use(createIdentityRoutes({ logger }))
     .use(createPageRoutes({
       logger,
       commands: commandsFor(),

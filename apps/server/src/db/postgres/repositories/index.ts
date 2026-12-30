@@ -2,6 +2,7 @@ import type { ServiceRepositories } from '../../../repositories/index.ts'
 import type { PostgresDb } from '../client.ts'
 import { createPostgresUserRepository } from './users.ts'
 import { createPostgresAuthAccountRepository } from './auth-accounts.ts'
+import { createPostgresIdentityRepository } from './identity.ts'
 import { createPostgresAuthRecoveryRepository } from './auth-recovery.ts'
 import { createPostgresUserPreferenceRepository } from './user-preferences.ts'
 import { createPostgresAuthzRepository } from './authz.ts'
@@ -36,6 +37,7 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   pageTemplates: createPostgresPageTemplateRepository(db),
   users: createPostgresUserRepository(db),
   authAccounts: createPostgresAuthAccountRepository(db),
+  identity: createPostgresIdentityRepository(db),
   authRecovery: createPostgresAuthRecoveryRepository(db),
   authz: createPostgresAuthzRepository(db),
   oidcStates: createPostgresOidcStateRepository(db),

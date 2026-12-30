@@ -2,6 +2,7 @@ import type { ServiceRepositories } from '../../../repositories/index.ts'
 import type { MysqlDb } from '../client.ts'
 import { createMysqlUserRepository } from './users.ts'
 import { createMysqlAuthAccountRepository } from './auth-accounts.ts'
+import { createMysqlIdentityRepository } from './identity.ts'
 import { createMysqlAuthRecoveryRepository } from './auth-recovery.ts'
 import { createMysqlUserPreferenceRepository } from './user-preferences.ts'
 import { createMysqlAuthzRepository } from './authz.ts'
@@ -36,6 +37,7 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   pageTemplates: createMysqlPageTemplateRepository(db),
   users: createMysqlUserRepository(db),
   authAccounts: createMysqlAuthAccountRepository(db),
+  identity: createMysqlIdentityRepository(db),
   authRecovery: createMysqlAuthRecoveryRepository(db),
   authz: createMysqlAuthzRepository(db),
   oidcStates: createMysqlOidcStateRepository(db),

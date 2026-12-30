@@ -947,6 +947,65 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
       imported_at    INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS content_origins_target_idx ON content_origins(target_id);
+
+    CREATE TABLE IF NOT EXISTS identity_exchanges (
+      key        TEXT PRIMARY KEY,
+      value      TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS identity_exchanges_expires_idx ON identity_exchanges(expires_at);
+
+    CREATE TABLE IF NOT EXISTS provisioned_users (
+      user_id        TEXT PRIMARY KEY,
+      created_by     TEXT,
+      deactivated_by TEXT,
+      updated_at     INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS membership_claims (
+      source     TEXT NOT NULL,
+      user_id    TEXT NOT NULL,
+      group_key  TEXT NOT NULL,
+      managed    INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (source, user_id, group_key)
+    );
+    CREATE INDEX IF NOT EXISTS membership_claims_user_idx ON membership_claims(user_id, group_key);
+
+    CREATE TABLE IF NOT EXISTS scim_users (
+      user_id       TEXT PRIMARY KEY,
+      user_name_key TEXT NOT NULL UNIQUE,
+      user_name     TEXT NOT NULL,
+      external_id   TEXT UNIQUE,
+      data          TEXT NOT NULL,
+      created_at    INTEGER NOT NULL,
+      updated_at    INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scim_groups (
+      id           TEXT PRIMARY KEY,
+      group_key    TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      display_key  TEXT NOT NULL UNIQUE,
+      external_id  TEXT UNIQUE,
+      created_at   INTEGER NOT NULL,
+      updated_at   INTEGER NOT NULL,
+      deleted_at   INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS identity_link_requests (
+      id               TEXT PRIMARY KEY,
+      request_key      TEXT NOT NULL UNIQUE,
+      provider         TEXT NOT NULL,
+      provider_subject TEXT NOT NULL,
+      email            TEXT NOT NULL,
+      name             TEXT NOT NULL,
+      user_id          TEXT NOT NULL,
+      reason           TEXT NOT NULL,
+      created_at       INTEGER NOT NULL,
+      updated_at       INTEGER NOT NULL
+    );
   `)
 
   // The words of attachments, already split by attachments/words.ts. The tokenizer
