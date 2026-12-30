@@ -5,8 +5,8 @@
  */
 import { MigrationSourceError } from '../errors.ts'
 import type { Context } from './context.ts'
-import { type Block, type Cell, code, type Inline, link, type ListItem, type Node, paragraph, text, toBlocks, toInlines } from './ir.ts'
-import { convertMacro, emoticonOf, languageOf, type MacroParam, placeholder, STATUS_WORD } from './macros.ts'
+import { type Block, type Cell, code, colourOf, type Inline, link, type ListItem, type Node, paragraph, status, text, toBlocks, toInlines } from './ir.ts'
+import { convertMacro, emoticonOf, languageOf, type MacroParam, placeholder } from './macros.ts'
 import { panelType } from './storage.ts'
 import { MAX_DEPTH, MAX_NODES } from './xml.ts'
 
@@ -132,6 +132,7 @@ const rows = (node: AdfNode, reading: Reading, depth: number, at: string): Cell[
       header: cell.type === 'tableHeader',
       colspan: span(cell.attrs.colspan),
       rowspan: span(cell.attrs.rowspan),
+      color: colourOf(cell.attrs.background),
       blocks: toBlocks(walk(cell.content, reading, depth + 2, `${at}content[${row}].content[${column}].`)),
     }
   }))
@@ -278,12 +279,10 @@ const convert = (node: AdfNode, reading: Reading, depth: number, at: string): No
       const name = textOr(attrs.text).replace(/^@/, '') || context.resolve.userName(account) || 'unknown user'
       return [text(`@${name}`)]
     }
-    case 'status':
-      context.notes.issue('info', 'status-colour', 'The colour of status labels is not kept.', at)
-      return [STATUS_WORD(textOr(attrs.text))]
+    case 'status': return [status(textOr(attrs.text), attrs.color)]
     case 'date': {
       const time = new Date(Number(attrs.timestamp))
-      return [text(Number.isNaN(time.getTime()) ? textOr(attrs.timestamp) : time.toISOString().slice(0, 10))]
+      return [Number.isNaN(time.getTime()) ? text(textOr(attrs.timestamp)) : { t: 'date', v: time.toISOString().slice(0, 10) }]
     }
     case 'inlineCard':
     case 'blockCard':

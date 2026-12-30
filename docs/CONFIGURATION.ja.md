@@ -118,6 +118,8 @@ OIDCは `OIDC_ENABLED`、`OIDC_PROVIDER_ID`、`OIDC_PROVIDER_LABEL`、`OIDC_ISSU
 
 外観のbootstrap変数は `KAWAII_WIKI_SITE_TITLE`、`KAWAII_WIKI_ACCENT_COLOR`、`KAWAII_WIKI_THEME`、`KAWAII_WIKI_ALLOW_HEAD_INJECTION`、`KAWAII_WIKI_DEFAULT_LOCALE`、`KAWAII_WIKI_TIMEZONE`、`KAWAII_WIKI_DATE_FORMAT` です。
 
+Draw.ioのエディターと、ページにフレーム表示できるサイトは、**管理 → 外観**の設定です(どちらも既定は空)。詳しくは[表・カラム・ラベル・カード・図](BLOCKS.ja.md)を参照してください。サーバーはWebアプリのページに`Content-Security-Policy`ヘッダーを付け、フレームを動画プレイヤー、Draw.ioのエディター、登録したホストに限ります。独自のhead用HTMLを使っている間は、そのスクリプトが別のフレームを必要とするかもしれないため、付けません。リバースプロキシで独自のポリシーを設定する場合も、同じフレームを許可してください。
+
 監査の保持期間は `KAWAII_WIKI_AUDIT_DB`、`KAWAII_WIKI_AUDIT_RETENTION_DAYS`、`KAWAII_WIKI_AUDIT_MAX_ROWS` を使用します。共同編集を含むマルチインスタンスのリアルタイムは `KAWAII_WIKI_EVENT_BUS`、`KAWAII_WIKI_INSTANCE_ID`、`KAWAII_WIKI_EVENT_POLL_MS` を使用します。詳しくは[マルチインスタンスモード](DESIGN.ja.md#マルチインスタンスモード)を参照してください。
 
 Gitミラーリングは `KAWAII_WIKI_GIT_ENABLED`、`KAWAII_WIKI_GIT_DIR`、`KAWAII_WIKI_GIT_BRANCH`、`KAWAII_WIKI_GIT_REMOTE`、`KAWAII_WIKI_GIT_REMOTE_URL`、`KAWAII_WIKI_GIT_SOURCE_OF_TRUTH`、`KAWAII_WIKI_GIT_AUTHOR_NAME`、`KAWAII_WIKI_GIT_AUTHOR_EMAIL`、`KAWAII_WIKI_GIT_SYNC_INTERVAL_MS` を使用します。デフォルトではGitはコンテンツのミラーです。リモートリポジトリを正本とする場合は `KAWAII_WIKI_GIT_SOURCE_OF_TRUTH=true` を設定してください。この場合、起動時にGitを待機し、追跡されたMarkdownをインポートし、リポジトリに存在しないアクティブなデータベースページを削除します。ただしGitはデータベースのバックアップではありません。

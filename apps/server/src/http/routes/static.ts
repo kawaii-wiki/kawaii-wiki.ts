@@ -5,6 +5,7 @@ import type { Env } from '../../env.ts'
 import type { Services } from '../../services/index.ts'
 import type { Page } from '../../db/schema.ts'
 import type { BaseApp } from '../base.ts'
+import { shellSecurityPolicy } from '../security-policy.ts'
 
 const xmlEscape = (value: string): string =>
   value
@@ -136,7 +137,10 @@ export const createStaticRoutes = ({
       await webIndexHtml(),
       seoForPage(page, env.auth.publicOrigin, env.auth.siteName, pathname, Boolean(shared?.ok)),
     )
-    return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    const policy = shellSecurityPolicy(services.settings.public())
+    return new Response(html, {
+      headers: { 'content-type': 'text/html; charset=utf-8', ...(policy ? { 'content-security-policy': policy } : {}) },
+    })
   }
 
   return (app: BaseApp) =>

@@ -31,9 +31,9 @@ int a = 1;
 
 → [Guide](ref:page:page:101)
 
-|  |  |
-| --- | --- |
+<!-- kw:table v=1 header=none -->
 | Status | Live |
+| --- | --- |
 
 ````callout
 type: confluence-macro

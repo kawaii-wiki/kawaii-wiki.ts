@@ -44,6 +44,7 @@ const settings = ref<EditablePublicSettings | null>(null)
 const navLinksText = ref('')
 const navItemsText = ref('')
 const footerLinksText = ref('')
+const frameHostsText = ref('')
 const saving = ref(false)
 const uploading = ref<'logo' | 'favicon' | 'background' | null>(null)
 
@@ -113,6 +114,7 @@ const { loading, error, reload: load } = useAsyncData(async () => {
     navLinksText.value = formatLinks(settings.value.navLinks)
     navItemsText.value = formatNavItems(settings.value.navItems)
     footerLinksText.value = formatLinks(settings.value.footerLinks)
+    frameHostsText.value = (settings.value.embedFrameHosts ?? []).join('\n')
     return settings.value
 })
 
@@ -144,6 +146,8 @@ async function saveSettings(): Promise<void> {
       enableMath: settings.value.enableMath,
       enableEmoji: settings.value.enableEmoji,
       enableMermaid: settings.value.enableMermaid,
+      drawioUrl: settings.value.drawioUrl,
+      embedFrameHosts: frameHostsText.value.split('\n').map((host) => host.trim()).filter(Boolean),
     })
     settings.value = { ...settings.value, ...saved }
     applyBranding(settings.value)
@@ -152,6 +156,7 @@ async function saveSettings(): Promise<void> {
     navLinksText.value = formatLinks(settings.value.navLinks)
     navItemsText.value = formatNavItems(settings.value.navItems)
     footerLinksText.value = formatLinks(settings.value.footerLinks)
+    frameHostsText.value = (settings.value.embedFrameHosts ?? []).join('\n')
   } catch (e) {
     error.value = friendlyError(e)
   } finally {
@@ -347,6 +352,16 @@ async function uploadBrandAsset(kind: 'logo' | 'favicon' | 'background', files: 
           <span>{{ t('mermaidDiagrams') }}</span>
         </label>
       </fieldset>
+      <label class="block space-y-1 text-sm">
+        <span class="font-medium">{{ t('drawioUrlSetting') }}</span>
+        <input v-model="settings.drawioUrl" class="input" type="url" placeholder="https://..." aria-describedby="drawio-url-hint" />
+        <span id="drawio-url-hint" class="block text-xs text-[var(--c-text-muted)]">{{ t('drawioUrlSettingHint') }}</span>
+      </label>
+      <label class="block space-y-1 text-sm">
+        <span class="font-medium">{{ t('frameHostsSetting') }}</span>
+        <textarea v-model="frameHostsText" class="input min-h-24 font-mono text-sm" spellcheck="false" aria-describedby="frame-hosts-hint"></textarea>
+        <span id="frame-hosts-hint" class="block text-xs text-[var(--c-text-muted)]">{{ t('frameHostsSettingHint') }}</span>
+      </label>
       <button class="btn-primary" type="submit" :disabled="saving">{{ saving ? t('saving') : t('saveAppearance') }}</button>
     </form>
   </section>

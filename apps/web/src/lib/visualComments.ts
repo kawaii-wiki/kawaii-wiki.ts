@@ -3,14 +3,14 @@ import { findWords, listBlocks, type ContentBlock } from '@kawaii-wiki/core'
 import type { CommentPlace } from './api'
 import { domRange, rawRange, readBlockText, selectedRaw, selectedWords, type BlockText } from './blockDom'
 import type { CommentMark, EditorCommentMarks } from './editorComments'
-import { defaultMarkdownFeatureSettings, rendererForMarkdownFeatures } from './markdownEnhance'
+import { defaultMarkdownFeatureSettings, rendererForMarkdownFeatures, type MarkdownFeatureSettings } from './markdownEnhance'
 import { markSpan, placeInSource, sourceTextOf } from './sourceText'
 import { editableDomToMarkdown } from './visualMarkdown'
 
 const PARTS = '[data-md-block], h1, h2, h3, h4, h5, h6, li, p, table, pre, blockquote'
 
-const blocksIn = (markdown: string): ContentBlock[] =>
-  listBlocks(rendererForMarkdownFeatures(defaultMarkdownFeatureSettings, true).renderMarkdown(markdown).html)
+const blocksIn = (markdown: string, features: MarkdownFeatureSettings): ContentBlock[] =>
+  listBlocks(rendererForMarkdownFeatures(features, true).renderMarkdown(markdown).html)
 
 interface Part {
   readonly element: HTMLElement
@@ -22,27 +22,27 @@ interface Part {
 }
 
 /** What the page says at this part, in the order of the page. */
-const wordsOf = (element: HTMLElement, text: BlockText, source: readonly ContentBlock[] | null): string[] => {
+const wordsOf = (element: HTMLElement, text: BlockText, source: readonly ContentBlock[] | null, features: MarkdownFeatureSettings): string[] => {
   if (source) return source.map((block) => block.text)
-  if (element.dataset.mdBlock === 'callout') {
+  if (element.dataset.mdBlock === 'callout' || element.dataset.mdBlock === 'embed') {
     const holder = document.createElement('div')
     holder.append(element.cloneNode(true))
-    return blocksIn(editableDomToMarkdown(holder)).map((block) => block.text)
+    return blocksIn(editableDomToMarkdown(holder), features).map((block) => block.text)
   }
   const words = text.text || element.querySelector('img')?.alt.trim()
   return words ? [words] : []
 }
 
 /** Of blocks that say the same, the first part is the first block, the second part the second, and so on. */
-const partsOf = (root: HTMLElement, blocks: readonly ContentBlock[]): Part[] => {
+const partsOf = (root: HTMLElement, blocks: readonly ContentBlock[], features: MarkdownFeatureSettings): Part[] => {
   const waiting = new Map<string, ContentBlock[]>()
   for (const block of blocks) waiting.set(block.text, [...waiting.get(block.text) ?? [], block])
   return [...root.querySelectorAll<HTMLElement>(PARTS)]
     .filter((element) => element.parentElement?.closest(PARTS) === (root.closest(PARTS) ?? null))
     .map((element) => {
       const text = readBlockText(element)
-      const source = element.dataset.mdBlock === 'raw' ? blocksIn(text.raw) : null
-      return { element, text, source, blocks: wordsOf(element, text, source).map((words) => waiting.get(words)?.shift()) }
+      const source = element.dataset.mdBlock === 'raw' ? blocksIn(text.raw, features) : null
+      return { element, text, source, blocks: wordsOf(element, text, source, features).map((words) => waiting.get(words)?.shift()) }
     })
 }
 
@@ -58,9 +58,14 @@ const rangeIn = ({ text, source, blocks }: Part, mark: CommentMark): Range | nul
 }
 
 /** Where these comments are in the editor, without those that are not found there. */
-export const markRanges = (root: HTMLElement, marks: readonly CommentMark[], blocks: readonly ContentBlock[]): Range[] => {
+export const markRanges = (
+  root: HTMLElement,
+  marks: readonly CommentMark[],
+  blocks: readonly ContentBlock[],
+  features: MarkdownFeatureSettings = defaultMarkdownFeatureSettings,
+): Range[] => {
   if (!marks.length) return []
-  const parts = partsOf(root, blocks)
+  const parts = partsOf(root, blocks, features)
   return marks.flatMap((mark) => {
     for (const part of parts) {
       const range = rangeIn(part, mark)
@@ -85,11 +90,15 @@ const placeIn = ({ text, source, blocks }: Part, selected: Range): CommentPlace 
   return place && (block || place.exact) ? { ...place, blockId: block?.id ?? '' } : null
 }
 
-export const placeInEditor = (root: HTMLElement, { blocks }: EditorCommentMarks): CommentPlace | null => {
+export const placeInEditor = (
+  root: HTMLElement,
+  { blocks }: EditorCommentMarks,
+  features: MarkdownFeatureSettings = defaultMarkdownFeatureSettings,
+): CommentPlace | null => {
   const selection = document.getSelection()
   const range = selection?.rangeCount ? selection.getRangeAt(0) : null
   if (!range || !root.contains(range.commonAncestorContainer)) return null
-  const touched = partsOf(root, blocks).filter(({ element }) => range.intersectsNode(element))
+  const touched = partsOf(root, blocks, features).filter(({ element }) => range.intersectsNode(element))
   for (const part of touched) {
     const place = placeIn(part, range)
     if (place) return place

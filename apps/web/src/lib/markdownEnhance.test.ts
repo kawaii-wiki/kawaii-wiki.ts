@@ -1,14 +1,30 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Api } from './api'
-import { enhanceRenderedMarkdown, rendererForMarkdownFeatures } from './markdownEnhance'
+import { defaultMarkdownFeatureSettings, enhanceRenderedMarkdown, rendererForMarkdownFeatures } from './markdownEnhance'
 
 describe('markdown enhancements', () => {
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
+  test('tells settings that could not be loaded apart from the defaults, and asks again', async () => {
+    // A module of its own, outside of the test mode in which no server is asked.
+    vi.resetModules()
+    vi.stubEnv('MODE', 'production')
+    const { Api: fresh } = await import('./api')
+    const { loadMarkdownFeatureSettings } = await import('./markdownEnhance')
+    const settings = { ...defaultMarkdownFeatureSettings, enableMath: true }
+    const ask = vi.spyOn(fresh, 'publicSettings')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(settings as Awaited<ReturnType<typeof Api.publicSettings>>)
+    expect(await loadMarkdownFeatureSettings()).toBeNull()
+    expect(await loadMarkdownFeatureSettings()).toMatchObject({ enableMath: true })
+    expect(ask).toHaveBeenCalledTimes(2)
+    vi.unstubAllEnvs()
+  })
+
   test('enhances code blocks and content tabs without duplicating controls', () => {
-    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     const root = document.createElement('div')
     root.innerHTML = `${renderer.renderMarkdown(`\`\`\`ts
 const x = 1
@@ -22,25 +38,25 @@ Use brew.
 Use winget.
 \`\`\``).html}`
 
-    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     expect(root.querySelectorAll('.wiki-code-copy')).toHaveLength(1)
     expect(root.querySelector('[data-wiki-tabs]')?.getAttribute('data-tabs-enhanced')).toBe('1')
     expect(root.querySelectorAll('[role="tabpanel"]')[0]?.hasAttribute('hidden')).toBe(false)
     expect(root.querySelectorAll('[role="tabpanel"]')[1]?.hasAttribute('hidden')).toBe(true)
 
-    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     expect(root.querySelectorAll('.wiki-code-copy')).toHaveLength(1)
   })
 
   test('loads YouTube iframes only after media-card activation', () => {
-    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     const root = document.createElement('div')
     root.innerHTML = renderer.renderMarkdown(`\`\`\`youtube
 id: dQw4w9WgXcQ
 title: Demo
 \`\`\``).html
 
-    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     expect(root.querySelector('iframe')).toBeNull()
     root.querySelector<HTMLButtonElement>('[data-wiki-media-load]')?.click()
     const frame = root.querySelector<HTMLIFrameElement>('iframe')
@@ -48,8 +64,31 @@ title: Demo
     expect(frame?.src).toContain('autoplay=1')
   })
 
+  test('offers a frame only for allowed hosts and loads it only when asked', () => {
+    const root = document.createElement('div')
+    const card = (url: string): string => rendererForMarkdownFeatures(defaultMarkdownFeatureSettings).renderMarkdown(`\`\`\`embed\nurl: ${url}\ntitle: The talk\ndisplay: frame\n\`\`\``).html
+    root.innerHTML = card('https://vimeo.com/76979871') + card('https://other.example/page') + card(`${window.location.origin.replace('http:', 'https:')}/w/home`)
+    document.body.append(root)
+
+    enhanceRenderedMarkdown(root, defaultMarkdownFeatureSettings)
+    expect(root.querySelector('button')).toBeNull()
+    const settings = { ...defaultMarkdownFeatureSettings, embedFrameHosts: ['player.vimeo.com'] }
+    enhanceRenderedMarkdown(root, settings)
+    enhanceRenderedMarkdown(root, settings)
+
+    const buttons = [...root.querySelectorAll('button')]
+    expect(buttons.map((button) => button.textContent)).toEqual(['Show player.vimeo.com here'])
+    expect(root.querySelector('iframe')).toBeNull()
+    expect(root.querySelectorAll('.wiki-embed')).toHaveLength(3)
+    buttons[0]!.click()
+    const frame = root.querySelector('iframe')!
+    expect(frame.getAttribute('src')).toBe('https://player.vimeo.com/video/76979871')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-popups allow-presentation')
+    expect(frame.title).toBe('The talk')
+  })
+
   test('renders Mermaid fences as inert SVG and flags invalid ones', async () => {
-    const settings = { enableMath: false, enableEmoji: true, enableMermaid: true, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' } as const
+    const settings = { ...defaultMarkdownFeatureSettings, enableMermaid: true }
     const root = document.createElement('div')
     root.innerHTML = rendererForMarkdownFeatures(settings).renderMarkdown(`\`\`\`mermaid
 flowchart LR
@@ -84,14 +123,14 @@ flowchart LR
       fetchedAt: 1,
       expiresAt: 2,
     })
-    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     const root = document.createElement('div')
     root.innerHTML = renderer.renderMarkdown(`\`\`\`youtube-latest
 channelId: UCaaaaaaaaaaaaaaaaaaaaaa
 limit: 1
 \`\`\``).html
 
-    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     await vi.waitFor(() => {
       expect(root.querySelector('.wiki-youtube-latest-title')?.textContent).toBe('Latest stream')
     })
@@ -148,7 +187,7 @@ limit: 1
         lastViewedAt: 1,
       },
     ])
-    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    const renderer = rendererForMarkdownFeatures({ enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     const root = document.createElement('div')
     root.innerHTML = renderer.renderMarkdown(`\`\`\`pages
 /home
@@ -163,7 +202,7 @@ days: 7
 limit: 1
 \`\`\``).html
 
-    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium' })
+    enhanceRenderedMarkdown(root, { enableMath: false, enableEmoji: true, enableMermaid: false, defaultLocale: 'und', timezone: 'UTC', dateFormat: 'medium', drawioUrl: '', embedFrameHosts: [] })
     await vi.waitFor(() => {
       expect(root.querySelectorAll('.wiki-page-card-title')[0]?.textContent).toBe('Home')
       expect(root.querySelector('.wiki-activity-title')?.textContent).toBe('Home')

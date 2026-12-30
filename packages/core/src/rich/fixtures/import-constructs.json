@@ -1,0 +1,95 @@
+[
+  {
+    "from": "table with merged cells and data-highlight-colour",
+    "build": "table",
+    "input": {
+      "widths": [
+        120,
+        240,
+        240
+      ],
+      "rows": [
+        [
+          {
+            "markdown": "Area",
+            "header": true
+          },
+          {
+            "markdown": "Before",
+            "header": true
+          },
+          {
+            "markdown": "After",
+            "header": true
+          }
+        ],
+        [
+          {
+            "markdown": "Search",
+            "header": true,
+            "rowspan": 2
+          },
+          {
+            "markdown": "Titles only",
+            "colspan": 2,
+            "color": "gray"
+          }
+        ],
+        [
+          {
+            "markdown": "Slow"
+          },
+          {
+            "markdown": "Fast",
+            "color": "green"
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "from": "status macro",
+    "build": "status",
+    "input": {
+      "text": "In progress",
+      "color": "yellow"
+    }
+  },
+  {
+    "from": "time element",
+    "build": "date",
+    "input": "2026-12-30"
+  },
+  {
+    "from": "ac:layout-section with two cells",
+    "build": "columns",
+    "input": [
+      {
+        "markdown": "### Plan\n\n- one",
+        "width": 50
+      },
+      {
+        "markdown": "### Risk\n\nnone",
+        "width": 50
+      }
+    ]
+  },
+  {
+    "from": "drawio macro with its PNG attached",
+    "build": "diagram",
+    "input": {
+      "kind": "drawio",
+      "url": "/assets/7-net.drawio.png",
+      "title": "Network (2026)"
+    }
+  },
+  {
+    "from": "iframe or widget macro",
+    "build": "embed",
+    "input": {
+      "url": "https://www.loom.com/share/0281766fa2d04bb788eaf19e65135184",
+      "title": "Demo",
+      "frame": true
+    }
+  }
+]

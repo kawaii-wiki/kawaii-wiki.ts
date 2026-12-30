@@ -63,6 +63,10 @@ export interface SiteSettings {
   readonly enableMath: boolean
   readonly enableEmoji: boolean
   readonly enableMermaid: boolean
+  /** The Draw.io editor that diagrams are drawn with, or '' when there is none. */
+  readonly drawioUrl: string
+  /** The hosts whose pages a reader may load into a frame. */
+  readonly embedFrameHosts: string[]
   /** Whether people who can create pages can have a space that only they can see. */
   readonly personalSpaces: boolean
 }
@@ -101,6 +105,8 @@ export interface SettingsPatch {
   readonly enableMath?: boolean
   readonly enableEmoji?: boolean
   readonly enableMermaid?: boolean
+  readonly drawioUrl?: string
+  readonly embedFrameHosts?: string[]
   readonly personalSpaces?: boolean
 }
 
@@ -143,6 +149,8 @@ export const SITE_SETTING_KEYS = [
   'enableMath',
   'enableEmoji',
   'enableMermaid',
+  'drawioUrl',
+  'embedFrameHosts',
   'personalSpaces',
 ] as const satisfies readonly (keyof SiteSettings)[]
 
@@ -183,6 +191,8 @@ export const defaultSiteSettings = (): SiteSettings => ({
   enableMath: false,
   enableEmoji: true,
   enableMermaid: false,
+  drawioUrl: '',
+  embedFrameHosts: [],
   personalSpaces: false,
 })
 

@@ -1,13 +1,14 @@
 /** Safe renderer implementations for typed Markdown fence blocks. */
 import type { MarkdownIt } from 'markdown-it'
 import { slugifyHeading } from './slug.ts'
+import { frameTargetOf } from './rich/embed.ts'
 
 const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const escapeAttr = (value: string): string => escapeHtml(value).replace(/'/g, '&#39;')
 
 const CALLOUT_KEYS = new Set(['type', 'title'])
-const EMBED_KEYS = new Set(['url', 'title', 'description', 'image', 'site', 'author', 'provider'])
+const EMBED_KEYS = new Set(['url', 'title', 'description', 'image', 'site', 'author', 'provider', 'display'])
 const YOUTUBE_KEYS = new Set(['url', 'id', 'title'])
 const TWITCH_KEYS = new Set(['url', 'channel', 'video', 'clip', 'title'])
 const YOUTUBE_LATEST_KEYS = new Set(['channel', 'channelid', 'limit', 'title'])
@@ -265,7 +266,7 @@ const renderEmbedBlock = (content: string): string | null => {
   const safeImage = image && (/^https?:\/\//i.test(image) || image.startsWith('/')) ? image : null
   const meta = [site || detected?.name, author].filter(Boolean).join(' · ')
 
-  return `<a class="${escapeAttr(classes)}" href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">
+  const card = `<a class="${escapeAttr(classes)}" href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">
     ${safeImage ? `<span class="wiki-embed-media"><img src="${escapeAttr(safeImage)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>` : ''}
     <span class="wiki-embed-body">
       ${meta ? `<span class="wiki-embed-meta">${escapeHtml(meta)}</span>` : ''}
@@ -274,6 +275,11 @@ const renderEmbedBlock = (content: string): string | null => {
       <span class="wiki-embed-url">${escapeHtml(url)}</span>
     </span>
   </a>`
+  // No frame here: the page says what it would show, and the browser asks before it loads anything.
+  const frame = fields.get('display') === 'frame' ? frameTargetOf(url) : null
+  return frame
+    ? `<div class="kw-frame" data-kw-frame="${escapeAttr(frame.src)}" data-kw-frame-host="${escapeAttr(frame.host)}" data-kw-frame-title="${escapeAttr(title)}">${card}</div>`
+    : card
 }
 
 const youtubeIdFromUrl = (url: string): string | null => {

@@ -511,9 +511,248 @@ html {
   }
 }
 
+/* Tables, columns, status, dates, diagrams and frames written with the syntax in docs/BLOCKS.md. */
+.kw-cell-gray,
+.kw-status-gray { --kw-hue: #6b7280; }
+.kw-cell-blue,
+.kw-status-blue { --kw-hue: #2563eb; }
+.kw-cell-green,
+.kw-status-green { --kw-hue: #16a34a; }
+.kw-cell-yellow,
+.kw-status-yellow { --kw-hue: #eab308; }
+.kw-cell-red,
+.kw-status-red { --kw-hue: #dc2626; }
+.kw-cell-purple,
+.kw-status-purple { --kw-hue: #7c3aed; }
+
+.prose .kw-table th {
+  background: var(--c-surface-muted);
+  font-weight: var(--fw-semibold);
+  text-align: start;
+  vertical-align: top;
+}
+
+.prose .kw-table td {
+  vertical-align: top;
+}
+
+.prose .kw-table:has(> colgroup) {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone, columns of a page take the width their words need rather than the one chosen on a wide screen. */
+@media (max-width: 640px) {
+  .prose:not(.visual-editor) .kw-table:has(> colgroup) {
+    table-layout: auto;
+    overflow-wrap: break-word;
+  }
+
+  .prose:not(.visual-editor) .kw-table col {
+    width: auto !important;
+  }
+
+  .prose .kw-table :is(th, td) {
+    padding-inline: var(--space-sm);
+  }
+}
+
+.prose .kw-table :is(th, td)[class*='kw-cell-'] {
+  background: color-mix(in srgb, var(--kw-hue) 22%, var(--c-surface));
+}
+
+.kw-status {
+  display: inline-block;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--kw-hue) 70%, var(--c-surface));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--kw-hue) 16%, var(--c-surface));
+  color: var(--c-text);
+  padding: 0 var(--space-xs);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: break-word;
+}
+
+/* Columns stand side by side while each has room, and below each other otherwise. */
+.kw-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4xl);
+  margin-block: var(--space-3xl);
+}
+
+.kw-column {
+  flex: var(--kw-width, 1) 1 0;
+  min-width: min(100%, 14rem);
+}
+
+/* A picture in a paragraph of its own keeps its margin inside it. */
+.kw-column > :first-child,
+.kw-column > :first-child > img:first-child {
+  margin-top: 0;
+}
+
+.kw-column > :last-child,
+.kw-column > :last-child > img:last-child {
+  margin-bottom: 0;
+}
+
+/* Lines of a diagram are often black on nothing: it keeps a white ground in dark mode. */
+img.kw-diagram {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+  background: #fff;
+}
+
+.kw-frame {
+  margin-block: var(--space-3xl);
+}
+
+.kw-frame > .wiki-embed {
+  margin-block: 0;
+}
+
+.kw-frame iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: var(--space-sm);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+}
+
+.kw-frame-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+  color: var(--c-text-muted);
+  font-size: var(--fs-md);
+}
+
+.visual-editor .kw-column {
+  min-width: min(100%, 11rem);
+  border: 1px dashed var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm) var(--space-lg);
+}
+
+.visual-editor :is(.kw-status, .kw-date, .visual-editor-embed, img.kw-diagram) {
+  cursor: pointer;
+}
+
+.visual-editor .kw-date {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2xs);
+}
+
+/* The card is one thing: clicking in it changes it instead of following it. */
+.visual-editor-embed > * {
+  pointer-events: none;
+}
+
+.visual-editor :is(th, td)[data-kw-selected] {
+  box-shadow: inset 0 0 0 2px var(--c-accent-text);
+}
+
+/* The tools of a table, columns or diagram stay in view below the text, so that nothing moves when they appear. */
+.block-tools {
+  position: sticky;
+  bottom: var(--space-sm);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  max-height: min(35vh, 14rem);
+  overflow: auto;
+}
+
+.block-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  padding: var(--space-2xs);
+  font-size: var(--fs-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.block-toolbar-label {
+  padding: 0 var(--space-xs);
+  color: var(--c-text-muted);
+  font-weight: var(--fw-bold);
+}
+
+.block-tool {
+  min-height: 2rem;
+  border: 1px solid transparent;
+  font-size: var(--fs-md);
+}
+
+/* On or off is shown by a border and weight, not by colour alone. */
+.block-tool[aria-pressed='true'] {
+  border-color: var(--c-accent-text);
+  background: var(--c-surface-muted);
+  color: var(--c-text);
+  font-weight: var(--fw-bold);
+}
+
+.slash-menu-button[aria-selected='true'] {
+  background: var(--c-surface-muted);
+  outline: 2px solid var(--c-accent-text);
+  outline-offset: -2px;
+}
+
+/* A drawing editor takes the rest of its dialog, and needs room to be used. */
+.diagram-host {
+  position: relative;
+  flex: 1;
+  min-height: 24rem;
+}
+
+/* The library of shapes is on the web, which this wiki does not send readers to. */
+.diagram-host .library-menu-browse-button {
+  display: none;
+}
+
 @media print {
   @page {
     margin: 18mm;
+  }
+
+  /* Paper is white, whatever the theme of the screen. */
+  .kw-status,
+  .prose .kw-table :is(th, td) {
+    background: #fff !important;
+    color: #000 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .prose .kw-table th {
+    background: #f3f4f6 !important;
+  }
+
+  .kw-status,
+  .prose .kw-table :is(th, td)[class*='kw-cell-'] {
+    background: color-mix(in srgb, var(--kw-hue) 22%, #fff) !important;
+  }
+
+  .kw-frame iframe,
+  .kw-frame-bar {
+    display: none !important;
+  }
+
+  .kw-columns,
+  .kw-diagram {
+    break-inside: avoid;
   }
 
   body::before,
