@@ -5,6 +5,18 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-30
+
+### Security
+
+- On MySQL and MariaDB, paths were compared without regard to accents, capitals
+  and the Japanese voicing marks, while the access rules compare characters.
+  Somebody with the editor role could make a public link to a page that a page
+  rule keeps from them, or to one in a members-only space, by writing its path as
+  `téam/a`. SQLite, libSQL, and PostgreSQL are not affected. Upgrade to this
+  release: it changes these columns when it starts, and links made with another
+  spelling no longer open. It can take a while on a large wiki.
+
 ## [1.6.2] - 2026-12-30
 
 ### Security
