@@ -2,13 +2,14 @@
  * Relations, formulas and rollups. One rule holds everywhere: a reader learns
  * nothing about rows that they cannot see.
  */
-import { afterEach, expect, test } from 'bun:test'
-import type { AppError, BaseProperty, Principal, Result } from '@kawaii-wiki/core'
+import { afterEach, expect, setSystemTime, test } from 'bun:test'
+import { type AppError, type BaseProperty, type Principal, type Result, bindFormula } from '@kawaii-wiki/core'
 import { value } from '../db/base-service-contract.ts'
 import { createDb, type DB } from '../db/client.ts'
 import { createDatabaseRepositories } from '../db/repositories/index.ts'
 import { createServices } from '../db/services.ts'
 import { type ComputeLimits, createWorkGate } from './base-compute.ts'
+import type { BackedUpBase } from './base-backup.ts'
 import { type BaseChange, type BaseDetail, type BaseQueryInput, type BaseRowView, createBaseService } from './bases.ts'
 
 const editor: Principal = { id: 'editor', role: 'editor' }
@@ -334,6 +335,18 @@ test('the work of formulas is bounded, and a few queries compute at a time', asy
   expect(await failure(slow.query(editor, projects.id, sorted))).toStartWith('validation: This Base is too large')
   expect(await failure(slow.exportCsv(editor, projects.id, {}))).toStartWith('validation: This Base is too large')
 
+  // The values of an export are worked out a second time, which has to end in time as well. The first links
+  // that are read for them take an hour here.
+  const late = createBaseService({
+    repository: { ...repository, listLinks: async (...read) => { setSystemTime(new Date(Date.now() + 3_600_000)); return await repository.listLinks(...read) } },
+    pages: services.pages, access: services.pageAccess, assets: services.assets, users: async () => [], timeZone: () => 'UTC', queryLimits: { milliseconds: 60_000 },
+  })
+  try {
+    expect(await failure(late.exportCsv(editor, projects.id, {}))).toStartWith('validation: This Base is too large')
+  } finally {
+    setSystemTime()
+  }
+
   const busy = small({ running: 1, waiting: 0 })
   const answers = await Promise.all([busy.query(editor, projects.id, sorted), busy.query(editor, projects.id, sorted)])
   expect(answers.map((answer) => answer.ok ? 'ok' : answer.error.kind).sort()).toEqual(['ok', 'rate_limited'])
@@ -424,3 +437,204 @@ test('a backup keeps links, formulas and rollups, and a restore brings them back
   value(await services.baseBackup.restore(admin, damaged, () => undefined))
   expect((await read(projects.id, projectOf.alpha.id)).errors).toEqual({ Names: 'cycle' })
 })
+
+/** Every page of `setup`, as an export of the whole wiki carries them. */
+const everyPage = async ({ pages }: Awaited<ReturnType<typeof setup>>) => await pages.allActive()
+
+/** What `restore` is told about the pages of a file, and about the Bases that are restored together. */
+const fileOf = (carried: readonly { readonly id: string; readonly path: string }[], restored: readonly BackedUpBase[] = []) => {
+  const paths = new Map(carried.map(({ id, path }) => [id, path]))
+  const known = new Set(paths.values())
+  return [(oldId: string) => paths.get(oldId), { bases: restored, carries: (path: string) => known.has(path) }] as const
+}
+
+test('a backup names every link whose page it carries, and a restore takes away none that the file cannot tell of', async () => {
+  const wiki = await setup()
+  const { bases, services, projects, taskOf, projectOf, read, id } = wiki
+  const all = await everyPage(wiki)
+  const link = await id(projects.id, 'Tasks')
+  const every = [taskOf.build.id, taskOf.test.id, taskOf.secret.id]
+  const exported = async (carried: typeof all) => (await services.baseBackup.export(outsider, carried)).find((backup) => backup.id === projects.id)!
+  const inFile = (backup: BackedUpBase) => backup.rows.find(({ page }) => page === 'projects/alpha')!.values[link]
+
+  // The file has the page of the secret task, so it says of it what the wiki says.
+  expect(inFile(await exported(all))).toEqual(expect.arrayContaining(every))
+
+  // Without the page, the exporter does not name it. Whoever restores may see it, and keeps its link.
+  const carried = all.filter(({ path }) => !path.includes('/secret'))
+  const partial = await exported(carried)
+  expect(inFile(partial)).toHaveLength(2)
+  value(await services.baseBackup.restore(editor, partial, ...fileOf(carried, [partial])))
+  expect((await read(projects.id, projectOf.alpha.id)).values.Tasks).toEqual(every)
+
+  // About the pages that it does carry, the file has the say.
+  value(await bases.updateRow(editor, projects.id, projectOf.alpha.id, { values: { [link]: [] } }))
+  value(await services.baseBackup.restore(editor, partial, ...fileOf(carried, [partial])))
+  expect((await read(projects.id, projectOf.alpha.id)).values.Tasks).toEqual([taskOf.build.id, taskOf.test.id])
+})
+
+test('restoring one side of a relation keeps the links that went over to it', async () => {
+  const wiki = await setup()
+  const { bases, services, projects, tasks, taskOf, projectOf, read, id, add, create, detail, removeProperty } = wiki
+  const all = await everyPage(wiki)
+  const backups = await services.baseBackup.export(admin, all)
+  const [ofProjects, ofTasks] = [projects, tasks].map((base) => backups.find((backup) => backup.id === base.id)!)
+  const config = async (baseId: string, name: string) => (await detail(baseId)).properties.find((item) => item.name === name)?.config.relation
+
+  await removeProperty(projects.id, 'Tasks')
+  value(await services.baseBackup.restore(admin, ofTasks!, ...fileOf(all, [ofTasks!])))
+  expect(await config(tasks.id, 'Project')).toEqual({ base: projects.id })
+  expect((await read(tasks.id, taskOf.build.id)).values.Project).toEqual([projectOf.alpha.id])
+
+  // With both sides in the file, the relation is two-way again. A row that came later keeps its link.
+  const fresh = value(await bases.addRow(editor, projects.id, { title: 'Fresh' })).row
+  value(await bases.updateRow(editor, tasks.id, taskOf.build.id, { values: { [await id(tasks.id, 'Project')]: [projectOf.alpha.id, fresh.id] } }))
+  for (const backup of [ofTasks!, ofProjects!]) value(await services.baseBackup.restore(admin, backup, ...fileOf(all, [ofProjects!, ofTasks!])))
+  expect(await config(projects.id, 'Tasks')).toMatchObject({ base: tasks.id, inverse: expect.any(String) })
+  expect(await config(tasks.id, 'Project')).toMatchObject({ base: projects.id, inverseOf: expect.any(String) })
+  expect((await read(projects.id, projectOf.alpha.id)).values.Tasks).toEqual([taskOf.build.id, taskOf.test.id, taskOf.secret.id])
+  expect((await read(tasks.id, taskOf.build.id)).values.Project).toEqual([projectOf.alpha.id, fresh.id])
+
+  // A relation that the other Base holds a side of is not lost when the file does not know it.
+  value(await create(projects.id, 'Blocks', 'relation', { relation: { base: tasks.id, twoWay: true, inverseName: 'Blocked by' } }))
+  value(await bases.updateRow(editor, projects.id, projectOf.alpha.id, { values: { [await id(projects.id, 'Blocks')]: [taskOf.test.id] } }))
+  value(await services.baseBackup.restore(admin, ofProjects!, ...fileOf(all, [ofProjects!])))
+  expect((await read(tasks.id, taskOf.test.id)).values['Blocked by']).toEqual([projectOf.alpha.id])
+  expect((await read(projects.id, projectOf.alpha.id)).values.Blocks).toEqual([taskOf.test.id])
+  expect((await add(projects.id, 'After')).id).toBeString()
+})
+
+test('a restored setting does not reach into another Base through a relation that does not lead back', async () => {
+  const wiki = await setup()
+  const { bases, pages, services, tasks, id, detail } = wiki
+  value(await pages.create({ path: 'mine', title: 'mine', content: '', status: 'verified' }, editor))
+  const mine = value(await bases.create(editor, { page: 'mine' }))
+  const all = await everyPage(wiki)
+  const backup = (await services.baseBackup.export(editor, all)).find((found) => found.id === mine.id)!
+  const theirs = await id(tasks.id, 'Project')
+  const before = (await detail(tasks.id)).properties.find((item) => item.id === theirs)!.config
+
+  for (const relation of [{ base: tasks.id, inverse: theirs }, { base: tasks.id, inverseOf: theirs }]) {
+    const property = { id: crypto.randomUUID(), name: 'Crafted', type: 'relation', config: { relation } }
+    value(await services.baseBackup.restore(editor, { ...backup, properties: [property] }, ...fileOf(all)))
+    value(await bases.removeProperty(editor, mine.id, property.id, (await detail(mine.id)).schemaVersion))
+    expect((await detail(tasks.id)).properties.find((item) => item.id === theirs)!.config).toEqual(before)
+  }
+})
+
+test('a relation is named only to whoever can see the Base that it leads to', async () => {
+  const wiki = await setup()
+  const { bases, services, projects, tasks, removeProperty } = wiki
+  /** Neither of them may see one of the two pages, or the rows below it. */
+  const without = denied('without', 'page:read', '^tasks')
+  const other = denied('other', 'page:read', '^projects')
+  const names = async (principal: Principal, baseId: string) => value(await bases.get(principal, baseId)).properties.map(({ name }) => name)
+
+  expect(await names(without, projects.id)).toEqual(['Budget', 'Hours', 'Count', 'Names', 'Average', 'Over'])
+  expect(await names(other, tasks.id)).toEqual(['Hours', 'Done'])
+  const told = JSON.stringify([
+    value(await bases.get(without, projects.id)),
+    value(await bases.query(without, projects.id, { count: true })),
+    value(await bases.exportCsv(without, projects.id, {})),
+    await services.baseBackup.export(without, (await everyPage(wiki)).filter(({ path }) => !path.startsWith('tasks'))),
+  ])
+  expect(told).not.toContain(tasks.id)
+  expect(told).not.toContain('"Tasks"')
+  expect(told).not.toContain('Tasks,')
+
+  // The other side stays named after its Base when it takes the links over.
+  await removeProperty(projects.id, 'Tasks')
+  expect(await names(other, tasks.id)).toEqual(['Hours', 'Done'])
+  expect(await names(editor, tasks.id)).toEqual(['Hours', 'Done', 'Project'])
+
+  // A Base that is gone can be seen by nobody, and an administrator can take out what led there.
+  value(await bases.remove(admin, projects.id))
+  expect(await names(editor, tasks.id)).toEqual(['Hours', 'Done'])
+  expect(await names(admin, tasks.id)).toEqual(['Hours', 'Done', 'Project'])
+})
+
+test('many formulas that build on one another are read in little time', async () => {
+  const { db, bases, projects, detail } = await setup()
+  const known: { id: string; name: string; type: 'number' }[] = []
+  const records = []
+  for (let layer = 0; layer < 8; layer += 1) {
+    const below = [...known]
+    for (let index = 0; index < 25; index += 1) {
+      const refs = below.map(({ name }) => `prop("${name}")`)
+      const sums = Array.from({ length: Math.ceil(refs.length / 50) }, (_, at) => `sum(${refs.slice(at * 50, at * 50 + 50).join(',')})`)
+      const bound = bindFormula(sums.length ? `sum(${sums.join(',')})` : '1', below)
+      if (!bound.ok) throw new Error('the formula of the test is wrong')
+      const property = { id: crypto.randomUUID(), name: `p${layer}_${index}`, type: 'number' as const }
+      known.push(property)
+      records.push({
+        id: property.id, baseId: projects.id, name: property.name, type: 'formula', config: JSON.stringify({ formula: bound.formula }),
+        position: `z${String(records.length).padStart(4, '0')}`, createdAt: 1, updatedAt: 1,
+      })
+    }
+  }
+  await createDatabaseRepositories(db).bases.changeSchema({ baseId: projects.id, expectedVersion: (await detail(projects.id)).schemaVersion, now: 1, put: records })
+  const started = performance.now()
+  value(await bases.get(editor, projects.id))
+  // Once it took seconds, in which the server did nothing else.
+  expect(performance.now() - started).toBeLessThan(1_500)
+}, 30_000)
+
+test('a change that deepens what is built on a property past the limit is refused', async () => {
+  const { tasks, projects, id, create, change } = await setup()
+  const formula = (expression: string) => ({ formula: { expression } })
+  for (const [chain, length] of [['f', 7], ['g', 7]] as const) {
+    value(await create(projects.id, `${chain}1`, 'formula', formula('1')))
+    for (let level = 2; level <= length; level += 1) value(await create(projects.id, `${chain}${level}`, 'formula', formula(`prop("${chain}${level - 1}") + 1`)))
+  }
+  const tooDeep = 'validation: Formulas and rollups are built on one another too deeply'
+  // Also what another Base rolls up counts.
+  value(await create(tasks.id, 'Sum', 'rollup', { rollup: { relation: await id(tasks.id, 'Project'), target: await id(projects.id, 'f7'), function: 'sum' } }))
+  expect(await failure(change(projects.id, 'f1', { config: formula('prop("g1")') }))).toBe(tooDeep)
+  expect(await failure(change(projects.id, 'f1', { config: formula('prop("g7")'), dryRun: true }))).toBe(tooDeep)
+  expect(await failure(change(projects.id, 'f1', { config: formula('prop("Budget")') }))).toBe('ok')
+})
+
+test('a relation that holds one row holds one, whoever changes it and from whichever side', async () => {
+  const { bases, projects, tasks, taskOf, projectOf, create, add, id, read, change } = await setup()
+  value(await create(projects.id, 'Lead', 'relation', { multiple: false, relation: { base: tasks.id, twoWay: true, inverseName: 'Leads' } }))
+  const [lead, leads] = [await id(projects.id, 'Lead'), await id(tasks.id, 'Leads')]
+  const set = (baseId: string, rowId: string, property: string, ids: readonly string[], principal: Principal = editor) =>
+    bases.updateRow(principal, baseId, rowId, { values: { [property]: ids } })
+  const leadOf = async (rowId: string) => (await read(projects.id, rowId)).values.Lead
+
+  value(await set(projects.id, projectOf.alpha.id, lead, [taskOf.secret.id]))
+  // Whoever does not see the row that is linked replaces it all the same.
+  value(await set(projects.id, projectOf.alpha.id, lead, [taskOf.build.id], outsider))
+  expect(await leadOf(projectOf.alpha.id)).toEqual([taskOf.build.id])
+
+  // From the other side.
+  value(await set(tasks.id, taskOf.test.id, leads, [projectOf.alpha.id]))
+  expect(await leadOf(projectOf.alpha.id)).toEqual([taskOf.test.id])
+  expect((await read(tasks.id, taskOf.build.id)).values.Leads).toBeUndefined()
+  const fresh = await add(tasks.id, 'Fresh', { Leads: [projectOf.alpha.id] })
+  expect(await leadOf(projectOf.alpha.id)).toEqual([fresh.id])
+
+  // A row that the editor sees loses its link only if they may edit it.
+  const locked = await add(tasks.id, 'Locked')
+  value(await set(projects.id, projectOf.alpha.id, lead, [locked.id]))
+  expect(await failure(set(tasks.id, taskOf.build.id, leads, [projectOf.alpha.id], limited))).toStartWith('forbidden')
+
+  // And where the other side holds one row, linking a row takes it away from where it was.
+  value(await change(tasks.id, 'Leads', { config: { multiple: false } }))
+  value(await set(projects.id, projectOf.empty.id, lead, [locked.id]))
+  expect([await leadOf(projectOf.alpha.id), await leadOf(projectOf.empty.id)]).toEqual([undefined, [locked.id]])
+})
+
+test('a cell that holds more than a hundred rows through its other side can still be emptied', async () => {
+  const { bases, projects, tasks, projectOf, add, id, read } = await setup()
+  for (let number = 0; number < 101; number += 1) await add(tasks.id, `Task ${number}`, { Project: [projectOf.empty.id] })
+  const link = await id(projects.id, 'Tasks')
+  const linked = (await read(projects.id, projectOf.empty.id)).values.Tasks as string[]
+  expect(linked).toHaveLength(101)
+  const set = (ids: readonly string[]) => bases.updateRow(editor, projects.id, projectOf.empty.id, { values: { [link]: ids } })
+  value(await set(linked.slice(1)))
+  const extra = await add(tasks.id, 'Extra')
+  expect(await failure(set([...linked.slice(1), extra.id]))).toBe('validation: "Tasks" needs at most 100 entries')
+  value(await set([]))
+  expect((await read(projects.id, projectOf.empty.id)).values.Tasks).toBeUndefined()
+}, 30_000)

@@ -7,7 +7,7 @@ import {
   FormulaError, FORMULA_LIMITS, isDateValue, isEmptyValue, isListType, itemType, listOf,
 } from './types.ts'
 import {
-  addToDate, bounded, compareValues, dateDifference, dateUnit, finite, parseDateText, parseNumber, sameValue, textOf, wallOf,
+  addDecimals, addToDate, bounded, compareValues, dateDifference, dateUnit, finite, parseDateText, parseNumber, sameValue, textOf, wallOf,
 } from './values.ts'
 
 export interface RunContext {
@@ -72,10 +72,7 @@ const toPlaces = (value: number, places: number, round: (value: number) => numbe
 }
 const halfAway = (value: number): number => Math.sign(value) * Math.round(Math.abs(value))
 
-const total = (values: readonly number[]): number => {
-  const places = Math.min(12, values.reduce((most, value) => Math.max(most, (/\.(\d+)$/.exec(String(value))?.[1] ?? '').length), 0))
-  return finite(Number(values.reduce((sum, value) => sum + value, 0).toFixed(places)))
-}
+const total = (values: readonly number[]): number => finite(addDecimals(values))
 const mean = (args: readonly FormulaValue[]): number | null => {
   const values = numbers(args)
   return values.length ? finite(total(values) / values.length) : null

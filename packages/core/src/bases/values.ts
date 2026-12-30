@@ -57,8 +57,10 @@ export const EXPECTATIONS = [
 ] as const
 export type Expectation = (typeof EXPECTATIONS)[number]
 
-const invalid = (property: Pick<BaseProperty, 'name'>, expected: Expectation): Result<never, AppError> =>
-  err(validationError(`"${property.name}" needs ${expected}`, property.name))
+const refusal = (property: Pick<BaseProperty, 'name'>, expected: Expectation): AppError =>
+  validationError(`"${property.name}" needs ${expected}`, property.name)
+
+const invalid = (property: Pick<BaseProperty, 'name'>, expected: Expectation): Result<never, AppError> => err(refusal(property, expected))
 
 /** What `parseValue` found missing. */
 export const expectationFor = (property: Pick<BaseProperty, 'name'>, error: AppError): Expectation =>
@@ -102,9 +104,22 @@ const parseIds = (property: BaseProperty, input: unknown, multiple: boolean, kno
   const ids = Array.isArray(input) ? input : [input]
   if (!ids.every((id): id is string => typeof id === 'string' && ID.test(id) && known(id))) return invalid(property, expected)
   const unique = [...new Set(ids)]
-  if (unique.length > VALUE_LIMITS.items) return invalid(property, 'at most 100 entries')
-  if (!multiple && unique.length > 1) return invalid(property, 'a single entry')
-  return ok(unique)
+  const limit = limitOfIds(property, unique.length, multiple)
+  return limit ? invalid(property, limit) : ok(unique)
+}
+
+const limitOfIds = (property: BaseProperty, count: number, multiple: boolean): Expectation | null => {
+  // A relation can hold more through its other side. Taking links out has to work then, so whoever
+  // adds to it checks the limits, with `relationLimit`.
+  if (property.type === 'relation') return null
+  if (count > VALUE_LIMITS.items) return 'at most 100 entries'
+  return !multiple && count > 1 ? 'a single entry' : null
+}
+
+/** Why this many linked rows are too many to add to, or null. */
+export const relationLimit = (property: Pick<BaseProperty, 'name' | 'config'>, count: number): AppError | null => {
+  if (count > VALUE_LIMITS.items) return refusal(property, 'at most 100 entries')
+  return property.config.multiple === false && count > 1 ? refusal(property, 'a single entry') : null
 }
 
 const parseDate = (property: BaseProperty, input: unknown): Result<Json, AppError> => {

@@ -34,6 +34,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { BasePropertyRecord, BaseRepository, BaseRowEntry, LinkedPage } from '../repositories/bases.ts'
 import type { AssetService } from './assets.ts'
+import { areSides } from './base-rows.ts'
 import type { PageAccessService } from './page-access.ts'
 
 export const COMPUTE_LIMITS = {
@@ -123,7 +124,7 @@ export const createComputation = (
   const links = new StepBudget(limits.links)
   const schemas = new Map<string, Promise<Schema | null>>()
   const columns = new Map<string, Column>()
-  const nodes = new Map<string, Promise<{ cycle: boolean; depth: number }>>()
+  const nodes = new Map<string, { cycle: boolean; depth: number }>()
   const types = new Map<string, Promise<FormulaType | null>>()
   /** Rows that were looked up: the entry, or null for one that this reader cannot see. */
   const rows = new Map<string, BaseRowEntry | null>()
@@ -169,37 +170,80 @@ export const createComputation = (
     return [[baseId, relation], ...(through && target !== TITLE_PROPERTY.id ? [[through.base, target] as const] : [])]
   }
 
-  const reaches = async (from: readonly (readonly [string, string])[], wanted: string): Promise<boolean> => {
-    const seen = new Set<string>()
-    const open = [...from]
+  interface Node { readonly key: string; readonly computed: boolean; readonly next: readonly string[] }
+
+  /** Everything that a property builds on, as far as it is not decided yet. */
+  const reachedFrom = async (baseId: string, propertyId: string): Promise<Map<string, Node>> => {
+    const found = new Map<string, Node>()
+    const open: (readonly [string, string])[] = [[baseId, propertyId]]
     while (open.length) {
-      const [baseId, propertyId] = open.pop()!
-      const key = `${baseId}/${propertyId}`
-      if (key === wanted) return true
-      if (seen.has(key)) continue
-      seen.add(key)
-      open.push(...await dependencies(baseId, propertyId))
+      const [base, id] = open.pop()!
+      const key = `${base}/${id}`
+      if (found.has(key) || nodes.has(key)) continue
+      const property = (await load(base))?.byId.get(id)
+      const next = await dependencies(base, id)
+      found.set(key, { key, computed: property !== undefined && isComputedType(property.type), next: next.map(([other, on]) => `${other}/${on}`) })
+      open.push(...next)
     }
-    return false
+    return found
   }
 
-  /** Decided from the properties alone, so that it does not matter which cell is asked for first. */
-  const analyze = (baseId: string, propertyId: string): Promise<{ cycle: boolean; depth: number }> => {
-    const key = `${baseId}/${propertyId}`
-    let node = nodes.get(key)
-    if (!node) {
-      node = (async () => {
-        const next = await dependencies(baseId, propertyId)
-        if (await reaches(next, key)) return { cycle: true, depth: 0 }
-        const property = (await load(baseId))?.byId.get(propertyId)
-        if (!property || !isComputedType(property.type)) return { cycle: false, depth: 0 }
-        let below = 0
-        for (const [otherBase, other] of next) below = Math.max(below, (await analyze(otherBase, other)).depth)
-        return { cycle: false, depth: below + 1 }
-      })()
-      nodes.set(key, node)
+  /**
+   * Which of these build on themselves, and how deeply the others are built. One walk over all of them,
+   * which finds the loops (Tarjan's strongly connected components) and finishes what is built on first.
+   */
+  const solve = (graph: ReadonlyMap<string, Node>): void => {
+    const index = new Map<string, number>()
+    const low = new Map<string, number>()
+    const stack: string[] = []
+    const stacked = new Set<string>()
+    for (const root of graph.keys()) {
+      if (index.has(root)) continue
+      // A list instead of recursion, which a long chain would take too deep.
+      const path: { readonly node: Node; at: number }[] = []
+      const enter = (key: string): void => {
+        index.set(key, index.size)
+        low.set(key, index.get(key)!)
+        stack.push(key)
+        stacked.add(key)
+        path.push({ node: graph.get(key)!, at: 0 })
+      }
+      enter(root)
+      while (path.length) {
+        const step = path.at(-1)!
+        const { key, next, computed } = step.node
+        if (step.at < next.length) {
+          const other = next[step.at]!
+          step.at += 1
+          if (!nodes.has(other) && !index.has(other)) enter(other)
+          else if (stacked.has(other)) low.set(key, Math.min(low.get(key)!, index.get(other)!))
+          continue
+        }
+        path.pop()
+        const parent = path.at(-1)?.node.key
+        if (parent !== undefined) low.set(parent, Math.min(low.get(parent)!, low.get(key)!))
+        if (low.get(key) !== index.get(key)) continue
+        const members = stack.splice(stack.lastIndexOf(key))
+        for (const member of members) stacked.delete(member)
+        const cycle = members.length > 1 || next.includes(key)
+        const below = cycle || !computed ? 0 : next.reduce((most, other) => Math.max(most, nodes.get(other)!.depth), 0) + 1
+        for (const member of members) nodes.set(member, { cycle, depth: below })
+      }
     }
-    return node
+  }
+
+  /** One at a time, so that what one call has decided is not walked again by the next. */
+  let solving: Promise<unknown> = Promise.resolve()
+
+  /** Decided from the properties alone, so that it does not matter which cell is asked for first. */
+  const analyze = async (baseId: string, propertyId: string): Promise<{ cycle: boolean; depth: number }> => {
+    const key = `${baseId}/${propertyId}`
+    if (!nodes.has(key)) {
+      const next = solving.then(async () => solve(await reachedFrom(baseId, propertyId)))
+      solving = next.catch(() => undefined)
+      await next
+    }
+    return nodes.get(key)!
   }
 
   const typeOf = (baseId: string, propertyId: string): Promise<FormulaType | null> => {
@@ -336,7 +380,7 @@ export const createComputation = (
     if (relation.inverseOf) {
       // The links are stored by the property on the other side, which has to lead here.
       const source = target.byId.get(relation.inverseOf)
-      if (source?.type !== 'relation' || source.config.relation?.base !== schema.baseId) return none()
+      if (!source || !areSides(schema.baseId, property, source)) return none()
       pairs = (await repository.listBackLinks([source.id], ids)).map(({ rowId, targetId }) => [targetId, rowId] as const)
     } else {
       pairs = (await repository.listLinks([property.id], ids)).map(({ rowId, targetId }) => [rowId, targetId] as const)

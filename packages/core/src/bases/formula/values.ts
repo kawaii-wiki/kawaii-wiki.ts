@@ -11,6 +11,20 @@ export const finite = (number: number): number => {
   return Number(number.toPrecision(15)) || 0
 }
 
+/** How many digits stand behind the point, however the number is written: `1.5e-7` has eight. */
+const decimalPlaces = (value: number): number => {
+  const [mantissa, exponent = '0'] = String(value).split('e')
+  return Math.max(0, (mantissa!.split('.')[1] ?? '').length - Number(exponent))
+}
+
+/** Adds decimals without the noise of binary fractions: 0.1 + 0.2 is 0.3. */
+export const addDecimals = (numbers: readonly number[]): number => {
+  const places = numbers.reduce((most, value) => Math.max(most, decimalPlaces(value)), 0)
+  const sum = numbers.reduce((one, other) => one + other, 0)
+  // Rounding further out than this would take small numbers away with the noise.
+  return places > 12 ? Number(sum.toPrecision(15)) : Number(sum.toFixed(places))
+}
+
 /** What a clock shows for a point of a date: `2026-12-29` or `2026-12-29T09:30`. */
 export const wallOf = (date: FormulaDate, point: number = date.start): string =>
   date.timed ? wallClockOf(point, date.zone) : new Date(point).toISOString().slice(0, 10)

@@ -106,9 +106,20 @@ settings are `{"relation": {"base": ID, "twoWay"?: true, "inverseName"?: …},
 - A **two-way** relation adds a property to the other Base that shows the same
   links, and either side can be edited. Adding it needs the right to edit that
   Base; linking and unlinking needs the right to edit the page of the other row
-  too. `multiple: false` limits the side that is edited.
-- What an editor sees is what they change. Links to rows that they cannot see
-  stay as they are.
+  too.
+- A side with `multiple: false` holds one row. Putting a row into it takes out
+  whatever it held, also a row that the editor cannot see, and from whichever
+  side the link is made. A row that the editor does see only loses its link if
+  they may edit it.
+- What an editor sees is what they change. Apart from that, links to rows that
+  they cannot see stay as they are.
+- A cell takes up to 100 rows. It can hold more through the other side of a
+  two-way relation; rows can then be taken out, but not added from this side.
+- A relation is listed only for readers who can see the Base that it leads to,
+  in the API, the views and the exports. The other side of a two-way relation is
+  named after its Base, so that name would tell of it. Values that follow from a
+  hidden relation are worked out as from no rows. A relation whose Base is gone
+  is listed for administrators, who can remove it.
 - A row whose page is in the trash is not linked until the page comes back. A row
   that is purged or taken out of its Base loses its links.
 - When the property of one side is deleted, the other keeps the links and goes on
@@ -167,7 +178,7 @@ cell:
 | `type` | A value of another kind than the function takes |
 | `missing_reference` | A property, or the Base of a relation, that is gone |
 | `cycle` | It builds on itself, which only a restored backup can bring about |
-| `limit` | Too much work for one cell or one request |
+| `limit` | Too much work for one cell or one request, or built on too deeply |
 | `unsupported` | Written by a newer version |
 
 In the API, a row has `errors` by property id next to `values`. The stored
@@ -214,7 +225,8 @@ may see that row's page.
 | Queries that compute at once, and that may wait | 4 and 32 for each server process; then `429` |
 
 A formula or rollup that would build on itself, also through a relation, is
-refused when it is saved. A query that filters or sorts by computed values and
+refused when it is saved. So is a change that would take something that builds on
+it past the depth. A query that filters or sorts by computed values and
 needs more work than this is refused; one that only shows them marks the cells
 with `limit`.
 
@@ -235,7 +247,7 @@ would use it.
 | A row is taken out of the Base | The page stays, its values are gone |
 | A property | Its values are gone. Views, filters and orders that used it go on without it |
 | A view | Texts that showed it say that it is missing. The last view of a Base cannot be deleted |
-| The Base | Its properties, views and values are gone. The pages of its rows stay |
+| The Base | Its properties, views and values are gone. The pages of its rows stay. Relations of other Bases that led to it are empty |
 | The page of the Base is moved to the trash | The Base disappears and comes back with the page |
 | The page of the Base is purged | The same as deleting the Base |
 | A person, page or file that a value refers to | The value keeps the id and is shown as unknown. If the page comes back, so does its name |
@@ -394,9 +406,23 @@ properties, views, rows and values. The site import takes the JSON file; from a
 ZIP export, take `manifest.json`. Ids stay the same, so views in texts keep
 working. References to pages follow the pages to another server; people and files
 are kept if they exist there, and the result of the import counts what was left
-out. Relations are written as links, without those to rows that whoever exports
-may not see, and formulas and rollups as their settings: their values are worked
-out again. A restore leaves the links to rows that whoever restores may not see. A Base that is there already is replaced as a whole or not at all. Rows
-that were added to it after the backup was made stay rows.
+out. Relations are written as links, and formulas and rollups as their settings:
+their values are worked out again. A Base that is there already is replaced as a
+whole or not at all. Rows that were added to it after the backup was made stay
+rows.
+
+A file names a link to a page that it carries, and another one only if whoever
+exports may see it. It lists a relation only if the Base that it leads to is in
+the file or visible to them. A restore keeps what the file cannot tell:
+
+- links to pages that the file does not carry, and to rows that whoever restores
+  may not see;
+- links of a two-way relation to rows that whoever restores may not edit;
+- relations with Bases that are not restored with the file. Their two-way
+  relations are not changed.
+
+When one side of a two-way relation was removed after the backup, the links went
+over to the other side. Restoring that side alone leaves them there; restoring
+both Bases makes the relation two-way again.
 
 The [export of one space](SPACES.md) contains the Bases of its pages in the same way.

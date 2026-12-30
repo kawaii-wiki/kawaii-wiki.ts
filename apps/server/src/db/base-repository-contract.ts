@@ -213,6 +213,17 @@ const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository): Pr
   expect(await all()).toEqual([])
   await bases.changeRow({ rowId: 'y', base: { id: 'right', schemaVersion: 2 }, now: 4, updatedBy: null, links: { add: [link('liked', 'y', 'b')], remove: [] } })
   expect(await all()).toEqual(['liked y b'])
+
+  // Before a row goes into a cell that holds one, the cell is emptied. So are the cells that held a row
+  // that only one cell may hold. A new row does the same.
+  await addPage('c', { ...write('c', 'left'), schemaVersion: 2 })
+  await bases.changeRow({
+    rowId: 'y', base: { id: 'right', schemaVersion: 2 }, now: 5, updatedBy: null,
+    links: { add: [link('liked', 'y', 'c')], remove: [], clear: [{ propertyId: 'liked', rowId: 'y' }] },
+  })
+  expect(await all()).toEqual(['liked y c'])
+  await addPage('z', { ...write('z', 'right', [link('liked', 'z', 'c')]), schemaVersion: 2, clear: [{ propertyId: 'liked', targetId: 'c' }] })
+  expect(await all()).toEqual(['liked z c'])
   // So does a Base that goes: what linked to its rows leads nowhere.
   await bases.remove('left')
   expect(await all()).toEqual([])

@@ -7,6 +7,7 @@ import { err, ok, type Result } from '../result.ts'
 import { addDays, addMonths, dayOf, daysOf, isDay, startOf, weekdayOf } from './dates.ts'
 import { type BaseProperty, type BaseRow, type DateValue, type Json, TITLE_PROPERTY, isComputedType } from './model.ts'
 import type { FormulaType } from './formula/types.ts'
+import { addDecimals } from './formula/values.ts'
 import { computedText, optionsOf } from './values.ts'
 
 /** `nodes` counts conditions and the groups around them: an empty group costs time for every row too. */
@@ -403,12 +404,6 @@ export const parseAggregates = (input: unknown, properties: readonly BasePropert
   return ok(aggregates)
 }
 
-/** Adds decimals without the noise of binary fractions: 0.1 + 0.2 is 0.3. */
-const sumOf = (numbers: readonly number[]): number => {
-  const places = Math.min(12, numbers.reduce((most, value) => Math.max(most, (/\.(\d+)$/.exec(String(value))?.[1] ?? '').length), 0))
-  return Number(numbers.reduce((sum, value) => sum + value, 0).toFixed(places))
-}
-
 /** A total over rows. Without a value to compute it from it is `null`. Dates come back as a day. */
 export const aggregate = (
   { function: name, property: id }: Aggregate,
@@ -439,12 +434,12 @@ export const aggregate = (
   const numbers = (values as number[]).toSorted((a, b) => a - b)
   const middle = Math.floor(numbers.length / 2)
   switch (name) {
-    case 'sum': return sumOf(numbers)
-    case 'average': return sumOf(numbers) / numbers.length
-    case 'median': return numbers.length % 2 ? numbers[middle]! : sumOf([numbers[middle - 1]!, numbers[middle]!]) / 2
+    case 'sum': return addDecimals(numbers)
+    case 'average': return addDecimals(numbers) / numbers.length
+    case 'median': return numbers.length % 2 ? numbers[middle]! : addDecimals([numbers[middle - 1]!, numbers[middle]!]) / 2
     case 'min': return numbers[0]!
     case 'max': return numbers.at(-1)!
-    case 'range': return sumOf([numbers.at(-1)!, -numbers[0]!])
+    case 'range': return addDecimals([numbers.at(-1)!, -numbers[0]!])
   }
 }
 

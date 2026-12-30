@@ -225,11 +225,23 @@ export const bindFormula = (
   return { ok: true, formula: { version: FORMULA_VERSION, expression, names, result: checked.type } }
 }
 
+/** Reading a stored formula is the same work every time, and many are read at once. The last ones are kept. */
+const parsed = new Map<string, FormulaNode>()
+const parseStored = (expression: string): FormulaNode => {
+  let tree = parsed.get(expression)
+  if (!tree) {
+    tree = parseFormula(expression, FORMULA_LIMITS.stored)
+    if (parsed.size >= 1_000) parsed.delete(parsed.keys().next().value!)
+    parsed.set(expression, tree)
+  }
+  return tree
+}
+
 /** The ids of the properties that a stored formula names, whether they still exist or not. */
 export const formulaRefs = (stored: StoredFormula): readonly string[] => {
   if (stored.version !== FORMULA_VERSION) return []
   try {
-    return [...new Set(propertySpans(parseFormula(stored.expression, FORMULA_LIMITS.stored)).map(({ ref }) => ref))]
+    return [...new Set(propertySpans(parseStored(stored.expression)).map(({ ref }) => ref))]
   } catch {
     return []
   }
@@ -239,7 +251,7 @@ export const formulaRefs = (stored: StoredFormula): readonly string[] => {
 export const showFormula = (stored: StoredFormula, properties: readonly Pick<FormulaProperty, 'id' | 'name'>[]): string => {
   if (stored.version !== FORMULA_VERSION) return stored.expression
   try {
-    return rewrite(stored.expression, parseFormula(stored.expression, FORMULA_LIMITS.stored), (id) =>
+    return rewrite(stored.expression, parseStored(stored.expression), (id) =>
       properties.find((property) => property.id === id)?.name ?? stored.names[id] ?? id)
   } catch {
     return stored.expression
@@ -373,7 +385,7 @@ export const compileFormula = (stored: StoredFormula, lookup: (id: string) => Fo
   if (stored.version !== FORMULA_VERSION) return fails('unsupported')
   let checked: CheckedFormula
   try {
-    checked = check(parseFormula(stored.expression, FORMULA_LIMITS.stored), lookup)
+    checked = check(parseStored(stored.expression), lookup)
   } catch (error) {
     if (!(error instanceof FormulaSyntaxError)) throw error
     return fails('unsupported')

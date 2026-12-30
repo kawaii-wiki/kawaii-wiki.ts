@@ -14,6 +14,9 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Computed values are worked out for each reader from the rows that this reader
   may see, so hidden rows do not show in values, filters, order, groups, totals,
   CSV files or events. The API reports cells without a value in `errors`.
+- A relation is listed only for readers who can see the Base it leads to, so
+  that the other side of a two-way relation does not tell the name of a closed
+  Base.
 - A mapping of Notion property types, rollup calculations and formulas for a
   later import (`@kawaii-wiki/core`).
 
@@ -22,6 +25,10 @@ Versioning; API compatibility details are in `docs/API.md`.
 - The `base_links` table is added when the server starts.
 - `base:changed` events are also sent for Bases that link to the one that
   changed, and name the row for new, adopted and released rows too.
+
+### Fixed
+
+- Totals of a Base view gave 0 for numbers below 0.000001.
 
 ## [1.6.0] - 2026-12-30
 

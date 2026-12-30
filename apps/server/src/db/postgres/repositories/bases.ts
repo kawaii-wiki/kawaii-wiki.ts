@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzl
 import type { PostgresDb } from '../client.ts'
 import { baseCells, baseLinks, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
 import {
-  type BaseCell, type BaseLink, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
+  type BaseCell, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../../repositories/bases.ts'
 
 type PostgresTx = Parameters<Parameters<PostgresDb['transaction']>[0]>[0]
@@ -37,11 +37,19 @@ const hasSchema = async (tx: PostgresTx, baseId: string, version: number): Promi
   return base?.version === version
 }
 
+const clearLinks = async (tx: PostgresTx, clear: readonly BaseLinkClear[]): Promise<void> => {
+  for (const cell of clear) {
+    const which = cell.rowId === undefined ? eq(baseLinks.targetId, cell.targetId) : eq(baseLinks.rowId, cell.rowId)
+    await tx.delete(baseLinks).where(and(eq(baseLinks.propertyId, cell.propertyId), which))
+  }
+}
+
 /** Part of creating a page that is a row. */
-export const insertBaseRow = async (tx: PostgresTx, { row, cells, schemaVersion, links = [] }: BaseRowWrite): Promise<void> => {
+export const insertBaseRow = async (tx: PostgresTx, { row, cells, schemaVersion, links = [], clear = [] }: BaseRowWrite): Promise<void> => {
   if (!await hasSchema(tx, row.baseId, schemaVersion)) throw new BaseChangedError()
   await tx.insert(baseRows).values(row)
   await insertCells(tx, cells)
+  await clearLinks(tx, clear)
   await insertLinks(tx, links)
 }
 
@@ -291,6 +299,7 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
         await insertCells(tx, cells.flatMap(({ propertyId, value }) => value === null ? [] : [{ rowId, propertyId, value }]))
       }
       if (links) {
+        await clearLinks(tx, links.clear ?? [])
         for (const link of links.remove) {
           await tx.delete(baseLinks).where(and(eq(baseLinks.propertyId, link.propertyId), eq(baseLinks.rowId, link.rowId), eq(baseLinks.targetId, link.targetId)))
         }

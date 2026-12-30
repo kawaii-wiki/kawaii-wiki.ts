@@ -3,8 +3,9 @@
  * space, for example because a hidden row stands in the way. So a Base in a personal space and its rows
  * are all in that space, and a move that parts them ends the row.
  */
-import { isPersonalPath, spaceKeyOf } from '@kawaii-wiki/core'
+import { type BaseProperty, type Principal, can, isPersonalPath, spaceKeyOf } from '@kawaii-wiki/core'
 import type { BaseRepository, BaseRowEntry } from '../repositories/bases.ts'
+import type { PageAccessService } from './page-access.ts'
 
 export const canBeRowOf = (homePath: string, rowPath: string): boolean =>
   !(isPersonalPath(homePath) || isPersonalPath(rowPath)) || spaceKeyOf(homePath) === spaceKeyOf(rowPath)
@@ -16,6 +17,47 @@ export const canBeRowOf = (homePath: string, rowPath: string): boolean =>
  */
 export const canRelate = (homePath: string, targetPath: string, twoWay: boolean): boolean =>
   canBeRowOf(homePath, targetPath) || (!twoWay && !isPersonalPath(targetPath))
+
+/**
+ * Whether two relations name each other, as the two sides of one do. `one` belongs to the Base `baseId`,
+ * and `other` to the Base that `one` leads to. What is done to one side only reaches the other then.
+ */
+export const areSides = (baseId: string, one: BaseProperty, other: BaseProperty): boolean => {
+  const mine = one.config.relation
+  const theirs = other.config.relation
+  if (one.type !== 'relation' || other.type !== 'relation' || !mine || theirs?.base !== baseId) return false
+  return (mine.inverse === other.id && theirs.inverseOf === one.id) || (mine.inverseOf === other.id && theirs.inverse === one.id)
+}
+
+/**
+ * The properties that a reader is told of. A relation only to whoever can see the Base that it leads to,
+ * because the other side of a two-way relation is named after the Base it came from. One that leads to no
+ * Base any more is for an administrator to remove. `carried` names pages that the reader has anyway.
+ */
+export const shownProperties = async (
+  principal: Principal | null,
+  properties: readonly BaseProperty[],
+  { repository, access }: { readonly repository: Pick<BaseRepository, 'find' | 'findPages'>; readonly access: Pick<PageAccessService, 'canSee'> },
+  carried: (pageId: string) => boolean = () => false,
+): Promise<BaseProperty[]> => {
+  const seen = new Map<string, Promise<boolean>>()
+  const sees = (baseId: string): Promise<boolean> => {
+    let known = seen.get(baseId)
+    if (!known) {
+      known = (async () => {
+        const base = await repository.find(baseId)
+        if (!base) return can(principal, 'admin:access')
+        if (carried(base.pageId)) return true
+        const [home] = await repository.findPages([base.pageId])
+        return home?.lifecycle === 'active' && await access.canSee(principal, home)
+      })()
+      seen.set(baseId, known)
+    }
+    return known
+  }
+  const shown = await Promise.all(properties.map(({ type, config }) => type === 'relation' && config.relation ? sees(config.relation.base) : true))
+  return properties.filter((_, index) => shown[index])
+}
 
 export const everyRow = async (repository: Pick<BaseRepository, 'listRows'>, baseId: string): Promise<BaseRowEntry[]> => {
   const rows: BaseRowEntry[] = []

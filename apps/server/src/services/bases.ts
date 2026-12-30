@@ -21,6 +21,7 @@ import {
   type ValueNames,
   type ViewConfig,
   VALUE_LIMITS,
+  relationLimit,
   BudgetExhausted,
   bindFormula,
   can,
@@ -60,6 +61,7 @@ import type {
   BaseKind,
   BaseLifecycle,
   BaseLink,
+  BaseLinkClear,
   BasePropertyRecord,
   BaseRecord,
   BaseRepository,
@@ -80,7 +82,7 @@ import {
   tooMuch,
   valuesByRow,
 } from './base-query.ts'
-import { canBeRowOf, canRelate } from './base-rows.ts'
+import { areSides, canBeRowOf, canRelate, shownProperties } from './base-rows.ts'
 import type { PageAccessService } from './page-access.ts'
 import { type CsvExport, type CsvImportInput, type CsvImportResult, type ImportLookup, exportBaseCsv, importBaseCsv } from './base-csv.ts'
 import type { PageService } from './pages.ts'
@@ -363,8 +365,10 @@ interface OpenBase {
   readonly home: LinkedPage
   readonly canEdit: boolean
   readonly records: readonly BasePropertyRecord[]
-  /** With what their computed values come to now. */
+  /** Those that the reader is told of, with what their computed values come to now. */
   readonly properties: readonly BaseProperty[]
+  /** With those that are not shown, too: what is shown can be computed from them. */
+  readonly all: readonly BaseProperty[]
 }
 
 export const createBaseService = ({
@@ -400,8 +404,10 @@ export const createBaseService = ({
     const records = await repository.listProperties(id)
     const canEdit = base.lifecycle === 'active' && can(principal, 'page:update', { path: home.path })
     const stored = records.map(toProperty)
-    const properties = stored.some(({ type }) => isComputedType(type)) ? await computationOf(principal, id, stored).typed(id) : stored
-    return { base, home, canEdit, records, properties }
+    const all = stored.some(({ type }) => isComputedType(type)) ? await computationOf(principal, id, stored).typed(id) : stored
+    const properties = await shownProperties(principal, all, { repository, access })
+    const shown = new Set(properties.map((property) => property.id))
+    return { base, home, canEdit, records: records.filter((record) => shown.has(record.id)), properties, all }
   }
 
   const openForEditing = async (principal: Principal | null, id: string): Promise<OpenBase> => {
@@ -526,26 +532,72 @@ export const createBaseService = ({
     return (await engine.visibleRows(principal, await repository.findRows(ids))).filter(({ baseId }) => baseId === relation.base)
   }
 
-  /** The links that a change of a relation makes and takes away, as the side that stores them holds them. */
-  const linkChanges = async (principal: Principal | null, property: BaseProperty, before: readonly string[], after: readonly string[]) => {
+  /** The property on the other side of a two-way relation, if there is one that names this one back. */
+  const otherSide = async (baseId: string, property: BaseProperty): Promise<{ record: BasePropertyRecord; property: BaseProperty } | undefined> => {
+    const relation = property.config.relation
+    const otherId = relation?.inverse ?? relation?.inverseOf
+    if (!relation || !otherId) return undefined
+    const record = (await repository.listProperties(relation.base)).find(({ id }) => id === otherId)
+    const other = record && toProperty(record)
+    return record && other && areSides(baseId, property, other) ? { record, property: other } : undefined
+  }
+
+  /** The rows whose links a write empties along the way: those on the other side of what goes. */
+  const displacedBy = async (clear: readonly BaseLinkClear[], add: readonly BaseLink[]): Promise<string[]> => {
+    const kept = new Set(add.map(({ propertyId, rowId, targetId }) => `${propertyId}/${rowId}/${targetId}`))
+    const found: string[] = []
+    for (const cell of clear) {
+      const links = cell.rowId === undefined
+        ? await repository.listBackLinks([cell.propertyId], [cell.targetId])
+        : await repository.listLinks([cell.propertyId], [cell.rowId])
+      for (const link of links) {
+        if (!kept.has(`${link.propertyId}/${link.rowId}/${link.targetId}`)) found.push(cell.rowId === undefined ? link.rowId : link.targetId)
+      }
+    }
+    return found
+  }
+
+  /**
+   * The links that a change of a relation makes and takes away, as the side that stores them holds them.
+   * A cell that holds a single row is emptied of all others when one is put into it, also of those that the
+   * editor cannot see. `rowId` is null for a row that is not there yet.
+   */
+  const linkChanges = async (
+    principal: Principal | null, baseId: string, property: BaseProperty, before: readonly string[], after: readonly string[], rowId: string | null,
+  ) => {
     const relation = property.config.relation!
     const add = after.filter((id) => !before.includes(id))
     const remove = before.filter((id) => !after.includes(id))
-    if ((add.length || remove.length) && (relation.inverse || relation.inverseOf)) {
+    const twoWay = Boolean(relation.inverse || relation.inverseOf)
+    if ((add.length || remove.length) && twoWay) {
       // The other rows show these links too, so whoever changes them has to be able to edit those rows.
       if (!(await repository.findRows([...add, ...remove])).every(({ path }) => can(principal, 'page:update', { path }))) refuse(forbidden())
       if ((await repository.find(relation.base))?.lifecycle !== 'active') refuse(archived)
     }
-    if (relation.inverseOf && add.length) {
-      const source = (await repository.listProperties(relation.base)).find(({ id }) => id === relation.inverseOf)
-      if (source?.type !== 'relation') refuse(validationError(`"${property.name}" cannot be edited`, property.name))
+    const other = (await otherSide(baseId, property))?.property
+    if (relation.inverseOf && add.length && !other) refuse(validationError(`"${property.name}" cannot be edited`, property.name))
+    const storing = relation.inverseOf ? other : property
+    const reverse = relation.inverseOf ? property : other
+    const changes = (id: string): { add: BaseLink[]; remove: BaseLink[]; clear: BaseLinkClear[] } => {
+      const link = (linked: string): BaseLink => relation.inverseOf
+        ? { propertyId: relation.inverseOf, rowId: linked, targetId: id }
+        : { propertyId: property.id, rowId: id, targetId: linked }
+      const added = add.map(link)
+      const clear = added.flatMap(({ propertyId, rowId: from, targetId }) => [
+        ...(storing?.config.multiple === false ? [{ propertyId, rowId: from }] : []),
+        ...(reverse?.config.multiple === false ? [{ propertyId, targetId }] : []),
+      ])
+      return { add: added, remove: remove.map(link), clear }
     }
-    return (rowId: string): { add: BaseLink[]; remove: BaseLink[] } => {
-      const link = (other: string): BaseLink => relation.inverseOf
-        ? { propertyId: relation.inverseOf, rowId: other, targetId: rowId }
-        : { propertyId: property.id, rowId, targetId: other }
-      return { add: add.map(link), remove: remove.map(link) }
+    if (twoWay && add.length) {
+      // Rows that the editor sees lose a link along the way only if the editor may edit them. Those that are
+      // hidden lose it without a word: refusing would say that they are there.
+      const planned = changes(rowId ?? '')
+      const others = (await displacedBy(planned.clear, planned.add)).filter((id) => id !== rowId)
+      const seen = await engine.visibleRows(principal, await repository.findRows(others))
+      if (!seen.every(({ path }) => can(principal, 'page:update', { path }))) refuse(forbidden())
     }
+    return changes
   }
 
   /** Checks values from outside. References must lead to something that exists and that the editor may see. */
@@ -562,6 +614,9 @@ export const createBaseService = ({
       const added = (value as string[]).filter((id) => !before.includes(id))
       if (!added.length) continue
       if (property.type === 'relation') {
+        // Only adding is limited: a cell that holds too much, through its other side, can always be emptied.
+        const limit = relationLimit(property, (value as string[]).length)
+        if (limit) refuse(limit)
         // A row that is hidden answers like one that does not exist.
         const found = await rowsOfRelation(principal, property.config.relation!, added)
         if (found.length !== added.length) refuse(validationError(`"${property.name}" refers to something that does not exist`, property.name))
@@ -587,12 +642,12 @@ export const createBaseService = ({
     return entry
   }
 
-  const showRow = async (principal: Principal | null, { base, properties }: OpenBase, rowId: string) => {
+  const showRow = async (principal: Principal | null, { base, properties, all }: OpenBase, rowId: string) => {
     const [found] = await engine.withAllValues(await repository.findRows([rowId]))
     if (!found) return refuse(notFound('Row not found'))
     const ids = computedIds(properties)
     // A new computation: what was worked out before this row was written is stale.
-    const computed = ids.length ? (await computationOf(principal, base.id, properties).compute(base.id, [found.entry], ids, true)).get(rowId) : undefined
+    const computed = ids.length ? (await computationOf(principal, base.id, all).compute(base.id, [found.entry], ids, true)).get(rowId) : undefined
     const row = rowView(principal, base, found, computed, ids)
     return { row, references: await referencesOf(principal, [row], properties) }
   }
@@ -701,16 +756,33 @@ export const createBaseService = ({
     }
     const baseId = opened.base.id
     const others = opened.properties.filter(({ id }) => id !== draft.id)
-    const work = computationOf(principal, baseId, opened.properties)
+    const unchanged = opened.all.filter(({ id }) => id !== draft.id)
+    const work = computationOf(principal, baseId, opened.all)
+
+    /**
+     * Whether the change builds something else, of this Base or of one that links to it, more deeply than
+     * is allowed. Those are not refused when they are saved next, and would only show a mistake.
+     */
+    const deepensOthers = async (): Promise<boolean> => {
+      const before = computation(principal)
+      for (const id of [baseId, ...await relatedTo(baseId)]) {
+        for (const { id: propertyId, type } of (await before.load(id))?.properties ?? []) {
+          if (!isComputedType(type) || propertyId === draft.id) continue
+          const { depth } = await work.analyze(id, propertyId)
+          if (depth > limits.depth && depth > (await before.analyze(id, propertyId)).depth) return true
+        }
+      }
+      return false
+    }
 
     /** Checks that the property does not build on itself, and notes what it comes to. */
     const settled = async (config: PropertyConfig): Promise<BaseProperty> => {
       const made: BaseProperty = { ...draft, config: need(parseConfig(draft, config)) }
       if (made.type === 'relation') return made
-      work.define(baseId, [...others, made])
+      work.define(baseId, [...unchanged, made])
       const { cycle, depth } = await work.analyze(baseId, made.id)
       if (cycle) refuse(validationError('A formula or rollup cannot build on itself', made.name))
-      if (depth > limits.depth) refuse(validationError('Formulas and rollups are built on one another too deeply', made.name))
+      if (depth > limits.depth || await deepensOthers()) refuse(validationError('Formulas and rollups are built on one another too deeply', made.name))
       const result = await work.typeOf(baseId, made.id) ?? 'any'
       const { formula, rollup } = made.config
       return { ...made, config: formula ? { formula: { ...formula, result } } : { rollup: { ...rollup!, result } } }
@@ -729,7 +801,11 @@ export const createBaseService = ({
       ]
       const bound = bindFormula(expression, readable)
       if (!bound.ok) return refuse(formulaRefusal(bound.diagnostics[0]?.code ?? 'syntax', draft.name))
-      return { property: await settled({ formula: bound.formula }), related: [] }
+      // A formula keeps what its properties were called, to name one that is gone. Not for a relation: its
+      // name can be that of a Base, which not every reader of the formula may see.
+      const relations = new Set(opened.all.filter(({ type }) => type === 'relation').map(({ id }) => id))
+      const names = Object.fromEntries(Object.entries(bound.formula.names).filter(([id]) => !relations.has(id)))
+      return { property: await settled({ formula: { ...bound.formula, names } }), related: [] }
     }
 
     if (draft.type === 'rollup') {
@@ -739,7 +815,8 @@ export const createBaseService = ({
       const targetBase = through.config.relation.base
       const target = await work.load(targetBase)
       if (!target?.visible) return refuse(validationError('The Base of the relation was not found', draft.name))
-      const property = typeof wanted.target === 'string' ? target.byId.get(wanted.target) : undefined
+      const found = typeof wanted.target === 'string' ? target.byId.get(wanted.target) : undefined
+      const [property] = found ? await shownProperties(principal, [found], { repository, access }) : []
       if (!property) return refuse(validationError('The property to roll up does not exist', draft.name))
       const type = await work.typeOf(targetBase, property.id)
       const calculation = wanted.function
@@ -913,7 +990,7 @@ export const createBaseService = ({
       .filter(({ value }) => value !== null)
     const cells = set.filter(({ property }) => property.type !== 'relation')
     const relations = await Promise.all(set.filter(({ property }) => property.type === 'relation')
-      .map(async ({ property, value }) => await linkChanges(principal, property, [], value as string[])))
+      .map(async ({ property, value }) => await linkChanges(principal, base.id, property, [], value as string[], null)))
     const position = input.after === undefined ? await endPosition(base.id) : await rowPosition(principal, opened, input.after)
     const pathAt = await slugFor(home, input.title)
     // A row of a page that is not published yet waits for the same moment.
@@ -926,6 +1003,7 @@ export const createBaseService = ({
         cells: cells.map(({ property, value }) => ({ rowId, propertyId: property.id, value: JSON.stringify(value) })),
         schemaVersion: base.schemaVersion,
         links: relations.flatMap((links) => links(rowId).add),
+        clear: relations.flatMap((links) => links(rowId).clear),
       }))
       // Someone else took the path in the meantime.
       if (!created.ok && created.error.kind === 'conflict' && number < 25) continue
@@ -1142,17 +1220,15 @@ export const createBaseService = ({
       const property = opened.properties.find((candidate) => candidate.id === propertyId) ?? refuse(notFound('Property not found'))
       const now = Date.now()
       const linked = await relatedTo(id)
-      const relation = property.type === 'relation' ? property.config.relation : undefined
-      const otherId = relation?.inverse ?? relation?.inverseOf
-      const record = otherId ? (await repository.listProperties(relation!.base)).find((candidate) => candidate.id === otherId) : undefined
+      const other = property.type === 'relation' ? await otherSide(id, property) : undefined
       const related: BasePropertyRecord[] = []
       let turn: { from: string; to: string } | undefined
-      if (record) {
-        const other = toProperty(record)
-        const { inverse: _, inverseOf, ...alone } = other.config.relation!
+      if (other) {
+        const { record, property: { config } } = other
+        const { inverse: _, inverseOf, ...alone } = config.relation!
         // The side that stays goes on showing the same links, and takes over storing them.
         if (inverseOf === propertyId) turn = { from: propertyId, to: record.id }
-        related.push({ ...record, config: JSON.stringify({ ...other.config, relation: alone }), updatedAt: now })
+        related.push({ ...record, config: JSON.stringify({ ...config, relation: alone }), updatedAt: now })
       }
       if (!await repository.changeSchema({ baseId: id, expectedVersion, now, remove: [propertyId], related, ...(turn ? { turn } : {}) })) refuse(propertiesChanged)
       await report(principal, opened, 'base.property.delete', { propertyId, before: { name: property.name, type: property.type, config: property.config as Json } }, undefined, linked)
@@ -1213,14 +1289,15 @@ export const createBaseService = ({
 
     query: (principal, id, input) => attempt(async () => {
       const opened = await open(principal, id)
-      const { base, properties } = opened
+      const { base, properties, all } = opened
       const ids = computedIds(properties)
       const { outcome, computed } = await heavy(properties, async () => {
-        const work = computationOf(principal, id, properties, Date.now() + (queryLimits.milliseconds ?? BASE_QUERY_LIMITS.milliseconds))
+        const deadline = Date.now() + (queryLimits.milliseconds ?? BASE_QUERY_LIMITS.milliseconds)
+        const work = computationOf(principal, id, all, deadline)
         const found = need(await runQuery(principal, opened, input, Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), queryLimits.page ?? BASE_QUERY_LIMITS.page), work))
         const entries = (groups: readonly RowGroup[] = []): BaseRowEntry[] => groups.flatMap((group) => [...group.rows.map(({ entry }) => entry), ...entries(group.groups)])
         const chosen = [...new Map([...found.rows.map(({ entry }) => entry), ...entries(found.groups)].map((entry) => [entry.id, entry])).values()]
-        return { outcome: found, computed: ids.length ? await computationOf(principal, id, properties).compute(id, chosen, ids, true) : null }
+        return { outcome: found, computed: ids.length ? await computationOf(principal, id, all, deadline).compute(id, chosen, ids, true) : null }
       })
       const shown: BaseRowView[] = []
       const show = (rows: readonly QueriedRow[]): BaseRowView[] => {
@@ -1269,7 +1346,7 @@ export const createBaseService = ({
         const relations = opened.properties.filter(({ type }) => type === 'relation').map((property) => property.id)
           .filter((propertyId) => propertyId in (patch.values ?? {}) || propertyId in (patch.expected ?? {}))
         if (relations.length) {
-          const seen = (await computationOf(principal, id, opened.properties).compute(id, [entry], relations, true)).get(rowId)
+          const seen = (await computationOf(principal, id, opened.all).compute(id, [entry], relations, true)).get(rowId)
           for (const propertyId of relations) current[propertyId] = seen?.values[propertyId] ?? null
         }
         const unchanged = (propertyId: string, one: Json | undefined, other: Json | undefined): boolean => relations.includes(propertyId)
@@ -1281,7 +1358,8 @@ export const createBaseService = ({
         const changed = (await parseValues(principal, opened.properties, patch.values ?? {}, current))
           .filter(({ property, value }) => !unchanged(property.id, current[property.id], value))
         const links = await Promise.all(changed.filter(({ property }) => property.type === 'relation')
-          .map(async ({ property, value }) => (await linkChanges(principal, property, (current[property.id] ?? []) as string[], (value ?? []) as string[]))(rowId)))
+          .map(async ({ property, value }) =>
+            (await linkChanges(principal, id, property, (current[property.id] ?? []) as string[], (value ?? []) as string[], rowId))(rowId)))
         if (patch.before !== undefined && patch.after !== undefined) refuse(validationError('The place to move to does not exist', 'after'))
         const position = patch.before !== undefined
           ? patch.before === rowId ? undefined : await positionBefore(principal, opened, patch.before, rowId)
@@ -1292,7 +1370,9 @@ export const createBaseService = ({
           ...(position === undefined ? {} : { position }),
           cells: changed.filter(({ property }) => property.type !== 'relation')
             .map(({ property, value }) => ({ propertyId: property.id, value: value === null ? null : JSON.stringify(value) })),
-          ...(links.length ? { links: { add: links.flatMap((link) => link.add), remove: links.flatMap((link) => link.remove) } } : {}),
+          ...(links.length
+            ? { links: { add: links.flatMap((link) => link.add), remove: links.flatMap((link) => link.remove), clear: links.flatMap((link) => link.clear) } }
+            : {}),
         })
         // Someone changed the row between reading and writing it: look at it once more.
         if (version === null) {
@@ -1321,16 +1401,17 @@ export const createBaseService = ({
 
     exportCsv: (principal, id, { columns, ...input }) => attempt(async () => {
       const opened = await open(principal, id)
-      const { base, properties } = opened
+      const { base, properties, all } = opened
       const most = queryLimits.rows ?? BASE_QUERY_LIMITS.rows
       const computedProperties = computedIds(properties)
       const rows = await heavy(properties, async () => {
-        const work = computationOf(principal, id, properties, Date.now() + (queryLimits.milliseconds ?? BASE_QUERY_LIMITS.milliseconds))
+        const deadline = Date.now() + (queryLimits.milliseconds ?? BASE_QUERY_LIMITS.milliseconds)
+        const work = computationOf(principal, id, all, deadline)
         const found = need(await runQuery(principal, opened, { ...input, groupBy: [], aggregates: [], count: false, cursor: null }, most, work))
         if (found.cursor !== null) refuse(validationError(`A CSV file has at most ${most} rows; narrow the filter`, 'filter'))
         if (!computedProperties.length) return found.rows
         // A file says nothing that is not so: rather than cells cut short, the export is refused.
-        const computed = await computationOf(principal, id, properties).compute(id, found.rows.map(({ entry }) => entry), computedProperties)
+        const computed = await computationOf(principal, id, all, deadline).compute(id, found.rows.map(({ entry }) => entry), computedProperties)
           .catch((error: unknown) => error instanceof BudgetExhausted ? refuse(tooMuch()) : Promise.reject(error))
         return found.rows.map(({ entry, row }) => {
           const { values, errors } = computed.get(entry.id)!

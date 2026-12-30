@@ -75,6 +75,11 @@ export interface BaseLink {
   readonly targetId: string
 }
 
+/** The links to empty before new ones go in: those of one cell, or all that lead to one row. */
+export type BaseLinkClear =
+  | { readonly propertyId: string; readonly rowId: string; readonly targetId?: undefined }
+  | { readonly propertyId: string; readonly targetId: string; readonly rowId?: undefined }
+
 /** A row together with what the list needs to know about its page. */
 export interface BaseRowEntry {
   readonly id: string
@@ -116,6 +121,7 @@ export interface BaseRowWrite {
   /** The version of the properties that the cells were checked against. */
   readonly schemaVersion: number
   readonly links?: readonly BaseLink[]
+  readonly clear?: readonly BaseLinkClear[]
 }
 
 /** The properties changed, or the Base went, after the cells of a new row were checked. Nothing was written. */
@@ -152,7 +158,7 @@ export interface BaseRowChange {
   /** `null` clears the cell. */
   readonly cells?: readonly { readonly propertyId: string; readonly value: string | null }[]
   /** Links to make and to take away. A link to something that is no longer a row is not made. */
-  readonly links?: { readonly add: readonly BaseLink[]; readonly remove: readonly BaseLink[] }
+  readonly links?: { readonly add: readonly BaseLink[]; readonly remove: readonly BaseLink[]; readonly clear?: readonly BaseLinkClear[] }
 }
 
 export interface BaseRepository {

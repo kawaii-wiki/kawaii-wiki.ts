@@ -3,7 +3,7 @@
  * linked rows the reader may see, and from no others.
  */
 import { type FormulaDate, type FormulaType, type FormulaValue, FormulaError, FORMULA_LIMITS, isDateValue, isEmptyValue, itemType, listOf } from './formula/types.ts'
-import { bounded, finite, sameValue, textOf } from './formula/values.ts'
+import { addDecimals, bounded, finite, sameValue, textOf } from './formula/values.ts'
 
 export const ROLLUP_FUNCTIONS = [
   'original', 'list', 'count', 'count_values', 'count_unique', 'count_empty', 'percent_empty', 'percent_not_empty',
@@ -56,10 +56,7 @@ const dates = (values: readonly FormulaValue[]): FormulaDate[] => flat(values).m
   return value
 })
 
-const total = (values: readonly number[]): number => {
-  const places = Math.min(12, values.reduce((most, value) => Math.max(most, (/\.(\d+)$/.exec(String(value))?.[1] ?? '').length), 0))
-  return finite(Number(values.reduce((sum, value) => sum + value, 0).toFixed(places)))
-}
+const total = (values: readonly number[]): number => finite(addDecimals(values))
 
 /**
  * `values` holds the value of the rolled-up property of every linked row, in the

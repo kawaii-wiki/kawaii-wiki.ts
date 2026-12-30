@@ -9,6 +9,7 @@ import {
   type Principal,
   type PropertyConfig,
   type Result,
+  can,
   conflict,
   err,
   isEditableType,
@@ -20,10 +21,11 @@ import {
   positionsAfter,
   validationError,
 } from '@kawaii-wiki/core'
-import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository } from '../repositories/bases.ts'
+import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowWrite } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import { toProperty } from './base-compute.ts'
 import { valuesByRow } from './base-query.ts'
-import { canBeRowOf, everyRow } from './base-rows.ts'
+import { areSides, canBeRowOf, everyRow, shownProperties } from './base-rows.ts'
 import type { BaseChange } from './bases.ts'
 import type { AssetService } from './assets.ts'
 import type { PageAccessService } from './page-access.ts'
@@ -59,11 +61,23 @@ export interface RestoredBase {
   readonly keptRows: number
 }
 
+/** What else the restore that a Base is part of brings. */
+export interface RestoreScope {
+  /** The Bases that are restored with it. */
+  readonly bases: readonly BackedUpBase[]
+  /** Whether the pages that are restored include one at this path. */
+  carries(path: string): boolean
+}
+
 export interface BaseBackupService {
   /** The Bases of these pages, with the rows and views that belong to them. */
   export(reader: Principal | null, pages: readonly Pick<PageRecord, 'id' | 'path'>[]): Promise<BackedUpBase[]>
-  /** Replaces the Base with this id, or creates it. `pathOf` tells the path of a page by the id it had in the backup. */
-  restore(principal: Principal | null, backup: BackedUpBase, pathOf: (oldId: string) => string | undefined): Promise<Result<RestoredBase, AppError>>
+  /**
+   * Replaces the Base with this id, or creates it. `pathOf` tells the path of a page by the id it had in the
+   * backup. What the backup cannot tell stays as it is: links to pages that it does not carry, relations with
+   * Bases that are not restored, and links that whoever restores may not change.
+   */
+  restore(principal: Principal | null, backup: BackedUpBase, pathOf: (oldId: string) => string | undefined, scope?: RestoreScope): Promise<Result<RestoredBase, AppError>>
   /** The path of the page that the Base with this id belongs to, or null when there is none. */
   homeOf(id: string): Promise<string | null>
 }
@@ -75,7 +89,7 @@ const storesLinks = ({ type, config }: { readonly type: string; readonly config:
 export const createBaseBackupService = ({ repository, pages, access, assets, users, onChange = () => undefined }: {
   readonly repository: BaseRepository
   readonly pages: Pick<PageService, 'getByPath'>
-  readonly access: Pick<PageAccessService, 'visible'>
+  readonly access: Pick<PageAccessService, 'canSee' | 'visible'>
   readonly assets: Pick<AssetService, 'findById'>
   readonly users: () => Promise<readonly { readonly id: string }[]>
   readonly onChange?: (change: BaseChange) => void
@@ -92,22 +106,22 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       for (const base of await repository.list()) {
         const page = paths.get(base.pageId)
         if (page === undefined) continue
-        const properties = await repository.listProperties(base.id)
+        // Whoever exports takes along what they are told of, and what the pages of the file tell anyway.
+        const properties = await shownProperties(reader, (await repository.listProperties(base.id)).map(toProperty), { repository, access }, (id) => paths.has(id))
         const values = valuesByRow(await repository.cellsOfProperties(properties.map(({ id }) => id)))
         // Links are written as the values of their rows. Formulas and rollups have none: they are worked out again.
-        const relations = properties.filter(({ type, config }) => storesLinks({ type, config: JSON.parse(config) as PropertyConfig }))
-        const links = await repository.listLinks(relations.map(({ id }) => id))
-        // A link names a row. Whoever exports only takes along links to rows that they may see.
-        const targets = await repository.findPages([...new Set(links.map(({ targetId }) => targetId))])
+        const links = await repository.listLinks(properties.filter(storesLinks).map(({ id }) => id))
+        // A link names a row. One that the file does not carry is only named to whoever may see it.
+        const targets = await repository.findPages([...new Set(links.map(({ targetId }) => targetId))].filter((id) => !paths.has(id)))
         const named = new Set((await access.visible(reader, targets)).map(({ id }) => id))
-        for (const { propertyId, rowId, targetId } of links.filter(({ targetId }) => named.has(targetId))) {
+        for (const { propertyId, rowId, targetId } of links.filter(({ targetId }) => paths.has(targetId) || named.has(targetId))) {
           const row = values.get(rowId) ?? {}
           values.set(rowId, row)
           row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
         }
         backups.push({
           id: base.id, page, name: base.name, description: base.description, kind: base.kind, lifecycle: base.lifecycle, createdAt: base.createdAt,
-          properties: properties.map(({ id, name, type, config }) => ({ id, name, type, config: JSON.parse(config) as Json })),
+          properties,
           views: (await repository.listViews(base.id))
             .filter(({ pageId }) => pageId === null || paths.has(pageId))
             .map(({ id, name, type, config, pageId }) => ({ id, name, type, config: JSON.parse(config) as Json, page: pageId === null ? null : paths.get(pageId)! })),
@@ -117,7 +131,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       return backups
     },
 
-    async restore(principal, backup, pathOf) {
+    async restore(principal, backup, pathOf, scope = { bases: [], carries: () => false }) {
       // Everything is checked first: the Base that is there now is only replaced by one that can be written.
       const ids = [...backup.properties, ...backup.views].map(({ id }) => id)
       if (!backup.id || !backup.name.trim() || ids.includes('') || new Set(ids).size !== ids.length) return err(validationError('The backup of this Base is damaged', 'bases'))
@@ -160,16 +174,56 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const userId = principal?.id ?? null
       const existing = await repository.find(backup.id)
       const schemaVersion = (existing?.schemaVersion ?? 0) + 1
+
+      const current = existing ? (await repository.listProperties(backup.id)).map(toProperty) : []
+      const together = new Set([backup.id, ...scope.bases.map(({ id }) => id)])
+      /** The properties of the Base that a relation leads to: as the file has them if it is restored too. */
+      const sidesIn = async (baseId: string): Promise<BaseProperty[]> => {
+        if (!together.has(baseId)) return (await repository.listProperties(baseId)).map(toProperty)
+        const file = baseId === backup.id ? backup : scope.bases.find(({ id }) => id === baseId)!
+        return file.properties.map(({ id, name, type, config }) => ({ id, name, type, config: (config ?? {}) as PropertyConfig }))
+      }
+      const paired = async (property: BaseProperty): Promise<boolean> =>
+        property.config.relation !== undefined && (await sidesIn(property.config.relation.base)).some((other) => areSides(backup.id, property, other))
+
+      const restoredProperties: BaseProperty[] = []
+      for (const property of properties) {
+        const before = current.find(({ id, type }) => id === property.id && type === 'relation')
+        // To change one side of a two-way relation changes what the rows of the other Base show.
+        if (before?.config.relation && !together.has(before.config.relation.base) && await paired(before)) {
+          restoredProperties.push(before)
+          continue
+        }
+        const relation = property.type === 'relation' ? property.config.relation : undefined
+        if (relation?.inverseOf !== undefined && !await paired(property)) {
+          // The side that stored the links is not there. A side that took them over goes on storing them.
+          if (before && storesLinks(before)) {
+            restoredProperties.push({ ...property, config: before.config })
+            continue
+          }
+          // One whose other Base is here without that side takes over. Without the Base, it waits for it.
+          if (together.has(relation.base) || await repository.find(relation.base)) {
+            restoredProperties.push({ ...property, config: { ...property.config, relation: { base: relation.base } } })
+            continue
+          }
+        }
+        restoredProperties.push(property)
+      }
+      // The file has nothing to say about a relation with a Base that is not restored: it may have been left out.
+      restoredProperties.push(...current.filter(({ id, type, config }) =>
+        type === 'relation' && config.relation !== undefined && !together.has(config.relation.base) && !restoredProperties.some((other) => other.id === id)))
+
       let skippedValues = 0
-      const links: BaseLink[] = []
+      /** What the file says each row links to, by property and row. */
+      const told = new Map<string, string[]>()
       const cellsOf = async (rowId: string, values: Readonly<Record<string, unknown>>): Promise<BaseCell[]> => {
         const cells: BaseCell[] = []
         for (const [propertyId, value] of Object.entries(values)) {
-          const property = properties.find(({ id }) => id === propertyId)
+          const property = restoredProperties.find(({ id }) => id === propertyId)
           const moved = property && isReference(property.type) && Array.isArray(value) ? await allHere(property.type, value) : value
           if (Array.isArray(value) && Array.isArray(moved) && moved.length < value.length) skippedValues += 1
           if (property && storesLinks(property)) {
-            if (Array.isArray(moved)) links.push(...moved.map((targetId) => ({ propertyId, rowId, targetId: String(targetId) })))
+            if (Array.isArray(moved)) told.set(`${propertyId}/${rowId}`, [...new Set(moved.map(String))])
             else skippedValues += 1
             continue
           }
@@ -191,27 +245,71 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const restoredIds = new Set(usable.map(({ id }) => id))
       const later = existing ? (await everyRow(repository, backup.id)).filter(({ id }) => !restoredIds.has(id) && id !== home) : []
       const theirValues = valuesByRow(await repository.cellsOfRows(later.map(({ id }) => id)))
-      const relationIds = properties.filter(storesLinks).map(({ id }) => id)
-      for (const { propertyId, rowId, targetId } of await repository.listLinks(relationIds, later.map(({ id }) => id))) {
-        const row = theirValues.get(rowId) ?? {}
-        theirValues.set(rowId, row)
-        row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
-      }
-      // A backup has no links to rows that whoever made it could not see. Restoring it does not take those away.
-      const current = existing ? await repository.listLinks(relationIds, usable.map(({ id }) => id)) : []
-      const targets = await repository.findPages([...new Set(current.map(({ targetId }) => targetId))])
-      const seen = new Set((await access.visible(principal, targets)).map(({ id }) => id))
-      const unseen = Map.groupBy(current.filter(({ targetId }) => !seen.has(targetId)), ({ rowId }) => rowId)
       const all = [...usable, ...later.map(({ id }) => ({ id, values: theirValues.get(id) ?? {} }))]
       const places = positionsAfter(null, all.length)
-      const rows = []
+      const rows: BaseRowWrite[] = []
       for (const [index, { id, values }] of all.entries()) {
-        const cells = await cellsOf(id, values)
         rows.push({
-          row: { pageId: id, baseId: backup.id, position: places[index]!, version: 1, updatedBy: userId, updatedAt: now }, cells, schemaVersion,
-          links: [...new Map([...links.splice(0), ...unseen.get(id) ?? []].map((link) => [`${link.propertyId}/${link.targetId}`, link])).values()],
+          row: { pageId: id, baseId: backup.id, position: places[index]!, version: 1, updatedBy: userId, updatedAt: now }, cells: await cellsOf(id, values), schemaVersion,
         })
       }
+
+      // ── Links ──
+      const storingNow = current.filter(storesLinks)
+      const linksNow = storingNow.length ? await repository.listLinks(storingNow.map(({ id }) => id)) : []
+      const linked = Map.groupBy(linksNow, ({ propertyId, rowId }) => `${propertyId}/${rowId}`)
+      const targets = await repository.findPages([...new Set([...linksNow.map(({ targetId }) => targetId), ...[...told.values()].flat()])])
+      const visible = new Set((await access.visible(principal, targets)).map(({ id }) => id))
+      const paths = new Map(targets.map(({ id, path }) => [id, path]))
+      const sees = (id: string): boolean => visible.has(id)
+      const edits = (id: string): boolean => sees(id) && can(principal, 'page:update', { path: paths.get(id)! })
+      const carried = (id: string): boolean => pathOf(id) !== undefined || (paths.has(id) && scope.carries(paths.get(id)!))
+
+      /** The links of one cell: what the file says, and what it may not take away. */
+      const merged = (property: BaseProperty, rowId: string): (BaseLink & { readonly fromFile: boolean })[] => {
+        const key = `${property.id}/${rowId}`
+        const now = (linked.get(key) ?? []).map(({ targetId }) => targetId)
+        const link = (fromFile: boolean) => (targetId: string) => ({ propertyId: property.id, rowId, targetId, fromFile })
+        // Rows that the backup does not have, and relations that it says nothing about, stay as they are.
+        if (!restoredIds.has(rowId) || !properties.some((other) => other.id === property.id && storesLinks(other))) return now.map(link(false))
+        const file = told.get(key) ?? []
+        // The rows on the other side of a two-way relation show its links too, so only their editors change them.
+        const twoWay = property.config.relation?.inverse !== undefined || current.some((other) => other.id === property.id && other.config.relation?.inverse !== undefined)
+        const comes = file.filter((id) => now.includes(id) || !twoWay || edits(id))
+        // Not told apart from a row that is not there.
+        if (comes.length < file.length) skippedValues += 1
+        const stays = now.filter((id) => !file.includes(id) && !(carried(id) && (twoWay ? edits(id) : sees(id))))
+        if (property.config.multiple === false && comes.length + stays.length > 1) {
+          // One row only: a link that may not be taken away stays, and otherwise the file has the say.
+          const locked = stays.filter((id) => twoWay && sees(id) && !edits(id))
+          if (locked.length) return locked.map(link(false))
+          if (comes.length) return comes.map(link(true))
+        }
+        return [...comes.map(link(true)), ...stays.map(link(false))]
+      }
+
+      const storing = restoredProperties.filter(storesLinks)
+      let links = all.flatMap(({ id }) => storing.flatMap((property) => merged(property, id)))
+      // Where the other side holds a single row, what the file links replaces what was linked from elsewhere.
+      const single = new Set<string>()
+      for (const { id, config } of storing) {
+        const relation = config.relation
+        if (relation?.inverse && (await sidesIn(relation.base)).some((other) => other.id === relation.inverse && other.config.multiple === false)) single.add(id)
+      }
+      const claimed = new Set(links.filter(({ propertyId, fromFile }) => fromFile && single.has(propertyId)).map(({ propertyId, targetId }) => `${propertyId}/${targetId}`))
+      links = links.filter(({ propertyId, targetId, fromFile }) => fromFile || !claimed.has(`${propertyId}/${targetId}`))
+      const written: BaseLink[] = links.map(({ propertyId, rowId, targetId }) => ({ propertyId, rowId, targetId }))
+
+      // A side that was removed comes back, and stores the links again. Those the file does not tell go over to it.
+      for (const { id } of storingNow) {
+        const source = restoredProperties.find((property) => property.id === id)?.config.relation?.inverseOf
+        if (source === undefined) continue
+        for (const { rowId, targetId } of linksNow.filter(({ propertyId }) => propertyId === id)) {
+          if (!(restoredIds.has(rowId) && carried(targetId) && edits(targetId))) written.push({ propertyId: source, rowId: targetId, targetId: rowId })
+        }
+      }
+      // They are written in one go, so it does not matter with which row.
+      if (rows.length && written.length) rows[0] = { ...rows[0]!, links: written }
 
       /** Conditions on pages name the pages by the ids they have here. */
       const movedFilter = async (node: unknown): Promise<unknown> => {
@@ -219,13 +317,13 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         const { and, or, property, value } = node as Record<string, unknown>
         if (Array.isArray(and)) return { and: await Promise.all(and.map(movedFilter)) }
         if (Array.isArray(or)) return { or: await Promise.all(or.map(movedFilter)) }
-        const type = properties.find(({ id }) => id === property)?.type
+        const type = restoredProperties.find(({ id }) => id === property)?.type
         if ((type !== 'page' && type !== 'relation') || value === undefined) return node
         const move = async (id: unknown) => await here('page', String(id)) ?? id
         return { ...node, value: Array.isArray(value) ? await Promise.all(value.map(move)) : await move(value) }
       }
 
-      const propertyPlaces = positionsAfter(null, properties.length)
+      const propertyPlaces = positionsAfter(null, restoredProperties.length)
       const viewPlaces = positionsAfter(null, backup.views.length)
       const views = (await Promise.all(backup.views.map(async ({ id, name, type, config, page }, index) => {
         const pageId = page === null ? null : await pageAt(page)
@@ -245,7 +343,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       await repository.replace({
         id: backup.id, pageId: home, name: backup.name, description: backup.description, kind: backup.kind, lifecycle: backup.lifecycle,
         schemaVersion, createdBy: existing?.createdBy ?? userId, createdAt: backup.createdAt, updatedAt: now,
-      }, properties.map(({ id, name, type, config }, index) => ({
+      }, restoredProperties.map(({ id, name, type, config }, index) => ({
         id, baseId: backup.id, name, type, config: JSON.stringify(config ?? {}), position: propertyPlaces[index]!, createdAt: now, updatedAt: now,
       })), views, rows)
       const restored = { rows: usable.length, skippedRows: backup.rows.length - usable.length, skippedValues, keptRows: later.length }

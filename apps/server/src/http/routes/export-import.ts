@@ -209,15 +209,23 @@ export const createExportImportRoutes = ({
     mayRestore: (base: ImportedBase) => Promise<boolean> = async () => true,
   ): Promise<BaseImportResult[]> => {
     const paths = new Map(pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
-    const results: BaseImportResult[] = []
+    const carried = new Set(pages.map(({ path }) => path))
+    // What becomes of each Base is decided first: a relation is restored as the Bases on both its sides are.
+    const plans: ('refused' | 'kept' | 'restore')[] = []
     for (const base of bases) {
+      plans.push(!await mayRestore(base) ? 'refused'
+        : conflictPolicy === 'skip' && await services.baseBackup.homeOf(base.id) !== null ? 'kept' : 'restore')
+    }
+    const scope = { bases: bases.filter((_, index) => plans[index] === 'restore'), carries: (path: string) => carried.has(path) }
+    const results: BaseImportResult[] = []
+    for (const [index, base] of bases.entries()) {
       const { id, name } = base
-      if (!await mayRestore(base)) {
+      if (plans[index] === 'refused') {
         results.push({ id, name, ok: false, error: forbidden('This Base belongs to a page that you cannot change here').message })
-      } else if (conflictPolicy === 'skip' && await services.baseBackup.homeOf(id) !== null) {
+      } else if (plans[index] === 'kept') {
         results.push({ id, name, ok: true })
       } else {
-        const restored = await services.baseBackup.restore(principal, base, (oldId) => paths.get(oldId))
+        const restored = await services.baseBackup.restore(principal, base, (oldId) => paths.get(oldId), scope)
         results.push({ id, name, ...(restored.ok ? { ok: true, ...restored.value } : { ok: false, error: restored.error.message }) })
       }
     }

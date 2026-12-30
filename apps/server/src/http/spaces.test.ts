@@ -960,4 +960,93 @@ describe('export and import', () => {
     expect(rows).toEqual([expect.objectContaining({ path: 'team/plan/first', values: { [base.note]: 'one' } })])
     expect(await statusOf(target.wiki, `/api/bases/${base.id}`, target.viewer.token)).toBe(404)
   }, TIMEOUT_MS)
+
+  /** A Base with a relation to itself, in which the row "second" links to the row "first". */
+  const linkedRows = async (wiki: Wiki, { token }: Account, page: string) => {
+    const base = (await wiki.must('POST', '/api/bases', token, { page })).base as Json
+    const { property } = await wiki.must('POST', `/api/bases/${String(base.id)}/properties`, token, {
+      name: 'After', type: 'relation', config: { relation: { base: base.id, twoWay: true, inverseName: 'Before' } }, expectedVersion: base.schemaVersion,
+    }) as { property: Json }
+    const add = async (title: string, values: Json = {}) => (await wiki.must('POST', `/api/bases/${String(base.id)}/rows`, token, { title, values })).row as Json
+    const first = await add('first')
+    const second = await add('second', { [String(property.id)]: [first.id] })
+    return { id: base.id as string, property: property.id as string, link: { [String(property.id)]: [first.id] }, second: second.path as string }
+  }
+
+  test('a full backup keeps the links of Bases where the exporter cannot go: personal and deleted spaces', async () => {
+    const { wiki, admin, editor, addPage, addSpace, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    const key = await openPersonal(editor)
+    await addSpace('closed', { access: 'members' }, editor)
+    await addPage(`${key}/tasks`, {}, editor)
+    await addPage('closed/tasks', {}, editor)
+    const mine = await linkedRows(wiki, editor, `${key}/tasks`)
+    const gone = await linkedRows(wiki, editor, 'closed/tasks')
+    await wiki.must('DELETE', '/api/spaces/closed', editor.token)
+
+    const backup = await wiki.must('GET', '/api/export/site?personalSpaces=include', admin.token)
+    for (const { id, second, link } of [mine, gone]) {
+      const rows = (backup.bases as { id: string; rows: { page: string; values: Json }[] }[]).find((base) => base.id === id)!.rows
+      expect(rows.find(({ page }) => page === second)!.values).toEqual(link)
+    }
+
+    const target = await setUp()
+    const replaced = JSON.parse(JSON.stringify({ pages: backup.pages, spaces: backup.spaces, bases: backup.bases }).replaceAll(editor.id, target.editor.id)) as Json
+    await target.wiki.must('POST', '/api/import/site', target.admin.token, replaced)
+    const { rows } = await target.wiki.must('POST', `/api/bases/${mine.id}/query`, target.editor.token, {}) as { rows: { id: string; title: string; values: Json }[] }
+    const [first, second] = ['first', 'second'].map((title) => rows.find((row) => row.title === title)!)
+    expect(second!.values[mine.property]).toEqual([first!.id])
+  }, TIMEOUT_MS)
+
+  test('a space import changes no two-way links on rows that the importer cannot edit', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    await addSpace('mine', {}, editor)
+    await addSpace('theirs')
+    await addPage('mine/a', {}, editor)
+    await addPage('theirs/b')
+    const baseOf = async (page: string) => (await wiki.must('POST', '/api/bases', admin.token, { page })).base as Json
+    const [from, to] = [await baseOf('mine/a'), await baseOf('theirs/b')]
+    const rowOf = async (base: Json, title: string) => (await wiki.must('POST', `/api/bases/${String(base.id)}/rows`, admin.token, { title })).row as Json
+    const { property } = await wiki.must('POST', `/api/bases/${String(from.id)}/properties`, admin.token, {
+      name: 'Needs', type: 'relation', config: { relation: { base: to.id, twoWay: true, inverseName: 'Needed by' } }, expectedVersion: from.schemaVersion,
+    }) as { property: Json }
+    const [own, linked, free] = [await rowOf(from, 'own'), await rowOf(to, 'linked'), await rowOf(to, 'free')]
+    await wiki.must('PATCH', `/api/bases/${String(from.id)}/rows/${String(own.id)}`, admin.token, { values: { [String(property.id)]: [linked.id] } })
+    await wiki.deny(admin, 'page:update', 'theirs/')
+
+    const manifest = await wiki.must('GET', '/api/spaces/mine/export', editor.token) as { pages: Json[]; bases: { rows: { page: string; values: Json }[] }[] }
+    // The file takes away the link to the one row, and makes one to the other.
+    manifest.bases[0]!.rows.find(({ page }) => page === own.path)!.values[String(property.id)] = [free.id]
+    const answer = await wiki.must('POST', '/api/spaces/mine/import', editor.token, { pages: manifest.pages, bases: manifest.bases, conflictPolicy: 'upsert' })
+    expect(answer.bases).toEqual([expect.objectContaining({ ok: true, skippedValues: 1 })])
+    const backLinks = async (row: Json) =>
+      Object.values(((await wiki.must('GET', `/api/bases/${String(to.id)}/rows/${String(row.id)}`, admin.token)).row as { values: Json }).values)
+    expect([await backLinks(linked), await backLinks(free)]).toEqual([[[own.id]], []])
+  }, TIMEOUT_MS)
+
+  test('a two-way relation out of a closed space names its Base to nobody outside', async () => {
+    const { wiki, admin, editor, addPage, addSpace, addBase } = await setUp()
+    const outsider = await wiki.editor(admin, 'outsider')
+    await addSpace('hr', { access: 'members' }, editor)
+    await addPage('hr/plan', {}, editor)
+    await addPage('staff')
+    const secret = (await wiki.must('POST', '/api/bases', editor.token, { page: 'hr/plan', name: 'Layoffs 2027' })).base as Json
+    const staff = await addBase('staff')
+    const { property } = await wiki.must('POST', `/api/bases/${String(secret.id)}/properties`, editor.token, {
+      name: 'People', type: 'relation', config: { relation: { base: staff.id, twoWay: true } }, expectedVersion: secret.schemaVersion,
+    }) as { property: Json }
+    const told = async ({ token }: Account) => JSON.stringify([
+      await wiki.must('GET', `/api/bases/${staff.id}`, token),
+      await wiki.must('POST', `/api/bases/${staff.id}/query`, token, {}),
+    ])
+    expect(await told(editor)).toContain('Layoffs 2027')
+    expect(await told(outsider)).not.toContain('Layoffs')
+    expect(await told(outsider)).not.toContain(String(secret.id))
+
+    // The side that stays keeps the name, and stays hidden with it.
+    const { schemaVersion } = (await wiki.must('GET', `/api/bases/${String(secret.id)}`, editor.token)).base as Json
+    await wiki.must('DELETE', `/api/bases/${String(secret.id)}/properties/${String(property.id)}?expectedVersion=${String(schemaVersion)}`, editor.token)
+    expect(await told(editor)).toContain('Layoffs 2027')
+    expect(await told(outsider)).not.toContain('Layoffs')
+  }, TIMEOUT_MS)
 })

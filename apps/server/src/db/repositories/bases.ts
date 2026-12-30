@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzl
 import type { DB } from '../client.ts'
 import { baseCells, baseLinks, baseProperties, baseRows, baseViews, bases, pages } from '../schema.ts'
 import {
-  type BaseCell, type BaseLink, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
+  type BaseCell, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../repositories/bases.ts'
 
 type SqliteTx = Parameters<Parameters<DB['transaction']>[0]>[0]
@@ -34,11 +34,19 @@ const sameCells = (one: readonly BaseCell[], other: readonly BaseCell[]): boolea
 const hasSchema = (tx: SqliteTx, baseId: string, version: number): boolean =>
   tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).get()?.version === version
 
+const clearLinks = (tx: SqliteTx, clear: readonly BaseLinkClear[]): void => {
+  for (const cell of clear) {
+    const which = cell.rowId === undefined ? eq(baseLinks.targetId, cell.targetId) : eq(baseLinks.rowId, cell.rowId)
+    tx.delete(baseLinks).where(and(eq(baseLinks.propertyId, cell.propertyId), which)).run()
+  }
+}
+
 /** Part of creating a page that is a row. */
-export const insertBaseRow = (tx: SqliteTx, { row, cells, schemaVersion, links = [] }: BaseRowWrite): void => {
+export const insertBaseRow = (tx: SqliteTx, { row, cells, schemaVersion, links = [], clear = [] }: BaseRowWrite): void => {
   if (!hasSchema(tx, row.baseId, schemaVersion)) throw new BaseChangedError()
   tx.insert(baseRows).values(row).run()
   insertCells(tx, cells)
+  clearLinks(tx, clear)
   insertLinks(tx, links)
 }
 
@@ -290,6 +298,7 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
         insertCells(tx, cells.flatMap(({ propertyId, value }) => value === null ? [] : [{ rowId, propertyId, value }]))
       }
       if (links) {
+        clearLinks(tx, links.clear ?? [])
         for (const link of links.remove) {
           tx.delete(baseLinks).where(and(eq(baseLinks.propertyId, link.propertyId), eq(baseLinks.rowId, link.rowId), eq(baseLinks.targetId, link.targetId))).run()
         }

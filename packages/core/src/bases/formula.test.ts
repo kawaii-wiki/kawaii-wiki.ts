@@ -4,6 +4,7 @@ import {
   bindFormula, BudgetExhausted, checkFormula, compileFormula, completeFormula, dateValueOf, FORMULA_FUNCTIONS, FORMULA_LIMITS,
   FormulaError, formulaDateOf, showFormula, StepBudget,
 } from './formula/index.ts'
+import { aggregate } from './query.ts'
 import { rollUp, rollupsFor, rollupType } from './rollup.ts'
 
 const properties: FormulaProperty[] = [
@@ -109,6 +110,16 @@ describe('deterministic values', () => {
     expect([text('prop("Price") == prop("Qty")', {}), text('prop("Price") > 1', {}), text('prop("Done") == false', { done: false })]).toEqual([true, false, true])
     expect(text('concat("a", prop("Note"))', {})).toBe('a')
     expect(text('"n: " + 1')).toBe('n: 1')
+  })
+
+  test('totals keep small numbers, however they are written', () => {
+    expect(run('sum(0.0000001, 0.0000002)')).toBe(3e-7)
+    expect(run('mean(0.00000015, 0.00000025)')).toBe(2e-7)
+    expect(run('median(0.00000001, 0.00000003)')).toBe(2e-8)
+    expect([rollUp('sum', [1e-7, 2e-7]), rollUp('average', [1e-13, 3e-13]), rollUp('range', [1e-7, 5e-7])]).toEqual([3e-7, 2e-13, 4e-7])
+    expect(rollUp('sum', [1.5, 1e-7])).toBe(1.5000001)
+    expect(aggregate({ property: 'n', function: 'sum' }, [1e-7, 2e-7].map((n) => ({ values: { n } })) as never, [{ id: 'n', name: 'n', type: 'number', config: {} }],
+      { now: NOW, timeZone: 'UTC', userId: null })).toBe(3e-7)
   })
 
   test('a day of 23 hours is a day', () => {
