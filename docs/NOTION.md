@@ -193,15 +193,20 @@ are not imported. Make them again in the [Base](BASES.md#automations).
 An export holds the name of each property and what each row shows, not the kind
 of the property or the views. Columns in which every value is a number, a
 checkbox, a day, an address or a link to rows of one database become those
-kinds; all others are long text. Selections stay text: their options are not
-made from the rows, which not everyone may see. Each row gets its values from its
-own page, not from the table of the database. Rows that the table names and that
-have no page are not imported.
+kinds. When you ticked that everyone may see every page, a column in which up to
+20 short values repeat becomes a selection of them; a selection shows its
+options to all who read the database, so without the tick it stays text. All
+other columns are long text. Change a kind in the Base when it was taken wrong.
+
+Rows come in the order of the table. Each row gets its values from its own page,
+not from the table of the database. Rows that the table names and that have no
+page are not imported.
 
 ### Check what arrived
 
-The check before the import counts the databases. The JSON report of the job has,
-for each database, the number of rows in Notion and in the Base, and for every
+The check before the import counts the databases. The preview then says for each
+database how many rows it has, which column becomes the title and what kind each
+other column becomes. The JSON report of the job has, for each database, the number of rows in Notion and in the Base, and for every
 property and view its key in the source and its ID here. Each row is a page of
 the report with its Notion ID and its ID here. Notion gives at most 10,000 rows
 of one data source to a query.
@@ -216,9 +221,15 @@ status "outdated". A page that an earlier import brought and that Notion no
 longer gives stays in the wiki, and the job's log names it.
 
 A later import writes a cell only where nobody changed it here since the last
-import, or where the job says "Replace". A row, property or view that was removed
+import, or where the job says "Replace". It does not change the kind of a
+property; a value that does not fit the kind it has here leaves the cell as it
+is. A row, property or view that was removed
 here stays removed. New rows, properties, options and views come; properties
 and views that exist are not renamed or changed.
+
+A rollback keeps what was changed here. Changing the kind of a column rewrites
+its cells, so every row then counts as changed: the database, its rows and their
+pages stay.
 
 An export and the API are different sources: importing the same pages both ways
 does not update them, and the pages of the first import are in the way.

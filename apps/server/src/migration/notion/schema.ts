@@ -254,6 +254,28 @@ export interface CellContext {
 const MINUTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/
 
 /** A date as Bases keep it: a day, or a minute of the clock of a time zone. */
+/** Room for the list of columns in a remark, which is cut at 1,000 characters. */
+const COLUMNS_SHOWN = 800
+
+/** What a database holds, to be read before it is imported: its rows and the kind of each column. */
+export const columnsIssue = (
+  rows: number, titleColumn: string, properties: readonly { readonly name: string; readonly type: string }[],
+): MigrationIssue => {
+  const listed: string[] = []
+  let length = 0
+  for (const { name, type } of properties) {
+    const entry = `${name} (${type})`
+    if (length + entry.length > COLUMNS_SHOWN) break
+    listed.push(entry)
+    length += entry.length + 2
+  }
+  if (listed.length < properties.length) listed.push(`+${properties.length - listed.length}`)
+  return {
+    severity: 'info', code: 'base-columns',
+    message: `${rows} rows. Title: ${titleColumn.slice(0, 80)}. Columns: ${listed.join(', ')}.`,
+  }
+}
+
 export const dateValueOf = (value: unknown): SourceCell | null => {
   const { start, end, time_zone: zone } = jsonOf(value)
   const from = stringOf(start)

@@ -19,7 +19,7 @@ import { notionAddress, notionId, unsigned } from './ids.ts'
 import { createNotes, fileReference, type NotionBase, type NotionFile, type NotionPage, paragraphOf, textOf } from './model.ts'
 import { type PropertyContext, propertyValue, shownText } from './properties.ts'
 import { plainText, richText } from './rich-text.ts'
-import { baseIdOf, type CellContext, cellOf, issuesOfViews, propertyKey, schemaOf, viewOf } from './schema.ts'
+import { baseIdOf, type CellContext, cellOf, columnsIssue, issuesOfViews, propertyKey, schemaOf, viewOf } from './schema.ts'
 
 /** More blocks than this make one page that nothing can show. */
 const MAX_BLOCKS = 20_000
@@ -477,6 +477,8 @@ export const createNotionReader = (
     readonly id: string
     readonly name: string
     readonly described: Json
+    /** The name of the property that holds the titles of the rows. */
+    readonly titleColumn: string
     rows: number
   }
 
@@ -556,7 +558,7 @@ export const createNotionReader = (
         rows: source.rows,
         templates,
         metadata: { notionDataSourceId: source.id, notionDatabaseId: database, notionVersion: NOTION_VERSION },
-        issues: [...notes.list(), ...issuesOfViews(views, opaque)],
+        issues: [columnsIssue(source.rows, source.titleColumn, schema.properties), ...notes.list(), ...issuesOfViews(views, opaque)],
       })
     }
     return bases
@@ -591,7 +593,8 @@ export const createNotionReader = (
         rows += 1
         children.push({ id: pageId, kind: 'page', title: titleOfPage(row) || 'Untitled' })
       }
-      sources.push({ id, name: stringOf(source.name), described, rows })
+      const titleColumn = Object.entries(jsonOf(described.properties)).find(([, value]) => jsonOf(value).type === 'title')?.[0] ?? 'Name'
+      sources.push({ id, name: stringOf(source.name), described, titleColumn, rows })
     }
 
     return {

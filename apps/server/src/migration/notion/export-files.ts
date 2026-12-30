@@ -12,6 +12,7 @@ import { decodeEntities } from '@kawaii-wiki/core'
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { safeUrl } from '../confluence/urls.ts'
+import { parseCsv } from './csv.ts'
 import { idAtEnd, notionLink } from './ids.ts'
 
 export const MAX_PAGE_FILE = 20 * 1024 * 1024
@@ -49,6 +50,8 @@ export interface ExportNode {
   page?: string
   /** The table of a database; the one with every column where the export has both. */
   csv?: string
+  /** The names of the rows of the table, in its order. */
+  rowNames?: readonly string[]
   /** What the page links to, as written. */
   links: readonly string[]
   problem?: { readonly code: string; readonly message: string }
@@ -200,6 +203,14 @@ export const planExport = async (archive: MigrationArchive, signal: AbortSignal)
 
   for (const node of nodes.values()) {
     signal.throwIfAborted()
+    if (node.csv) {
+      try {
+        node.rowNames = parseCsv(await textIn(files, node.csv)).rows.map(([name]) => (name ?? '').trim())
+      } catch (error) {
+        // A table that cannot be read is reported where its database is made.
+        if (!(error instanceof MigrationSourceError) || error.retryable) throw error
+      }
+    }
     if (!node.page) continue
     try {
       const { title, links } = glance(await textIn(files, node.page), /\.html?$/i.test(node.page))
@@ -332,12 +343,29 @@ export const planExport = async (archive: MigrationArchive, signal: AbortSignal)
   }
 
   const byTitle = (a: ExportNode, b: ExportNode): number => a.title.localeCompare(b.title, 'en') || a.id.localeCompare(b.id, 'en')
-  /** As the page links to them, then by title. */
-  const inOrder = (parent: ExportNode, found: ExportNode[]): ExportNode[] => {
+  /** The rows of a database as its table has them, by their names; rows of the same name in the order of their ids. */
+  const rowRanks = (names: readonly string[], found: readonly ExportNode[]): Map<string, number> => {
+    const places = new Map<string, { at: number[]; next: number }>()
+    for (const [index, name] of names.entries()) {
+      const place = places.get(name)
+      if (place) place.at.push(index)
+      else places.set(name, { at: [index], next: 0 })
+    }
     const rank = new Map<string, number>()
-    for (const [index, href] of parent.links.entries()) {
-      const target = resolve(href, parent.dir)
-      if (target?.kind === 'page' && !rank.has(target.id)) rank.set(target.id, index)
+    for (const node of [...found].sort(byTitle)) {
+      const place = places.get(node.title)
+      if (place && place.next < place.at.length) rank.set(node.id, place.at[place.next++]!)
+    }
+    return rank
+  }
+  /** As the table lists them or the page links to them, then by title. */
+  const inOrder = (parent: ExportNode, found: ExportNode[]): ExportNode[] => {
+    const rank = parent.rowNames ? rowRanks(parent.rowNames, found) : new Map<string, number>()
+    if (!parent.rowNames) {
+      for (const [index, href] of parent.links.entries()) {
+        const target = resolve(href, parent.dir)
+        if (target?.kind === 'page' && !rank.has(target.id)) rank.set(target.id, index)
+      }
     }
     return found.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || byTitle(a, b))
   }

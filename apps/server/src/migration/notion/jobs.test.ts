@@ -65,6 +65,44 @@ const exportImport = async (server: TestProcess, archive: Uint8Array, continues?
   return { id, done: await run(server, id, 'apply') }
 }
 
+describe('a database of an export that reads a column as another kind the next time', () => {
+  const rowFile = (index: number): string => `row ${index} ${String(index).padStart(32, 'b')}`
+  const database = `Work ${hex(ID.tasks)}`
+  const linkTo = (index: number, from: string): string => `row ${index} (${from}${encodeURIComponent(`${rowFile(index)}.md`)})`
+  /** Six rows, each with a state and the row that comes after it. `changed` is written over the first. */
+  const archive = (changed: { state?: string; next?: string } = {}): Uint8Array => {
+    const rows = [1, 2, 3, 4, 5, 6].map((index) => ({
+      name: `row ${index}`,
+      state: (index === 1 && changed.state) || (index % 2 ? 'Open' : 'Done'),
+      next: (index === 1 && changed.next) || linkTo((index % 6) + 1, `${encodeURIComponent(database)}/`),
+      own: (index === 1 && changed.next) || linkTo((index % 6) + 1, ''),
+    }))
+    return markdownExport({
+      [`${database}.csv`]: ['Name,State,Next', ...rows.map(({ name, state, next }) => `${name},"${state}",${next}`), ''].join('\r\n'),
+      ...Object.fromEntries(rows.map(({ name, state, own }, index) => [
+        `${database}/${rowFile(index + 1)}.md`, `# ${name}\n\nState: ${state}\nNext: ${own}\n`,
+      ])),
+    })
+  }
+
+  test('leaves the cells that it cannot say in the kind that they have here', async () => {
+    const server = await setup()
+    await exportImport(server, archive())
+    const { admin } = server.wiki
+    const first = await baseIn(server, admin)
+    expect(first.base.properties.map(({ name, type }) => [name, type])).toEqual([['State', 'select'], ['Next', 'relation']])
+    expect(first.rows[0]!.values).toEqual({ State: 'Open', Next: ['row 2'] })
+    expect(first.rows).toHaveLength(6)
+
+    // A comma makes the states text, and a note in place of a link makes the links text.
+    const again = await exportImport(server, archive({ state: 'Open, later', next: 'ask first' }), await lastImport(server))
+    expect(again.done).toMatchObject({ status: 'done' })
+    const second = await baseIn(server, admin)
+    expect(second.base.properties.map(({ name, type }) => [name, type])).toEqual([['State', 'select'], ['Next', 'relation']])
+    expect(second.rows.map(({ values }) => values)).toEqual(first.rows.map(({ values }) => values))
+  }, TIMEOUT_MS)
+})
+
 describe('a job from the Notion API', () => {
   test('brings the pages with their links and files, and a second run adds nothing', async () => {
     const space = workspace()
@@ -78,7 +116,7 @@ describe('a job from the Notion API', () => {
     expect(home).toContain('[Tasks](/home/tasks)')
     expect(home).not.toContain('kwref:W')
     expect(await contentOf(server, 'home/guide/boxed')).toBe('In a box.')
-    expect(await contentOf(server, 'home/tasks')).toContain('This was a database in Notion.')
+    expect(await contentOf(server, 'home/tasks')).toBe('What is left to do.')
 
     const visible = await visibleOf(server, id)
     for (const secret of [TOKEN, encodeURIComponent(TOKEN), Buffer.from(TOKEN).toString('base64'), 'X-Amz-Signature']) {

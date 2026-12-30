@@ -15,6 +15,7 @@ const props = defineProps<{
   version: string
   /** Before the job is applied, someone can still change where a page goes. */
   editable: boolean
+  withDatabases?: boolean
 }>()
 const emit = defineEmits<{ decided: [] }>()
 const { t } = useI18n()
@@ -109,13 +110,13 @@ async function decide(): Promise<void> {
 <template>
   <section>
     <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
-      <h3 class="font-semibold">{{ t('migrationItems') }}</h3>
+      <h3 class="font-semibold">{{ t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems') }}</h3>
       <select v-model="filter" class="input w-auto max-w-full" :aria-label="t('migrationShow')" @change="show(0)">
         <option v-for="(item, key) in filters" :key="key" :value="key">{{ t(item.label) }}</option>
       </select>
     </div>
     <AdminAsyncState :error="error" :loading="loading" @retry="load" />
-    <div class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t('migrationItems')">
+    <div class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems')">
       <table class="w-full min-w-[640px] text-sm" :aria-busy="loading">
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>

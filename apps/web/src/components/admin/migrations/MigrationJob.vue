@@ -219,7 +219,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <MigrationItems v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" @decided="load" />
+      <MigrationItems
+        v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')"
+        :with-databases="Boolean(job.summary.bases?.total)" @decided="load"
+      />
 
       <section v-if="log.length" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationReport') }}</h3>

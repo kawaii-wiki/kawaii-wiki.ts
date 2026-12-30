@@ -227,7 +227,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
   ): SelectOption[] => {
     const next = [...options]
     for (const option of wanted.options ?? []) {
-      if (option.key in known) continue
+      if (Object.hasOwn(known, option.key)) continue
       const made = optionFor(baseId, wanted.key, option)
       const same = next.find(({ id, name }) => id === made.id || name === made.name)
       if (same) known[option.key] = same.id
@@ -490,15 +490,21 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   /** The value of a cell here, `undefined` to leave the cell as it is, with what was lost. */
   const cellOf = async (
-    property: BaseProperty, value: SourceCell | null, options: Readonly<Record<string, string>>, found: MigrationIssue[],
+    property: BaseProperty, source: SourceProperty | undefined, value: SourceCell | null,
+    options: Readonly<Record<string, string>>, found: MigrationIssue[],
   ): Promise<Json | undefined> => {
     if (value === null) return null
     const lost = (code: string, message: string): void => void found.push(issue(code, message, property.name))
     let input: unknown = value
     if (property.type === 'select' || property.type === 'status' || property.type === 'multi_select') {
       const keys = (Array.isArray(value) ? value : [value]) as readonly string[]
-      const ids = keys.flatMap((key) => optionsOf(property).some(({ id }) => id === options[key]) ? [options[key]!] : [])
+      const ids = keys.flatMap((key) => {
+        const id = Object.hasOwn(options, key) ? options[key]! : undefined
+        return optionsOf(property).some((option) => option.id === id) ? [id!] : []
+      })
       if (ids.length < keys.length) lost('cell-option-missing', `Cells of “${property.name}” have options that are not there.`)
+      // Nothing that fits is not an empty cell: what is there stays.
+      if (keys.length && !ids.length) return undefined
       input = property.type === 'multi_select' ? ids : ids[0] ?? null
     } else if (property.type === 'person') {
       const named = (Array.isArray(value) ? value : []).filter(isPerson)
@@ -515,9 +521,16 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       if (ids.length < wanted.length) lost('cell-file-missing', `Files of “${property.name}” did not come.`)
       input = ids
     } else if (property.type === 'text' || property.type === 'long_text') {
+      // What names pages or files says nothing as text.
+      if (source?.type === 'relation' || source?.type === 'file') {
+        lost('cell-invalid', `Cells of “${property.name}” do not fit its type and stay empty.`)
+        return undefined
+      }
+      const names = new Map(source?.options?.map(({ key, name }) => [key, name]))
+      const shown = (part: unknown): unknown => (typeof part === 'string' ? names.get(part) ?? part : part)
       input = typeof value === 'object'
-        ? Array.isArray(value) ? value.map((part) => isPerson(part) ? part.name ?? '' : part).join(', ') : dateText(value as never)
-        : String(value)
+        ? Array.isArray(value) ? value.map((part) => isPerson(part) ? part.name ?? '' : shown(part)).join(', ') : dateText(value as never)
+        : String(shown(value))
     }
     const parsed = parseValue(property, input)
     if (parsed.ok) return parsed.value
@@ -585,6 +598,20 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     await remark(changed, found)
   }
 
+  const described = new Map<string, ReadonlyMap<string, SourceProperty>>()
+  /**
+   * The properties of a Base as this job read them, by their keys. A later
+   * import of an export may take a column for another kind than an earlier one.
+   */
+  const describedBy = (base: FoundBase): ReadonlyMap<string, SourceProperty> => {
+    let found = described.get(base.externalId)
+    if (!found) {
+      const properties = base.item ? parseJson<StagedBase>(base.item.data).properties : []
+      described.set(base.externalId, found = new Map(properties.map((property) => [property.key, property])))
+    }
+    return found
+  }
+
   /** The cells of one row, without the links to other rows. */
   const fillCells = async (item: MigrationItemRecord): Promise<void> => {
     const row = await rowOf(item)
@@ -595,7 +622,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       const id = base.note.properties[key]
       const property = base.schema.properties.find((candidate) => candidate.id === id)
       if (!property || property.type === 'relation' || COMPUTED.has(property.type)) continue
-      const cell = await cellOf(property, value, base.note.options[key] ?? {}, found)
+      const cell = await cellOf(property, describedBy(base).get(key), value, base.note.options[key] ?? {}, found)
       if (cell !== undefined) incoming[property.id] = cell
     }
     await writeRow(item, row, incoming, false)
@@ -614,6 +641,8 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       const property = base.schema.properties.find((candidate) => candidate.id === id)
       const relation = property?.config.relation
       if (!property || property.type !== 'relation' || !relation || relation.inverseOf) continue
+      // Read as another kind this time, so it says nothing about the links that are there.
+      if (value !== null && !Array.isArray(value)) continue
       const wanted = [...new Set((value ?? []) as readonly string[])]
       const targets = await pageIdsOf(wanted)
       const rows = await bases.rows([...targets.values()])
@@ -880,6 +909,10 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
         if (!progressed) break
       }
       await ofBases(replaceComputed)
+      // The pages are counted by now, so say what the job is busy with.
+      if ((await jobs.listItems(run.job.id, { kind: 'base', states: ['writing'] }, { limit: 1 })).length) {
+        await run.log('info', 'base-rows', 'Writing the values of the rows into the databases.')
+      }
       await ofRows(fillCells)
       await ofRows(linkRow)
       await ofBases(finishBase)

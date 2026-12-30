@@ -3,7 +3,6 @@ import { posix } from 'node:path'
 import type { SourceCell, SourceRow } from '../adapter.ts'
 import type { Block } from '../confluence/ir.ts'
 import { MigrationSourceError } from '../errors.ts'
-import { databaseBlocks } from './databases.ts'
 import { type ExportNode, type ExportPlan, isTable, textIn } from './export-files.ts'
 import { type ExportSchema, exportCell, exportSchema, linkedIn } from './export-schema.ts'
 import { parseHtmlPage } from './html.ts'
@@ -11,7 +10,7 @@ import { notionAddress } from './ids.ts'
 import { parseMarkdownPage } from './markdown.ts'
 import { createNotes, fileReference, type NotionBase, type NotionFile, type NotionPage, type Note, pageReference, paragraphOf, textOf } from './model.ts'
 import type { PageFile, PageFileContext } from './page-file.ts'
-import { baseIdOf } from './schema.ts'
+import { baseIdOf, columnsIssue } from './schema.ts'
 
 type Entry = ExportPlan['order'][number]
 
@@ -110,7 +109,7 @@ export const exportSettings = (plan: ExportPlan, allPagesOpen: boolean): ExportS
 const schemaFor = async (plan: ExportPlan, database: ExportNode, settings: ExportSettings): Promise<ExportSchema> => {
   const known = settings.schemas.get(database.id)
   if (known) return known
-  const schema = await exportSchema(plan, database, settings.parents)
+  const schema = await exportSchema(plan, database, settings.parents, settings.allPagesOpen)
   settings.schemas.set(database.id, schema)
   return schema
 }
@@ -122,8 +121,8 @@ const exportBase = async (
   const schema = await schemaFor(plan, node, settings)
   const notes = createNotes()
   notes.note('lossy', 'notion-export-types',
-    'A Notion export does not say what kind each property is. Numbers, checkboxes, days, addresses and relations are recognized from the values; the rest is text.')
-  notes.note('unsupported', 'notion-export-views', 'A Notion export holds no views of a database, so none are imported.')
+    'A Notion export does not say what kind each property is, so the kinds are read from the values.')
+  notes.note('lossy', 'notion-export-views', 'A Notion export holds no views of a database, so none are imported.')
   if (schema.cut) notes.note('lossy', 'notion-csv-cut', 'The table of this database is too large to be read whole.')
   if (schema.columnsLeftOut) notes.note('lossy', 'notion-properties-cut', 'Only the first 200 properties of a database fit a Base.')
   if (schema.rows > (settings.rows.get(node.id) ?? 0)) {
@@ -138,7 +137,7 @@ const exportBase = async (
     opaque: [],
     rows: schema.rows,
     metadata: { notionDatabaseId: node.id },
-    issues: notes.list(),
+    issues: [columnsIssue(schema.rows, schema.titleColumn, schema.properties), ...notes.list()],
   }
 }
 
@@ -189,7 +188,6 @@ export const exportPage = async (plan: ExportPlan, entry: Entry, settings: Expor
       : []
     const title = file.title || node.title || 'Untitled'
     const blocks: Block[] = [...head, ...file.blocks]
-    if (isTable(node)) blocks.push(...databaseBlocks([]))
     const bases = isTable(node) ? [await exportBase(plan, node, title, settings)] : []
     const cover = file.cover ? reading.context.image(file.cover.src) : null
     return {

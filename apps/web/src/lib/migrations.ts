@@ -3,6 +3,7 @@
  * codes of its remarks here. Whatever is missing appears as the server wrote it.
  */
 import type { MigrationItemView, MigrationJobView } from '@/lib/api'
+import { typeLabel } from '@/lib/bases'
 import { t, type MessageKey } from '@/lib/i18n'
 import { localizeServerError } from '@/lib/serverErrors'
 
@@ -17,6 +18,12 @@ const textFrom = (texts: Texts, name: string, values?: Readonly<Record<string, s
 const namedIn = (message: string): string => /“(.*?)”/s.exec(message)?.[1] ?? /: (.*)$/s.exec(message)?.[1] ?? ''
 /** The parts of what the log says of a Base that was written. */
 const BASE_IMPORTED = /^(?<source>\S+) → Base (?<id>\S+) on (?<path>.*): (?<properties>\d+) properties, (?<rows>\d+) rows of (?<total>\S+) in the source\.$/
+/** What a database holds: its rows, the column that names them and the kind of each other one. */
+const BASE_COLUMNS = /^(?<rows>\d+) rows\. Title: (?<title>.*?)\. Columns: (?<listed>.*)\.$/s
+const columnsIn = (listed: string): string => listed.split(/(?<=\)), /).map((entry) => {
+  const found = /^(.*) \((\w+)\)$/s.exec(entry)
+  return found ? t('migrationColumn', { name: found[1]!, type: typeLabel(found[2]!) }) : entry
+}).join(t('listSeparator'))
 /** What it lists after the name, such as the ids of rows. */
 const listedIn = (message: string): string => /: (.*)$/s.exec(message.slice(message.lastIndexOf('”') + 1))?.[1] ?? ''
 
@@ -334,6 +341,8 @@ const remarks: Texts = {
   'row-write-failed': 'migrationWhyRowFailed',
   'row-left': 'migrationWhyRowLeft',
   'base-imported': 'migrationLogBaseImported',
+  'base-columns': 'migrationBaseColumns',
+  'base-rows': 'migrationLogBaseRows',
   'view-partial': 'migrationWhyViewPartial',
   'notion-view-unsupported': 'migrationWhyNotionView',
   'notion-views-unreadable': 'migrationWhyNotionViewsUnreadable',
@@ -444,8 +453,9 @@ export const migrationRemark = ({ code, message, position }: {
 }): string => {
   const listed = listedIn(message ?? '')
   const detail = code === 'view-partial' ? listed.split(', ').map((part) => textFrom(viewParts, part) ?? part).join(t('listSeparator')) : listed
-  const parts = code === 'base-imported' ? BASE_IMPORTED.exec(message ?? '')?.groups : undefined
-  const named = { name: namedIn(message ?? ''), detail, ...parts }
+  const parts = code === 'base-imported' ? BASE_IMPORTED.exec(message ?? '')?.groups
+    : code === 'base-columns' ? BASE_COLUMNS.exec(message ?? '')?.groups : undefined
+  const named = { name: namedIn(message ?? ''), detail, ...parts, ...(parts?.listed === undefined ? {} : { columns: columnsIn(parts.listed) }) }
   const text = textFrom(remarks, code ?? '', named) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
   return position && !text.includes(position) ? `${text} (${position})` : text
 }

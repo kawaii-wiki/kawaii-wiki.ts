@@ -188,7 +188,8 @@ describe('the Notion API', () => {
   test('a database becomes a page that holds a Base, with its rows below it and their values in cells', async () => {
     const { items } = await readApi()
 
-    expect(contentOf(items, ID.tasks)).toStartWith('What is left to do.\n\nThis was a database in Notion.')
+    // The page shows its Base below its text, so nothing needs to say what it is.
+    expect(contentOf(items, ID.tasks)).toBe('What is left to do.')
     expect(pageOf(items, ID.tasks).metadata).toMatchObject({ notionKind: 'database', dataSources: 1 })
     expect(pageOf(items, ID.first).parent?.externalId).toBe(idOf(ID.tasks))
     expect(contentOf(items, ID.first)).toBe('Do this first.')
@@ -233,7 +234,10 @@ describe('the Notion API', () => {
     expect(base.views?.[2]).toMatchObject({ config: {}, lost: ['filter'] })
     expect(base.opaque).toEqual([{ kind: 'view', key: `view:${hex(ID.formView)}`, name: 'Intake', type: 'form', config: '{"type":"form"}' }])
     expect(base.templates).toBe(1)
-    expect(base.issues?.map(({ code }) => code)).toEqual(['notion-templates', 'view-partial', 'notion-view-unsupported'])
+    expect(base.issues?.map(({ code }) => code)).toEqual(['base-columns', 'notion-templates', 'view-partial', 'notion-view-unsupported'])
+    expect(base.issues?.[0]?.message).toBe(
+      '2 rows. Title: Name. Columns: Status (status), Due (date), Related (relation), Score (formula), Owner (person).',
+    )
   })
 
   test('says that views are not imported when Notion does not give them', async () => {
@@ -399,7 +403,8 @@ describe('a Notion export', () => {
   test('makes a Base of a database, with the values of each row from its own page', async () => {
     const { items } = await readExport(markdownExport())
 
-    expect(contentOf(items, ID.tasks)).toBe('This was a database in Notion. Its rows are the pages below this one.')
+    expect(contentOf(items, ID.tasks)).toBe('')
+    expect(baseOf(items).issues?.[0]?.message).toBe('2 rows. Title: Name. Columns: Status (long_text), Related (relation), Score (number).')
     expect(contentOf(items, ID.first)).toBe('Do this first.')
     expect(baseOf(items)).toMatchObject({
       externalId: `notion-base:${hex(ID.tasks)}`, pageExternalId: idOf(ID.tasks), title: 'Tasks', rows: 2, views: [],
@@ -409,7 +414,7 @@ describe('a Notion export', () => {
         { key: 'column:Score', name: 'Score', type: 'number', numberFormat: 'plain' },
       ],
     })
-    expect(baseOf(items).issues?.map(({ code }) => code)).toEqual(['notion-export-types', 'notion-export-views'])
+    expect(baseOf(items).issues?.map(({ code }) => code)).toEqual(['base-columns', 'notion-export-types', 'notion-export-views'])
     expect(pageOf(items, ID.first).row?.values).toEqual({
       'column:Status': 'Done', 'column:Related': [idOf(ID.second)], 'column:Score': 42,
     })
@@ -429,6 +434,27 @@ describe('a Notion export', () => {
     expect(baseOf(items).properties.map(({ name, type }) => [name, type])).toEqual([
       ['Japanese', 'date'], ['Slashes', 'date'], ['Span', 'date'], ['Either', 'long_text'],
     ])
+  })
+
+  test('brings the rows in the order of the table, and takes a few values that repeat for a selection', async () => {
+    const database = `Work ${hex(ID.tasks)}`
+    const rows = [['Zeta', 'Open'], ['Alpha', 'Done'], ['Mid', 'Open'], ['Alpha', 'Done'], ['Beta', 'Open'], ['Gamma', 'Done']] as const
+    const files = {
+      [`${database}.csv`]: ['Name,State', ...rows.map((row) => row.join(',')), ''].join('\r\n'),
+      ...Object.fromEntries(rows.map(([name, state], index) => [
+        `${database}/${name} ${String(index + 1).padStart(32, 'b')}.md`, `# ${name}\n\nState: ${state}\n`,
+      ])),
+    }
+    const open = await readExport(markdownExport(files), { allPagesOpen: true })
+    expect(pagesOf(open.items).filter((page) => page.row).map(({ title }) => title)).toEqual(rows.map(([name]) => name))
+    expect(baseOf(open.items).properties).toEqual([
+      { key: 'column:State', name: 'State', type: 'select', options: [{ key: 'Open', name: 'Open' }, { key: 'Done', name: 'Done' }] },
+    ])
+    expect(pagesOf(open.items).find(({ title }) => title === 'Mid')!.row!.values).toEqual({ 'column:State': 'Open' })
+
+    // The options would show what stands on rows that not everyone may see.
+    const held = await readExport(markdownExport(files))
+    expect(baseOf(held.items).properties).toEqual([{ key: 'column:State', name: 'State', type: 'long_text' }])
   })
 
   test('reads the same logical Base from the API and from an export', async () => {

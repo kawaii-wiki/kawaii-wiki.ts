@@ -13,9 +13,11 @@ Versioning; API compatibility details are in `docs/API.md`.
   rows whose pages are imported, a later import does not undo changes made here,
   and a rollback takes back what nobody changed. The report names what has no
   counterpart and what is not restored, and the JSON report maps every property
-  and view of the source to its ID here. An export does not say what kind a
-  property is, so only numbers, checkboxes, days, addresses and relations are
-  recognized. See `docs/NOTION.md`.
+  and view of the source to its ID here. Before the import, the preview says for
+  each database how many rows it has and what kind each column becomes. An
+  export does not say what kind a property is: numbers, checkboxes, days,
+  addresses and relations are recognized, and, where everyone may see every
+  page, a few repeating values become a selection. See `docs/NOTION.md`.
 - API: import jobs can have items of kind `base`, and their summaries and
   inventories count them as `bases`.
 
