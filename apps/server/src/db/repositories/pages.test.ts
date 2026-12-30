@@ -116,13 +116,17 @@ const assertPageWriteContract = async (db: DB): Promise<void> => {
     const reference = pageRecord('page-2', 'docs/reference', 'See [[docs/old]].')
     await repository.create(reference, revisionRecord(reference, 'reference-created', 'created', 3))
     const current = (await repository.findById(original.id))!
-    const moved = await repository.move({
-      pageId: current.id,
-      oldPath: current.path,
-      newPath: 'docs/new',
-      spaceKey: 'docs',
-      updatedAt: 4,
-      revision: revisionRecord(current, 'revision-moved', 'moved', 4),
+    const [moved] = await repository.move({
+      leaveRedirects: true,
+      endedRows: [],
+      pages: [{
+        pageId: current.id,
+        oldPath: current.path,
+        newPath: 'docs/new',
+        spaceKey: 'docs',
+        updatedAt: 4,
+        revision: revisionRecord(current, 'revision-moved', 'moved', 4),
+      }],
       rewrittenPages: [{
         pageId: reference.id,
         content: 'See [[docs/new]].',

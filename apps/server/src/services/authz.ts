@@ -9,10 +9,12 @@ import {
   type Principal,
   type Result,
   type Role,
+  type SpaceRules,
   can,
   denies,
   conflict,
   err,
+  isHiddenBySpace,
   normalizePath,
   ok,
   requirePermission,
@@ -25,6 +27,7 @@ import {
   type PageRuleRecord,
   type PermissionGrantRecord,
 } from '../repositories/authz.ts'
+import type { SpaceMemberRecord, SpaceRecord, SpaceRepository } from '../repositories/spaces.ts'
 import type { UserRecord } from '../repositories/users.ts'
 
 export interface AuthzGroupView {
@@ -60,7 +63,23 @@ export interface AuthzService {
     memberships: ReadonlyArray<{ readonly userId: string; readonly key: string }>,
   ): Promise<Principal[]>
   principalForApiKey(apiKeyId: string, role: Role): Promise<Principal>
+  /** For work that the server does itself. It obeys the state of the spaces, but no page rules. */
+  systemPrincipal(id: string): Promise<Principal>
+  /** The same person or key with the rules, groups and spaces as they are now. */
+  renewed(principal: Principal, user: UserRecord | null): Promise<Principal>
+  /** The rules as they are now, for a decision about anonymous readers. */
+  policy(): Promise<PermissionPolicy>
   canAnonymous(action: Action, path?: string): Promise<boolean>
+  /** Whether the reader must not learn about anything at this path, see `isHiddenBySpace` in core. */
+  hides(principal: Principal | null, path: string): Promise<boolean>
+  /**
+   * Call after a change to somebody's access that this service did not make
+   * itself. A quiet one is not announced to anybody.
+   */
+  accessChanged(quiet?: boolean): Promise<void>
+  /** Told about every change that this process makes to somebody's access. */
+  onAccessChange(listener: () => void): void
+  /** Quiet, because most often the account is new. */
   /** Whether a rule or grant for visitors takes this away, whatever visitors may do otherwise. */
   deniesAnonymous(action: Action, path?: string): Promise<boolean>
   syncRoleGroup(userId: string, role: Role): Promise<void>
@@ -157,11 +176,25 @@ const toPolicyRule = (row: PageRuleRecord) =>
       }
     : null
 
-export const createAuthzService = (repository: AuthzRepository): AuthzService => {
+/** What decisions about access need of the stored spaces. */
+export const spaceRulesOf = (
+  spaces: readonly SpaceRecord[],
+  members: readonly SpaceMemberRecord[],
+): ReadonlyMap<string, SpaceRules> => {
+  const membersByKey = Map.groupBy(members, ({ spaceKey }) => spaceKey)
+  return new Map(spaces.map(({ key, type, access, state, ownerId, personalOf }) => [
+    key,
+    { type, access, state, ownerId: type === 'personal' ? personalOf : ownerId, members: membersByKey.get(key) ?? [] },
+  ]))
+}
+
+export type AccessSpaces = Pick<SpaceRepository, 'list' | 'listMembers' | 'accessRevision' | 'touchAccess'>
+
+export const createAuthzService = (repository: AuthzRepository, spaces: AccessSpaces): AuthzService => {
   let defaultsReady: Promise<void> | null = null
-  let cachedPolicy: PermissionPolicy | null = null
-  let policyLoading: Promise<PermissionPolicy> | null = null
-  let policyGeneration = 0
+  let loaded: { readonly revision: string | null; readonly policy: Promise<PermissionPolicy> } | null = null
+  let revisionLoading: Promise<string | null> | null = null
+  const listeners: Array<() => void> = []
 
   const ensureDefaults = (): Promise<void> => {
     if (defaultsReady) return defaultsReady
@@ -191,32 +224,41 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
     return defaultsReady
   }
 
-  const policy = async (): Promise<PermissionPolicy> => {
-    if (cachedPolicy) return cachedPolicy
-    if (policyLoading) return policyLoading
-    const generation = policyGeneration
-    const loading = (async () => {
-      const [grantRows, ruleRows] = await Promise.all([
-        repository.listPermissionGrants(),
-        repository.listPageRules(),
-      ])
-      const grants = grantRows.map(toGrant).filter((grant): grant is PermissionGrant => Boolean(grant))
-      const rules = ruleRows
-        .map(toPolicyRule)
-        .filter((rule): rule is NonNullable<ReturnType<typeof toPolicyRule>> => Boolean(rule))
-      if (generation !== policyGeneration) {
-        policyLoading = null
-        return policy()
-      }
-      cachedPolicy = { grants, pageRules: rules }
-      return cachedPolicy
-    })()
-    policyLoading = loading
-    try {
-      return await loading
-    } finally {
-      if (policyLoading === loading) policyLoading = null
+  const loadPolicy = async (): Promise<PermissionPolicy> => {
+    const [grantRows, ruleRows, spaceRows, memberRows] = await Promise.all([
+      repository.listPermissionGrants(),
+      repository.listPageRules(),
+      spaces.list(),
+      spaces.listMembers(),
+    ])
+    return {
+      grants: grantRows.flatMap((row) => toGrant(row) ?? []),
+      pageRules: ruleRows.flatMap((row) => toPolicyRule(row) ?? []),
+      spaces: spaceRulesOf(spaceRows, memberRows),
     }
+  }
+
+  /** Another process may have changed the rules, so ask each time, but only once for questions that come together. */
+  const accessRevision = (): Promise<string | null> => {
+    if (revisionLoading) return revisionLoading
+    const loading = spaces.accessRevision().finally(() => { if (revisionLoading === loading) revisionLoading = null })
+    revisionLoading = loading
+    return loading
+  }
+
+  const policy = async (): Promise<PermissionPolicy> => {
+    const revision = await accessRevision()
+    if (loaded?.revision === revision) return loaded.policy
+    const loading = { revision, policy: loadPolicy() }
+    loaded = loading
+    loading.policy.catch(() => { if (loaded === loading) loaded = null })
+    return loading.policy
+  }
+
+  const accessChanged = async (quiet = false): Promise<void> => {
+    await spaces.touchAccess()
+    revisionLoading = null
+    if (!quiet) for (const listener of listeners) listener()
   }
 
   const principalOf = (
@@ -255,6 +297,32 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
       }
     },
 
+    async systemPrincipal(id) {
+      return { id, role: 'admin', policy: { spaces: (await policy()).spaces } }
+    },
+
+    async renewed(principal, user) {
+      const fresh = user
+        ? principalOf(user, await repository.groupsForUser(user.id), await policy())
+        : { ...principal, policy: await policy() }
+      return principal.limitedTo ? { ...fresh, limitedTo: principal.limitedTo } : fresh
+    },
+
+    async policy() {
+      await ensureDefaults()
+      return policy()
+    },
+
+    accessChanged,
+
+    onAccessChange(listener) {
+      listeners.push(listener)
+    },
+
+    async hides(principal, path) {
+      return isHiddenBySpace(principal, path, principal ? principal.policy : await policy())
+    },
+
     async canAnonymous(action, path) {
       await ensureDefaults()
       return can(null, action, { path }, await policy())
@@ -268,6 +336,7 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
     async syncRoleGroup(userId, role) {
       await ensureDefaults()
       await repository.syncRoleGroup(userId, ROLE_GROUPS[role], Object.values(ROLE_GROUPS), Date.now())
+      await accessChanged(true)
     },
 
     async listGroups(principal) {
@@ -305,6 +374,7 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
       await ensureDefaults()
       const key = await repository.addUserToGroup(userId, cleanKey(groupKey), Date.now())
       if (!key) return err(validationError('Group not found', 'groupKey'))
+      await accessChanged()
       return ok({ userId, groupKey: key })
     },
 
@@ -313,6 +383,7 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
       if (!allowed.ok) return allowed
       const key = await repository.removeUserFromGroup(userId, cleanKey(groupKey))
       if (!key) return err(validationError('Group not found', 'groupKey'))
+      await accessChanged()
       return ok({ userId, groupKey: key })
     },
 
@@ -342,9 +413,7 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
         createdAt: Date.now(),
       }
       await repository.insertPageRule(rule)
-      cachedPolicy = null
-      policyLoading = null
-      policyGeneration += 1
+      await accessChanged()
       return ok(rule)
     },
 
@@ -352,9 +421,7 @@ export const createAuthzService = (repository: AuthzRepository): AuthzService =>
       const allowed = requirePermission(principal, 'admin:access')
       if (!allowed.ok) return allowed
       await repository.deletePageRule(id)
-      cachedPolicy = null
-      policyLoading = null
-      policyGeneration += 1
+      await accessChanged()
       return ok({ id })
     },
   }

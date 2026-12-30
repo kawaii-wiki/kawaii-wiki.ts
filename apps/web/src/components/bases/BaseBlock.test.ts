@@ -8,7 +8,7 @@ const bases = vi.hoisted(() => ({ get: vi.fn(), view: vi.fn(), query: vi.fn(), u
 const news = vi.hoisted(() => ({ base: null as ((event: object) => void) | null }))
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), show: vi.fn() }))
 vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/lib/api')>(), Api: { bases } }))
-vi.mock('@/lib/realtime', () => ({ onBaseEvent: (listener: (event: object) => void) => { news.base = listener; return () => {} }, onWikiEvent: () => () => {} }))
+vi.mock('@/lib/realtime', () => ({ onAccessChange: () => () => {}, onBaseEvent: (listener: (event: object) => void) => { news.base = listener; return () => {} }, onWikiEvent: () => () => {} }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 enableAutoUnmount(afterEach)

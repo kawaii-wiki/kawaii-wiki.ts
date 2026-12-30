@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, getTableColumns, lt, ne, sql } from 'drizzle-orm'
+import { spaceKeyOf } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
   pageAnalytics,
@@ -9,12 +10,10 @@ import {
   pageCommentSources,
   pageExternalReviews,
   pageRedirects,
-  pageReviewDecisions,
-  pageReviewPeople,
-  pageReviewReminders,
   pageReviews,
   pageRevisions,
   pages,
+  pageShares,
   pageMetadataRevisions,
   pageTextAuthors,
   searchOutbox,
@@ -22,7 +21,8 @@ import {
 } from '../schema.ts'
 import { isUniqueConstraintError } from '../errors.ts'
 import type { SearchIndexer } from '../../services/search.ts'
-import { forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
+import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
+import { deleteReview, deleteRevision } from './revisions.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -166,17 +166,20 @@ export const createSqlitePageWriteRepository = (
     return page
   },
   async create(page, revision, asRow) {
+    return (await this.createAll([{ page, revision, asRow }]))[0]
+  },
+  async createAll(entries) {
     try {
-      const created = db.transaction((tx) => {
+      const created = db.transaction((tx) => entries.flatMap(({ page, revision, asRow }) => {
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path)).run()
         tx.insert(pages).values(page).run()
         insertRevision(tx, revision)
         if (asRow) insertBaseRow(tx, asRow)
         if (externalSearch) enqueueSearchOutbox(tx, page.id, 'index')
         else if (!db.$syncAfterWrite) searchIndexer.indexPage(page)
-        return tx.select().from(pages).where(eq(pages.id, page.id)).get()
-      })
-      if (created && db.$syncAfterWrite && !externalSearch) searchIndexer.indexPage(created)
+        return tx.select().from(pages).where(eq(pages.id, page.id)).get() ?? []
+      }))
+      if (db.$syncAfterWrite && !externalSearch) for (const page of created) searchIndexer.indexPage(page)
       await db.$syncAfterWrite?.()
       return created
     } catch (error) {
@@ -214,48 +217,44 @@ export const createSqlitePageWriteRepository = (
     return page
   },
   async move(input) {
-    const pagesToIndex: Array<typeof pages.$inferSelect> = []
-    const page = db.transaction((tx) => {
-      insertRevision(tx, input.revision)
-      tx.update(pages).set({ path: input.newPath, spaceKey: input.spaceKey, updatedAt: input.updatedAt })
-        .where(eq(pages.id, input.pageId)).run()
-      tx.update(pageComments).set({ path: input.newPath, updatedAt: input.updatedAt })
-        .where(eq(pageComments.pageId, input.pageId)).run()
-      tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, input.newPath)).run()
-      tx.update(pageRedirects).set({ toPath: input.newPath }).where(eq(pageRedirects.toPath, input.oldPath)).run()
-      tx.insert(pageRedirects).values({ fromPath: input.oldPath, toPath: input.newPath, createdAt: input.updatedAt })
-        .onConflictDoUpdate({
-          target: pageRedirects.fromPath,
-          set: { toPath: input.newPath, createdAt: input.updatedAt },
-        }).run()
-      for (const rewritten of input.rewrittenPages) {
-        insertRevision(tx, rewritten.revision)
-        tx.update(pages).set({
-          content: rewritten.content,
-          renderedHtml: rewritten.renderedHtml,
-          toc: rewritten.toc,
-          updatedAt: rewritten.updatedAt,
-        }).where(eq(pages.id, rewritten.pageId)).run()
-        const updated = tx.select().from(pages).where(eq(pages.id, rewritten.pageId)).get()
-        if (updated && externalSearch) {
-          enqueueSearchOutbox(tx, updated.id, 'index')
-        } else if (updated) {
-          if (db.$syncAfterWrite) pagesToIndex.push(updated)
-          else searchIndexer.indexPage(updated)
+    const movedIds = new Set(input.pages.map(({ pageId }) => pageId))
+    const changedIds = new Set([...movedIds, ...input.rewrittenPages.map(({ pageId }) => pageId)])
+    try {
+      const changed = db.transaction((tx) => {
+        for (const { pageId, oldPath, newPath, spaceKey, updatedAt, revision } of input.pages) {
+          insertRevision(tx, revision)
+          tx.update(pages).set({ path: newPath, spaceKey, updatedAt }).where(eq(pages.id, pageId)).run()
+          tx.update(pageComments).set({ path: newPath, updatedAt }).where(eq(pageComments.pageId, pageId)).run()
+          tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, newPath)).run()
+          if (input.leaveRedirects) {
+            tx.update(pageRedirects).set({ toPath: newPath }).where(eq(pageRedirects.toPath, oldPath)).run()
+            tx.insert(pageRedirects).values({ fromPath: oldPath, toPath: newPath, createdAt: updatedAt })
+              .onConflictDoUpdate({ target: pageRedirects.fromPath, set: { toPath: newPath, createdAt: updatedAt } }).run()
+          } else {
+            tx.delete(pageRedirects).where(or(eq(pageRedirects.toPath, oldPath), eq(pageRedirects.fromPath, oldPath))).run()
+          }
+          tx.update(pageShares).set({ revokedAt: updatedAt })
+            .where(and(inArray(pageShares.path, [oldPath, newPath]), isNull(pageShares.revokedAt))).run()
         }
-      }
-      const moved = tx.select().from(pages).where(eq(pages.id, input.pageId)).get()
-      if (moved && externalSearch) {
-        enqueueSearchOutbox(tx, moved.id, 'index')
-      } else if (moved) {
-        if (db.$syncAfterWrite) pagesToIndex.push(moved)
-        else searchIndexer.indexPage(moved)
-      }
-      return moved
-    })
-    if (!externalSearch) for (const indexedPage of pagesToIndex) searchIndexer.indexPage(indexedPage)
-    await db.$syncAfterWrite?.()
-    return page
+        for (const id of input.endedRows) endBaseRow(tx, id)
+        for (const { pageId, revision, content, renderedHtml, toc, updatedAt } of input.rewrittenPages) {
+          insertRevision(tx, revision)
+          tx.update(pages).set({ content, renderedHtml, toc, updatedAt }).where(eq(pages.id, pageId)).run()
+        }
+        const rows = [...changedIds].flatMap((id) => tx.select().from(pages).where(eq(pages.id, id)).get() ?? [])
+        for (const page of rows) {
+          if (externalSearch) enqueueSearchOutbox(tx, page.id, 'index')
+          else if (!db.$syncAfterWrite) searchIndexer.indexPage(page)
+        }
+        return rows
+      })
+      if (db.$syncAfterWrite && !externalSearch) for (const page of changed) searchIndexer.indexPage(page)
+      await db.$syncAfterWrite?.()
+      return changed.filter(({ id }) => movedIds.has(id))
+    } catch (error) {
+      if (isUniqueConstraintError(error)) throw new DuplicatePagePathError()
+      throw error
+    }
   },
   async remove(input) {
     const page = db.transaction((tx) => {
@@ -290,18 +289,14 @@ export const createSqlitePageWriteRepository = (
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath)).run()
         tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath)).run()
       }
+      tx.delete(pageShares).where(eq(pageShares.path, path)).run()
       forgetPageInBases(tx, pageId)
       tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId)).run()
       tx.delete(pageComments).where(eq(pageComments.pageId, pageId)).run()
       tx.delete(pageCommentAnchors).where(eq(pageCommentAnchors.pageId, pageId)).run()
       tx.delete(pageCommentReplies).where(eq(pageCommentReplies.pageId, pageId)).run()
       tx.delete(pageCommentSources).where(eq(pageCommentSources.pageId, pageId)).run()
-      for (const { id } of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).all()) {
-        tx.delete(pageReviewPeople).where(eq(pageReviewPeople.reviewId, id)).run()
-        tx.delete(pageReviewDecisions).where(eq(pageReviewDecisions.reviewId, id)).run()
-        tx.delete(pageReviewReminders).where(eq(pageReviewReminders.reviewId, id)).run()
-      }
-      tx.delete(pageReviews).where(eq(pageReviews.pageId, pageId)).run()
+      for (const { id } of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).all()) deleteReview(tx, id)
       tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId)).run()
       tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId)).run()
       tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId)).run()
@@ -311,6 +306,28 @@ export const createSqlitePageWriteRepository = (
       else if (!db.$syncAfterWrite) searchIndexer.removePage(pageId)
     })
     if (db.$syncAfterWrite && !externalSearch) searchIndexer.removePage(pageId)
+    await db.$syncAfterWrite?.()
+  },
+  async forgetSpace(key) {
+    // The database compares less exactly than the keys do, so what it finds is compared again.
+    const near = `${key}%`
+    const isInside = (path: string): boolean => spaceKeyOf(path) === key
+    db.transaction((tx) => {
+      const versions = tx.select({ id: pageRevisions.id, path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, near)).all()
+      for (const { id } of versions.filter(({ path }) => isInside(path))) {
+        for (const review of tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, id)).all()) deleteReview(tx, review.id)
+        deleteRevision(tx, id)
+      }
+      for (const { fromPath, toPath } of tx.select().from(pageRedirects).where(or(like(pageRedirects.fromPath, near), like(pageRedirects.toPath, near))).all()) {
+        if (isInside(fromPath) || isInside(toPath)) tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, fromPath)).run()
+      }
+      for (const { token, path } of tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near)).all()) {
+        if (isInside(path)) tx.delete(pageShares).where(eq(pageShares.token, token)).run()
+      }
+      for (const { path } of tx.select({ path: pageAnalytics.path }).from(pageAnalytics).where(like(pageAnalytics.path, near)).all()) {
+        if (isInside(path)) tx.delete(pageAnalytics).where(eq(pageAnalytics.path, path)).run()
+      }
+    })
     await db.$syncAfterWrite?.()
   },
   })

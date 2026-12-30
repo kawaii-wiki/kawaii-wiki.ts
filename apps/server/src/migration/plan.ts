@@ -33,6 +33,8 @@ import type { MigrationTarget } from './target.ts'
 const MAX_PATH = 500
 const NUMBERED_PATHS = 20
 const BROKEN_LINK = 'broken-link'
+/** For pages and files of a space in which an import cannot write. */
+const SPACE_CLOSED = 'space-closed'
 /** The plan leaves an item alone for one of these reasons, although a page of this name is in the wiki. */
 const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken'])
 
@@ -66,7 +68,9 @@ export interface Planner {
 export interface PlannerDeps {
   readonly jobs: Pick<MigrationRepository, 'findItems' | 'isPathTaken'>
   readonly origins: Pick<ContentOriginRepository, 'find'>
-  readonly target: Pick<MigrationTarget, 'pageById' | 'pageByPath' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'>
+  readonly target: Pick<
+    MigrationTarget, 'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
+  >
 }
 
 const leave = (reason: string, message: string | null = null): MigrationItemChanges => ({ action: 'none', reason, message })
@@ -127,7 +131,7 @@ export const createPlanner = (
     if (origin?.kind !== reference.kind) return null
     if (reference.kind === 'asset') return (await target.assetById(origin.targetId))?.url ?? null
     const page = await target.pageById(origin.targetId)
-    return page?.lifecycle === 'active' ? `/${page.path}` : null
+    return page?.lifecycle === 'active' && !await target.hides(page.path) ? `/${page.path}` : null
   }
 
   const addressesOf = async (references: readonly MigrationReference[]): Promise<Map<string, string | null>> => {
@@ -167,7 +171,7 @@ export const createPlanner = (
     return { input: { ...input, path: item.targetPath ?? '' }, hash: sha256Hex(stableJson(defined(input))), issues }
   }
 
-  /** The page this item goes to, or why it goes nowhere. */
+  /** The page this item goes to, or why it goes nowhere. Pages in a personal space are not found, so their owners keep them. */
   const findPlace = async (item: MigrationItemRecord, content: PageContent): Promise<PageRecord | null | MigrationItemChanges> => {
     const origin = await originOf(item.externalId)
     const imported = origin && await target.pageById(origin.targetId)
@@ -192,9 +196,12 @@ export const createPlanner = (
    * deletes whatever has the id of the item.
    */
   const newPageId = async ({ targetId }: MigrationItemRecord): Promise<string> =>
-    await target.pageById(targetId) ? crypto.randomUUID() : targetId
-  const newAsset = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
-    if (!await target.assetById(item.targetId) && !await target.trashedAssetById(item.targetId)) return {}
+    await target.isPageId(targetId) ? crypto.randomUUID() : targetId
+  const newAsset = async (item: MigrationItemRecord, origin: ContentOriginRecord | undefined): Promise<MigrationItemChanges> => {
+    // A file of a personal space is not found, but the origin still names it.
+    const isTaken = origin?.targetId === item.targetId
+      || await target.assetById(item.targetId) || await target.trashedAssetById(item.targetId)
+    if (!isTaken) return {}
     const { filename, mime } = parseJson<StagedAsset>(item.data)
     const targetId = crypto.randomUUID()
     return { targetId, targetPath: target.storageNameFor(targetId, filename, mime) }
@@ -212,7 +219,8 @@ export const createPlanner = (
       }
       const valid = validatePageInput(content.input)
       if (!valid.ok) return { changes: { ...remarks, ...leave('invalid', valid.error.message) }, write: null }
-      const place = await findPlace(item, content)
+      const found = await findPlace(item, content)
+      const place = !isPage(found) || await target.accepts(found?.path ?? item.targetPath ?? '') ? found : leave(SPACE_CLOSED)
       if (!isPage(place)) return { changes: { ...remarks, ...place }, write: null }
       const goal: MigrationItemChanges = place
         ? { action: 'update', targetId: place.id, targetPath: place.path }
@@ -229,9 +237,10 @@ export const createPlanner = (
     async decideAsset(item) {
       if (!item.included) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
       const origin = await originOf(item.externalId)
-      return origin?.targetId === item.targetId && await target.assetById(item.targetId)
-        ? leave('unchanged')
-        : { action: 'create', reason: null, message: null, ...await newAsset(item) }
+      if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return leave('unchanged')
+      const place = pathPrefix || normalizePath(parseJson<StagedAsset>(item.data).folder)
+      if (place && !await target.accepts(place)) return leave(SPACE_CLOSED)
+      return { action: 'create', reason: null, message: null, ...await newAsset(item, origin) }
     },
   }
 }

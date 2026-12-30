@@ -31,18 +31,31 @@ export interface BaseEvent {
   readonly row?: string
 }
 
-export type WikiEvent = PageEvent | BaseEvent
+/** Somebody's access changed. It does not say whose, or where: everyone checks again what they show. */
+export interface AccessEvent {
+  readonly type: 'access:changed'
+}
+
+export type WikiEvent = PageEvent | BaseEvent | AccessEvent
 
 type StoredEvent = Pick<typeof wikiEvents.$inferSelect, 'eventType' | 'action' | 'path' | 'fromPath'>
 
-/** Events of both kinds share the columns of the log. */
-export const toStoredEvent = (event: WikiEvent): StoredEvent => event.type === 'page:changed'
-  ? { eventType: event.type, action: event.action, path: event.path, fromPath: event.from ?? null }
-  : { eventType: event.type, action: 'updated', path: event.base, fromPath: event.row ?? null }
+/** All kinds of events share the columns of the log. */
+export const toStoredEvent = (event: WikiEvent): StoredEvent => {
+  switch (event.type) {
+    case 'page:changed': return { eventType: event.type, action: event.action, path: event.path, fromPath: event.from ?? null }
+    case 'base:changed': return { eventType: event.type, action: 'updated', path: event.base, fromPath: event.row ?? null }
+    case 'access:changed': return { eventType: event.type, action: 'updated', path: '', fromPath: null }
+  }
+}
 
-export const fromStoredEvent = ({ eventType, action, path, fromPath }: StoredEvent): WikiEvent => eventType === 'page:changed'
-  ? { type: eventType, action, path, ...(fromPath ? { from: fromPath } : {}) }
-  : { type: eventType, base: path, ...(fromPath ? { row: fromPath } : {}) }
+export const fromStoredEvent = ({ eventType, action, path, fromPath }: StoredEvent): WikiEvent => {
+  switch (eventType) {
+    case 'page:changed': return { type: eventType, action, path, ...(fromPath ? { from: fromPath } : {}) }
+    case 'base:changed': return { type: eventType, base: path, ...(fromPath ? { row: fromPath } : {}) }
+    case 'access:changed': return { type: eventType }
+  }
+}
 
 export type Listener = (event: WikiEvent) => void
 

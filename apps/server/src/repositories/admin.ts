@@ -14,6 +14,7 @@ export interface AdminHistoryStatsRecord {
 export interface AdminRevisionRecord {
   readonly id: string
   readonly pageId: string
+  readonly path: string
   readonly createdAt: number
 }
 
@@ -76,6 +77,7 @@ export interface AdminGroupMembershipRecord {
 export interface AdminRepository {
   /** True when any admin account exists (active or not) — backs the setup gate. */
   adminExists(): Promise<boolean>
+  /** Without personal spaces, like the history and the pages below. */
   stats(): Promise<AdminStatsRecord>
   historyStats(): Promise<AdminHistoryStatsRecord>
   /** Without the revisions that a review is about. They are never purged. */

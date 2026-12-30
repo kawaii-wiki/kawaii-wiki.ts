@@ -1,4 +1,5 @@
-import { asc, desc, eq, getTableColumns, lt, ne, sql } from 'drizzle-orm'
+import { spaceKeyOf } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, like, lt, ne, or, sql } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { SearchIndexer } from '../../../services/search.ts'
 import type { MysqlDb } from '../client.ts'
@@ -11,18 +12,17 @@ import {
   pageCommentSources,
   pageExternalReviews,
   pageRedirects,
-  pageReviewDecisions,
-  pageReviewPeople,
-  pageReviewReminders,
   pageReviews,
   pageRevisions,
   pages,
+  pageShares,
   pageMetadataRevisions,
   pageTextAuthors,
   searchOutbox,
   users,
 } from '../schema.ts'
-import { forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
+import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
+import { deleteReview, deleteRevision } from './revisions.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -189,17 +189,26 @@ export const createMysqlPageWriteRepository = (
   },
 
   async create(page, revision, asRow) {
+    return (await this.createAll([{ page, revision, asRow }]))[0]
+  },
+
+  async createAll(entries) {
     try {
       const created = await db.transaction(async (tx) => {
-        await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path))
-        await tx.insert(pages).values(page)
-        await insertRevision(tx, revision)
-        if (asRow) await insertBaseRow(tx, asRow)
-        const [row] = await tx.select().from(pages).where(eq(pages.id, page.id)).limit(1)
-        if (row && externalSearch) await enqueueSearchOutbox(tx, row.id, 'index')
-        return row
+        const rows: PageRecord[] = []
+        for (const { page, revision, asRow } of entries) {
+          await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path))
+          await tx.insert(pages).values(page)
+          await insertRevision(tx, revision)
+          if (asRow) await insertBaseRow(tx, asRow)
+          const [row] = await tx.select().from(pages).where(eq(pages.id, page.id)).limit(1)
+          if (!row) continue
+          rows.push(row)
+          if (externalSearch) await enqueueSearchOutbox(tx, row.id, 'index')
+        }
+        return rows
       })
-      if (created && !externalSearch) await searchIndexer.indexPage(created)
+      if (!externalSearch) for (const page of created) await searchIndexer.indexPage(page)
       return created
     } catch (error) {
       if (isUniqueConstraintError(error)) throw new DuplicatePagePathError()
@@ -231,41 +240,45 @@ export const createMysqlPageWriteRepository = (
   },
 
   async move(input) {
-    const pagesToIndex: PageRecord[] = []
-    const page = await db.transaction(async (tx) => {
-      await insertRevision(tx, input.revision)
-      await tx.update(pages)
-        .set({ path: input.newPath, spaceKey: input.spaceKey, updatedAt: input.updatedAt })
-        .where(eq(pages.id, input.pageId))
-      await tx.update(pageComments)
-        .set({ path: input.newPath, updatedAt: input.updatedAt })
-        .where(eq(pageComments.pageId, input.pageId))
-      await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, input.newPath))
-      await tx.update(pageRedirects).set({ toPath: input.newPath }).where(eq(pageRedirects.toPath, input.oldPath))
-      await tx.insert(pageRedirects)
-        .values({ fromPath: input.oldPath, toPath: input.newPath, createdAt: input.updatedAt })
-        .onDuplicateKeyUpdate({ set: { toPath: input.newPath, createdAt: input.updatedAt } })
-      for (const rewritten of input.rewrittenPages) {
-        await insertRevision(tx, rewritten.revision)
-        await tx.update(pages)
-          .set({
-            content: rewritten.content,
-            renderedHtml: rewritten.renderedHtml,
-            toc: rewritten.toc,
-            updatedAt: rewritten.updatedAt,
-          })
-          .where(eq(pages.id, rewritten.pageId))
-        const [updated] = await tx.select().from(pages).where(eq(pages.id, rewritten.pageId)).limit(1)
-        if (updated && externalSearch) await enqueueSearchOutbox(tx, updated.id, 'index')
-        else if (updated) pagesToIndex.push(updated)
-      }
-      const [moved] = await tx.select().from(pages).where(eq(pages.id, input.pageId)).limit(1)
-      if (moved && externalSearch) await enqueueSearchOutbox(tx, moved.id, 'index')
-      else if (moved) pagesToIndex.push(moved)
-      return moved
-    })
-    if (!externalSearch) for (const indexedPage of pagesToIndex) await searchIndexer.indexPage(indexedPage)
-    return page
+    const movedIds = new Set(input.pages.map(({ pageId }) => pageId))
+    const changedIds = new Set([...movedIds, ...input.rewrittenPages.map(({ pageId }) => pageId)])
+    try {
+      const changed = await db.transaction(async (tx) => {
+        for (const { pageId, oldPath, newPath, spaceKey, updatedAt, revision } of input.pages) {
+          await insertRevision(tx, revision)
+          await tx.update(pages).set({ path: newPath, spaceKey, updatedAt }).where(eq(pages.id, pageId))
+          await tx.update(pageComments).set({ path: newPath, updatedAt }).where(eq(pageComments.pageId, pageId))
+          await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, newPath))
+          if (input.leaveRedirects) {
+            await tx.update(pageRedirects).set({ toPath: newPath }).where(eq(pageRedirects.toPath, oldPath))
+            await tx.insert(pageRedirects).values({ fromPath: oldPath, toPath: newPath, createdAt: updatedAt })
+              .onDuplicateKeyUpdate({ set: { toPath: newPath, createdAt: updatedAt } })
+          } else {
+            await tx.delete(pageRedirects).where(or(eq(pageRedirects.toPath, oldPath), eq(pageRedirects.fromPath, oldPath)))
+          }
+          await tx.update(pageShares).set({ revokedAt: updatedAt })
+            .where(and(inArray(pageShares.path, [oldPath, newPath]), isNull(pageShares.revokedAt)))
+        }
+        for (const id of input.endedRows) await endBaseRow(tx, id)
+        for (const { pageId, revision, content, renderedHtml, toc, updatedAt } of input.rewrittenPages) {
+          await insertRevision(tx, revision)
+          await tx.update(pages).set({ content, renderedHtml, toc, updatedAt }).where(eq(pages.id, pageId))
+        }
+        const rows: PageRecord[] = []
+        for (const id of changedIds) {
+          const [page] = await tx.select().from(pages).where(eq(pages.id, id)).limit(1)
+          if (!page) continue
+          rows.push(page)
+          if (externalSearch) await enqueueSearchOutbox(tx, page.id, 'index')
+        }
+        return rows
+      })
+      if (!externalSearch) for (const page of changed) await searchIndexer.indexPage(page)
+      return changed.filter(({ id }) => movedIds.has(id))
+    } catch (error) {
+      if (isUniqueConstraintError(error)) throw new DuplicatePagePathError()
+      throw error
+    }
   },
 
   async remove(input) {
@@ -301,18 +314,14 @@ export const createMysqlPageWriteRepository = (
         await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath))
         await tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath))
       }
+      await tx.delete(pageShares).where(eq(pageShares.path, path))
       await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
       await tx.delete(pageCommentAnchors).where(eq(pageCommentAnchors.pageId, pageId))
       await tx.delete(pageCommentReplies).where(eq(pageCommentReplies.pageId, pageId))
       await tx.delete(pageCommentSources).where(eq(pageCommentSources.pageId, pageId))
-      for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) {
-        await tx.delete(pageReviewPeople).where(eq(pageReviewPeople.reviewId, id))
-        await tx.delete(pageReviewDecisions).where(eq(pageReviewDecisions.reviewId, id))
-        await tx.delete(pageReviewReminders).where(eq(pageReviewReminders.reviewId, id))
-      }
-      await tx.delete(pageReviews).where(eq(pageReviews.pageId, pageId))
+      for (const { id } of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId))) await deleteReview(tx, id)
       await tx.delete(pageExternalReviews).where(eq(pageExternalReviews.pageId, pageId))
       await tx.delete(pageTextAuthors).where(eq(pageTextAuthors.pageId, pageId))
       await tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId))
@@ -321,6 +330,27 @@ export const createMysqlPageWriteRepository = (
       if (externalSearch) await enqueueSearchOutbox(tx, pageId, 'delete')
     })
     if (!externalSearch) await searchIndexer.removePage(pageId)
+  },
+  async forgetSpace(key) {
+    // The database compares less exactly than the keys do, so what it finds is compared again.
+    const near = `${key}%`
+    const isInside = (path: string): boolean => spaceKeyOf(path) === key
+    await db.transaction(async (tx) => {
+      const versions = await tx.select({ id: pageRevisions.id, path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, near))
+      for (const { id } of versions.filter(({ path }) => isInside(path))) {
+        for (const review of await tx.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.revisionId, id))) await deleteReview(tx, review.id)
+        await deleteRevision(tx, id)
+      }
+      for (const { fromPath, toPath } of await tx.select().from(pageRedirects).where(or(like(pageRedirects.fromPath, near), like(pageRedirects.toPath, near)))) {
+        if (isInside(fromPath) || isInside(toPath)) await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, fromPath))
+      }
+      for (const { token, path } of await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near))) {
+        if (isInside(path)) await tx.delete(pageShares).where(eq(pageShares.token, token))
+      }
+      for (const { path } of await tx.select({ path: pageAnalytics.path }).from(pageAnalytics).where(like(pageAnalytics.path, near))) {
+        if (isInside(path)) await tx.delete(pageAnalytics).where(eq(pageAnalytics.path, path))
+      }
+    })
   },
   }
 }

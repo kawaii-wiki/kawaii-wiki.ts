@@ -66,7 +66,7 @@ export const inventory = (
   }
   all.push({
     severity: 'warning', code: 'space-permissions',
-    message: 'Permissions of spaces are not copied: everyone who may read this wiki can read the imported pages.',
+    message: 'Permissions of spaces are not copied: who may read the imported pages is decided by where in this wiki they go.',
   })
   return { ...source, ...counted, findings: all }
 }

@@ -14,6 +14,7 @@ import { createAttachmentSearch } from './attachment-search.ts'
 import { createAttachmentTextService, type AttachmentTextService } from './attachment-texts.ts'
 import { createAdminService, type AdminService } from './admin.ts'
 import { createBaseBackupService, type BaseBackupService } from './base-backup.ts'
+import { rowsPartedBy } from './base-rows.ts'
 import { createBaseService, type BaseChange, type BaseService } from './bases.ts'
 import { followEdit } from './comment-anchors.ts'
 import { createCommentService, type CommentService } from './comments.ts'
@@ -37,6 +38,8 @@ import { createMentionService, type MentionService } from './mentions.ts'
 import { createNotificationService, type NotificationService } from './notifications.ts'
 import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
 import { createReviewService, type ReviewService } from './reviews.ts'
+import { createSpaceService, type SpaceService } from './spaces.ts'
+import { createPageMoveService, type PageMoveService } from './page-moves.ts'
 import {
   createWebhookService,
   type WebhookFetcher,
@@ -97,6 +100,8 @@ export interface Services {
   readonly notifications: NotificationService
   readonly reviews: ReviewService
   readonly reviewReminders: ReviewReminderService
+  readonly spaces: SpaceService
+  readonly pageMoves: PageMoveService
   readonly mentions: MentionService
   /** Lightweight, schema-free database connectivity probe for health checks. */
   readonly ping: () => Promise<void>
@@ -142,7 +147,7 @@ export const createServiceLayer = (
   options: ServiceOptions = {},
 ): Services => {
   const { repositories, pageWrites, searchIndexer } = data
-  const authz = createAuthzService(repositories.authz)
+  const authz = createAuthzService(repositories.authz, repositories.spaces)
   const auth = options.auth ?? defaultAuth
   const assetUpload = options.assetUpload ?? defaultAssetUpload
   const readsAttachments = options.attachmentText?.enabled ?? true
@@ -199,6 +204,9 @@ export const createServiceLayer = (
   const pageService = createPageService(repositories.pageReads, pageWrites, {
     renderMarkdown: (content) => rendererForSettings().renderMarkdown(content),
     defaultLocale: () => settings.public().defaultLocale,
+    hides: authz.hides,
+    policy: authz.policy,
+    partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
     // The page is saved by now. An anchor that did not follow is still found by its words when it is read.
     onTextChange: (edit) => followEdit(repositories.comments, edit).catch((error: unknown) => {
       options.logger?.warn({ type: 'comments', action: 'follow_failed', pageId: edit.pageId, error: error instanceof Error ? error.message : String(error) })
@@ -208,6 +216,16 @@ export const createServiceLayer = (
     authz,
     pages: pageService,
     privateWiki: () => settings.public().privateWiki,
+  })
+  const spaces = createSpaceService({
+    repository: repositories.spaces,
+    users: repositories.admin,
+    groups: repositories.authz,
+    authz,
+    listPages: () => pageService.list(),
+    access: pageAccess,
+    homePath: () => settings.public().homePath,
+    personalSpaces: () => settings.public().personalSpaces,
   })
   const mentions = createMentionService({ users: repositories.admin, authz, access: pageAccess, pages: repositories.pageReads })
   const reviewPeople = { users: repositories.admin, groups: repositories.authz, authz, access: pageAccess }
@@ -219,8 +237,10 @@ export const createServiceLayer = (
     searchIndexer,
     texts: repositories.assetTexts,
     canSeePage: pageAccess.canSee,
+    authz,
   })
   const users = createUserService(repositories.users)
+  const shares = createPageShareService(repositories.pageShares, spaces)
   return {
     pages: pageService,
     pageAccess,
@@ -248,7 +268,7 @@ export const createServiceLayer = (
     assets,
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),
     admin: createAdminService(repositories.admin, authz),
-    comments: createCommentService({ comments: repositories.comments, pages: pageService, access: pageAccess, mentions, searchIndexer }),
+    comments: createCommentService({ comments: repositories.comments, pages: pageService, access: pageAccess, authz, mentions, searchIndexer }),
     mentions,
     analytics: createAnalyticsService(repositories.analytics),
     settings,
@@ -256,7 +276,7 @@ export const createServiceLayer = (
     authProviders,
     oidc: createOidcService(repositories.oidcStates, repositories.authAccounts, repositories.users, auth, authz),
     passkeys: createPasskeyService(repositories.passkeys, repositories.users, auth),
-    shares: createPageShareService(repositories.pageShares),
+    shares,
     templates: createPageTemplateService(repositories.pageTemplates),
     preferences: createUserPreferenceService(repositories.userPreferences),
     linkPreviews: createLinkPreviewService(repositories.linkPreviews, {
@@ -288,9 +308,19 @@ export const createServiceLayer = (
       allowPrivateTargets: options.allowPrivateWebhookTargets,
       policy: options.webhookPolicy,
       pageService,
+      automationPrincipal: () => authz.systemPrincipal('automation'),
       },
     ),
+    spaces,
+    pageMoves: createPageMoveService({
+      pages: pageService,
+      access: pageAccess,
+      shares,
+      users: repositories.admin,
+      authz,
+      spaces,
+    }),
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, MentionService, WebhookService, WebhookFetcher, WebhookHostnameResolver }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver, MentionService }

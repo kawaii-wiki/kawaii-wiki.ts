@@ -12,11 +12,13 @@ import DialogHost from '@/components/DialogHost.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import { useI18n } from '@/lib/i18n'
 import AppIcon from '@/components/AppIcon.vue'
 
 const auth = useAuth()
 const pages = usePages()
+const spaces = useSpaces()
 const route = useRoute()
 const shelllessLayout = computed(() => route.name === 'shared' || route.name === 'setup')
 const adminLayout = computed(() => route.name === 'admin')
@@ -28,7 +30,9 @@ const desktopSidebarOpen = ref(typeof window === 'undefined' || !window.localSto
 const { t } = useI18n()
 
 const refreshPagesForWikiLayout = (): void => {
-  if (!shelllessLayout.value) void pages.refresh()
+  if (shelllessLayout.value) return
+  void pages.refresh()
+  void spaces.refresh()
 }
 
 const openMobileNavigation = (): void => {
@@ -47,7 +51,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('open-mobile-navigation', openMobileNavigation)
 })
-watch(shelllessLayout, refreshPagesForWikiLayout)
+watch([shelllessLayout, () => auth.user?.id], refreshPagesForWikiLayout)
 watch(() => route.fullPath, () => {
   mobileNavOpen.value = false
 })
@@ -70,18 +74,18 @@ watch(() => route.path, async () => {
     <DrawerSheet v-if="!shelllessLayout" v-model:open="mobileNavOpen" :title="t('pages')">
       <div class="mb-3 flex items-center justify-between gap-2">
         <div class="text-xs uppercase tracking-wide text-[var(--c-text-muted)] font-semibold">{{ t('pages') }}</div>
-        <RouterLink v-if="auth.canEdit" to="/_new" class="btn-ghost gap-1 px-2 py-1 text-xs">
+        <RouterLink v-if="spaces.canEditSomewhere" to="/_new" class="btn-ghost gap-1 px-2 py-1 text-xs">
           <AppIcon name="plus" :size="14" />{{ t('newPage') }}
         </RouterLink>
       </div>
-      <PageTree v-if="pages.list.length" :pages="pages.list" />
+      <PageTree v-if="pages.list.length || spaces.list.length" :pages="pages.list" />
       <EmptyState
         v-else
         :title="t('noPagesYet')"
         :message="t('createFirstPage')"
       >
         <template #actions>
-          <RouterLink v-if="auth.canEdit" to="/_new" class="btn-primary">{{ t('newPage') }}</RouterLink>
+          <RouterLink v-if="spaces.canEditSomewhere" to="/_new" class="btn-primary">{{ t('newPage') }}</RouterLink>
           <RouterLink v-else to="/_login" class="btn-ghost">{{ t('signIn') }}</RouterLink>
         </template>
       </EmptyState>
@@ -104,7 +108,7 @@ watch(() => route.path, async () => {
             <AppIcon name="book" :size="14" />{{ t('pages') }}
           </div>
           <div class="flex items-center gap-1">
-            <RouterLink v-if="desktopSidebarOpen && auth.canEdit" to="/_new" class="btn-ghost gap-1 px-2 py-1 text-xs">
+            <RouterLink v-if="desktopSidebarOpen && spaces.canEditSomewhere" to="/_new" class="btn-ghost gap-1 px-2 py-1 text-xs">
               <AppIcon name="plus" :size="14" />{{ t('newPage') }}
             </RouterLink>
             <button
@@ -119,14 +123,14 @@ watch(() => route.path, async () => {
             </button>
           </div>
         </div>
-        <PageTree v-if="desktopSidebarOpen && pages.list.length" :pages="pages.list" />
+        <PageTree v-if="desktopSidebarOpen && (pages.list.length || spaces.list.length)" :pages="pages.list" />
         <EmptyState
           v-else-if="desktopSidebarOpen"
           :title="t('noPagesYet')"
           :message="t('createFirstPage')"
         >
           <template #actions>
-            <RouterLink v-if="auth.canEdit" to="/_new" class="btn-primary">{{ t('newPage') }}</RouterLink>
+            <RouterLink v-if="spaces.canEditSomewhere" to="/_new" class="btn-primary">{{ t('newPage') }}</RouterLink>
             <RouterLink v-else to="/_login" class="btn-ghost">{{ t('signIn') }}</RouterLink>
           </template>
         </EmptyState>

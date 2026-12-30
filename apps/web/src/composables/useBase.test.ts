@@ -7,11 +7,12 @@ import { type BaseSource, type BaseState, useBase } from './useBase'
 const bases = vi.hoisted(() => ({
   get: vi.fn(), view: vi.fn(), query: vi.fn(), updateRow: vi.fn(), addRow: vi.fn(), releaseRow: vi.fn(), updateView: vi.fn(), addView: vi.fn(), removeView: vi.fn(),
 }))
-const news = vi.hoisted(() => ({ base: null as ((event: object) => void) | null, page: null as ((event: object) => void) | null, stopped: 0 }))
+const news = vi.hoisted(() => ({ access: null as (() => void) | null, base: null as ((event: object) => void) | null, page: null as ((event: object) => void) | null, stopped: 0 }))
 const toast = vi.hoisted(() => ({ error: vi.fn(), show: vi.fn() }))
 const pages = vi.hoisted(() => ({ getPage: vi.fn(), updatePage: vi.fn() }))
 vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/lib/api')>(), Api: { bases, getPage: pages.getPage, updatePage: pages.updatePage, deletePage: vi.fn() } }))
 vi.mock('@/lib/realtime', () => ({
+  onAccessChange: (listener: () => void) => { news.access = listener; return () => { news.stopped += 1 } },
   onBaseEvent: (listener: (event: object) => void) => { news.base = listener; return () => { news.stopped += 1 } },
   onWikiEvent: (listener: (event: object) => void) => { news.page = listener; return () => { news.stopped += 1 } },
 }))
@@ -154,6 +155,15 @@ describe('useBase', () => {
     expect(bases.query).toHaveBeenCalledOnce()
   })
 
+  test('a change of who may see what reads the Base again', async () => {
+    const { state } = await open()
+    bases.view.mockRejectedValue(new ApiClientError('No Base', 'not_found', 404))
+    bases.get.mockRejectedValue(new ApiClientError('No Base', 'not_found', 404))
+    news.access!()
+    await later(1_000)
+    expect(state.missing.value).toBe(true)
+  })
+
   test('an older answer does not replace a newer one', async () => {
     const { state } = await open()
     const answers: ((value: BaseQueryAnswer) => void)[] = []
@@ -238,6 +248,6 @@ describe('useBase', () => {
   test('stops listening when it is gone', async () => {
     const { wrapper } = await open()
     wrapper.unmount()
-    expect(news.stopped).toBe(2)
+    expect(news.stopped).toBe(3)
   })
 })

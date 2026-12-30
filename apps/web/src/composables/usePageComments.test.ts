@@ -45,7 +45,7 @@ describe('unsent comments', () => {
   })
 
   test('are not asked for where a rule hides the comments', async () => {
-    const policy = { mode: 'authenticated', visible: false, writable: true, groupKey: null, manageable: false } as const
+    const policy = { mode: 'authenticated', visible: false, writable: true, groupKey: null, manageable: false, archived: false } as const
     vi.mocked(Api.comments).mockResolvedValue({ comments: [], policy })
     const { comments } = openView(ref('docs/hidden'))
     await vi.waitFor(() => expect(comments.loadedPath.value).toBe('docs/hidden'))

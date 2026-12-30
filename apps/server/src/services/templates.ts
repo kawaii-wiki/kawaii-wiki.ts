@@ -2,7 +2,9 @@ import {
   type AppError,
   type PageStatus,
   type Principal,
+  canOnSite,
   err,
+  forbidden,
   isPageStatus,
   normalizeLabels,
   normalizeLocale,
@@ -121,12 +123,15 @@ const toView = (row: StoredPageTemplate): PageTemplateView => ({
 })
 
 export const createPageTemplateService = (repository: PageTemplateRepository): PageTemplateService => {
-  const requireEditor = (principal: Principal | null): Result<true, AppError> =>
+  // Templates are shared by the whole site. People who only write in some spaces can use them.
+  const requireReader = (principal: Principal | null): Result<true, AppError> =>
     requirePermission(principal, 'page:create')
+  const requireEditor = (principal: Principal | null): Result<true, AppError> =>
+    canOnSite(principal, 'page:create') ? ok(true) : err(forbidden())
 
   return {
     async list(principal) {
-      const allowed = requireEditor(principal)
+      const allowed = requireReader(principal)
       if (!allowed.ok) return allowed
       return ok((await repository.list()).map(toView))
     },

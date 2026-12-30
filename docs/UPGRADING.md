@@ -33,6 +33,29 @@ meanwhile; Admin → Attachment text shows how many files are waiting. See
 [Text of attachments](CONFIGURATION.md#text-of-attachments) for its memory use and
 how to switch it off.
 
+### Spaces
+
+The version with [spaces](SPACES.md) adds two empty tables at startup and leaves
+the pages, their addresses, and their `spaceKey` as they are. The first path parts
+that you use become spaces that are open to the site and have no members, so
+everybody can read and edit what they could before.
+Access changes only when somebody sets up a space. The one exception for
+`spaceKey`: SQLite pages from before that field existed had `main` there and now
+get the first part of their path.
+
+- Personal spaces are off after an upgrade. Turn them on under **Spaces** in the
+  administration.
+- A public link stops working if another page has come to its path since somebody
+  made it, or if its page was moved away and back. Until now, such a link opened
+  whatever page was there. Make a new link where one is still needed.
+- A site export contains the spaces with members and settings, but personal spaces
+  only if you choose so. A database backup contains everything.
+- An older version does not know about spaces: it would show the pages of
+  members-only and personal spaces to everybody who can read the wiki. Do not start
+  one on the upgraded database, not even together with the new version for a
+  moment, once such a space exists. Restore the backup instead, as described under
+  [Rollback](#rollback).
+
 ## Backup and restore matrix
 
 Keep database and asset backups from the same maintenance window. A Git content

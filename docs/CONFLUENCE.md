@@ -25,9 +25,10 @@ backups there. This wiki does not read CSV backups.
 
 ## Before you start
 
-- Permissions of spaces are not copied. Everyone who may read the wiki can read
-  the imported pages. Set page rules for the target folder
-  first when that is too wide.
+- Permissions of spaces are not copied. Who may read the imported pages is
+  decided by this wiki, for the folder you import into. When everyone is too
+  wide, prepare a members-only [space](MIGRATION.md#spaces) or page rules for
+  that folder first.
 - Restricted pages, and the pages below them, are held back until an
   administrator includes them one by one. So are their files. When the
   restrictions of a page or of anything above it cannot be read, it counts as

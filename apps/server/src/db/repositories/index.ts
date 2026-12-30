@@ -28,6 +28,7 @@ import { createSqliteSettingsRepository } from './settings.ts'
 import { createSqliteBaseRepository } from './bases.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
 import { createSqliteReviewRepository } from './reviews.ts'
+import { createSqliteSpaceRepository } from './spaces.ts'
 
 /**
  * Repository composition boundary for the active database driver.
@@ -64,4 +65,5 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   pageReads: createSqlitePageReadRepository(db),
   bases: createSqliteBaseRepository(db),
   reviews: createSqliteReviewRepository(db),
+  spaces: createSqliteSpaceRepository(db),
 })

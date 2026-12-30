@@ -125,7 +125,7 @@ export const createCommentRoutes = ({
         async ({ params, services, principal }) => {
           const result = unwrap(await services.comments.remove(params.id, principal))
           emitPageChanged('updated', result.path)
-          audit(logger, 'comment.delete', { userId: principal?.id ?? null, commentId: result.id })
+          audit(logger, 'comment.delete', { userId: principal?.id ?? null, path: result.path, commentId: result.id })
           await publishAutomation({
             type: 'comment.deleted',
             actorId: principal?.id ?? null,

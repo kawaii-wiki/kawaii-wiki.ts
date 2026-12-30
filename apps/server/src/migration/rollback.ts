@@ -5,7 +5,6 @@
 import type { AppError, Principal } from '@kawaii-wiki/core'
 import type { MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
-import { normalizeAssetFolder } from '../services/assets.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { Planner } from './plan.ts'
@@ -111,7 +110,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     }
     if (asset) {
       const { filename, folder } = parseJson<StagedAsset>(start.data)
-      if (asset.filename !== filename || asset.folder !== normalizeAssetFolder(folder)) return void await work.change(start, keep('changed-here'))
+      if (asset.filename !== filename || !await target.isInFolder(asset, folder)) return void await work.change(start, keep('changed-here'))
       if (await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)) return void await work.change(start, keep('in-use'))
     }
     const item = await work.change(start, { state: 'withdrawing' })

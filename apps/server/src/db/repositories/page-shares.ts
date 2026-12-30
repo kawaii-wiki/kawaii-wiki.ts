@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import { isUniqueConstraintError } from '../errors.ts'
-import { pageShares, pages } from '../schema.ts'
+import { pageRevisions, pageShares, pages } from '../schema.ts'
 import {
   DuplicatePageShareTokenError,
   type PageShareRepository,
@@ -48,5 +48,15 @@ export const createSqlitePageShareRepository = (db: DB): PageShareRepository => 
       }
       return share
     })
+  },
+
+  async revokeForPath(path, revokedAt) {
+    db.update(pageShares).set({ revokedAt }).where(and(eq(pageShares.path, path), isNull(pageShares.revokedAt))).run()
+  },
+
+  async hasMovedSince(pageId, since) {
+    return db.select({ id: pageRevisions.id }).from(pageRevisions)
+      .where(and(eq(pageRevisions.pageId, pageId), eq(pageRevisions.action, 'moved'), gt(pageRevisions.createdAt, since)))
+      .limit(1).get() !== undefined
   },
 })
