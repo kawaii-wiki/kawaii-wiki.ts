@@ -264,6 +264,15 @@ export const ja: LocaleServerErrors = {
   'This value contains a credential. Enter it in the field for credentials.': '認証情報が含まれています。認証情報の欄に入力してください。',
   'This wiki does not know that earlier import any more': '選んだインポートの記録がこのWikiにありません。再読み込みしてから、選び直してください。',
   'Unknown kind of source': 'インポート元の種類が正しくありません。',
+  'Enter the address of Confluence, such as https://example.atlassian.net': 'Confluence のアドレスを入力してください（例: https://example.atlassian.net）',
+  'Enter the user name': 'ユーザー名を入力してください',
+  'The address of Confluence Cloud must start with https://': 'Confluence Cloud のアドレスは https:// で始めてください',
+  'Enter the email address that the API token belongs to': 'API トークンを発行したメールアドレスを入力してください',
+  'Enter the cloud ID of the site': 'サイトのクラウド ID を入力してください',
+  'Enter at most 20 types of app content': 'アプリのコンテンツ種類は 20 個まで入力できます',
+  'Enter the keys of the spaces, such as DOCS, separated by commas': 'スペースキーをコンマ区切りで入力してください（例: DOCS）',
+  'Enter the key of at least one space': 'スペースキーを 1 つ以上入力してください',
+  'The address of Jira must start with http:// or https://': 'Jira のアドレスは http:// か https:// で始めてください',
 
   'Request body could not be read': '送信した内容を読み取れませんでした。もう一度試してください。',
 }

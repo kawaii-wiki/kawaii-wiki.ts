@@ -93,7 +93,7 @@ const codeMacro: Handler = (macro, context) => {
   const content = macro.plain ?? toInlines(macro.rich?.() ?? []).map((part) => (part.t === 'text' ? part.v : '')).join('')
   if (macro.inLine) return [code(content)]
   if (value(macro, 'linenumbers') === 'true' || value(macro, 'collapse') === 'true') {
-    context.notes.issue('info', 'format-dropped', 'Line numbers and folding of code blocks are not kept.', macro.at)
+    context.notes.issue('info', 'code-options-dropped', 'Line numbers and folding of code blocks are not kept.', macro.at)
   }
   const block: Block = { t: 'code', language: macro.name === 'noformat' ? '' : languageOf(value(macro, 'language')), text: content }
   return title ? [paragraph([strong([text(title)])]), block] : [block]
@@ -201,7 +201,7 @@ const widget: Handler = (macro, context) => {
 }
 
 const active: Handler = (macro, context) => {
-  context.notes.issue('unsupported', 'active-content', `The macro “${macro.name}” runs its own code. It is kept as text and not run.`, macro.at)
+  context.notes.issue('unsupported', 'macro-active', `The macro “${macro.name}” runs its own code. It is kept as text and not run.`, macro.at)
   return placeholder(macro, context)
 }
 
@@ -209,7 +209,7 @@ const frame: Handler = (macro, context) => {
   const param = macro.params.get('src') ?? macro.params.get('')
   const url = safeUrl(param?.url ?? param?.value ?? '')
   if (!url) return active(macro, context)
-  context.notes.issue('lossy', 'active-content', 'An embedded frame became a link.', macro.at)
+  context.notes.issue('lossy', 'frame-linked', 'An embedded frame became a link.', macro.at)
   return [link(url, [text(url)])]
 }
 

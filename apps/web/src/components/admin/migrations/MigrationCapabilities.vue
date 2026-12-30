@@ -13,7 +13,7 @@ const { t } = useI18n()
     <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
       <tr>
         <th class="py-1.5 pr-3 font-medium" scope="col">{{ t('migrationFeature') }}</th>
-        <th class="py-1.5 font-medium" scope="col">{{ t('migrationSupport') }}</th>
+        <th class="whitespace-nowrap py-1.5 font-medium" scope="col">{{ t('migrationSupport') }}</th>
       </tr>
     </thead>
     <tbody>

@@ -8,20 +8,58 @@ import { localizeServerError } from '@/lib/serverErrors'
 
 type Texts = Readonly<Record<string, MessageKey>>
 
-const textFrom = (texts: Texts, name: string): string | null => {
+const textFrom = (texts: Texts, name: string, values?: Readonly<Record<string, string>>): string | null => {
   const key = Object.hasOwn(texts, name) ? texts[name] : undefined
-  return key ? t(key) : null
+  return key ? t(key, values) : null
 }
+
+/** What a sentence of the server names, such as a macro or a file, so that ours can name it too. */
+const namedIn = (message: string): string => /“(.*?)”/s.exec(message)?.[1] ?? /: (.*)$/s.exec(message)?.[1] ?? ''
 
 /** The kinds of sources, by the id of their adapter. */
 const sources: Texts = {
   'markdown-zip': 'migrationSourceMarkdownZip',
+  'confluence-cloud': 'migrationSourceConfluenceCloud',
+  'confluence-datacenter': 'migrationSourceConfluenceDataCenter',
+  'confluence-xml': 'migrationSourceConfluenceXml',
+  'confluence-html': 'migrationSourceConfluenceHtml',
 }
 const sourceHints: Texts = {
   'markdown-zip': 'migrationSourceMarkdownZipHint',
+  'confluence-cloud': 'migrationSourceConfluenceCloudHint',
+  'confluence-datacenter': 'migrationSourceConfluenceDataCenterHint',
+  'confluence-xml': 'migrationSourceConfluenceXmlHint',
+  'confluence-html': 'migrationSourceConfluenceHtmlHint',
 }
 /** What an administrator enters or chooses, as `adapter.field` and `adapter.field.choice`. */
-const fields: Texts = {}
+const fields: Texts = {
+  'confluence-cloud.baseUrl': 'migrationFieldConfluenceAddress',
+  'confluence-cloud.spaces': 'migrationFieldSpaceKeys',
+  'confluence-cloud.auth': 'migrationFieldSignIn',
+  'confluence-cloud.jiraUrl': 'migrationFieldJiraUrl',
+  'confluence-cloud.auth.api-token': 'migrationFieldApiToken',
+  'confluence-cloud.auth.bearer': 'migrationFieldOauthToken',
+  'confluence-cloud.email': 'migrationFieldTokenEmail',
+  'confluence-cloud.cloudId': 'migrationFieldCloudId',
+  'confluence-cloud.token': 'migrationFieldToken',
+  'confluence-cloud.bodyFormat': 'migrationFieldBodyFormat',
+  'confluence-cloud.bodyFormat.storage': 'migrationFieldStorageFormat',
+  'confluence-cloud.bodyFormat.atlas_doc_format': 'migrationFieldAdf',
+  'confluence-cloud.customContentTypes': 'migrationFieldCustomContent',
+  'confluence-datacenter.baseUrl': 'migrationFieldConfluenceAddress',
+  'confluence-datacenter.spaces': 'migrationFieldSpaceKeys',
+  'confluence-datacenter.auth': 'migrationFieldSignIn',
+  'confluence-datacenter.allowUntested': 'migrationFieldAllowUntested',
+  'confluence-datacenter.jiraUrl': 'migrationFieldJiraUrl',
+  'confluence-datacenter.auth.token': 'migrationFieldPat',
+  'confluence-datacenter.auth.basic': 'migrationFieldPassword',
+  'confluence-datacenter.username': 'migrationFieldUsername',
+  'confluence-datacenter.token': 'migrationFieldTokenOrPassword',
+  'confluence-xml.spaces': 'migrationFieldSpaceKeysOptional',
+  'confluence-xml.jiraUrl': 'migrationFieldJiraUrl',
+  'confluence-xml.allowUntested': 'migrationFieldAllowUntested',
+  'confluence-html.jiraUrl': 'migrationFieldJiraUrl',
+}
 
 const features: Texts = {
   text: 'migrationFeatureText',
@@ -34,6 +72,12 @@ const features: Texts = {
   authors: 'migrationFeatureAuthors',
   history: 'migrationFeatureHistory',
   comments: 'migrationFeatureComments',
+  macros: 'migrationFeatureMacros',
+  blogs: 'migrationFeatureBlogs',
+  restrictions: 'migrationFeatureRestrictions',
+  details: 'migrationFeatureDetails',
+  'comment-count': 'migrationFeatureCommentCount',
+  whiteboards: 'migrationFeatureWhiteboards',
 }
 
 const remarks: Texts = {
@@ -77,6 +121,80 @@ const remarks: Texts = {
   'links-ignored': 'migrationWhyLinksIgnored',
   'manifest-too-large': 'migrationWhyManifest',
   'manifest-unreadable': 'migrationWhyManifest',
+  // Confluence
+  'nothing-to-import': 'migrationWhyNothingToImport',
+  'restricted-pages': 'migrationWhyRestrictedPages',
+  'space-permissions': 'migrationWhySpacePermissions',
+  'space-missing': 'migrationWhySpaceMissing',
+  'version-old': 'migrationWhyVersionOld',
+  'version-untested': 'migrationWhyVersionUntested',
+  'version-unsupported': 'migrationWhyVersionUnsupported',
+  'xml-cloud-deprecated': 'migrationWhyXmlCloud',
+  'api-deprecated': 'migrationWhyApiDeprecated',
+  'api-capability': 'migrationWhyApiCloud',
+  'paging-cursor': 'migrationWhyPagingCursor',
+  'paging-position': 'migrationWhyPagingPosition',
+  'restrictions-unknown': 'migrationWhyRestrictionsUnknown',
+  'folder-restrictions': 'migrationWhyFolderRestrictions',
+  'history-skipped': 'migrationWhyHistorySkipped',
+  'comments-skipped': 'migrationWhyCommentsSkipped',
+  'drafts-skipped': 'migrationWhyDraftsSkipped',
+  'trashed-skipped': 'migrationWhyTrashedSkipped',
+  'app-content': 'migrationWhyAppContent',
+  'files-missing': 'migrationWhyFilesMissing',
+  'files-orphaned': 'migrationWhyFilesOrphaned',
+  'html-export-limits': 'migrationWhyHtmlLimits',
+  'csv-backup': 'migrationWhyCsvBackup',
+  'not-confluence-export': 'migrationWhyNotConfluence',
+  'source-unauthorized': 'migrationWhyUnauthorized',
+  'source-forbidden': 'migrationWhyForbiddenSource',
+  'source-not-found': 'migrationWhyNotFound',
+  'api-removed': 'migrationWhyApiRemoved',
+  'api-unknown': 'migrationWhyApiUnknown',
+  'too-complex': 'migrationWhyTooComplex',
+  'page-content': 'migrationWhyPageContent',
+  'adf-unreadable': 'migrationWhyAdfUnreadable',
+  'adf-version': 'migrationWhyAdfVersion',
+  'wiki-markup': 'migrationWhyWikiMarkup',
+  'body-type': 'migrationWhyBodyType',
+  'confluence-whiteboard': 'migrationWhyWhiteboard',
+  'confluence-database': 'migrationWhyDatabase',
+  'confluence-embed': 'migrationWhySmartLink',
+  'confluence-custom': 'migrationWhyCustomContent',
+  'macro-unknown': 'migrationWhyMacroUnknown',
+  'macro-dynamic': 'migrationWhyMacroDynamic',
+  'macro-static': 'migrationWhyMacroStatic',
+  'macro-source-cut': 'migrationWhyMacroCut',
+  'macro-active': 'migrationWhyMacroActive',
+  'active-content': 'migrationWhyActiveContent',
+  'frame-linked': 'migrationWhyFrameLinked',
+  'node-unknown': 'migrationWhyNodeUnknown',
+  'element-unknown': 'migrationWhyElementUnknown',
+  'format-unknown': 'migrationWhyFormatUnknown',
+  'format-dropped': 'migrationWhyFormatDropped',
+  'code-options-dropped': 'migrationWhyCodeOptions',
+  'status-colour': 'migrationWhyStatusColour',
+  'anchor-dropped': 'migrationWhyAnchorDropped',
+  'toc-moved': 'migrationWhyTocMoved',
+  'expand-open': 'migrationWhyExpandOpen',
+  'excerpt-shown': 'migrationWhyExcerptShown',
+  'include-linked': 'migrationWhyIncludeLinked',
+  'preview-linked': 'migrationWhyPreviewLinked',
+  'list-cut': 'migrationWhyListCut',
+  'recent-all': 'migrationWhyRecentAll',
+  'jira-link-missing': 'migrationWhyJiraMissing',
+  'link-broken': 'migrationWhyLinkText',
+  'link-unsafe': 'migrationWhyLinkUnsafe',
+  'file-missing': 'migrationWhyFileUnavailable',
+  'image-size': 'migrationWhyImageSize',
+  'mention-unnamed': 'migrationWhyMentionUnnamed',
+  'placeholder-dropped': 'migrationWhyPlaceholder',
+  'decisions-listed': 'migrationWhyDecisions',
+  'synced-copied': 'migrationWhySynced',
+  'table-cells-merged': 'migrationWhyCellsMerged',
+  'table-cell-flattened': 'migrationWhyCellFlattened',
+  'layout-flattened': 'migrationWhyLayoutFlattened',
+  'too-deep': 'migrationWhyTooDeep',
   // Why a job stopped
   'archive-damaged': 'migrationWhyDamaged',
   'not-an-archive': 'migrationWhyNotAnArchive',
@@ -170,6 +288,6 @@ export const migrationRemark = ({ code, message, position }: {
   readonly message?: string | null
   readonly position?: string
 }): string => {
-  const text = textFrom(remarks, code ?? '') ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
+  const text = textFrom(remarks, code ?? '', { name: namedIn(message ?? '') }) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
   return position && !text.includes(position) ? `${text} (${position})` : text
 }

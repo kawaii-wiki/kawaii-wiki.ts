@@ -303,8 +303,10 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
     { severity: 'info', code: 'history-skipped', message: 'Only the current version of each page is imported.' },
     { severity: 'info', code: 'comments-skipped', message: 'Comments are counted in the report and not imported.' },
     {
-      severity: 'info', code: 'api-capability',
-      message: site.listings.every(({ type }) => type === null) ? 'The server lists content by cursor.' : 'The server lists content by position only.',
+      severity: 'info',
+      ...(site.listings.every(({ type }) => type === null)
+        ? { code: 'paging-cursor', message: 'The server lists content by cursor.' }
+        : { code: 'paging-position', message: 'The server lists content by position only.' }),
     },
   ]
   return inventory({ pages, assets, unsupported, bytes }, limits, findings, restricted, {

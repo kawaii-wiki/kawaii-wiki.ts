@@ -229,7 +229,7 @@ const readExport = async (context: Context): Promise<Export> => {
         fileId: file.path,
         size: sizes.get(`${prefix}${file.path}`),
         load: async (maxBytes: number) => {
-          if (!archive.has(`${prefix}${file.path}`)) throw new MigrationSourceError('file-missing', 'The export does not contain this file.')
+          if (!archive.has(`${prefix}${file.path}`)) throw new MigrationSourceError('missing-file', 'The export does not contain this file.')
           return await archive.bytes(`${prefix}${file.path}`, maxBytes)
         },
       })))

@@ -57,7 +57,7 @@ export const inventory = (
 ): MigrationInventory => {
   const all: MigrationFinding[] = [...findings]
   const total = counted.pages + counted.assets + counted.unsupported
-  if (!counted.pages) all.push({ severity: 'blocker', code: 'no-pages', message: 'There is no page to import.' })
+  if (!counted.pages) all.push({ severity: 'blocker', code: 'nothing-to-import', message: 'There is no page to import.' })
   if (total > limits.items) {
     all.push({ severity: 'blocker', code: 'too-many-items', message: `The source has more than ${limits.items} pages and files. Import fewer spaces at a time.`, count: total })
   }

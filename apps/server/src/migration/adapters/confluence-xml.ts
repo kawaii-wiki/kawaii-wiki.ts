@@ -38,7 +38,7 @@ const filePaths = (archive: MigrationArchive): Map<string, string> => {
 const attachmentOf = (archive: MigrationArchive, path: string | undefined, file: ExportAttachment): Attachment => ({
   ...file,
   load: async (maxBytes) => {
-    if (!path) throw new MigrationSourceError('file-missing', 'The export does not contain this file.')
+    if (!path) throw new MigrationSourceError('missing-file', 'The export does not contain this file.')
     return await archive.bytes(path, maxBytes)
   },
 })
