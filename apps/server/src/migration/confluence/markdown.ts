@@ -1,0 +1,298 @@
+/**
+ * Writes the Markdown of a page. Text of the source can never become Markdown,
+ * a link or HTML here, and the same input always gives the same output.
+ */
+import { MigrationSourceError } from '../errors.ts'
+import type { Block, Cell, Inline, ListItem } from './ir.ts'
+
+/** What could only be written more simply than it was. */
+export type Simplification = 'table-cells-merged' | 'table-cell-flattened' | 'layout-flattened' | 'too-deep'
+
+type Note = (simplification: Simplification) => void
+
+interface Writing {
+  readonly note: Note
+  /** The text of a page may not grow beyond this many characters. */
+  readonly limit: number
+  /** In how many lists, quotes and boxes the writer is. */
+  depth: number
+}
+
+/** Each level indents or prefixes every line inside it, so deeper content stays at the level it reached. */
+const MAX_NESTING = 16
+/** A few merged cells can ask for millions of empty ones. */
+const MAX_CELLS = 50_000
+
+/** Fences that the wiki shows as something of its own. Code of a page does not turn into them. */
+export const RESERVED_FENCES: ReadonlySet<string> = new Set([
+  'base', 'callout', 'embed', 'event', 'hero', 'infobox', 'links', 'mermaid', 'pages', 'popular', 'profile', 'recent',
+  'social', 'tabs', 'twitch', 'youtube', 'youtube-latest',
+])
+
+const assertFits = (written: string | number, writing: Writing): void => {
+  if ((typeof written === 'number' ? written : written.length) > writing.limit) {
+    throw new MigrationSourceError('too-large', 'The text of the page is too large.')
+  }
+}
+
+/** Only the platform writes placeholders for links; text of a source must not look like one. */
+const PLACEHOLDER_LOOKALIKE = /kwref:/g
+
+/** Databases refuse the zero byte, and taking it out later could make a placeholder of what surrounds it. */
+const withoutZeros = (value: string): string => value.replaceAll('\u0000', '')
+
+const escapeText = (value: string): string =>
+  withoutZeros(value)
+    .replace(/[\\`*_[\]<>~$]/g, '\\$&')
+    .replace(/&(?=#?\w{1,32};)/g, '\\&')
+    .replace(PLACEHOLDER_LOOKALIKE, 'kwref\\:')
+
+/** Where a line would start a heading, a list or a rule. */
+const escapeLineStart = (line: string): string =>
+  line.trimStart().replace(/^([#+=|-]|:(?=::))/, '\\$1').replace(/^(\d{1,9})([.)])(?=\s|$)/, '$1\\$2')
+
+const longestRun = (value: string, char: string): number => {
+  let longest = 0
+  let run = 0
+  for (const next of value) {
+    run = next === char ? run + 1 : 0
+    if (run > longest) longest = run
+  }
+  return longest
+}
+
+/** Code cannot be escaped, so the lookalike gets an invisible joiner. */
+const literal = (value: string): string => withoutZeros(value).replace(PLACEHOLDER_LOOKALIKE, 'kwref\u2060:')
+
+/** A line break with the space around it becomes one space. Looks at each run of space once. */
+const oneSpaceForBreaks = (value: string): string => value.replace(/\s+/g, (space) => (space.includes('\n') ? ' ' : space))
+
+const plainOf = (inlines: readonly Inline[]): string =>
+  inlines.map((inline) => (inline.t === 'text' ? inline.v : inline.t === 'break' ? ' ' : inline.t === 'image' ? inline.alt : plainOf(inline.c))).join('')
+
+const codeSpan = (value: string): string => {
+  const content = literal(oneSpaceForBreaks(value))
+  if (!content) return ''
+  const fence = '`'.repeat(longestRun(content, '`') + 1)
+  const pad = /^[` ]|[` ]$/.test(content) ? ' ' : ''
+  return `${fence}${pad}${content}${pad}${fence}`
+}
+
+/** Markers must touch the words, so spaces go outside of them. */
+const wrap = (marker: string, inner: string): string => {
+  const core = inner.trim()
+  if (!core) return inner
+  const before = inner.slice(0, inner.length - inner.trimStart().length)
+  const after = inner.slice(inner.trimEnd().length)
+  return `${before}${marker}${core}${marker}${after}`
+}
+
+const MARKERS = { strong: '**', em: '*', strike: '~~' } as const
+
+const inlinesOf = (inlines: readonly Inline[], isInLink = false): string => {
+  // In parts, so that joining two marks does not copy all that was written before them.
+  const parts: string[] = []
+  // Nothing is added for nothing, so that the last part says how the text ends.
+  const add = (part: string): void => { if (part) parts.push(part) }
+  for (const inline of inlines) {
+    if (inline.t === 'text') add(escapeText(inline.v))
+    else if (inline.t === 'break') add('\\\n')
+    else if (inline.t === 'image') add(`![${escapeText(inline.alt).replace(/\s+/g, ' ')}](${inline.src})`)
+    else if (inline.t === 'link') {
+      // A link cannot contain another one.
+      if (isInLink) add(inlinesOf(inline.c, true))
+      else {
+        const label = inlinesOf(inline.c, true).replace(/\\\n/g, ' ').trim()
+        add(`[${label || escapeText(inline.href.startsWith('kwref:') ? 'link' : inline.href)}](${inline.href})`)
+      }
+    } else if (inline.m === 'code') add(codeSpan(plainOf(inline.c)))
+    else {
+      const inner = inlinesOf(inline.c, isInLink)
+      // `**a****b**` is not two bold words, so neighbours of the same mark become one.
+      const marker = MARKERS[inline.m]
+      const wrapped = wrap(marker, inner)
+      const last = parts.at(-1) ?? ''
+      if (wrapped.startsWith(marker) && last.endsWith(marker) && !last.endsWith(`\\${marker}`)) {
+        parts[parts.length - 1] = last.slice(0, -marker.length)
+        add(wrapped.slice(marker.length))
+      } else add(wrapped)
+    }
+  }
+  return parts.join('')
+}
+
+const trimBreaks = (value: string): string => {
+  let start = 0
+  let end = value.length
+  while (value.startsWith('\\\n', start)) start += 2
+  while (end - 2 >= start && value.startsWith('\\\n', end - 2)) end -= 2
+  return value.slice(start, end)
+}
+
+/** Without breaks and spaces at the ends of the paragraph. */
+const paragraphOf = (inlines: readonly Inline[]): string =>
+  trimBreaks(inlinesOf(inlines)
+    .split('\\\n')
+    .map(escapeLineStart)
+    .map((line) => line.trimEnd())
+    .join('\\\n'))
+
+const lineOf = (inlines: readonly Inline[]): string => oneSpaceForBreaks(inlinesOf(inlines).replace(/\\\n/g, ' ')).trim()
+
+const indent = (value: string, width: number): string =>
+  value.split('\n').map((line) => (line ? ' '.repeat(width) + line : line)).join('\n')
+
+const fenceFor = (content: string): string => '`'.repeat(Math.max(3, longestRun(content, '`') + 1))
+
+const fenced = (info: string, content: string): string => {
+  const fence = fenceFor(content)
+  return `${fence}${info}\n${content}${content && !content.endsWith('\n') ? '\n' : ''}${fence}`
+}
+
+const oneLine = (value: string): string => literal(value.replace(/\s+/g, ' ').trim())
+
+const nested = (blocks: readonly Block[], writing: Writing, separator?: string): string => {
+  writing.depth += 1
+  const written = blocksOf(blocks, writing, separator)
+  writing.depth -= 1
+  return written
+}
+
+const listOf = (items: readonly ListItem[], ordered: boolean, start: number, bullet: string, writing: Writing): string =>
+  items.map(({ done, blocks }, index) => {
+    const marker = ordered ? `${start + index}. ` : `${bullet} `
+    const task = done === undefined ? '' : `[${done ? 'x' : ' '}] `
+    const body = nested(blocks, writing, '\n')
+    return `${marker}${task}${indent(body, marker.length).slice(marker.length)}`.trimEnd()
+  }).join('\n')
+
+/** Merged cells become their first cell and empty ones. */
+const gridOf = (rows: ReadonlyArray<readonly Cell[]>, note: Note): Array<Array<Cell | null>> => {
+  const grid: Array<Array<Cell | null>> = rows.map(() => [])
+  let taken = 0
+  rows.forEach((cells, row) => {
+    let column = 0
+    for (const cell of cells) {
+      while (grid[row]![column] !== undefined) column += 1
+      let width = Math.max(1, Math.min(cell.colspan, 100))
+      let height = Math.max(1, Math.min(cell.rowspan, rows.length - row))
+      if (width > 1 || height > 1) note('table-cells-merged')
+      // A table that claims more cells than a real one has keeps each cell once.
+      if (taken + width * height > MAX_CELLS) width = height = 1
+      taken += width * height
+      for (let down = 0; down < height; down += 1) {
+        for (let across = 0; across < width; across += 1) grid[row + down]![column + across] = down || across ? null : cell
+      }
+      column += width
+    }
+  })
+  return grid
+}
+
+const cellOf = (cell: Cell | null | undefined, note: Note): string => {
+  if (!cell) return ''
+  const { blocks } = cell
+  if (blocks.length > 1 || blocks.some((block) => block.t !== 'paragraph') || blocks.some((block) => block.t === 'paragraph' && block.c.some(({ t }) => t === 'break'))) {
+    note('table-cell-flattened')
+  }
+  const parts = blocks.map((block): string => {
+    if (block.t === 'paragraph' || block.t === 'heading') return lineOf(block.c)
+    if (block.t === 'code') return codeSpan(block.text.trim())
+    if (block.t === 'list') {
+      return block.items.map(({ done, blocks: inner }) =>
+        `${done === undefined ? '•' : done ? '☑' : '☐'} ${cellOf({ header: false, colspan: 1, rowspan: 1, blocks: inner }, note)}`).join(' ')
+    }
+    if (block.t === 'table') return block.rows.flatMap((row) => row.map((inner) => cellOf(inner, note))).filter(Boolean).join(' / ')
+    if (block.t === 'columns') return block.columns.map((column) => cellOf({ header: false, colspan: 1, rowspan: 1, blocks: column }, note)).join(' / ')
+    if (block.t === 'quote' || block.t === 'callout') {
+      const title = block.t === 'callout' && block.title ? `${escapeText(block.title)}: ` : ''
+      return title + cellOf({ header: false, colspan: 1, rowspan: 1, blocks: block.c }, note)
+    }
+    if (block.t === 'embed') return `[${escapeText(block.title || block.url)}](${block.url})`
+    return ''
+  })
+  // A pipe would end the cell, also inside code.
+  return parts.filter(Boolean).join(' ').replace(/(?<!\\)((?:\\\\)*)\|/g, '$1\\|')
+}
+
+const tableOf = (rows: ReadonlyArray<readonly Cell[]>, writing: Writing): string => {
+  const grid = gridOf(rows, writing.note)
+  const width = grid.reduce((widest, row) => Math.max(widest, row.length), 1)
+  // Rows may be shorter than the head, so a table of uneven rows is not filled up beyond reason.
+  const isFilled = width * grid.length <= MAX_CELLS
+  let size = 0
+  const line = (cells: readonly string[]): string => {
+    const written = `| ${cells.join(' | ')} |`
+    size += written.length
+    assertFits(size, writing)
+    return written
+  }
+  const cellsOf = (row: ReadonlyArray<Cell | null>, length: number): string[] =>
+    Array.from({ length }, (_, column) => cellOf(row[column], writing.note))
+  const hasHeader = rows[0]?.length !== 0 && (rows[0]?.every((cell) => cell.header) ?? false)
+  const header = hasHeader ? cellsOf(grid[0]!, width) : Array.from({ length: width }, () => '')
+  const body = hasHeader ? grid.slice(1) : grid
+  return [
+    line(header), line(header.map(() => '---')),
+    ...body.map((row) => line(cellsOf(row, isFilled ? width : Math.max(1, row.length)))),
+  ].join('\n')
+}
+
+const blockOf = (block: Block, bullet: string, writing: Writing): string => {
+  const isDeep = writing.depth >= MAX_NESTING
+  if (isDeep && (block.t === 'list' || block.t === 'quote' || block.t === 'callout')) writing.note('too-deep')
+  switch (block.t) {
+    case 'paragraph': return paragraphOf(block.c)
+    case 'heading': {
+      const words = lineOf(block.c).replace(/(\s)#+$/, '$1\\#')
+      return words ? `${'#'.repeat(Math.max(1, Math.min(block.level, 6)))} ${words}` : ''
+    }
+    case 'list':
+      return isDeep
+        ? blocksOf(block.items.flatMap((item) => item.blocks), writing)
+        : listOf(block.items, block.ordered, block.start, bullet, writing)
+    case 'table': return block.rows.length ? tableOf(block.rows, writing) : ''
+    case 'code': {
+      const language = block.language.replace(/[^\w+#.-]/g, '')
+      return fenced(RESERVED_FENCES.has(language.toLowerCase()) ? '' : language, literal(block.text))
+    }
+    case 'quote':
+      return isDeep
+        ? blocksOf(block.c, writing)
+        : nested(block.c, writing).split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n')
+    case 'callout': {
+      const title = block.title ? oneLine(block.title) : ''
+      if (isDeep) return [title ? escapeText(title) : '', blocksOf(block.c, writing)].filter(Boolean).join('\n\n')
+      const body = nested(block.c, writing)
+      return fenced('callout', [`type: ${block.type}`, ...(title ? [`title: ${title}`] : []), ...(body ? ['', body] : [])].join('\n'))
+    }
+    case 'columns':
+      if (block.columns.length > 1) writing.note('layout-flattened')
+      return block.columns.map((column) => blocksOf(column, writing)).filter(Boolean).join('\n\n')
+    case 'embed': return fenced('embed', [`url: ${block.url}`, ...(block.title ? [`title: ${oneLine(block.title)}`] : [])].join('\n'))
+    case 'recent': return fenced('recent', `limit: ${block.limit}`)
+    case 'rule': return '***'
+  }
+}
+
+const blocksOf = (blocks: readonly Block[], writing: Writing, separator = '\n\n'): string => {
+  let out = ''
+  let previous: Block | undefined
+  let bullet = '-'
+  for (const block of blocks) {
+    // Two lists in a row would otherwise be read as one.
+    bullet = block.t === 'list' && previous?.t === 'list' ? (bullet === '-' ? '*' : '-') : '-'
+    const written = blockOf(block, bullet, writing)
+    if (!written) continue
+    // Only a nested list may follow its item without an empty line.
+    const gap = !out ? '' : separator === '\n' && block.t === 'list' ? '\n' : '\n\n'
+    out += gap + written
+    assertFits(out, writing)
+    previous = block
+  }
+  return out
+}
+
+/** Throws `MigrationSourceError` when the text would become longer than `limit`. */
+export const writeMarkdown = (blocks: readonly Block[], note: Note = () => {}, limit = Number.POSITIVE_INFINITY): string =>
+  blocksOf(blocks, { note, limit, depth: 0 })
