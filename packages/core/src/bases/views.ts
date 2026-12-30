@@ -3,7 +3,7 @@ import type { AppError } from '../errors.ts'
 import { validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
 import { type BaseProperty, TITLE_PROPERTY } from './model.ts'
-import { type Aggregate, type Filter, type Sort, isGroupable, parseAggregates, parseFilter, parseSorts, queryable } from './query.ts'
+import { type Aggregate, type Filter, type Sort, QUERY_LIMITS, isGroupable, parseAggregates, parseFilter, parseSorts, queryable } from './query.ts'
 
 export const VIEW_TYPES = ['table', 'board'] as const
 export type ViewType = (typeof VIEW_TYPES)[number]
@@ -97,4 +97,75 @@ export const readViewConfig = (stored: unknown, properties: readonly BasePropert
     columns: list('columns').filter((column) => parseColumn(column, properties)),
   }, properties)
   return parsed.ok ? parsed.value : {}
+}
+
+/** The conditions of a filter that are about these properties, in the groups that they are in. */
+const conditionsOn = (filter: Filter, wanted: (property: string) => boolean): Filter | null => {
+  if ('and' in filter) {
+    const and = filter.and.flatMap((part) => conditionsOn(part, wanted) ?? [])
+    return and.length ? { and } : null
+  }
+  if ('or' in filter) {
+    const or = filter.or.flatMap((part) => conditionsOn(part, wanted) ?? [])
+    return or.length ? { or } : null
+  }
+  return wanted(filter.property) ? filter : null
+}
+
+const partsOf = (filter: Filter): readonly Filter[] => 'and' in filter ? filter.and : 'or' in filter ? filter.or : [filter]
+
+const sameFilter = (one: Filter | null | undefined, other: Filter | null | undefined): boolean => JSON.stringify(one ?? null) === JSON.stringify(other ?? null)
+
+const keepConditions = (stored: Filter | undefined, sent: Filter | undefined, unseen: ReadonlySet<string>): Filter | undefined => {
+  if (!stored) return sent
+  const shown = (property: string): boolean => !unseen.has(property)
+  // A filter that comes back as it was given out stays as it is stored.
+  if (sameFilter(conditionsOn(stored, shown), sent)) return stored
+  const joiner = 'or' in stored ? 'or' : 'and'
+  const parts = sent === undefined ? [] : joiner in sent ? [...partsOf(sent)] : [sent]
+  let added = false
+  for (const part of partsOf(stored)) {
+    const own = conditionsOn(part, (property) => unseen.has(property))
+    if (!own) continue
+    // A group that the sender left alone comes back whole. Of one that they changed, only their part of it is replaced.
+    const rest = conditionsOn(part, shown)
+    const at = rest ? parts.findIndex((other) => sameFilter(other, rest)) : -1
+    if (at >= 0) parts[at] = part
+    else parts.push(own)
+    added = true
+  }
+  if (!added) return sent
+  if (parts.length === 1 && !(sent && joiner in sent)) return parts[0]
+  return joiner === 'and' ? { and: parts } : { or: parts }
+}
+
+/** Puts the entries to keep back into a list, each behind those that it followed, as long as there is room. */
+const reinsert = <T>(sent: readonly T[], stored: readonly T[], key: (entry: T) => string, keep: (entry: T) => boolean, room: number): T[] => {
+  const result = [...sent]
+  stored.forEach((entry, index) => {
+    if (!keep(entry) || result.length >= room) return
+    const before = new Set(stored.slice(0, index).map(key))
+    result.splice(result.findLastIndex((other) => before.has(key(other))) + 1, 0, entry)
+  })
+  return result
+}
+
+/**
+ * The settings to store when they are saved by somebody who is not shown every property: what was sent,
+ * and what the stored settings say about the `unseen` ones, which the sender could not mean to take out.
+ */
+export const keepUnseen = (stored: ViewConfig, sent: ViewConfig, unseen: ReadonlySet<string>): ViewConfig => {
+  const keep = ({ property }: { readonly property: string }): boolean => unseen.has(property)
+  const filter = keepConditions(stored.filter, sent.filter, unseen)
+  const sorts = reinsert(sent.sorts ?? [], stored.sorts ?? [], ({ property }) => property, keep, QUERY_LIMITS.sorts)
+  const aggregates = reinsert(sent.aggregates ?? [], stored.aggregates ?? [], (entry) => `${entry.property} ${entry.function}`, keep, 100)
+  const columns = reinsert(sent.columns ?? [], stored.columns ?? [], ({ property }) => property, keep, Number.POSITIVE_INFINITY)
+  return {
+    ...(filter ? { filter } : {}),
+    ...(sorts.length ? { sorts } : {}),
+    // Relations cannot group rows, and nothing else is kept from a reader.
+    ...(sent.groupBy ? { groupBy: sent.groupBy } : {}),
+    ...(aggregates.length ? { aggregates } : {}),
+    ...(columns.length ? { columns } : {}),
+  }
 }

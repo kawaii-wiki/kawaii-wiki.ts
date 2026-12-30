@@ -37,6 +37,7 @@ import {
   isViewType,
   notFound,
   ok,
+  keepUnseen,
   optionsOf,
   parseAggregates,
   parseConfig,
@@ -360,10 +361,24 @@ const placeBehind = (items: readonly { readonly id: string; readonly position: s
   return positionBetween(others[index]?.position ?? null, others[index + 1]?.position ?? null)
 }
 
+/** A property to put another behind has to be one that the editor is shown. */
+const shownPlace = (shown: readonly BaseProperty[], after: string | null): string | null => {
+  if (after !== null && !shown.some(({ id }) => id === after)) refuse(validationError('The place to move to does not exist', 'after'))
+  return after
+}
+
+/** The settings of a view as they are stored after someone saved them who may not be shown all properties. */
+const savedConfig = (stored: string, sent: ViewConfig, { properties, all }: OpenBase): Result<ViewConfig, AppError> => {
+  const unseen = new Set(all.map(({ id }) => id))
+  for (const { id } of properties) unseen.delete(id)
+  return parseViewConfig(keepUnseen(readViewConfig(JSON.parse(stored), all), sent, unseen), all)
+}
+
 interface OpenBase {
   readonly base: BaseRecord
   readonly home: LinkedPage
   readonly canEdit: boolean
+  /** All of them, also those that are not shown: a new one needs a place of its own among them. */
   readonly records: readonly BasePropertyRecord[]
   /** Those that the reader is told of, with what their computed values come to now. */
   readonly properties: readonly BaseProperty[]
@@ -406,8 +421,7 @@ export const createBaseService = ({
     const stored = records.map(toProperty)
     const all = stored.some(({ type }) => isComputedType(type)) ? await computationOf(principal, id, stored).typed(id) : stored
     const properties = await shownProperties(principal, all, { repository, access })
-    const shown = new Set(properties.map((property) => property.id))
-    return { base, home, canEdit, records: records.filter((record) => shown.has(record.id)), properties, all }
+    return { base, home, canEdit, records, properties, all }
   }
 
   const openForEditing = async (principal: Principal | null, id: string): Promise<OpenBase> => {
@@ -720,9 +734,9 @@ export const createBaseService = ({
 
   /** The name, or the first one with a number behind it that no property has yet. */
   const freeName = (wanted: string, taken: readonly BaseProperty[]): string => {
-    const base = wanted.trim().slice(0, VALUE_LIMITS.propertyName - 4)
+    const base = wanted.trim()
     for (let number = 1; ; number += 1) {
-      const name = number === 1 ? base : `${base} ${number}`
+      const name = number === 1 ? base.slice(0, VALUE_LIMITS.propertyName) : `${base.slice(0, VALUE_LIMITS.propertyName - 4)} ${number}`
       if (!taken.some((property) => property.name === name)) return name
     }
   }
@@ -843,17 +857,19 @@ export const createBaseService = ({
     }
     if (wanted.twoWay !== true) return { property: await settled({ ...limit, relation: { base: target.base.id } }), related: [] }
     if (!target.canEdit) refuse(target.base.lifecycle === 'active' ? forbidden() : archived)
-    const same = target.base.id === baseId
-    const taken = same ? [...target.properties, { ...draft, config: {} }] : target.properties
+    const added = target.base.id === baseId ? [{ ...draft, config: {} }] : []
+    const taken = [...target.properties, ...added]
     if (taken.length >= BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
+    const chosen = typeof wanted.inverseName === 'string' && wanted.inverseName.trim() ? uniqueName(wanted.inverseName, taken) : null
     const inverse: BaseProperty = {
       id: newId(),
-      name: typeof wanted.inverseName === 'string' && wanted.inverseName.trim() ? uniqueName(wanted.inverseName, taken) : freeName(opened.base.name, taken),
+      // Its name and its place are its own among all of the Base's, also those that the editor is not shown.
+      name: freeName(chosen ?? opened.base.name, [...target.all, ...added]),
       type: 'relation',
       config: { relation: { base: baseId, inverseOf: draft.id } },
     }
     const last = target.records.at(-1)?.position ?? null
-    const position = positionBetween(same ? positionBetween(last, null) : last, null)
+    const position = positionBetween(added.length ? positionBetween(last, null) : last, null)
     return {
       property: await settled({ ...limit, relation: { base: target.base.id, inverse: inverse.id } }),
       related: [recordOf(target.base.id, inverse, position, Date.now())],
@@ -1143,11 +1159,12 @@ export const createBaseService = ({
 
     addProperty: (principal, id, input) => attempt(async () => {
       const opened = await openForEditing(principal, id)
-      if (opened.records.length >= BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
+      if (opened.properties.length >= BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
       const { property, related } = isComputed(input.type)
         ? await configure(principal, opened, { id: newId(), name: uniqueName(input.name, opened.properties), type: input.type }, input.config)
         : { property: newProperty(input, opened.properties), related: [] }
-      const position = placeBehind(opened.records, input.after === undefined ? opened.records.at(-1)?.id ?? null : input.after)
+      const after = input.after === undefined ? opened.records.at(-1)?.id ?? null : shownPlace(opened.properties, input.after)
+      const position = placeBehind(opened.records, after)
       const now = Date.now()
       const written = await repository.changeSchema({ baseId: id, expectedVersion: input.expectedVersion, now, put: [recordOf(id, property, position, now)], related })
       if (!written) refuse(propertiesChanged)
@@ -1159,7 +1176,8 @@ export const createBaseService = ({
       // A cell that is edited while the values are converted would be lost: then all is read once more.
       for (let round = 0; ; round += 1) {
         const opened = await openForEditing(principal, id)
-        const record = opened.records.find((candidate) => candidate.id === propertyId) ?? refuse(notFound('Property not found'))
+        if (!opened.properties.some(({ id: shown }) => shown === propertyId)) refuse(notFound('Property not found'))
+        const record = opened.records.find((candidate) => candidate.id === propertyId)!
         if (opened.base.schemaVersion !== patch.expectedVersion) refuse(propertiesChanged)
         const before = toProperty(record)
         const type = patch.type ?? before.type
@@ -1171,7 +1189,7 @@ export const createBaseService = ({
             ? { property: { ...draft, config: before.config } }
             : await configure(principal, opened, draft, patch.config, before)
           if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost: 0, failures: [] }
-          const position = patch.after === undefined ? record.position : placeBehind(opened.records, patch.after, propertyId)
+          const position = patch.after === undefined ? record.position : placeBehind(opened.records, shownPlace(opened.properties, patch.after), propertyId)
           const now = Date.now()
           if (!await repository.changeSchema({ baseId: id, expectedVersion: patch.expectedVersion, now, put: [recordOf(id, property, position, now, record.createdAt)] })) {
             refuse(propertiesChanged)
@@ -1196,7 +1214,7 @@ export const createBaseService = ({
         const failures = (conversion?.failures ?? []).slice(0, BASE_LIMITS.failures)
         if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost, failures }
         if (lost && !patch.acceptLoss) refuse(conflict(`${lost} cells would lose their value; look at the preview and accept the loss, or keep the property as it is`))
-        const position = patch.after === undefined ? record.position : placeBehind(opened.records, patch.after, propertyId)
+        const position = patch.after === undefined ? record.position : placeBehind(opened.records, shownPlace(opened.properties, patch.after), propertyId)
         const now = Date.now()
         const written = await repository.changeSchema({
           baseId: id, expectedVersion: patch.expectedVersion, now, put: [recordOf(id, property, position, now, record.createdAt)],
@@ -1251,11 +1269,13 @@ export const createBaseService = ({
       const source = input.copyOf === undefined ? null : views.find((view) => view.id === input.copyOf) ?? refuse(notFound('View not found'))
       const type = input.type ?? source?.type ?? 'table'
       if (!isViewType(type)) refuse(validationError('This type of view is not known', 'type'))
-      const config = input.config ?? (source ? toView(source, opened.properties).config : {})
+      const sent = need(parseViewConfig(input.config ?? (source ? toView(source, opened.properties).config : {}), opened.properties))
+      // A copy takes along what its source says about properties that the one who copies is not shown.
+      const config = source ? need(savedConfig(source.config, sent, opened)) : sent
       const now = Date.now()
       const view: BaseViewRecord = {
         id: newId(), baseId: id, pageId: page?.id ?? null, name: cleanName(input.name, 'name'), type,
-        config: JSON.stringify(need(parseViewConfig(config, opened.properties))),
+        config: JSON.stringify(config),
         position: placeBehind(siblings, siblings.at(-1)?.id ?? null), version: 1, createdBy: principal?.id ?? null, createdAt: now, updatedAt: now,
       }
       await repository.createView(view)
@@ -1270,7 +1290,9 @@ export const createBaseService = ({
       const changes = {
         ...(patch.name === undefined ? {} : { name: cleanName(patch.name, 'name') }),
         ...(patch.type === undefined ? {} : { type: patch.type }),
-        ...(patch.config === undefined ? {} : { config: JSON.stringify(need(parseViewConfig(patch.config, opened.properties))) }),
+        ...(patch.config === undefined ? {} : {
+          config: JSON.stringify(need(savedConfig(view.config, need(parseViewConfig(patch.config, opened.properties)), opened))),
+        }),
         ...(patch.after === undefined ? {} : { position: placeBehind(siblings, patch.after, viewId) }),
       }
       if (!await repository.updateView(viewId, patch.expectedVersion, { ...changes, updatedAt: Date.now() })) refuse(viewChanged)

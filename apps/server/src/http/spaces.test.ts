@@ -998,6 +998,60 @@ describe('export and import', () => {
     expect(second!.values[mine.property]).toEqual([first!.id])
   }, TIMEOUT_MS)
 
+  test('a site import over the same wiki brings back the links in a personal space that it cannot see into', async () => {
+    const { wiki, admin, editor, addPage, allowPersonal, openPersonal } = await setUp()
+    await allowPersonal()
+    const key = await openPersonal(editor)
+    await addPage(`${key}/cleared`, {}, editor)
+    await addPage(`${key}/removed`, {}, editor)
+    const cleared = await linkedRows(wiki, editor, `${key}/cleared`)
+    const removed = await linkedRows(wiki, editor, `${key}/removed`)
+    const backup = await wiki.must('GET', '/api/export/site?personalSpaces=include', admin.token)
+    const rowsOf = async (id: string) =>
+      (await wiki.must('POST', `/api/bases/${id}/query`, editor.token, {}) as { rows: { id: string; title: string; values: Json }[] }).rows
+    const second = (await rowsOf(cleared.id)).find(({ title }) => title === 'second')!
+    await wiki.must('PATCH', `/api/bases/${cleared.id}/rows/${second.id}`, editor.token, { values: { [cleared.property]: [] } })
+    await wiki.must('DELETE', `/api/bases/${removed.id}`, editor.token)
+
+    const answer = await wiki.must('POST', '/api/import/site', admin.token, { pages: backup.pages, spaces: backup.spaces, bases: backup.bases, conflictPolicy: 'upsert' })
+    expect(answer.bases).toEqual([expect.objectContaining({ ok: true, skippedValues: 0 }), expect.objectContaining({ ok: true, skippedValues: 0 })])
+    for (const { id, property } of [cleared, removed]) {
+      const rows = await rowsOf(id)
+      const [from, to] = ['second', 'first'].map((title) => rows.find((row) => row.title === title)!)
+      expect(from!.values[property]).toEqual([to!.id])
+    }
+  }, TIMEOUT_MS)
+
+  test('a space import takes no link from a row that the importer cannot edit, though the other side holds only one', async () => {
+    const { wiki, admin, editor, addPage, addSpace } = await setUp()
+    await addSpace('mine', {}, editor)
+    await addSpace('theirs')
+    await addPage('mine/a', {}, editor)
+    await addPage('mine/b', {}, editor)
+    await addPage('theirs/row')
+    const baseOf = async (page: string) => (await wiki.must('POST', '/api/bases', admin.token, { page })).base as Json
+    const [from, to] = [await baseOf('mine/a'), await baseOf('mine/b')]
+    const { property } = await wiki.must('POST', `/api/bases/${String(from.id)}/properties`, admin.token, {
+      name: 'Holds', type: 'relation', config: { relation: { base: to.id, twoWay: true, inverseName: 'Holder' } }, expectedVersion: from.schemaVersion,
+    }) as { property: Json }
+    const other = (await wiki.must('GET', `/api/bases/${String(to.id)}`, admin.token)).base as { schemaVersion: number; properties: Json[] }
+    const holder = other.properties.find(({ name }) => name === 'Holder')!
+    await wiki.must('PATCH', `/api/bases/${String(to.id)}/properties/${String(holder.id)}`, admin.token, { config: { multiple: false }, expectedVersion: other.schemaVersion })
+    const rowOf = async (base: Json, title: string) => (await wiki.must('POST', `/api/bases/${String(base.id)}/rows`, admin.token, { title })).row as Json
+    const [own, target] = [await rowOf(from, 'own'), await rowOf(to, 'target')]
+    const theirs = (await wiki.must('POST', `/api/bases/${String(from.id)}/rows/adopt`, admin.token, { path: 'theirs/row' })).row as Json
+    await wiki.must('PATCH', `/api/bases/${String(from.id)}/rows/${String(theirs.id)}`, admin.token, { values: { [String(property.id)]: [target.id] } })
+    await wiki.deny(admin, 'page:update', 'theirs/')
+
+    const manifest = await wiki.must('GET', '/api/spaces/mine/export', editor.token) as { pages: Json[]; bases: { id: string; rows: { page: string; values: Json }[] }[] }
+    manifest.bases.find(({ id }) => id === from.id)!.rows.find(({ page }) => page === own.path)!.values[String(property.id)] = [target.id]
+    const answer = await wiki.must('POST', '/api/spaces/mine/import', editor.token, { pages: manifest.pages, bases: manifest.bases, conflictPolicy: 'upsert' })
+    expect((answer.bases as Json[]).map(({ skippedValues }) => skippedValues).sort()).toEqual([0, 1])
+    const holds = async (row: Json) =>
+      ((await wiki.must('GET', `/api/bases/${String(from.id)}/rows/${String(row.id)}`, admin.token)).row as { values: Json }).values[String(property.id)]
+    expect([await holds(theirs), await holds(own)]).toEqual([[target.id], undefined])
+  }, TIMEOUT_MS)
+
   test('a space import changes no two-way links on rows that the importer cannot edit', async () => {
     const { wiki, admin, editor, addPage, addSpace } = await setUp()
     await addSpace('mine', {}, editor)

@@ -16,7 +16,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   CSV files or events. The API reports cells without a value in `errors`.
 - A relation is listed only for readers who can see the Base it leads to, so
   that the other side of a two-way relation does not tell the name of a closed
-  Base.
+  Base. Saving a view keeps what it says about the relations that the saver is
+  not shown.
 - A mapping of Notion property types, rollup calculations and formulas for a
   later import (`@kawaii-wiki/core`).
 

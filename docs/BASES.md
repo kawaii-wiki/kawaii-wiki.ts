@@ -119,7 +119,9 @@ settings are `{"relation": {"base": ID, "twoWay"?: true, "inverseName"?: …},
   in the API, the views and the exports. The other side of a two-way relation is
   named after its Base, so that name would tell of it. Values that follow from a
   hidden relation are worked out as from no rows. A relation whose Base is gone
-  is listed for administrators, who can remove it.
+  is listed for administrators, who can remove it. Saving or copying a view
+  keeps its filters, sorts, totals and columns on the relations that the saver
+  is not shown.
 - A row whose page is in the trash is not linked until the page comes back. A row
   that is purged or taken out of its Base loses its links.
 - When the property of one side is deleted, the other keeps the links and goes on
@@ -415,11 +417,18 @@ A file names a link to a page that it carries, and another one only if whoever
 exports may see it. It lists a relation only if the Base that it leads to is in
 the file or visible to them. A restore keeps what the file cannot tell:
 
-- links to pages that the file does not carry, and to rows that whoever restores
-  may not see;
-- links of a two-way relation to rows that whoever restores may not edit;
+- links to pages that the file does not carry;
 - relations with Bases that are not restored with the file. Their two-way
   relations are not changed.
+
+Otherwise the site import puts the links of the file in place of those that are
+there, also in personal spaces that the administrator cannot open. The import of
+one space changes no more than whoever imports may change. It also keeps:
+
+- links to rows that they may not see;
+- links of a two-way relation to and from rows that they may not edit. Where the
+  other side holds one row only, such a link stays, and the one of the file is
+  left out and counted.
 
 When one side of a two-way relation was removed after the backup, the links went
 over to the other side. Restoring that side alone leaves them there; restoring

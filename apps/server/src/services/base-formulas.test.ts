@@ -553,6 +553,74 @@ test('a relation is named only to whoever can see the Base that it leads to', as
   expect(await names(admin, tasks.id)).toEqual(['Hours', 'Done', 'Project'])
 })
 
+test('saving or copying a view keeps what it says about a relation that the saver is not shown', async () => {
+  const wiki = await setup()
+  const { bases, pages, projects, id, detail } = wiki
+  const without = denied('without', 'page:read', '^tasks')
+  const [tasks, budget] = [await id(projects.id, 'Tasks'), await id(projects.id, 'Budget')]
+  const linked = { property: tasks, operator: 'not_empty' }
+  const cheap = { property: budget, operator: 'lt', value: 80 }
+  const rich = { property: budget, operator: 'gt', value: 80 }
+  const stored = {
+    filter: { and: [linked, cheap, { or: [{ property: tasks, operator: 'empty' }, rich] }] },
+    sorts: [{ property: tasks, direction: 'asc' as const }, { property: budget, direction: 'desc' as const }],
+    columns: [{ property: 'title' }, { property: tasks, width: 300 }, { property: budget, width: 120 }],
+  }
+  let view = (await detail(projects.id)).views[0]!
+  const save = async (principal: Principal, config: unknown) => value(await bases.updateView(principal, view.id, { config, expectedVersion: view.version }))
+  const shownTo = async (principal: Principal) => value(await bases.get(principal, projects.id)).views[0]!.config
+  view = await save(editor, stored)
+
+  const seen = await shownTo(without)
+  expect(JSON.stringify(seen)).not.toContain(tasks)
+  view = await save(without, seen)
+  expect(await shownTo(editor)).toEqual(stored)
+
+  const copy = value(await bases.addView(without, projects.id, { name: 'Copy', copyOf: view.id }))
+  expect(JSON.stringify(copy)).not.toContain(tasks)
+  expect(value(await bases.get(editor, projects.id)).views.find((item) => item.id === copy.id)!.config).toEqual(stored)
+
+  // What the saver changes is changed, and the hidden conditions stay where they were.
+  view = await save(without, { ...seen, filter: { and: [rich, { or: [rich] }] }, sorts: [{ property: 'title', direction: 'asc' }], columns: [{ property: budget, width: 90 }] })
+  expect(await shownTo(editor)).toEqual({
+    filter: { and: [rich, { or: [{ property: tasks, operator: 'empty' }, rich] }, linked] },
+    sorts: [{ property: tasks, direction: 'asc' }, { property: 'title', direction: 'asc' }],
+    columns: [{ property: tasks, width: 300 }, { property: budget, width: 90 }],
+  })
+  // Without any condition of their own, those on the hidden relation are all that is left.
+  view = await save(without, {})
+  expect((await shownTo(editor)).filter).toEqual({ and: [{ or: [{ property: tasks, operator: 'empty' }] }, linked] })
+
+  // While the other Base is in the trash, nobody is shown the relation, and it stays as well.
+  view = await save(admin, stored)
+  value(await pages.remove('tasks', editor))
+  view = await save(editor, await shownTo(editor))
+  expect(JSON.parse(wiki.db.$client.query<{ config: string }, [string]>('select config from base_views where id = ?').get(view.id)!.config)).toEqual(stored)
+})
+
+test('a property gets its own place and name also next to a relation that the editor is not shown', async () => {
+  const wiki = await setup()
+  const { bases, tasks, id, detail } = wiki
+  /** Sees the tasks, but not the projects that they belong to: "Project" of the tasks is kept from them. */
+  const other = denied('other', 'page:read', '^projects')
+  const hidden = await id(tasks.id, 'Project')
+  const add = async (principal: Principal, name: string, more: { type?: string; after?: string; config?: unknown } = {}) =>
+    bases.addProperty(principal, tasks.id, {
+      name, type: more.type ?? 'text', config: more.config, ...(more.after ? { after: more.after } : {}),
+      expectedVersion: value(await bases.get(principal, tasks.id)).schemaVersion,
+    })
+
+  value(await add(other, 'Note'))
+  expect(await failure(add(other, 'Peek', { after: hidden }))).toBe('validation: The place to move to does not exist')
+  for (const [name, after] of [['After the relation', 'Project'], ['After the note', 'Note']] as const) value(await add(editor, name, { after: await id(tasks.id, after) }))
+
+  value(await add(other, 'Waits for', { type: 'relation', config: { relation: { base: tasks.id, twoWay: true, inverseName: 'Project' } } }))
+  expect((await detail(tasks.id)).properties.map(({ name }) => name))
+    .toEqual(['Hours', 'Done', 'Project', 'After the relation', 'Note', 'After the note', 'Waits for', 'Project 2'])
+  const positions = wiki.db.$client.query<{ position: string }, [string]>('select position from base_properties where base_id = ?').all(tasks.id).map(({ position }) => position)
+  expect(new Set(positions).size).toBe(positions.length)
+})
+
 test('many formulas that build on one another are read in little time', async () => {
   const { db, bases, projects, detail } = await setup()
   const known: { id: string; name: string; type: 'number' }[] = []

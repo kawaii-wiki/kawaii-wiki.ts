@@ -205,18 +205,21 @@ export const createExportImportRoutes = ({
     services: Services,
     { pages, bases = [] }: { readonly pages: readonly ImportedPage[]; readonly bases?: readonly ImportedBase[] },
     principal: Principal | null,
-    conflictPolicy: 'upsert' | 'skip' = 'upsert',
-    mayRestore: (base: ImportedBase) => Promise<boolean> = async () => true,
+    conflictPolicy: 'upsert' | 'skip' | undefined,
+    /** Which Bases may be restored, or `site` when the whole site is, which may change everything. */
+    mayRestore: 'site' | ((base: ImportedBase) => Promise<boolean>),
   ): Promise<BaseImportResult[]> => {
     const paths = new Map(pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
     const carried = new Set(pages.map(({ path }) => path))
     // What becomes of each Base is decided first: a relation is restored as the Bases on both its sides are.
     const plans: ('refused' | 'kept' | 'restore')[] = []
     for (const base of bases) {
-      plans.push(!await mayRestore(base) ? 'refused'
+      plans.push(mayRestore !== 'site' && !await mayRestore(base) ? 'refused'
         : conflictPolicy === 'skip' && await services.baseBackup.homeOf(base.id) !== null ? 'kept' : 'restore')
     }
-    const scope = { bases: bases.filter((_, index) => plans[index] === 'restore'), carries: (path: string) => carried.has(path) }
+    const scope = {
+      bases: bases.filter((_, index) => plans[index] === 'restore'), carries: (path: string) => carried.has(path), everything: mayRestore === 'site',
+    }
     const results: BaseImportResult[] = []
     for (const [index, base] of bases.entries()) {
       const { id, name } = base
@@ -324,7 +327,7 @@ export const createExportImportRoutes = ({
         // An automation rule may have changed labels or the status by now.
         await importOrigins(contentOrigins, await services.pages.findById(page.id) ?? page, source.origins)
       })
-      const bases = await importBases(services, body, writer, body.conflictPolicy)
+      const bases = await importBases(services, body, writer, body.conflictPolicy, 'site')
       for (const { key, access } of backups) {
         if (access === 'members' && restored.has(key)) await services.assets.settleSpace(key)
       }

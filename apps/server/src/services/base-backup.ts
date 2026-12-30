@@ -67,6 +67,11 @@ export interface RestoreScope {
   readonly bases: readonly BackedUpBase[]
   /** Whether the pages that are restored include one at this path. */
   carries(path: string): boolean
+  /**
+   * The whole site is restored: what the backup says replaces what is there, also on pages that whoever
+   * restores may not see, such as those of personal spaces. Without it, only what they may edit changes.
+   */
+  readonly everything?: boolean
 }
 
 export interface BaseBackupService {
@@ -214,6 +219,8 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         type === 'relation' && config.relation !== undefined && !together.has(config.relation.base) && !restoredProperties.some((other) => other.id === id)))
 
       let skippedValues = 0
+      /** The cells of relations that lose some of what the file links, by property and row. */
+      const cut = new Set<string>()
       /** What the file says each row links to, by property and row. */
       const told = new Map<string, string[]>()
       const cellsOf = async (rowId: string, values: Readonly<Record<string, unknown>>): Promise<BaseCell[]> => {
@@ -258,11 +265,13 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       const storingNow = current.filter(storesLinks)
       const linksNow = storingNow.length ? await repository.listLinks(storingNow.map(({ id }) => id)) : []
       const linked = Map.groupBy(linksNow, ({ propertyId, rowId }) => `${propertyId}/${rowId}`)
-      const targets = await repository.findPages([...new Set([...linksNow.map(({ targetId }) => targetId), ...[...told.values()].flat()])])
-      const visible = new Set((await access.visible(principal, targets)).map(({ id }) => id))
-      const paths = new Map(targets.map(({ id, path }) => [id, path]))
-      const sees = (id: string): boolean => visible.has(id)
-      const edits = (id: string): boolean => sees(id) && can(principal, 'page:update', { path: paths.get(id)! })
+      const linkedNow = linksNow.flatMap(({ rowId, targetId }) => [rowId, targetId])
+      const involved = await repository.findPages([...new Set([...linkedNow, ...[...told.values()].flat()])])
+      const visible = new Set((await access.visible(principal, involved)).map(({ id }) => id))
+      const paths = new Map(involved.map(({ id, path }) => [id, path]))
+      const everything = scope.everything === true
+      const sees = (id: string): boolean => everything || visible.has(id)
+      const edits = (id: string): boolean => everything || (visible.has(id) && can(principal, 'page:update', { path: paths.get(id)! }))
       const carried = (id: string): boolean => pathOf(id) !== undefined || (paths.has(id) && scope.carries(paths.get(id)!))
 
       /** The links of one cell: what the file says, and what it may not take away. */
@@ -277,7 +286,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         const twoWay = property.config.relation?.inverse !== undefined || current.some((other) => other.id === property.id && other.config.relation?.inverse !== undefined)
         const comes = file.filter((id) => now.includes(id) || !twoWay || edits(id))
         // Not told apart from a row that is not there.
-        if (comes.length < file.length) skippedValues += 1
+        if (comes.length < file.length) cut.add(key)
         const stays = now.filter((id) => !file.includes(id) && !(carried(id) && (twoWay ? edits(id) : sees(id))))
         if (property.config.multiple === false && comes.length + stays.length > 1) {
           // One row only: a link that may not be taken away stays, and otherwise the file has the say.
@@ -296,8 +305,15 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         const relation = config.relation
         if (relation?.inverse && (await sidesIn(relation.base)).some((other) => other.id === relation.inverse && other.config.multiple === false)) single.add(id)
       }
-      const claimed = new Set(links.filter(({ propertyId, fromFile }) => fromFile && single.has(propertyId)).map(({ propertyId, targetId }) => `${propertyId}/${targetId}`))
-      links = links.filter(({ propertyId, targetId, fromFile }) => fromFile || !claimed.has(`${propertyId}/${targetId}`))
+      const sideOf = ({ propertyId, targetId }: BaseLink): string => `${propertyId}/${targetId}`
+      const claimed = new Set(links.filter((link) => link.fromFile && single.has(link.propertyId)).map(sideOf))
+      // Unless a row that they see and may not edit holds it: that link stays, and the file's gives way.
+      const held = new Set(links.filter((link) => !link.fromFile && claimed.has(sideOf(link)) && sees(link.rowId) && !edits(link.rowId)).map(sideOf))
+      links = links.filter((link) => {
+        const stays = !claimed.has(sideOf(link)) || link.fromFile !== held.has(sideOf(link))
+        if (!stays && link.fromFile) cut.add(`${link.propertyId}/${link.rowId}`)
+        return stays
+      })
       const written: BaseLink[] = links.map(({ propertyId, rowId, targetId }) => ({ propertyId, rowId, targetId }))
 
       // A side that was removed comes back, and stores the links again. Those the file does not tell go over to it.
@@ -346,7 +362,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
       }, restoredProperties.map(({ id, name, type, config }, index) => ({
         id, baseId: backup.id, name, type, config: JSON.stringify(config ?? {}), position: propertyPlaces[index]!, createdAt: now, updatedAt: now,
       })), views, rows)
-      const restored = { rows: usable.length, skippedRows: backup.rows.length - usable.length, skippedValues, keptRows: later.length }
+      const restored = { rows: usable.length, skippedRows: backup.rows.length - usable.length, skippedValues: skippedValues + cut.size, keptRows: later.length }
       onChange({ action: 'base.restore', actorId: userId, baseId: backup.id, home: backup.page, data: { name: backup.name, replaced: existing !== undefined, ...restored } })
       return ok(restored)
     },
