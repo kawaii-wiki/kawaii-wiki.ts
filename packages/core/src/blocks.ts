@@ -2,6 +2,7 @@
 import type { MarkdownIt } from 'markdown-it'
 import { slugifyHeading } from './slug.ts'
 import { frameTargetOf } from './rich/embed.ts'
+import { renderSyncedReference } from './rich/synced.ts'
 
 const escapeHtml = (value: string): string =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -603,6 +604,7 @@ export const renderBuiltInBlock = (info: string, content: string, renderer: Mark
     case 'recent': return renderRecentWidgetBlock(content)
     case 'popular': return renderPopularWidgetBlock(content)
     case 'base': return renderBaseBlock(content)
+    case 'synced': return renderSyncedReference(content)
     default: return null
   }
 }

@@ -1,0 +1,287 @@
+/**
+ * Synced blocks. A block lives in one page, its source, between two comments
+ * that other readers of Markdown hide:
+ *
+ *     <!-- kw:synced v=1 id=7f3a9c0d2b14 -->
+ *
+ *     Anything a page can say.
+ *
+ *     <!-- /kw:synced -->
+ *
+ * Other places show it by naming that page and the block. They never hold a
+ * copy, so what a reader gets for a reference is decided for that reader when
+ * they ask:
+ *
+ *     ```synced
+ *     page: 0b6f4c1e-…
+ *     block: 7f3a9c0d2b14
+ *     ```
+ */
+import type { MarkdownIt } from 'markdown-it'
+import { parseMarkdownFrontmatter } from '../frontmatter.ts'
+
+export const SYNCED_SYNTAX_VERSION = 1
+/** The info string of the fence that shows a block of another place. */
+export const SYNCED_FENCE = 'synced'
+/** A block may show a block that shows a block, and there it ends. */
+export const MAX_SYNC_DEPTH = 3
+/** Different blocks that one request answers for. */
+export const MAX_SYNCED_REFERENCES = 100
+/** Places that one answer fills, nested ones included. */
+export const MAX_SYNCED_EXPANSIONS = 200
+
+export interface SyncedRef {
+  /** The id of the source page. It says nothing about the page, unlike a path. */
+  readonly page: string
+  /** The id of the block in that page. */
+  readonly block: string
+}
+
+/** Why a place shows no block. A reader learns nothing else: "unavailable" covers hidden and gone alike. */
+export type SyncedState = 'shown' | 'unavailable' | 'cycle' | 'deep' | 'limit'
+
+export const isSyncedBlockId = (value: string): boolean => /^[A-Za-z0-9_-]{4,64}$/.test(value)
+const isPageId = (value: string): boolean => /^[A-Za-z0-9_-]{1,64}$/.test(value)
+
+export const syncedRefKey = ({ page, block }: SyncedRef): string => `${page}#${block}`
+
+export const newSyncedBlockId = (): string =>
+  [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+
+export const syncedReferenceMarkdown = ({ page, block }: SyncedRef): string =>
+  `\`\`\`${SYNCED_FENCE}\npage: ${page}\nblock: ${block}\n\`\`\``
+
+export const syncedSourceMarkdown = (id: string, markdown: string): string =>
+  [`<!-- kw:synced v=${SYNCED_SYNTAX_VERSION} id=${id} -->`, markdown.replace(/^\s*\n|\s+$/g, ''), '<!-- /kw:synced -->'].filter(Boolean).join('\n\n')
+
+/** What a fence names, or null when it says anything else than one page and one block. */
+export const parseSyncedReference = (content: string): SyncedRef | null => {
+  const fields = new Map<string, string>()
+  for (const line of content.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    const match = /^(page|block):[ \t]*(\S+)[ \t]*$/.exec(line)
+    if (!match || fields.has(match[1]!)) return null
+    fields.set(match[1]!, match[2]!)
+  }
+  const page = fields.get('page') ?? ''
+  const block = fields.get('block') ?? ''
+  return isPageId(page) && isSyncedBlockId(block) ? { page, block } : null
+}
+
+const OPEN = /^<!--\s*kw:synced\s+v=1\s+id=([A-Za-z0-9_-]{4,64})\s*-->\s*$/
+const CLOSE = /^<!--\s*\/kw:synced\s*-->\s*$/
+const FENCE = /^(`{3,}|~{3,})(.*)$/
+
+export interface SyncedRegion {
+  readonly id: string
+  /** The line after the closing comment. */
+  readonly end: number
+}
+
+/**
+ * The source of a block that begins on this line, or null when none does: when
+ * it is not closed, or another one begins before it ends. `lineOf` gives a line
+ * without its indentation, or null where the surrounding block ends.
+ */
+export const readSyncedRegion = (lineOf: (line: number) => string | null, start: number, limit: number): SyncedRegion | null => {
+  const open = OPEN.exec(lineOf(start) ?? '')
+  if (!open) return null
+  let fence = ''
+  for (let line = start + 1; line < limit; line += 1) {
+    const text = lineOf(line)
+    if (text === null) return null
+    const found = FENCE.exec(text)
+    if (fence) {
+      if (found && found[1]!.startsWith(fence) && !found[2]!.trim()) fence = ''
+    } else if (found && !(found[1]![0] === '`' && found[2]!.includes('`'))) fence = found[1]!
+    else if (OPEN.test(text)) return null
+    else if (CLOSE.test(text)) return { id: open[1]!, end: line + 1 }
+  }
+  return null
+}
+
+/** What the text of a page holds in a place until somebody who may read the block asks for it. */
+export const SYNCED_NOTE = 'A synced block is shown in the wiki.'
+
+export const SYNCED_STATE_NOTES: Readonly<Record<Exclude<SyncedState, 'shown'>, string>> = {
+  unavailable: 'This synced block is not available.',
+  cycle: 'This synced block shows itself, so it is not repeated here.',
+  deep: 'This synced block is nested too deeply to be shown here.',
+  limit: 'There are too many synced blocks to show this one.',
+}
+
+const noteHtml = (text: string): string => `<p class="wiki-media-note">${text}</p>`
+
+const openTag = ({ page, block }: SyncedRef, more = ''): string =>
+  `<div class="kw-synced" data-kw-synced-page="${page}" data-kw-synced-block="${block}"${more}>`
+
+export const renderSyncedReference = (content: string): string | null => {
+  const ref = parseSyncedReference(content)
+  return ref ? `${openTag(ref)}${noteHtml(SYNCED_NOTE)}</div>` : null
+}
+
+/** A place that has been answered. It is not asked for again. */
+export const filledSyncedPlace = (ref: SyncedRef, state: SyncedState, html = ''): string =>
+  `${openTag(ref, ` data-kw-synced-state="${state}"`)}${state === 'shown' ? html : noteHtml(SYNCED_STATE_NOTES[state])}</div>`
+
+/** The ids are words and hyphens, and the text of a page cannot write these tags: it is escaped. */
+const PLACE = /<div(?: data-line="\d+")? class="kw-synced" data-kw-synced-page="([\w-]+)" data-kw-synced-block="([\w-]+)"><p class="wiki-media-note">[^<]*<\/p><\/div>/g
+
+/** The HTML cut at the places that wait for a block: text, place, text, place, …, text. */
+export const splitAtSyncedPlaces = (html: string): { readonly text: string[]; readonly places: SyncedRef[] } => {
+  const text: string[] = []
+  const places: SyncedRef[] = []
+  let written = 0
+  for (const match of html.matchAll(PLACE)) {
+    text.push(html.slice(written, match.index))
+    places.push({ page: match[1]!, block: match[2]! })
+    written = match.index + match[0].length
+  }
+  text.push(html.slice(written))
+  return { text, places }
+}
+
+/** The blocks that rendered HTML asks for, each once. */
+export const syncedRefsIn = (html: string): SyncedRef[] =>
+  [...new Map(splitAtSyncedPlaces(html).places.map((ref) => [syncedRefKey(ref), ref])).values()]
+
+/**
+ * HTML of a block that stands in another page: its anchors must not take the
+ * names of that page's, and comments belong to the source.
+ */
+export const isolateSyncedHtml = (html: string, prefix: string): string =>
+  html
+    .replace(/ data-(?:block-id|line)="[^"]*"/g, '')
+    .replace(/ (id|aria-controls|aria-labelledby)="(?=[^"])/g, ` $1="${prefix}-`)
+    .replace(/ href="#(?=[^"])/g, ` href="#${prefix}-`)
+
+export interface SyncedSourceBlock {
+  readonly id: string
+  /** What stands between its two comments, without their indentation or quote marks. */
+  readonly markdown: string
+  /** The line of the first comment and the line after the second. */
+  readonly lines: readonly [number, number]
+}
+
+export interface SyncedUse extends SyncedRef {
+  /** The id of the block that this page offers and in which the reference stands. */
+  readonly within: string | null
+  /** The first line of the fence and the line after its last. */
+  readonly lines: readonly [number, number]
+}
+
+export interface SyncedContent {
+  /** The blocks that the text offers. Of two with one id, the first counts. */
+  readonly blocks: SyncedSourceBlock[]
+  /** The references in the text, in order. */
+  readonly uses: SyncedUse[]
+}
+
+const lineCount = (text: string): number => text.split('\n').length
+
+/** What a page offers to other places and what it shows from them. */
+export const readSyncedContent = (md: MarkdownIt, content: string): SyncedContent => {
+  const blocks = new Map<string, SyncedSourceBlock>()
+  const uses: SyncedUse[] = []
+  // Both kinds of mark hold this word, so most pages need no reading.
+  if (!content.includes('synced')) return { blocks: [], uses }
+  const body = parseMarkdownFrontmatter(content).content
+  const offset = lineCount(content) - lineCount(body)
+  let within: string | null = null
+  for (const token of md.parse(body, {})) {
+    if (token.type === 'kw_synced_open' && token.map) {
+      const { id, markdown } = token.meta as Pick<SyncedSourceBlock, 'id' | 'markdown'>
+      within = id
+      if (!blocks.has(id)) blocks.set(id, { id, markdown, lines: [token.map[0] + offset, token.map[1] + offset] })
+    } else if (token.type === 'kw_synced_close') within = null
+    else if (token.type === 'fence' && token.map && token.info.trim().split(/\s+/)[0]?.toLowerCase() === SYNCED_FENCE) {
+      const ref = parseSyncedReference(token.content)
+      if (ref) uses.push({ ...ref, within, lines: [token.map[0] + offset, token.map[1] + offset] })
+    }
+  }
+  return { blocks: [...blocks.values()], uses }
+}
+
+/**
+ * The same text with references to some pages naming others, as when pages are
+ * copied or come from another wiki. Nothing else changes.
+ */
+export const remapSyncedPages = (md: MarkdownIt, content: string, newPageOf: (page: string) => string | undefined): string => {
+  const lines = content.split('\n')
+  let changed = false
+  for (const use of readSyncedContent(md, content).uses) {
+    const next = newPageOf(use.page)
+    if (!next || next === use.page) continue
+    for (let line = use.lines[0] + 1; line < use.lines[1]; line += 1) {
+      lines[line] = lines[line]!.replace(/^([ \t>]*page:[ \t]*)[\w-]+/, (_, before: string) => `${before}${next}`)
+    }
+    changed = true
+  }
+  return changed ? lines.join('\n') : content
+}
+
+const FENCE_START = /^(.*?)(?:`{3,}|~{3,})/
+
+/**
+ * The same text with references replaced by what they name, for those that
+ * `markdownOf` answers for. List markers and quote marks stay around the block.
+ */
+export const writeOutSyncedReferences = (md: MarkdownIt, content: string, markdownOf: (use: SyncedUse) => string | null): string => {
+  const lines = content.split('\n')
+  const out: string[] = []
+  // Lines up to here are written already.
+  let done = 0
+  const keepTo = (end: number): void => {
+    for (; done < end; done += 1) out.push(lines[done]!)
+  }
+  for (const use of readSyncedContent(md, content).uses) {
+    const markdown = markdownOf(use)
+    if (markdown === null) continue
+    const [start, end] = use.lines
+    const prefix = FENCE_START.exec(lines[start]!)?.[1] ?? ''
+    // Below its first line, a list item goes on with spaces where its marker was.
+    const next = prefix.replace(/[-*+]|\d{1,9}[.)]/g, (marker) => ' '.repeat(marker.length))
+    const blank = next.trimEnd()
+    keepTo(start)
+    // Blank lines keep the block from running into what stands around it.
+    if (out.at(-1)?.replace(/[ \t>]/g, '')) out.push(blank)
+    for (const [index, line] of markdown.split('\n').entries()) out.push(line ? `${index ? next : prefix}${line}` : blank)
+    if (lines[end]?.replace(/[ \t>]/g, '')) out.push(blank)
+    done = end
+  }
+  keepTo(lines.length)
+  return out.join('\n')
+}
+
+export const installSyncedSyntax = (md: MarkdownIt): void => {
+  md.block.ruler.before('table', 'kw_synced', (state, startLine, endLine, silent) => {
+    if (state.env?.kwInSynced || state.sCount[startLine]! - state.blkIndent >= 4) return false
+    const lineOf = (line: number): string | null => {
+      const from = state.bMarks[line]! + state.tShift[line]!
+      const to = state.eMarks[line]!
+      if (from >= to) return ''
+      if (state.sCount[line]! < state.blkIndent) return null
+      // Four spaces make code, in which nothing closes anything.
+      return state.sCount[line]! - state.blkIndent >= 4 ? '    ' : state.src.slice(from, to)
+    }
+    const region = readSyncedRegion(lineOf, startLine, endLine)
+    if (!region) return false
+    if (silent) return true
+
+    const lineMax = state.lineMax
+    const env = (state.env ??= {}) as { kwInSynced?: boolean }
+    env.kwInSynced = true
+    const open = state.push('kw_synced_open', 'div', 1)
+    open.attrSet('class', 'kw-synced-source')
+    open.attrSet('data-kw-synced-id', region.id)
+    open.map = [startLine, region.end]
+    open.meta = { id: region.id, markdown: state.getLines(startLine + 1, region.end - 1, state.blkIndent, false).replace(/^\s*\n|\s+$/g, '') }
+    state.lineMax = region.end - 1
+    state.md.block.tokenize(state, startLine + 1, region.end - 1)
+    state.push('kw_synced_close', 'div', -1)
+    env.kwInSynced = false
+    state.lineMax = lineMax
+    state.line = region.end
+    return true
+  }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
+}
