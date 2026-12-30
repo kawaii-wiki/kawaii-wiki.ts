@@ -27,6 +27,7 @@
         "file-type": "^22.4.0",
         "lib0": "^0.2.121",
         "libsql": "^0.5.29",
+        "markdown-it": "^15.2.2",
         "mysql2": "^3.27.0",
         "nodemailer": "^11.4.1",
         "pdfjs-dist": "^6.5.438",

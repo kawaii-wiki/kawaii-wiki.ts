@@ -1,0 +1,337 @@
+import { describe, expect, test } from 'bun:test'
+import type { MigrationItem, SourcePage } from '../adapter.ts'
+import { checkMigrationAdapter } from '../adapter-contract.ts'
+import { notionApiAdapter } from '../adapters/notion-api.ts'
+import { notionExportAdapter } from '../adapters/notion-export.ts'
+import { openArchive } from '../archive.ts'
+import { referencesIn, replaceReferences } from '../references.ts'
+import { createSourceHttp } from '../source-http.ts'
+import { zipOf } from '../test-support.ts'
+import { FILES, hex, htmlExport, ID, markdownExport, markdownFiles, notion, TOKEN, type FakeOptions, type Workspace, workspace } from './test-workspace.ts'
+
+const LIMITS = { items: 10_000, pageBytes: 5 * 1024 * 1024, assetBytes: 25 * 1024 * 1024 }
+const idOf = (id: string): string => `notion:${hex(id)}`
+
+const readApi = async (
+  options: Readonly<Record<string, string | boolean>> = {}, space: Workspace = workspace(), fake: FakeOptions = {},
+) => {
+  const { fetcher, requests } = notion(space, fake)
+  const read = await checkMigrationAdapter({ adapter: notionApiAdapter, options, fetcher, secrets: { token: TOKEN } })
+  return { ...read, requests }
+}
+
+const readExport = (archive: Uint8Array, options: Readonly<Record<string, boolean>> = {}) =>
+  checkMigrationAdapter({ adapter: notionExportAdapter, options, archive })
+
+const pagesOf = (items: readonly MigrationItem[]): SourcePage[] => items.filter((item): item is SourcePage => item.kind === 'page')
+
+const pageOf = (items: readonly MigrationItem[], id: string): SourcePage => {
+  const found = pagesOf(items).find(({ externalId }) => externalId === idOf(id))
+  if (!found) throw new Error(`No page ${id}`)
+  return found
+}
+
+/** The content with what each reference stands for in its place. */
+const shown = (content: string): string => replaceReferences(content, ({ externalId }) => `<${externalId}>`)
+
+const contentOf = (items: readonly MigrationItem[], id: string): string => shown(pageOf(items, id).content)
+const codesOf = (items: readonly MigrationItem[], id: string): string[] => (pageOf(items, id).issues ?? []).map(({ code }) => code)
+
+describe('the Notion API', () => {
+  test('brings the tree of pages and databases, and holds everything back, since Notion says nothing of who may see it', async () => {
+    const { inventory, items } = await readApi()
+
+    expect(pagesOf(items).map(({ path }) => path)).toEqual([
+      'Home', 'Home/Guide', 'Home/Guide/Boxed', 'Home/Tasks', 'Home/Tasks/First task', 'Home/Tasks/Second task',
+    ])
+    expect(items.every(({ restricted }) => restricted)).toBe(true)
+    expect(inventory).toMatchObject({ sourceId: `notion-api:${hex(ID.workspace)}`, sourceVersion: 'Notion API 2026-12-01', pages: 6, assets: 3 })
+    expect(inventory.findings.map(({ code }) => code)).toEqual([
+      'notion-api-limits', 'notion-pages-not-reached', 'notion-workspace', 'notion-restrictions-unavailable',
+    ])
+    expect(pageOf(items, ID.home)).toMatchObject({
+      icon: '🏠', navOrder: 0, provenance: { createdAt: '2026-01-01T00:00:00.000Z', author: { key: hex(ID.aoi), name: 'Aoi' } },
+    })
+    expect(pageOf(items, ID.boxed).parent).toEqual({ externalId: idOf(ID.guide), rest: 'Boxed' })
+  })
+
+  test('writes the blocks of a page', async () => {
+    const { items } = await readApi()
+    const home = contentOf(items, ID.home)
+
+    expect(home).toStartWith(`# Welcome\n\nSee [Guide](<${idOf(ID.guide)}>) and [the first task](<${idOf(ID.first)}>), **bold** unsafe`)
+    expect(home).toContain('```callout\ntype: danger\ntitle: ⚠️\n\nMind the gap.\n```')
+    expect(home).toContain('```mermaid\ngraph TD; A-->B\n```')
+    expect(home).toContain('$$\ne = mc^2\n$$')
+    expect(home).toContain('- [x] Ship it')
+    expect(home).toMatch(/[*-] Outer\n\n {2}Inner/)
+    expect(home).toContain('| Name | Value |\n| --- | --- |\n| a\\|b | 1 |')
+    expect(home).toContain('<!-- kw:columns v=1 widths=4,9 -->\n\nLeft side\n\n<!-- kw:column -->\n\nRight side\n\n<!-- /kw:columns -->')
+    expect(home).toContain(`![A picture](<notion-file:${hex(ID.picture)}>)\n\nA picture`)
+    expect(home).toContain('```embed\nurl: https://example.com/read\ntitle: Read this\n```')
+    expect(home).toContain('```tabs\n## One\n\nUnder the tab\n```')
+    expect(home).toContain(`[Tasks](<${idOf(ID.tasks)}>)`)
+    expect(contentOf(items, ID.guide)).toContain(`\`\`\`callout\ntype: expand\ntitle: More\n\nHidden words\n\n[Boxed](<${idOf(ID.boxed)}>)\n\`\`\``)
+    expect(codesOf(items, ID.guide)).toContain('expand-open')
+  })
+
+  test('keeps a block that it cannot read, with its source and a link to it', async () => {
+    const { items } = await readApi()
+    const home = contentOf(items, ID.home)
+
+    expect(home).toContain('This was a block of the type “button” in Notion, which cannot be imported.')
+    expect(home).toContain(`[Original in Notion](https://www.notion.so/${hex(ID.home)}#${hex(ID.odd)})`)
+    expect(home).toContain('"block_type": "button"')
+    expect(pageOf(items, ID.home).issues).toContainEqual(
+      { severity: 'unsupported', code: 'node-unknown', message: 'An unknown kind of content is kept as its source: button', position: `block ${hex(ID.odd)}` },
+    )
+  })
+
+  test('no text of Notion forms a link, a mention or a reference of its own', async () => {
+    const { items } = await readApi()
+    const home = pageOf(items, ID.home)
+
+    expect(home.content).toContain('\\[made\\](https://evil.example)')
+    expect(home.content).toContain('\\<b\\>not html')
+    expect(home.content).not.toContain('](javascript:')
+    expect(home.content).not.toContain('kwref:abc')
+    expect(referencesIn(home.content).every(({ externalId }) => /^notion(-file)?:/.test(externalId))).toBe(true)
+    expect(home.comments?.[0]?.body).toBe('Is this right? @\u200Badmin')
+    expect(home.comments?.[1]).toMatchObject({ body: 'It is.', parentKey: home.comments?.[0]?.key, author: { name: 'Aoi' } })
+  })
+
+  test('copies what one page shows of another only when everyone may see every page', async () => {
+    const closed = await readApi()
+    expect(contentOf(closed.items, ID.guide)).toContain(`Synced content of [another page](<${idOf(ID.home)}>)`)
+    expect(contentOf(closed.items, ID.guide)).not.toContain('Shared words')
+    expect(codesOf(closed.items, ID.guide)).toContain('notion-synced-linked')
+    // Values of rows, and what Notion computes from other pages, stay out of the table and the rows.
+    expect(contentOf(closed.items, ID.tasks)).not.toContain('Done')
+    expect(codesOf(closed.items, ID.tasks)).toContain('notion-database-values-omitted')
+    expect(contentOf(closed.items, ID.first)).not.toContain('42')
+    expect(codesOf(closed.items, ID.first)).toContain('notion-computed-omitted')
+
+    const open = await readApi({ allPagesOpen: true })
+    expect(open.items.some(({ restricted }) => restricted)).toBe(false)
+    expect(contentOf(open.items, ID.guide)).toContain('Shared words')
+    expect(contentOf(open.items, ID.tasks)).toContain('| Name | Status | Due | Related | Score | Owner |')
+    expect(contentOf(open.items, ID.tasks)).toContain(`| [First task](<${idOf(ID.first)}>) | Done | :date[2026-03-04] | [Second task](<${idOf(ID.second)}>), [Guide](<${idOf(ID.guide)}>) | 42 | Aoi |`)
+    expect(contentOf(open.items, ID.first)).toContain('- **Score**: 42')
+  })
+
+  test('a database becomes a page with its rows below it', async () => {
+    const { items } = await readApi()
+
+    expect(contentOf(items, ID.tasks)).toStartWith('What is left to do.\n\nThis was a database in Notion.')
+    expect(pageOf(items, ID.tasks).metadata).toMatchObject({ notionKind: 'database', dataSources: 1 })
+    expect(pageOf(items, ID.first).parent?.externalId).toBe(idOf(ID.tasks))
+    expect(contentOf(items, ID.first)).toContain('- **Status**: Done')
+    expect(codesOf(items, ID.tasks)).toContain('notion-database')
+  })
+
+  test('follows the cursors, asks with its version and keeps the token from the files', async () => {
+    const { requests, items } = await readApi({}, workspace(), { pageSize: 1 })
+
+    expect(pagesOf(items)).toHaveLength(6)
+    const api = requests.filter(({ url }) => url.origin === 'https://api.notion.com')
+    expect(api.every(({ headers }) => headers['notion-version'] === '2026-12-01' && headers.authorization === `Bearer ${TOKEN}`)).toBe(true)
+    expect(api.some(({ url }) => url.searchParams.has('start_cursor'))).toBe(true)
+    expect(api.filter(({ url }) => url.pathname.endsWith('/query')).every(({ url }) => url.searchParams.getAll('filter_properties').includes('Status'))).toBe(true)
+    expect(api.filter(({ method }) => method === 'POST').every(({ url }) => url.pathname === '/v1/search' || url.pathname.endsWith('/query'))).toBe(true)
+    const files = requests.filter(({ url }) => url.origin === FILES)
+    expect(files.length).toBeGreaterThan(0)
+    expect(files.every(({ headers }) => !headers.authorization)).toBe(true)
+  })
+
+  test('waits as long as Notion asks when it answers 429', async () => {
+    const waits: number[] = []
+    const { fetcher, requests } = notion(workspace(), { busy: 2 })
+    const signal = new AbortController().signal
+    const http = createSourceHttp({
+      requestsPerSecond: 1_000, allowPrivate: false, signal, fetcher, resolver: async () => ['93.184.216.34'], sleep: async (ms) => { waits.push(ms) },
+    })
+    const parsed = notionApiAdapter.parseOptions({})
+    if (!parsed.ok) throw new Error('options')
+    const inventory = await notionApiAdapter.preflight({
+      options: parsed.value, limits: LIMITS, signal, http, secrets: { token: TOKEN }, isolated: async () => '',
+    })
+
+    expect(inventory.pages).toBe(6)
+    expect(waits.filter((ms) => ms >= 1_000)).toHaveLength(2)
+    expect(requests.filter(({ url }) => url.pathname === '/v1/users/me')).toHaveLength(3)
+    expect(notionApiAdapter.requestsPerSecond).toBe(3)
+  })
+
+  test('asks for a file again when its address has expired, and puts no address with its signature anywhere', async () => {
+    const { items, files } = await readApi({}, workspace(), { expired: 1 })
+
+    expect(files.size).toBe(3)
+    expect(files.get(`notion-file:${hex(ID.picture)}`)?.byteLength).toBeGreaterThan(0)
+    expect(JSON.stringify(items)).not.toContain('X-Amz-Signature')
+    expect(JSON.stringify(items)).not.toContain('secret-')
+  })
+
+  test('says which file did not come, where it stood and why', async () => {
+    const space = workspace()
+    delete space.files['/paper.pdf']
+    const { fetcher } = notion(space)
+    const signal = new AbortController().signal
+    const http = createSourceHttp({ requestsPerSecond: 1_000, allowPrivate: false, signal, fetcher, resolver: async () => ['93.184.216.34'], sleep: async () => {} })
+    const parsed = notionApiAdapter.parseOptions({})
+    if (!parsed.ok) throw new Error('options')
+    const failures: string[] = []
+    for await (const { items } of notionApiAdapter.read({ options: parsed.value, limits: LIMITS, signal, http, secrets: { token: TOKEN }, isolated: async () => '' }, null)) {
+      for (const item of items) {
+        if (item.kind !== 'asset') continue
+        await item.load(LIMITS.assetBytes).catch((error: { code: string; message: string }) => {
+          failures.push(`${error.code} ${item.url} ${error.message}`)
+        })
+      }
+    }
+
+    expect(failures).toEqual([
+      `notion-file-unavailable ${FILES}/paper.pdf Notion did not give a file: “paper.pdf · https://www.notion.so/${hex(ID.guide)}#${hex(ID.paper)} · HTTP 404”.`,
+    ])
+  })
+
+  test('takes the pages that are named, without those that stand below another of them', async () => {
+    const { items, inventory } = await readApi({ pages: `https://www.notion.so/Guide-${hex(ID.guide)}, ${ID.boxed}` })
+
+    expect(pagesOf(items).map(({ path }) => path)).toEqual(['Guide', 'Guide/Boxed'])
+    expect(inventory.findings.map(({ code }) => code)).not.toContain('notion-pages-not-reached')
+    expect(notionApiAdapter.parseOptions({ pages: 'the home page' })).toMatchObject({ ok: false, error: { field: 'pages' } })
+  })
+
+  test('goes on without comments and names that the connection may not read', async () => {
+    const { items, inventory } = await readApi({}, workspace(), { refused: { '/comments': 403, [`/users/${hex(ID.aoi)}`]: 403 } })
+
+    expect(pageOf(items, ID.home).comments).toBeUndefined()
+    expect(pageOf(items, ID.home).provenance?.author).toEqual({ key: hex(ID.aoi) })
+    expect(inventory.findings.map(({ code }) => code)).toEqual(expect.arrayContaining(['notion-comments-not-allowed', 'notion-users-not-allowed']))
+  })
+
+  test('reports a page that it may not read', async () => {
+    const { items, inventory } = await readApi({}, workspace(), { refused: { [`/pages/${hex(ID.boxed)}`]: 404 } })
+
+    expect(items.find(({ externalId }) => externalId === idOf(ID.boxed))).toMatchObject({ kind: 'unreadable', of: 'page', code: 'notion-page-unreadable' })
+    expect(inventory.findings.map(({ code }) => code)).toContain('notion-pages-unreadable')
+  })
+
+  test('leaves out what is in the trash, with what stands below it', async () => {
+    const space = workspace()
+    space.pages.find(({ id }) => id === ID.guide)!.in_trash = true
+    const { items, inventory } = await readApi({}, space)
+
+    expect(items.some(({ externalId }) => externalId === idOf(ID.guide) || externalId === idOf(ID.boxed))).toBe(false)
+    expect(inventory.findings.map(({ code }) => code)).toContain('trashed-skipped')
+  })
+})
+
+describe('a Notion export', () => {
+  test('in Markdown and CSV, in parts, keeps the hierarchy, the order and the links', async () => {
+    const { inventory, items, files } = await readExport(markdownExport())
+
+    expect(pagesOf(items).map(({ path }) => path)).toEqual([
+      'Home', 'Home/Guide', 'Home/Guide/Boxed', 'Home/Tasks', 'Home/Tasks/First task', 'Home/Tasks/Second task',
+    ])
+    expect(inventory).toMatchObject({ sourceVersion: 'Notion export', pages: 6, assets: 2 })
+    expect(inventory.sourceId).toBeUndefined()
+    expect(items.every(({ restricted }) => restricted)).toBe(true)
+    expect(contentOf(items, ID.home)).toContain(`See [Guide](<${idOf(ID.guide)}>) and [notion](<${idOf(ID.first)}>).`)
+    expect(contentOf(items, ID.guide)).toContain(`Back to [Home](<${idOf(ID.home)}>).`)
+    expect(files.has(`notion-file:${hex(ID.home)}/pic.png`)).toBe(true)
+  })
+
+  test('writes callouts, formulas, tasks and code, and nothing of the text as markup', async () => {
+    const { items } = await readExport(markdownExport())
+    const home = contentOf(items, ID.home)
+
+    expect(home).toContain('```callout\ntype: note\ntitle: ⚠️\n\nMind the **gap**.\n```')
+    expect(home).toContain('Price is \\$5 and \\$10, and $a+b$ is a formula. Under it.')
+    expect(home).toContain('$$\ne = mc^2\n$$')
+    expect(home).toContain('- [ ] Ship it\n- [x] Done already\n- A list\n  - Inside')
+    expect(home).toContain('| Name | Value |\n| --- | --- |\n| a | 1 |')
+    expect(home).toContain('\\<script\\>')
+    // The brackets are escaped, so it is no link.
+    expect(home).not.toContain('[bad](javascript:')
+    expect(home).not.toContain('kwref:abc')
+    expect(codesOf(items, ID.home)).toEqual(expect.arrayContaining(['format-dropped', 'link-broken']))
+  })
+
+  test('reports a file that is not in the archive, with its path, its page and why', async () => {
+    const { items } = await readExport(markdownExport())
+
+    expect(items.find((item) => item.kind === 'unreadable')).toMatchObject({
+      of: 'asset', code: 'notion-file-missing', metadata: { position: 'Home/lost.pdf', pageId: hex(ID.home) },
+      message: 'The export has no file that a page links to: “Home/lost.pdf · Home”.',
+    })
+  })
+
+  test('lists the rows of a database, with their values only when everyone may see them', async () => {
+    const closed = await readExport(markdownExport())
+    expect(contentOf(closed.items, ID.tasks)).toContain(`- [First task](<${idOf(ID.first)}>)`)
+    expect(contentOf(closed.items, ID.tasks)).not.toContain('Done')
+    expect(contentOf(closed.items, ID.first)).toContain(`- **Status**: Done\n- **Related**: [Second task](<${idOf(ID.second)}>)\n- **Score**: 42`)
+
+    const open = await readExport(markdownExport(), { allPagesOpen: true })
+    expect(contentOf(open.items, ID.tasks)).toContain(`| [First task](<${idOf(ID.first)}>) | Done | [Second task](<${idOf(ID.second)}>) | 42 |`)
+  })
+
+  test('knows the folder names of several versions of the export', async () => {
+    const paths = async (rename: (name: string) => string): Promise<string[]> => {
+      const files = Object.fromEntries(Object.entries(markdownFiles()).map(([name, content]) => [
+        rename(name), typeof content === 'string' ? content.replace(/\]\([^)]*\)/g, ']()') : content,
+      ]))
+      return pagesOf((await readExport(zipOf(files))).items).map(({ path }) => path)
+    }
+    const expected = ['Home', 'Home/Guide', 'Home/Guide/Boxed', 'Home/Tasks', 'Home/Tasks/First task', 'Home/Tasks/Second task']
+
+    // Folders named as the file, with the id; and with the first and last four digits of it.
+    const folders = (folder: (title: string, id: string) => string) => (name: string): string => name.split('/')
+      .map((part, index, all) => {
+        if (index === all.length - 1) return part
+        const id = { Home: ID.home, Guide: ID.guide, Tasks: ID.tasks }[part]!
+        return folder(part, hex(id))
+      })
+      .join('/')
+    expect((await paths(folders((title, id) => `${title} ${id}`))).sort()).toEqual(expected)
+    expect((await paths(folders((title, id) => `${title} ${id.slice(0, 4)}-${id.slice(-4)}`))).sort()).toEqual(expected)
+  })
+
+  test('in HTML, keeps what the page says and nothing that runs', async () => {
+    const { items } = await readExport(htmlExport(), { allPagesOpen: true })
+    const home = contentOf(items, ID.home)
+
+    expect(pageOf(items, ID.home)).toMatchObject({ title: 'Home & more', icon: '🏠', coverPosition: 'top' })
+    expect(pageOf(items, ID.guide)).toMatchObject({ path: 'Home & more/Guide', parent: { externalId: idOf(ID.home) } })
+    expect(home).toContain('```callout\ntype: danger\ntitle: ⚠️\n\nMind the **gap**.\n```')
+    expect(home).toContain(`See [Guide](<${idOf(ID.guide)}>) and this.`)
+    expect(home).toContain('```callout\ntype: expand\ntitle: More\n\nHidden words\n```')
+    expect(home).toContain('<!-- kw:columns v=1 widths=4,9 -->')
+    expect(home).toContain('```mermaid\ngraph TD; A-->B\n```')
+    expect(home).toContain('$$\ne = mc^2\n$$')
+    expect(home).toContain('- [x] Ship it\n- [ ] Later')
+    expect(home).toContain('1. One\n2. Two')
+    expect(home).toContain('```embed\nurl: https://example.com/read\ntitle: Read this\n```')
+    expect(home).toContain('still here')
+    for (const gone of ['alert', 'javascript:', 'evil.example', 'onerror', 'color: red', 'kwref:abc']) expect(home).not.toContain(gone)
+    expect(codesOf(items, ID.home)).toEqual(expect.arrayContaining(['active-content', 'element-unknown', 'link-broken']))
+    expect(contentOf(items, ID.guide)).toContain('- **Status**: Done\n- **Score**: 42')
+
+    const closed = await readExport(htmlExport())
+    expect(contentOf(closed.items, ID.guide)).not.toContain('42')
+  })
+
+  test('names an archive that is no export of Notion', async () => {
+    const archive = zipOf({ 'notes/a.md': '# A' })
+    const source = { size: archive.byteLength, read: async (offset: number, length: number) => archive.subarray(offset, offset + length) }
+    const parsed = notionExportAdapter.parseOptions({})
+    if (!parsed.ok) throw new Error('options')
+    const inventory = await notionExportAdapter.preflight({
+      options: parsed.value, limits: LIMITS, signal: new AbortController().signal, isolated: async () => '',
+      archive: await openArchive(source, { files: 100, expandedBytes: 1_000_000, expansionRatio: 100 }),
+    })
+
+    expect(inventory.findings.filter(({ severity }) => severity === 'blocker').map(({ code }) => code)).toEqual(['not-notion-export', 'nothing-to-import'])
+  })
+})
