@@ -30,6 +30,7 @@ import { createSqliteBaseRepository } from './bases.ts'
 import { createSqlitePageReadRepository } from './pages.ts'
 import { createSqliteReviewRepository } from './reviews.ts'
 import { createSqliteSpaceRepository } from './spaces.ts'
+import { createSqliteImportedContentRepository } from './imported-content.ts'
 
 /**
  * Repository composition boundary for the active database driver.
@@ -38,6 +39,7 @@ import { createSqliteSpaceRepository } from './spaces.ts'
  * stay below `db/repositories`.
  */
 export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
+  importedContent: createSqliteImportedContentRepository(db),
   userPreferences: createSqliteUserPreferenceRepository(db),
   pageTemplates: createSqlitePageTemplateRepository(db),
   users: createSqliteUserRepository(db),

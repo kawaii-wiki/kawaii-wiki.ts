@@ -13,6 +13,7 @@ import {
   type Result,
 } from '@kawaii-wiki/core'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
+import type { ExternalIdentityListing, ImportedContentRepository } from '../repositories/imported-content.ts'
 import type {
   ContentOriginRepository,
   MigrationItemFilter,
@@ -29,7 +30,7 @@ import { createPlanner } from './plan.ts'
 import { reportParts, type ReportFormat, type ReportLanguage } from './report.ts'
 import type { MigrationRunner } from './runner.ts'
 import { sourcePartsOf } from './source.ts'
-import { readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
+import { parseJson, readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 import {
   actionsOf,
@@ -102,11 +103,21 @@ export interface MigrationService {
   log(id: string, after: number, limit: number): Answer<MigrationLogRecord[]>
   logText(id: string): Answer<MigrationReport>
   report(id: string, format: ReportFormat, language: ReportLanguage): Answer<MigrationReport>
+  /** The people of the sources that imports have brought content of, and which account each one is. */
+  identities(page: { readonly limit: number; readonly offset: number }): Promise<MigrationIdentityList>
+  /** Says which account a person is, or takes that back with null. */
+  mapIdentity(id: string, userId: string | null, principal: Principal): Answer<{ readonly id: string; readonly userId: string | null }>
+}
+
+export interface MigrationIdentityList {
+  readonly total: number
+  readonly identities: ReadonlyArray<Omit<ExternalIdentityListing, 'mappedBy'>>
 }
 
 export interface MigrationServiceDeps {
   readonly jobs: MigrationRepository
   readonly origins: ContentOriginRepository
+  readonly content: ImportedContentRepository
   readonly files: MigrationFiles
   readonly target: MigrationTarget
   readonly runner: Pick<MigrationRunner, 'wake' | 'interrupt' | 'discard'>
@@ -197,11 +208,18 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     return await get(job.id)
   }
 
-  const cleanTarget = (input: Partial<TargetOptions> = {}): Result<TargetOptions, AppError> => {
+  const cleanTarget = async (input: Partial<TargetOptions> = {}): Promise<Result<TargetOptions, AppError>> => {
     const pathPrefix = normalizePath(input.pathPrefix ?? '')
     if (pathPrefix.length > MAX_PREFIX) return err(validationError('The folder for the imported pages is too long', 'pathPrefix'))
     if (isPersonalPath(pathPrefix)) return err(notPersonal('pathPrefix'))
-    return ok({ pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus })
+    const restrictedSpace = input.restrictedSpace?.trim() ?? ''
+    if (restrictedSpace && !await deps.target.isPrivateSpace(restrictedSpace)) {
+      return err(validationError('The space for restricted content must be a team space for members only, and every member an administrator', 'restrictedSpace'))
+    }
+    return ok({
+      pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus,
+      ...(restrictedSpace ? { restrictedSpace } : {}),
+    })
   }
 
   const importedSources = async (): Promise<Array<{ readonly source: string; readonly view: MigrationImportedView }>> => {
@@ -240,6 +258,20 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
   }
 
   return {
+    async identities({ limit, offset }) {
+      const [total, identities] = await Promise.all([deps.content.countIdentities(), deps.content.listIdentities(limit, offset)])
+      return { total, identities: identities.map(({ mappedBy: _mappedBy, ...identity }) => identity) }
+    },
+
+    async mapIdentity(id, userId, principal) {
+      const [identity] = await deps.content.findIdentities([id])
+      if (!identity) return err(notFound('This person of an import is not known'))
+      if (userId !== null && !await deps.target.isAccount(userId)) return err(validationError('Unknown account', 'userId'))
+      await deps.content.mapIdentity(id, userId, principal.id, Date.now())
+      audit(deps.logger, 'migration.map_identity', { userId: principal.id, identityId: id, accountId: userId })
+      return ok({ id, userId })
+    },
+
     adapters: () => deps.adapters.map(adapterView),
     imported: async () => (await importedSources()).map(({ view }) => view),
 
@@ -257,7 +289,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       if (invalid) return err(invalid)
       const parsed = adapter.parseOptions(options)
       if (!parsed.ok) return parsed
-      const target = cleanTarget(targetInput)
+      const target = await cleanTarget(targetInput)
       if (!target.ok) return target
       const continues = earlier === undefined ? undefined : await continuedSource(adapter, earlier)
       if (continues === null) return err(validationError('This wiki does not know that earlier import any more', 'continues'))
@@ -405,11 +437,13 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const isTaken = path !== undefined && path !== item.targetPath
         && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
       if (isTaken) return err(conflict('Another page of this import already goes to this path'))
-      const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
+      // The path that an administrator chose is noted: it is the one way out of the space for restricted content.
+      const data = path === undefined || path === item.targetPath ? item.data : JSON.stringify({ ...parseJson<object>(item.data), chosenPath: path })
+      const changed = { ...item, data, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, target: deps.target }, job.value)
       const plan = item.kind === 'page' ? (await planner.decidePage(changed)).changes : await planner.decideAsset(changed)
-      const next = { included: changed.included, targetPath: changed.targetPath, ...plan, updatedAt: Date.now() }
+      const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
       record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })
       return ok(itemView({ ...item, ...next }))

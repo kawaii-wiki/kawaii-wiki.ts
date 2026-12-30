@@ -80,11 +80,17 @@ describe('the same space, four ways', () => {
       expect([found['page:100']!.path, found['page:101']!.path, found['page:103']!.path]).toEqual(['DOCS', 'DOCS/Guide', 'DOCS/Secret/Inside'])
       expect(readable(found['page:100']!.content)).toBe('Welcome. See [Guide](ref:page:page:101).')
       expect(readable(found['page:101']!.content)).toBe('Back [Home](ref:page:page:100), ask @Aoi.\n\n![diagram.png](ref:asset:attachment:101/diagram.png)')
-      // A restriction holds back the page and what is below it; an HTML export does not say who may read what.
-      const held = name === 'an HTML export' ? undefined : true
-      expect([found['page:101']!.restricted, found['page:102']!.restricted, found['page:103']!.restricted]).toEqual([undefined, held, held])
+      // A restriction holds back the page and what is below it. An HTML export does not say who may read what,
+      // so all of it is held back.
+      const open = name === 'an HTML export' ? true : undefined
+      expect([found['page:101']!.restricted, found['page:102']!.restricted, found['page:103']!.restricted]).toEqual([open, true, true])
       expect(found['page:101']!.metadata).toMatchObject({ confluenceId: '101', spaceKey: 'DOCS', parentId: '100', mentions: 'user-1' })
-      expect(found['page:101']!.issues).toContainEqual(expect.objectContaining({ code: 'comments-dropped' }))
+      // Pages keep their place by the page above them.
+      expect([found['page:101']!.parent, found['page:103']!.parent]).toEqual([
+        { externalId: 'page:100', rest: 'Guide' }, { externalId: 'page:102', rest: 'Inside' },
+      ])
+      // Who wrote it is what the source says, never an account of this wiki.
+      expect(found['page:101']!.provenance!.author).toMatchObject({ name: 'Aoi' })
       const file = item(reading, 'attachment:101/diagram.png')
       expect(file).toMatchObject({ kind: 'asset', filename: 'diagram.png', folder: 'confluence/docs', mime: 'image/png' })
       expect(reading.files.get('attachment:101/diagram.png')).toEqual(Uint8Array.from(PNG))
@@ -98,16 +104,22 @@ describe('the same space, four ways', () => {
     expect(pages(reading)['page:104']!.path).toBe('DOCS/blog/2026/12/01/Launch')
     expect(pages(reading)['page:107']!.path).toBe('DOCS/Folder/Boxed')
     expect(pages(reading)['page:101']!.labels).toEqual(['how-to'])
-    expect(pages(reading)['page:101']!.metadata).toMatchObject({ version: 3, inlineComments: 1, 'property.editor': 'v2', author: 'Aoi' })
-    expect(item(reading, 'whiteboard:105')).toMatchObject({ kind: 'unsupported', code: 'confluence-whiteboard' })
-    expect(reading.inventory).toMatchObject({ pages: 6, assets: 1, unsupported: 1, sourceId: `confluence:${CLOUD}/wiki` })
+    expect(pages(reading)['page:101']!.metadata).toMatchObject({ version: 3, inlineComments: 2, footerComments: 1, 'property.editor': 'v2', author: 'Aoi' })
+    // What has no place in this wiki becomes a page that says what it was and where the original is.
+    expect(pages(reading)['whiteboard:105']).toMatchObject({
+      path: 'DOCS/Board', issues: [expect.objectContaining({ code: 'confluence-whiteboard', severity: 'unsupported' })],
+    })
+    expect(pages(reading)['whiteboard:105']!.content).toContain('This was a whiteboard in Confluence.')
+    expect(pages(reading)['whiteboard:105']!.content).toContain('- Confluence ID: 105')
+    expect(reading.inventory).toMatchObject({ pages: 7, assets: 1, unsupported: 0, sourceId: `confluence:${CLOUD}/wiki` })
+    expect(reading.inventory.findings).toContainEqual(expect.objectContaining({ code: 'stand-in-pages', count: 1 }))
 
     const exported = await checkMigrationAdapter(xml())
     expect(pages(exported)['page:104']!.path).toBe('DOCS/blog/2026/12/01/Launch')
     expect(pages(exported)['page:107']!.path).toBe('DOCS/Folder/Boxed')
     expect(pages(exported)['page:101']!.labels).toEqual(['how-to'])
-    expect(pages(exported)['page:101']!.metadata).toMatchObject({ version: 3, inlineComments: 1, footerComments: 1 })
-    expect(exported.inventory.findings.map(({ code }) => code)).toEqual(expect.arrayContaining(['drafts-skipped', 'history-skipped', 'comments-skipped']))
+    expect(pages(exported)['page:101']!.metadata).toMatchObject({ version: 3, inlineComments: 2, footerComments: 1 })
+    expect(exported.inventory.findings.map(({ code }) => code)).toEqual(expect.arrayContaining(['drafts-skipped', 'history-skipped', 'space-readers']))
   })
 
   test('each mode says what it cannot bring', () => {
@@ -117,8 +129,9 @@ describe('the same space, four ways', () => {
     expect(support('confluence-html', 'comment-count')).toBe('partial')
     expect(support('confluence-html', 'labels')).toBe('none')
     expect(support('confluence-xml', 'restrictions')).toBe('full')
-    for (const adapter of ['confluence-html', 'confluence-xml', 'confluence-cloud', 'confluence-datacenter']) {
-      expect([support(adapter, 'comments'), support(adapter, 'history'), support(adapter, 'whiteboards')]).toEqual(['none', 'none', 'none'])
+    expect([support('confluence-html', 'comments'), support('confluence-html', 'history')]).toEqual(['none', 'none'])
+    for (const adapter of ['confluence-xml', 'confluence-cloud', 'confluence-datacenter']) {
+      expect([support(adapter, 'comments'), support(adapter, 'history'), support(adapter, 'whiteboards')]).toEqual(['full', 'partial', 'none'])
     }
   })
 })
@@ -316,7 +329,7 @@ describe('the exports', () => {
       'attachments/101/300/2': PNG,
     })
     const reading = await checkMigrationAdapter(xml(archive))
-    expect(pages(reading)['page:101']!.content).toBe('```\nx = a[b[0]] \n```\n\nafter')
+    expect(readable(pages(reading)['page:101']!.content)).toStartWith('```\nx = a[b[0]] \n```\n\nafter\n')
     expect(item(reading, 'attachment:101/diagram.png')).toMatchObject({ kind: 'asset' })
   })
 
@@ -336,8 +349,17 @@ describe('the exports', () => {
 
   test('an HTML export says what it lacks', async () => {
     const reading = await checkMigrationAdapter(html())
-    expect(reading.inventory.findings.map(({ code }) => code)).toEqual(expect.arrayContaining(['html-export-limits', 'comments-skipped']))
+    expect(reading.inventory.findings.map(({ code }) => code)).toEqual(expect.arrayContaining([
+      'html-export-limits', 'comments-unavailable', 'history-unavailable', 'restrictions-unavailable',
+    ]))
     expect(pages(reading)['page:101']!.metadata).toMatchObject({ author: 'Aoi', comments: 1 })
+    expect(pages(reading)['page:101']!.issues).toContainEqual(expect.objectContaining({ code: 'comments-dropped' }))
+    expect(pages(reading)['page:101']!.provenance).toMatchObject({ updatedAt: '2026-12-02T12:00:00Z' })
+  })
+
+  test('an HTML export is open only when the administrator says that all of it may be read', async () => {
+    const reading = await checkMigrationAdapter({ ...html(), options: { allPagesOpen: true } })
+    expect(reading.items.map(({ restricted }) => restricted)).toEqual(reading.items.map(() => undefined))
   })
 
   test('names in an export never leave it', async () => {

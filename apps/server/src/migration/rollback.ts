@@ -6,6 +6,7 @@ import type { AppError, Principal } from '@kawaii-wiki/core'
 import type { MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
+import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
@@ -23,6 +24,7 @@ const NEVER_WRITTEN: MigrationItemChanges = { ...WITHDRAWN, reason: 'not-written
 export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
   const { target, jobs, origins } = deps
   const work = createItemWork(run, deps)
+  const imported = createImportedWork(run, deps, planner)
 
   /** Null when the page is as this job left it, otherwise why it stays. A later job puts the version right when it is rolled back. */
   const whyKept = async (item: MigrationItemRecord, page: PageRecord): Promise<MigrationItemChanges | null> => {
@@ -43,7 +45,10 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     // Someone else has deleted it for good, unless this job was just about to.
     if (!page && !repeated) return void await work.change(start, { ...WITHDRAWN, reason: 'already-gone' })
     if (page) {
-      const uses = await jobs.usesOfPage(page.id, page.path)
+      const found = await jobs.usesOfPage(page.id, page.path)
+      // Comments that came with the import go with their page. One that somebody wrote or changed keeps it.
+      const areImported = found.includes('comment') && await imported.hasOnlyImportedComments(page.id)
+      const uses = found.filter((use) => use !== 'comment' || !areImported)
       const kept = await whyKept(start, page) ?? (uses.length ? keep('in-use', uses.join(', ')) : null)
       if (kept) return void await work.change(start, kept)
     }
@@ -86,6 +91,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     await announce('updated', item, restored, isRestored)
     const after = await target.pageById(item.targetId)
     if (after && hasText(after, previous)) await noteVersion(after.updatedAt)
+    await imported.takeBack(page.id, principal)
     await work.change(item, WITHDRAWN)
   }
 
@@ -124,7 +130,13 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     await work.change(item, WITHDRAWN)
   }
 
+  /** Comments and versions that the job added to pages which were as the source has them. */
+  const takeBackFromUnchanged = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.reason === 'unchanged' && await target.pageById(item.targetId)) await imported.takeBack(item.targetId, principal)
+  }
+
   // Pages first: a file is only taken back when no page uses it any more.
   await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
+  await work.each({ kind: 'page', states: ['skipped'] }, takeBackFromUnchanged, () => ({ message: 'Comments or versions that it added may be left.' }))
   await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
 }

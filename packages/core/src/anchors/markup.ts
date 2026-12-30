@@ -15,7 +15,12 @@ export interface MarkupHandler {
   text(text: string): void
 }
 
-const MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+/**
+ * A comment or a CDATA section that nobody ends goes to the end, and a tag does
+ * not reach over the start of another one. Without that, a text of many openings
+ * is read again from each of them.
+ */
+const MARKUP = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)|<(\/?)([A-Za-z][\w:.-]*)((?:[^<>"']|"[^"]*"|'[^']*')*)>/g
 const EMPTY_ELEMENTS = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'])
 
 const ENTITIES: Readonly<Record<string, string>> = {

@@ -1,6 +1,7 @@
 /** Puts the parts of the migration platform together. */
 import type { Env, MigrationEnv } from '../env.ts'
 import type { StructuredLogger } from '../observability/logging.ts'
+import type { ImportedContentRepository } from '../repositories/imported-content.ts'
 import type { ContentOriginRepository, MigrationRepository } from '../repositories/migrations.ts'
 import type { WebhookFetcher, WebhookHostnameResolver } from '../services/webhooks.ts'
 import type { AssetStorage } from '../storage/assets.ts'
@@ -25,6 +26,7 @@ export interface MigrationPlatform {
 export interface MigrationPlatformDeps {
   readonly jobs: MigrationRepository
   readonly origins: ContentOriginRepository
+  readonly content: ImportedContentRepository
   readonly env: Pick<Env, 'assetStorage'> & { readonly migration: MigrationEnv }
   readonly assetStorage: AssetStorage
   readonly target: MigrationTarget
@@ -35,12 +37,12 @@ export interface MigrationPlatformDeps {
 }
 
 export const createMigrationPlatform = (deps: MigrationPlatformDeps): MigrationPlatform => {
-  const { jobs, origins, target, logger, env, adapters = migrationAdapters } = deps
+  const { jobs, origins, content, target, logger, env, adapters = migrationAdapters } = deps
   const limits = env.migration
   const files = createMigrationFiles(createMigrationStorage(env.assetStorage, deps.assetStorage))
   const credentials = limits.secret ? createCredentialBox(limits.secret) : null
   const runner = createMigrationRunner({
-    jobs, origins, target, logger, adapters, files, credentials,
+    jobs, origins, content, target, logger, adapters, files, credentials,
     limits: { items: limits.maxItems, pageBytes: MAX_PAGE_BYTES },
     archiveLimits: { files: limits.maxItems * FILES_PER_ITEM, expandedBytes: limits.maxExpandedBytes, expansionRatio: MAX_EXPANSION_RATIO },
     http: { requestsPerSecond: limits.requestsPerSecond, allowPrivate: limits.allowPrivateSources },
@@ -50,6 +52,6 @@ export const createMigrationPlatform = (deps: MigrationPlatformDeps): MigrationP
   })
   return {
     runner,
-    service: createMigrationService({ jobs, origins, target, logger, adapters, files, credentials, runner, maxSourceBytes: limits.maxSourceBytes }),
+    service: createMigrationService({ jobs, origins, content, target, logger, adapters, files, credentials, runner, maxSourceBytes: limits.maxSourceBytes }),
   }
 }

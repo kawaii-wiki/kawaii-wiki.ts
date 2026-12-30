@@ -4,9 +4,12 @@ import type { ArchiveAdapter, ArchiveContext, MigrationBatch, MigrationInventory
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
-import { contentItems, isUnsupported, uniqueAttachments, unreadableItem, unsupportedItem, type EmitSettings } from '../confluence/emit.ts'
-import { PAGE_TYPES, type Attachment, type PageData } from '../confluence/model.ts'
-import { capabilities, countFinding, countNodes, inventory, parseJiraUrl, parseSpaceKeys } from '../confluence/shared.ts'
+import { MAX_COMMENT_SOURCE } from '../confluence/convert.ts'
+import { contentItems, isUnsupported, namedAttachments, unreadableItem, unsupportedItem, type EmitSettings } from '../confluence/emit.ts'
+import { MAX_COMMENTS, PAGE_TYPES, type Attachment, type PageData } from '../confluence/model.ts'
+import {
+  capabilities, countFinding, countNodes, inventory, MAX_HISTORY_CHARS, MAX_VERSIONS, parseJiraUrl, parseSpaceKeys, readersFinding,
+} from '../confluence/shared.ts'
 import { createContentTree, type ContentTree } from '../confluence/tree.ts'
 import { versionFindings } from '../confluence/versions.ts'
 import {
@@ -17,6 +20,7 @@ import { readObjects } from '../confluence/xml-objects.ts'
 interface Options {
   readonly spaces: readonly string[]
   readonly jiraUrl?: string
+  readonly history: boolean
   readonly allowUntested: boolean
 }
 
@@ -77,47 +81,128 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { archive, limits, options } = context
   const descriptor = await readDescriptor(archive)
   const { tree, index, missingSpaces } = await select(context)
-  const { pages, unsupported, restricted } = countNodes(tree)
+  const { pages, standIns, restricted } = countNodes(tree)
   const files = filePaths(archive)
   const sizes = new Map(archive.entries.map(({ name, size }) => [name, size]))
   let assets = 0
   let bytes = 0
   let missing = 0
   let history = 0
-  let comments = 0
+  let lostHistory = 0
+  let lostComments = 0
   for (const { id, type } of tree.nodes) {
     const page = index.pages.get(id)!
     if (!PAGE_TYPES.has(type)) continue
     if (page.version > 1) history += 1
-    comments += page.comments.length
-    for (const file of uniqueAttachments(page.attachments.map((entry) => attachmentOf(archive, undefined, entry)))) {
+    if (page.version - 1 > Math.min(page.history.length, MAX_VERSIONS)) lostHistory += 1
+    lostComments += page.comments.filter(({ bodyId }) => !bodyId).length
+    for (const file of namedAttachments(page.attachments.map((entry) => attachmentOf(archive, undefined, entry)))) {
       assets += 1
       const path = files.get(`${id}/${file.id}`)
       if (path) bytes += sizes.get(path) ?? 0
       else missing += 1
     }
   }
-  return inventory({ pages, assets, unsupported, bytes }, limits, [
+  return inventory({ pages, standIns, assets, bytes }, limits, [
     ...descriptorFindings(descriptor, options.allowUntested),
     ...(missingSpaces.length ? [{ severity: 'blocker' as const, code: 'space-missing', message: `The export has no space with this key: ${missingSpaces.join(', ')}` }] : []),
     ...countFinding('warning', 'files-missing', 'Some files are listed in the export but their content is not in it.', missing),
     ...countFinding('info', 'drafts-skipped', 'Drafts are not imported.', index.drafts),
     ...countFinding('info', 'trashed-skipped', 'Pages in the trash are not imported.', index.trashed),
-    ...countFinding('warning', 'history-skipped', 'Only the current version of each page is imported.', history),
-    ...countFinding('warning', 'comments-skipped', 'Comments are counted in the report and not imported.', comments),
+    ...(options.history
+      ? countFinding('warning', 'history-unavailable', 'Not every earlier version of some pages can be imported.', lostHistory)
+      : countFinding('warning', 'history-skipped', 'Only the current version of each page is imported.', history)),
+    ...countFinding('warning', 'comments-unavailable', 'The text of some comments is not in the source; they are only counted.', lostComments),
+    ...countFinding('info', 'templates-skipped', 'Page templates are not imported.', index.templates),
     ...countFinding('info', 'app-content', 'Data of apps in the export is not imported.', index.appObjects),
+    ...readersFinding(index.readers.filter(({ spaceKey }) => tree.nodes.some((node) => node.spaceKey === spaceKey))),
   ], restricted, { sourceVersion: sourceVersionOf(descriptor) })
 }
 
-const dataOf = (page: ExportPage, body: string | null, settings: EmitSettings, attachments: readonly Attachment[]): PageData => ({
-  body: body === null ? null : { format: 'storage', value: body },
+/** Texts of comments and of earlier versions stand apart from their pages. More of them than this are not kept. */
+const MAX_COMMENT_TEXT = 32 * 1024 * 1024
+const MAX_HISTORY_TEXT = 128 * 1024 * 1024
+
+interface Texts {
+  of(bodyId: string | undefined): string | null
+  sizeOf(bodyId: string | undefined): number
+}
+
+/** A pass over the export before the pages, which keeps these texts packed. */
+const readTexts = async (
+  { archive, signal }: Context, comments: ReadonlySet<string>, history: ReadonlySet<string>,
+): Promise<Texts> => {
+  const found = new Map<string, { readonly packed: Uint8Array<ArrayBuffer>; readonly size: number }>()
+  const room = { comments: MAX_COMMENT_TEXT, history: MAX_HISTORY_TEXT }
+  if (comments.size || history.size) {
+    for await (const object of readObjects(archive.stream(ENTITIES), signal)) {
+      if (object.class !== 'BodyContent' || object.tooLarge) continue
+      const kind = comments.has(object.id) ? 'comments' : history.has(object.id) ? 'history' : null
+      // Only the storage format is converted.
+      if (!kind || (object.values.get('bodyType')?.trim() ?? '2') !== '2') continue
+      const body = new TextEncoder().encode((object.values.get('body') ?? '').replaceAll(']] >', ']]>'))
+      const packed = Bun.gzipSync(body)
+      if (packed.length > room[kind]) continue
+      room[kind] -= packed.length
+      found.set(object.id, { packed, size: body.length })
+    }
+  }
+  return {
+    of: (bodyId) => {
+      const text = bodyId === undefined ? undefined : found.get(bodyId)
+      return text ? new TextDecoder().decode(Bun.gunzipSync(text.packed)) : null
+    },
+    sizeOf: (bodyId) => (bodyId === undefined ? 0 : found.get(bodyId)?.size ?? 0),
+  }
+}
+
+/** The newest earlier versions, as many and as large as one page may bring. */
+const newestVersions = (page: ExportPage, texts: Texts): ExportPage['history'] => {
+  let left = MAX_HISTORY_CHARS
+  const found = page.history.slice(-MAX_VERSIONS)
+  let from = found.length
+  while (from > 0 && (left -= texts.sizeOf(found[from - 1]!.bodyId)) >= 0) from -= 1
+  return found.slice(from)
+}
+
+const bodyOf = (value: string | null): PageData['body'] => (value === null ? null : { format: 'storage', value })
+
+/** All comments of one page bring at most this much text. */
+const MAX_PAGE_COMMENT_BYTES = 10 * 1024 * 1024
+
+/**
+ * The comments of a page with their texts. A text is unpacked anew for every
+ * comment that names it, and many can name the same one, so what a page may
+ * bring is counted before anything is unpacked.
+ */
+const commentsOf = (page: ExportPage, texts: Texts): NonNullable<PageData['comments']> => {
+  let left = MAX_PAGE_COMMENT_BYTES
+  return page.comments.map(({ bodyId, ...comment }, index) => {
+    const size = texts.sizeOf(bodyId)
+    // A character takes up to four bytes, and a longer comment is not converted at all.
+    if (index >= MAX_COMMENTS || size > MAX_COMMENT_SOURCE * 4 || size > left) return comment
+    left -= size
+    const value = bodyOf(texts.of(bodyId))
+    return value ? { ...comment, body: value } : comment
+  })
+}
+
+const dataOf = (
+  page: ExportPage, body: string | null, settings: EmitSettings, attachments: readonly Attachment[], texts: Texts, history: boolean,
+): PageData => ({
+  body: bodyOf(body),
   authorId: page.authorId,
   author: page.authorId ? settings.userName?.(page.authorId) : undefined,
+  editorId: page.editorId ?? (page.version > 1 ? undefined : page.authorId),
   createdAt: page.createdAt,
   updatedAt: page.updatedAt,
   version: page.version,
   labels: page.labels,
-  comments: page.comments,
+  comments: commentsOf(page, texts),
+  ...(history ? {
+    history: newestVersions(page, texts).map(({ bodyId, ...version }) => ({ ...version, body: bodyOf(texts.of(bodyId)) })),
+  } : {}),
+  ...(page.restriction ? { restriction: page.restriction } : {}),
   attachments,
 })
 
@@ -125,12 +210,18 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   const { archive, limits, options, signal } = context
   const { tree, index } = await select(context)
   const files = filePaths(archive)
-  const settings: EmitSettings = { tree, limits, jiraUrl: options.jiraUrl, userName: index.userName }
+  const settings: EmitSettings = { tree, limits, jiraUrl: options.jiraUrl, userName: index.userName, isDeactivated: index.isDeactivated }
   const bodies = new Map<string, ExportPage>()
+  const commentIds = new Set<string>()
+  const historyIds = new Set<string>()
   for (const node of tree.nodes) {
     const page = index.pages.get(node.id)!
-    if (PAGE_TYPES.has(node.type) && page.bodyId) bodies.set(page.bodyId, page)
+    if (!PAGE_TYPES.has(node.type)) continue
+    if (page.bodyId) bodies.set(page.bodyId, page)
+    for (const { bodyId } of page.comments) if (bodyId) commentIds.add(bodyId)
+    if (options.history) for (const { bodyId } of page.history.slice(-MAX_VERSIONS)) if (bodyId) historyIds.add(bodyId)
   }
+  const texts = await readTexts(context, commentIds, historyIds)
   const done = Number(cursor || 0)
   let position = 0
 
@@ -138,9 +229,13 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     position += 1
     return position > done ? { size, items, cursor: String(position) } : null
   }
+  const sizeOf = (page: ExportPage): number =>
+    [...page.comments, ...(options.history ? newestVersions(page, texts) : [])]
+      .reduce((sum, { bodyId }) => sum + texts.sizeOf(bodyId), 0)
   const itemsOf = (page: ExportPage, body: string | null, type: string | undefined, tooLarge: boolean): MigrationItem[] => {
     const attachments = page.attachments.map((file) => attachmentOf(archive, files.get(`${page.node.id}/${file.id}`), file))
-    const items = contentItems(page.node, dataOf(page, type === '2' || type === undefined ? body : null, settings, attachments), settings)
+    const data = dataOf(page, type === '2' || type === undefined ? body : null, settings, attachments, texts, options.history)
+    const items = contentItems(page.node, data, settings)
     const problem = tooLarge ? ['too-large', 'The text of the page is too large.']
       : type === '0' ? ['wiki-markup', 'The page is written in the wiki markup of old Confluence, which this importer cannot read.']
       : type !== undefined && type !== '2' ? ['body-type', 'The text of the page is in a format that this importer does not know.']
@@ -158,16 +253,17 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     written.add(page.node.id)
     // Exports write the end of CDATA inside a text with a space, so that it does not end the outer one.
     const body = (object.values.get('body') ?? '').replaceAll(']] >', ']]>')
-    const next = entry(body.length, () => itemsOf(page, body, object.values.get('bodyType')?.trim() ?? '2', object.tooLarge))
+    const next = entry(body.length + sizeOf(page), () => itemsOf(page, body, object.values.get('bodyType')?.trim() ?? '2', object.tooLarge))
     if (next) yield next
   }
   for (const node of tree.nodes) {
     if (!PAGE_TYPES.has(node.type) || written.has(node.id)) continue
-    const next = entry(0, () => itemsOf(index.pages.get(node.id)!, null, undefined, false))
+    const page = index.pages.get(node.id)!
+    const next = entry(sizeOf(page), () => itemsOf(page, null, undefined, false))
     if (next) yield next
   }
   for (const node of tree.nodes.filter(isUnsupported)) {
-    const next = entry(0, () => [unsupportedItem(node)])
+    const next = entry(0, () => [unsupportedItem(node, settings)])
     if (next) yield next
   }
 }
@@ -178,20 +274,23 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
 
 export const confluenceXmlAdapter: ArchiveAdapter<Options> = {
   id: 'confluence-xml',
-  version: 1,
+  version: 2,
   input: 'archive',
   fields: [
     { name: 'spaces', kind: 'text' },
     { name: 'jiraUrl', kind: 'url' },
+    { name: 'history', kind: 'flag' },
     { name: 'allowUntested', kind: 'flag' },
   ],
-  capabilities: capabilities({}),
+  capabilities: capabilities({ comments: 'full', history: 'partial' }),
   parseOptions: (values) => {
     const spaces = parseSpaceKeys(values.spaces, false)
     if (!spaces.ok) return spaces
     const jiraUrl = parseJiraUrl(values.jiraUrl)
     if (!jiraUrl.ok) return jiraUrl
-    return ok({ spaces: spaces.value, jiraUrl: jiraUrl.value, allowUntested: values.allowUntested === true })
+    return ok({
+      spaces: spaces.value, jiraUrl: jiraUrl.value, history: values.history === true, allowUntested: values.allowUntested === true,
+    })
   },
   preflight,
   read,

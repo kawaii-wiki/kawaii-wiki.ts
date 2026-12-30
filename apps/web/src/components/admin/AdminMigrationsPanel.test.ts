@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   adminMigrationSources: vi.fn(), adminMigrations: vi.fn(), adminMigration: vi.fn(), adminCreateMigration: vi.fn(), adminUploadMigrationPart: vi.fn(),
   adminMigrationStep: vi.fn(), adminApplyMigration: vi.fn(), adminDeleteMigration: vi.fn(), adminMigrationItems: vi.fn(),
   adminDecideMigrationItem: vi.fn(), adminMigrationLog: vi.fn(), adminMigrationReport: vi.fn(), listPages: vi.fn(),
+  adminMigrationIdentities: vi.fn(), adminMapMigrationIdentity: vi.fn(), adminUsers: vi.fn(), spaces: vi.fn(),
 }))
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -71,6 +72,9 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigrationItems.mockResolvedValue([])
     api.adminMigrationLog.mockResolvedValue([])
     api.listPages.mockResolvedValue([])
+    api.adminMigrationIdentities.mockResolvedValue({ total: 0, identities: [] })
+    api.adminUsers.mockResolvedValue([])
+    api.spaces.mockResolvedValue([])
   })
   afterEach(() => {
     wrapper?.unmount()
@@ -129,6 +133,55 @@ describe('AdminMigrationsPanel', () => {
     expect(await create()).toMatchObject({ continues: 's1', target: { pathPrefix: 'team/handbook' } })
     expect(panel.text()).toContain('It is gone')
     expect(panel.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  test('offers the spaces that could hold restricted content, for sources that have restrictions', async () => {
+    api.adminMigrationSources.mockResolvedValue({
+      sources: [markdown, { ...markdown, id: 'confluence-xml', fields: [{ name: 'history', kind: 'flag' }] }], imported: [],
+    })
+    const space = { key: 'vault', name: 'Vault', type: 'team', access: 'members', state: 'active' }
+    api.spaces.mockResolvedValue([space, { ...space, key: 'open', access: 'site' }, { ...space, key: 'old', state: 'archived' }])
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    expect(panel.find('#migration-restricted-space').exists()).toBe(false)
+    await panel.get('#migration-source').setValue('confluence-xml')
+    expect(panel.text()).toContain('Also import earlier versions of pages')
+    const select = panel.get('#migration-restricted-space')
+    expect(select.findAll('option').map((option) => option.text())).toEqual(['None: hold it back', 'Vault (vault)'])
+    await select.setValue('vault')
+    api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It has members', 'validation', 400, undefined, 'restrictedSpace'))
+    await panel.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.adminCreateMigration.mock.lastCall?.[0]).toMatchObject({ target: { restrictedSpace: 'vault' } })
+    expect(panel.text()).toContain('It has members')
+    expect(panel.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  test('connects a person of an import to an account only when somebody chooses it', async () => {
+    const person = {
+      id: 'p1', site: 'https://old.example.com', externalId: 'u-1', name: 'Ren', deactivated: true, userId: null, userName: null,
+      contributions: 4, mappedAt: null, createdAt: 1,
+    }
+    api.adminMigrationIdentities.mockResolvedValue({ total: 1, identities: [person] })
+    api.adminUsers.mockResolvedValue([{ id: 'a1', name: 'Ren Here', email: 'ren@example.com' }])
+    const panel = await mountPanel()
+    expect(panel.text()).toContain('Ren')
+    expect(panel.text()).toContain('Deactivated in the source')
+    const select = panel.get('select[aria-label="Account here for Ren"]')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    expect(api.adminMapMigrationIdentity).not.toHaveBeenCalled()
+
+    api.adminMapMigrationIdentity.mockRejectedValueOnce(new ApiClientError('Unknown account', 'validation', 400))
+    await select.setValue('a1')
+    await flushPromises()
+    expect(panel.get('[role="alert"]').text()).toContain('Unknown account')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+
+    api.adminMapMigrationIdentity.mockResolvedValueOnce({ id: 'p1', userId: 'a1' })
+    await select.setValue('a1')
+    await flushPromises()
+    expect(api.adminMapMigrationIdentity).toHaveBeenLastCalledWith('p1', 'a1')
+    expect(api.adminMigrationIdentities).toHaveBeenCalledTimes(2)
   })
 
   test('uploads a file in parts, goes on where it stopped, and has it checked', async () => {

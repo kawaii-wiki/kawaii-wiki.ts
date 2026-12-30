@@ -664,6 +664,7 @@ export const createApp = ({
   const migrations = createMigrationPlatform({
     jobs: database.migrations,
     origins: database.contentOrigins,
+    content: database.importedContent,
     env,
     assetStorage,
     logger,

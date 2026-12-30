@@ -1,7 +1,7 @@
 /** What the four Confluence adapters do in the same way. */
 import { err, ok, validationError, type AppError, type Result } from '@kawaii-wiki/core'
 import type { MigrationCapability, MigrationFinding, MigrationInventory, MigrationLimits } from '../adapter.ts'
-import { PAGE_TYPES, type ContentNode } from './model.ts'
+import type { ContentNode } from './model.ts'
 import { isUnsupported } from './emit.ts'
 import type { ContentTree } from './tree.ts'
 import { safeUrl } from './urls.ts'
@@ -44,9 +44,10 @@ export const capabilities = (differences: Partial<Record<(typeof FEATURES)[numbe
 }
 
 export interface Counted {
+  /** Pages of the source, and those that stand in for other content. */
   readonly pages: number
+  readonly standIns: number
   readonly assets: number
-  readonly unsupported: number
   readonly bytes: number
 }
 
@@ -56,30 +57,68 @@ export const inventory = (
   source: { readonly sourceId?: string; readonly sourceVersion?: string },
 ): MigrationInventory => {
   const all: MigrationFinding[] = [...findings]
-  const total = counted.pages + counted.assets + counted.unsupported
+  const total = counted.pages + counted.assets
   if (!counted.pages) all.push({ severity: 'blocker', code: 'nothing-to-import', message: 'There is no page to import.' })
   if (total > limits.items) {
     all.push({ severity: 'blocker', code: 'too-many-items', message: `The source has more than ${limits.items} pages and files. Import fewer spaces at a time.`, count: total })
   }
   if (restricted) {
-    all.push({ severity: 'info', code: 'restricted-pages', message: 'Some pages are restricted. They are held back until an administrator includes them.', count: restricted })
+    all.push({ severity: 'info', code: 'restricted-pages', message: 'Some pages are restricted. Without a space for restricted content, they are held back until an administrator includes them.', count: restricted })
+  }
+  if (counted.standIns) {
+    all.push({
+      severity: 'info', code: 'stand-in-pages', count: counted.standIns,
+      message: 'Content that this wiki has no place for becomes a page that says what it was and where the original is.',
+    })
   }
   all.push({
     severity: 'warning', code: 'space-permissions',
     message: 'Permissions of spaces are not copied: who may read the imported pages is decided by where in this wiki they go.',
   })
-  return { ...source, ...counted, findings: all }
+  return { ...source, pages: counted.pages, assets: counted.assets, unsupported: 0, bytes: counted.bytes, findings: all }
 }
 
-export const countNodes = (tree: ContentTree): { pages: number; unsupported: number; restricted: number } => ({
-  pages: tree.nodes.filter((node) => PAGE_TYPES.has(node.type)).length,
-  unsupported: tree.nodes.filter(isUnsupported).length,
-  restricted: tree.nodes.filter((node) => PAGE_TYPES.has(node.type) && tree.isRestricted(node)).length,
+/** Folders only give their titles to paths; everything else becomes items. */
+const emitted = (nodes: readonly ContentNode[]): ContentNode[] => nodes.filter((node) => node.type !== 'folder')
+
+export const countNodes = (tree: ContentTree): { pages: number; standIns: number; restricted: number } => ({
+  pages: emitted(tree.nodes).length,
+  standIns: tree.nodes.filter(isUnsupported).length,
+  restricted: emitted(tree.nodes).filter((node) => tree.isRestricted(node)).length,
 })
 
 export const countFinding = (
   severity: MigrationFinding['severity'], code: string, message: string, count: number,
 ): MigrationFinding[] => (count ? [{ severity, code, message, count }] : [])
 
-/** Folders only give their titles to paths; everything else becomes items. */
-export const emitted = (nodes: readonly ContentNode[]): ContentNode[] => nodes.filter((node) => node.type !== 'folder')
+/** The newest earlier versions of one page that are read, and the most text that they may have together. */
+export const MAX_VERSIONS = 200
+export const MAX_HISTORY_CHARS = 20 * 1024 * 1024
+
+/** Who could view a space in the source, as far as it says. */
+export interface SpaceReaders {
+  readonly spaceKey: string
+  readonly groups: readonly string[]
+  /** Groups that the source gives no name for. */
+  readonly unnamedGroups?: number
+  readonly users: number
+  readonly anonymous: boolean
+}
+
+/** For the person who decides who may read the pages here. */
+export const readersFinding = (readers: readonly SpaceReaders[]): MigrationFinding[] => {
+  const described = readers.slice(0, 20).flatMap(({ spaceKey, groups, unnamedGroups = 0, users, anonymous }) => {
+    const who = [
+      ...(groups.length ? [`groups ${groups.slice(0, 10).join(', ')}${groups.length > 10 ? ', …' : ''}`] : []),
+      ...(unnamedGroups ? [`groups: ${unnamedGroups}`] : []),
+      ...(users ? [`people named one by one: ${users}`] : []),
+      ...(anonymous ? ['anonymous visitors'] : []),
+    ]
+    return who.length ? [`${spaceKey}: ${who.join('; ')}`] : []
+  })
+  return described.length
+    ? [{ severity: 'info', code: 'space-readers', message: `Who could view in Confluence: ${described.join(' | ')}` }]
+    : []
+}
+
+

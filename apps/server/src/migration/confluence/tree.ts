@@ -15,6 +15,8 @@ export interface ContentTree {
   byId(id: string): ContentNode | undefined
   /** A page by its title, or a blog post by its title and posting date. */
   byTitle(spaceKey: string, title: string, day?: string): ContentNode | undefined
+  /** Whether more than one page has this title, so that a link by it could mean another. */
+  isAmbiguous(spaceKey: string, title: string, day?: string): boolean
   childrenOf(id: string): readonly ContentNode[]
   topOf(spaceKey: string): readonly ContentNode[]
   home(spaceKey: string): ContentNode | undefined
@@ -27,6 +29,8 @@ export interface ContentTree {
    * because a parent is not there to be asked.
    */
   isRestricted(node: ContentNode): boolean
+  /** The id of the page whose restrictions this one is under, itself or a parent; `?…` when that cannot be known. */
+  restrictedBy(node: ContentNode): string | null
   /** Whether the title of `other` may stand on the page of `node`: whoever may see that page may see `other`. */
   mayName(other: ContentNode, node: ContentNode): boolean
 }
@@ -43,13 +47,18 @@ const byPlace = (a: ContentNode, b: ContentNode): number =>
 export const createContentTree = (spaces: readonly Space[], nodes: readonly ContentNode[]): ContentTree => {
   const ids = new Map(nodes.map((node) => [node.id, node]))
   const titles = new Map<string, ContentNode>()
+  const shared = new Set<string>()
   const children = new Map<string, ContentNode[]>()
   const tops = new Map<string, ContentNode[]>()
   const ranks = new Map<string, number>()
   const homes = new Map(spaces.map((space) => [space.key, space.homeId]))
 
   for (const node of nodes) {
-    if (PAGE_TYPES.has(node.type)) titles.set(titleKey(node.spaceKey, node.title, node.type === 'blogpost' ? node.day : ''), node)
+    if (PAGE_TYPES.has(node.type)) {
+      const title = titleKey(node.spaceKey, node.title, node.type === 'blogpost' ? node.day : '')
+      if (titles.has(title)) shared.add(title)
+      else titles.set(title, node)
+    }
     const parent = node.parentId !== undefined && ids.has(node.parentId) ? node.parentId : undefined
     const list = parent === undefined ? tops : children
     const key = parent ?? node.spaceKey
@@ -117,6 +126,7 @@ export const createContentTree = (spaces: readonly Space[], nodes: readonly Cont
     nodes,
     byId: (id) => ids.get(id),
     byTitle: (spaceKey, title, day) => titles.get(titleKey(spaceKey, title, day)),
+    isAmbiguous: (spaceKey, title, day) => shared.has(titleKey(spaceKey, title, day)),
     childrenOf: (id) => children.get(id) ?? [],
     topOf: (spaceKey) => tops.get(spaceKey) ?? [],
     home: (spaceKey) => {
@@ -126,6 +136,7 @@ export const createContentTree = (spaces: readonly Space[], nodes: readonly Cont
     pathOf,
     rankOf: (node) => ranks.get(node.id) ?? 0,
     isRestricted: (node) => barrierOf(node) !== null,
+    restrictedBy: barrierOf,
     mayName(other, node) {
       const barrier = barrierOf(other)
       return barrier === null || barrier === barrierOf(node)

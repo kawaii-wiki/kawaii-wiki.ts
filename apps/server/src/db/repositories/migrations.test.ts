@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
 import { createLibsqlDb, createSqliteDb, type DB } from '../client.ts'
-import { checkMigrationJobs, checkMigrationRepositories } from '../migrations-contract.ts'
+import { checkImportedContent, checkMigrationJobs, checkMigrationRepositories } from '../migrations-contract.ts'
 
 const DRIVERS: ReadonlyArray<readonly [name: string, open: (dir: string) => DB]> = [
   ['sqlite', () => createSqliteDb(':memory:')],
@@ -35,6 +35,14 @@ describe.each(DRIVERS)('%s import jobs', (_name, open) => {
     const dir = createDir()
     const db = open(dir)
     await checkMigrationJobs(createSqliteDatabaseAdapter(db), dir)
+    db.$client.close()
+  }, 30_000)
+
+  test('keep who wrote imported pages, versions and comments', async () => {
+    const dir = createDir()
+    const db = open(dir)
+    await checkImportedContent(createSqliteDatabaseAdapter(db), dir)
+    expect(db.$client.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     db.$client.close()
   }, 30_000)
 })

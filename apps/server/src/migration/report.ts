@@ -1,5 +1,6 @@
 /** The report of a job, item by item, for people (HTML), spreadsheets (CSV) and programs (JSON). */
 import type { MigrationItemSummary, MigrationRepository } from '../repositories/migrations.ts'
+import { parseJson, type StagedPage } from './staged.ts'
 import type { MigrationResult, MigrationTotals } from './summary.ts'
 import { itemView, type MigrationItemView, type MigrationJobDetails } from './views.ts'
 
@@ -9,7 +10,7 @@ export type ReportLanguage = 'en' | 'ja'
 const REPORT_VERSION = 1
 const BATCH = 200
 
-type Rows = Pick<MigrationRepository, 'listItems'>
+type Rows = Pick<MigrationRepository, 'listItems' | 'findItem'>
 
 async function* itemsOf(jobs: Rows, jobId: string): AsyncGenerator<MigrationItemSummary> {
   for (let after = -1; ;) {
@@ -18,6 +19,22 @@ async function* itemsOf(jobs: Rows, jobId: string): AsyncGenerator<MigrationItem
     const last = items.at(-1)
     if (!last) return
     after = last.position
+  }
+}
+
+/**
+ * Where a page stood in its source: the page above it and its place among its
+ * siblings. Empty once the staged content of an old job is removed.
+ */
+const placeOf = async (jobs: Rows, item: MigrationItemSummary): Promise<{ sourceParentId?: string | number; order?: number }> => {
+  if (item.kind !== 'page') return {}
+  const data = (await jobs.findItem(item.id))?.data
+  if (!data) return {}
+  const { navOrder, metadata, parent } = parseJson<StagedPage>(data)
+  const sourceParentId = metadata?.parentId ?? parent?.externalId
+  return {
+    ...(typeof sourceParentId === 'string' || typeof sourceParentId === 'number' ? { sourceParentId } : {}),
+    ...(navOrder === undefined || navOrder === null ? {} : { order: navOrder }),
   }
 }
 
@@ -31,7 +48,8 @@ async function* jsonParts(jobs: Rows, job: MigrationJobDetails): AsyncGenerator<
   yield `{"reportVersion":${REPORT_VERSION},"job":${JSON.stringify(details)},"items":[`
   let separator = ''
   for await (const item of itemsOf(jobs, job.id)) {
-    yield `${separator}\n${JSON.stringify({ ...itemView(item), targetId: item.targetId, sourceHash: item.sourceHash })}`
+    const place = await placeOf(jobs, item)
+    yield `${separator}\n${JSON.stringify({ ...itemView(item), ...place, targetId: item.targetId, sourceHash: item.sourceHash })}`
     separator = ','
   }
   yield '\n]}\n'
@@ -44,12 +62,16 @@ const cell = (value: string | number): string => {
 }
 
 async function* csvParts(jobs: Rows, job: MigrationJobDetails): AsyncGenerator<string> {
-  yield `\uFEFF${['kind', 'title', 'path', 'source_id', 'source_url', 'result', 'reason', 'fidelity', 'bytes', 'remarks'].map(cell).join(',')}\r\n`
+  const columns = [
+    'kind', 'title', 'path', 'source_id', 'source_url', 'result', 'reason', 'fidelity', 'bytes', 'remarks', 'target_id', 'source_parent_id', 'order', 'source_hash',
+  ]
+  yield `\uFEFF${columns.map(cell).join(',')}\r\n`
   for await (const item of itemsOf(jobs, job.id)) {
     const view = itemView(item)
+    const { sourceParentId = '', order = '' } = await placeOf(jobs, item)
     yield `${[
       view.kind, view.title, view.path ?? '', view.externalId, view.url ?? '', view.result, view.reason ?? '', view.fidelity, view.size,
-      remarksOf(view).join('\n'),
+      remarksOf(view).join('\n'), item.targetId, sourceParentId, order, item.sourceHash,
     ].map(cell).join(',')}\r\n`
   }
 }

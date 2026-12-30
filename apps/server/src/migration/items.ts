@@ -1,4 +1,5 @@
 /** What applying and rolling back have in common: one item after the other, each with a note of what is being done. */
+import type { ImportedContentRepository } from '../repositories/imported-content.ts'
 import type {
   ContentOriginRecord,
   ContentOriginRepository,
@@ -20,6 +21,7 @@ const BATCH = 50
 export interface ItemDeps {
   readonly jobs: MigrationRepository
   readonly origins: ContentOriginRepository
+  readonly content: ImportedContentRepository
   readonly files: MigrationFiles
   readonly target: MigrationTarget
 }

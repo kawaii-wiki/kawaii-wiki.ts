@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
 import {
   baseCells,
@@ -42,6 +42,7 @@ const matching = (jobId: string, filter: MigrationItemFilter): SQL | undefined =
     filter.action ? eq(migrationItems.action, filter.action) : undefined,
     filter.reason ? eq(migrationItems.reason, filter.reason) : undefined,
     filter.targetPath ? eq(migrationItems.targetPath, filter.targetPath) : undefined,
+    filter.sourceHash ? eq(migrationItems.sourceHash, filter.sourceHash) : undefined,
     filter.withIssues ? gt(migrationItems.issueCount, 0) : undefined,
   )
 
@@ -138,11 +139,11 @@ export const createPostgresMigrationRepository = (db: PostgresDb): MigrationRepo
     async clearItems(jobId) {
       await db.update(migrationItems).set({ data: '', previous: null }).where(eq(migrationItems.jobId, jobId))
     },
-    async removeItems(jobId, claimId) {
+    async removeItems(jobId, claimId, position = 0) {
       return db.transaction(async (tx) => {
         const [held] = await tx.select({ id: migrationJobs.id }).from(migrationJobs)
           .where(stillLooksLike(jobId, { claimId })).for('update')
-        if (held) await tx.delete(migrationItems).where(eq(migrationItems.jobId, jobId))
+        if (held) await tx.delete(migrationItems).where(and(eq(migrationItems.jobId, jobId), gte(migrationItems.position, position)))
         return Boolean(held)
       })
     },
@@ -153,12 +154,12 @@ export const createPostgresMigrationRepository = (db: PostgresDb): MigrationRepo
     async findItems(ids) {
       return ids.length ? db.select(itemSummary).from(migrationItems).where(inArray(migrationItems.id, [...ids])) : []
     },
-    async isPathTaken(jobId, path, beforePosition) {
+    async isPathTaken(jobId, path, exceptItemId) {
       const taken = await db.select({ id: migrationItems.id }).from(migrationItems).where(and(
         eq(migrationItems.jobId, jobId),
         eq(migrationItems.targetPath, path),
         eq(migrationItems.kind, 'page'),
-        lt(migrationItems.position, beforePosition),
+        ne(migrationItems.id, exceptItemId),
       )).limit(1)
       return taken.length > 0
     },
@@ -221,6 +222,10 @@ export const createPostgresContentOriginRepository = (db: PostgresDb): ContentOr
     const { source, kind, importedAt } = contentOrigins
     const rows = await db.select({ source, kind, items: count(), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind)
     return rows.map((row) => ({ ...row, importedAt: Number(row.importedAt) }))
+  },
+  async listBySource(source, kind) {
+    return db.select().from(contentOrigins).where(and(eq(contentOrigins.source, source), eq(contentOrigins.kind, kind)))
+      .orderBy(asc(contentOrigins.id))
   },
   async save(record) {
     const { id: _id, ...changes } = record

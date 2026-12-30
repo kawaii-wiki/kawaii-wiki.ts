@@ -34,7 +34,8 @@ const targetOf = (resource: XmlElement | undefined): PageTarget | undefined => {
   if (!resource) return undefined
   const { attributes, name } = resource
   if (name === 'ri:content-entity') return { id: attributes['ri:content-id'] }
-  return { title: attributes['ri:content-title'], spaceKey: attributes['ri:space-key'] }
+  const day = attributes['ri:posting-day']?.replaceAll('/', '-')
+  return { title: attributes['ri:content-title'], spaceKey: attributes['ri:space-key'], ...(day ? { day } : {}) }
 }
 
 const resourceOf = (element: XmlElement): XmlElement | undefined =>

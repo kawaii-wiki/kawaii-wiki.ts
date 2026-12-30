@@ -13,6 +13,7 @@ import { createServices } from '../db/services.ts'
 import { createSqliteAssetTextRepository } from '../db/repositories/asset-texts.ts'
 import { createSqliteAuditLogRepository } from '../db/repositories/audit-log.ts'
 import { createSqliteContentOriginRepository, createSqliteMigrationRepository } from '../db/repositories/migrations.ts'
+import { createSqliteImportedContentRepository } from '../db/repositories/imported-content.ts'
 import { createSqliteCollabStore } from '../db/repositories/collab.ts'
 import { createSqliteRealtimeTicketRepository } from '../db/repositories/realtime-tickets.ts'
 import type { Services, ServiceOptions } from '../services/index.ts'
@@ -23,6 +24,7 @@ import type { AssetTextRepository } from '../repositories/asset-texts.ts'
 import type { AuditLogRepository } from '../repositories/audit-log.ts'
 import type { CollabStore } from '../repositories/collab.ts'
 import type { ContentOriginRepository, MigrationRepository } from '../repositories/migrations.ts'
+import type { ImportedContentRepository } from '../repositories/imported-content.ts'
 import type { RealtimeTicketRepository } from '../repositories/realtime-tickets.ts'
 import type { RateLimitDatabase } from './rate-limit.ts'
 import type { ElasticsearchSearchDataSource } from '../search/elasticsearch/search.ts'
@@ -47,6 +49,7 @@ export interface DatabaseAdapter {
   /** Migration jobs, and where pages and files came from. */
   readonly migrations: MigrationRepository
   readonly contentOrigins: ContentOriginRepository
+  readonly importedContent: ImportedContentRepository
   /** Driver-specific page/outbox access used only by the optional ES runtime. */
   readonly elasticsearch: ElasticsearchSearchDataSource
   /**
@@ -69,6 +72,7 @@ export const createSqliteDatabaseAdapter = (db: DB): DatabaseAdapter => ({
   realtimeTicketRepo: createSqliteRealtimeTicketRepository(db),
   migrations: createSqliteMigrationRepository(db),
   contentOrigins: createSqliteContentOriginRepository(db),
+  importedContent: createSqliteImportedContentRepository(db),
   elasticsearch: createSqliteElasticsearchDataSource(db),
   rateLimitDatabase: db.$client,
   close: () => { db.$client.close() },

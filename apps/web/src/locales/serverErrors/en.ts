@@ -335,6 +335,8 @@ export const en = [
   'The credential is too short',
   'The file is larger than this wiki accepts for an import',
   'The folder for the imported pages is too long',
+  'The space for restricted content must be a team space for members only, and every member an administrator',
+  'Unknown account',
   'The import job is not in a state that allows this. Reload it and try again.',
   'The upload does not continue where it stopped. Reload it and try again.',
   'The value is not valid',

@@ -988,6 +988,34 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
       imported_at    INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS content_origins_target_idx ON content_origins(target_id);
+
+    CREATE TABLE IF NOT EXISTS external_identities (
+      id          TEXT PRIMARY KEY,
+      site        TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      deactivated INTEGER NOT NULL,
+      user_id     TEXT,
+      mapped_by   TEXT,
+      mapped_at   INTEGER,
+      created_at  INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS content_attributions (
+      id                TEXT PRIMARY KEY,
+      kind              TEXT NOT NULL,
+      ref_id            TEXT NOT NULL,
+      page_id           TEXT NOT NULL,
+      identity_id       TEXT,
+      author_name       TEXT,
+      source_created_at INTEGER,
+      state_hash        TEXT,
+      job_id            TEXT,
+      created_at        INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS content_attributions_page_idx ON content_attributions(page_id);
+    CREATE INDEX IF NOT EXISTS content_attributions_identity_idx ON content_attributions(identity_id);
+    CREATE INDEX IF NOT EXISTS content_attributions_job_idx ON content_attributions(job_id);
   `)
 
   // The words of attachments, already split by attachments/words.ts. The tokenizer

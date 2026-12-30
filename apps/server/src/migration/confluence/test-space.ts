@@ -12,11 +12,27 @@ export const CLOUD = 'https://example.atlassian.net'
 export const DATA_CENTER = 'https://wiki.example.org/confluence'
 
 const HOME = '<p>Welcome. See <ac:link><ri:page ri:content-title="Guide" /></ac:link>.</p>'
-const GUIDE = '<p>Back <ac:link><ri:page ri:content-title="Home" /></ac:link>, ask <ac:link><ri:user ri:account-id="user-1" /></ac:link>.</p><p><ac:image><ri:attachment ri:filename="diagram.png" /></ac:image></p>'
+/** The words “ask” carry an inline comment. */
+const GUIDE = '<p>Back <ac:link><ri:page ri:content-title="Home" /></ac:link>, <ac:inline-comment-marker ac:ref="marker-1">ask</ac:inline-comment-marker> <ac:link><ri:user ri:account-id="user-1" /></ac:link>.</p><p><ac:image><ri:attachment ri:filename="diagram.png" /></ac:image></p>'
 const SECRET = '<p>Salaries.</p>'
 const INSIDE = '<p>More salaries.</p>'
 const BLOG = '<p>We launched.</p>'
 const BOXED = '<p>In a folder.</p>'
+
+/** The two versions of the guide before the current one, the third. */
+const HISTORY = [
+  { version: 1, title: 'Guide draft', body: '<p>First words.</p>', by: 'user-1', at: '2026-12-01T09:00:00.000Z' },
+  { version: 2, title: 'Guide', body: '<p>Second words.</p>', by: 'user-2', at: '2026-12-01T15:00:00.000Z' },
+] as const
+
+/** An inline comment on the guide with a reply, and a comment below it. */
+const COMMENTS = [
+  { id: '400', by: 'user-2', at: '2026-12-01T11:00:00.000Z', body: '<p>Whom should we ask, <ac:link><ri:user ri:account-id="user-1" /></ac:link>? Not @admin.</p>' },
+  { id: '402', parent: '400', by: 'user-1', at: '2026-12-01T12:00:00.000Z', body: '<p>Ren knows.</p>' },
+  { id: '403', by: 'user-1', at: '2026-12-01T13:00:00.000Z', body: '<p>See <ac:link><ri:page ri:content-title="Secret" /></ac:link>.</p>' },
+] as const
+
+const PEOPLE: Readonly<Record<string, string>> = { 'user-1': 'Aoi', 'user-2': 'Ren' }
 
 interface Written {
   readonly id: string
@@ -57,9 +73,31 @@ const xmlPage = (page: Written, extra = '') => object(
   property('creationDate', '2026-12-01 09:00:00.000'),
   property('lastModificationDate', '2026-12-02 10:30:00.000'),
   reference('creator', 'ConfluenceUserImpl', 'user-1'),
+  page.id === '101' ? reference('lastModifier', 'ConfluenceUserImpl', 'user-2') : '',
   property('contentStatus', 'current'),
   extra,
 )
+
+const xmlTime = (value: string) => value.replace('T', ' ').replace('Z', '')
+
+const xmlHistory = () => HISTORY.flatMap(({ version, title, body, by, at }) => [
+  object(
+    'Page', `${210 + version}`, property('title', title), reference('originalVersion', 'Page', '101'), property('version', version),
+    property('lastModificationDate', xmlTime(at)), reference('lastModifier', 'ConfluenceUserImpl', by), property('contentStatus', 'current'),
+    collection('bodyContents', 'BodyContent', [`9${210 + version}`]),
+  ),
+  object('BodyContent', `9${210 + version}`, property('body', body), reference('content', 'Page', `${210 + version}`), property('bodyType', 2)),
+]).join('\n')
+
+const xmlComments = () => COMMENTS.flatMap((comment) => [
+  object(
+    'Comment', comment.id, reference('containerContent', 'Page', '101'), 'parent' in comment ? reference('parent', 'Comment', comment.parent) : '',
+    reference('creator', 'ConfluenceUserImpl', comment.by), property('creationDate', xmlTime(comment.at)),
+    collection('bodyContents', 'BodyContent', [`9${comment.id}`]),
+    comment.id === '400' ? collection('contentProperties', 'ContentProperty', ['401', '404']) : '',
+  ),
+  object('BodyContent', `9${comment.id}`, property('body', comment.body), reference('content', 'Comment', comment.id), property('bodyType', 2)),
+]).join('\n')
 
 export const entitiesXml = (bodyOfGuide = GUIDE): string => `<?xml version="1.0" encoding="UTF-8"?>
 <hibernate-generic datetime="2026-12-30 00:00:00.000">
@@ -70,18 +108,23 @@ ${WRITTEN.map((page) => object('BodyContent', `9${page.id}`,
     property('bodyType', 2))).join('\n')}
 ${WRITTEN.map((page) => xmlPage(page, page.id === '101' ? collection('labellings', 'Labelling', ['500']) : '')).join('\n')}
 ${object('Folder', '106', property('title', 'Folder'), reference('space', 'Space', '1'), reference('parent', 'Page', '100'), property('contentStatus', 'current'))}
-${object('Page', '201', property('title', 'Guide'), reference('originalVersion', 'Page', '101'), property('contentStatus', 'current'))}
+${xmlHistory()}
 ${object('Page', '202', property('title', 'Unfinished'), reference('space', 'Space', '1'), property('contentStatus', 'draft'))}
-${object('ContentPermissionSet', '600', property('type', 'View'), reference('owningContent', 'Page', '102'))}
+${object('ContentPermissionSet', '600', property('type', 'View'), reference('owningContent', 'Page', '102'), collection('contentPermissions', 'ContentPermission', ['601', '602']))}
+${object('ContentPermission', '601', property('type', 'View'), property('groupName', 'hr'))}
+${object('ContentPermission', '602', property('type', 'View'), reference('userSubject', 'ConfluenceUserImpl', 'user-2'))}
+${object('SpacePermission', '800', reference('space', 'Space', '1'), property('type', 'VIEWSPACE'), property('group', 'staff'))}
 ${object('Attachment', '300', property('title', 'diagram.png'), property('version', 2), reference('containerContent', 'Page', '101'), property('contentStatus', 'current'), collection('contentProperties', 'ContentProperty', ['301']))}
 ${object('ContentProperty', '301', property('name', 'MEDIA_TYPE'), property('stringValue', 'image/png'))}
-${object('Comment', '400', reference('containerContent', 'Page', '101'), collection('contentProperties', 'ContentProperty', ['401']))}
+${xmlComments()}
 ${object('ContentProperty', '401', property('name', 'inline-marker-ref'), property('stringValue', 'marker-1'))}
-${object('Comment', '402', reference('containerContent', 'Page', '101'), reference('parent', 'Comment', '400'))}
+${object('ContentProperty', '404', property('name', 'inline-original-selection'), property('stringValue', 'ask'))}
 ${object('Label', '501', property('name', 'how-to'), property('namespace', 'global'))}
 ${object('Labelling', '500', reference('label', 'Label', '501'), reference('content', 'Page', '101'))}
 ${object('ConfluenceUserImpl', 'user-1', property('name', 'aoi@example.com'))}
 ${object('InternalUser', '700', property('name', 'aoi@example.com'), property('lowerName', 'aoi@example.com'), property('displayName', 'Aoi'))}
+${object('ConfluenceUserImpl', 'user-2', property('name', 'ren'))}
+${object('InternalUser', '701', property('name', 'ren'), property('lowerName', 'ren'), property('displayName', 'Ren'), property('active', 'false'))}
 </hibernate-generic>
 `
 
@@ -202,6 +245,39 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
     ])
   }
   if (/^\/api\/v2\/(folders|whiteboards|databases)\/\d+\/restriction-state$/.test(path)) return { state: 'OPEN' }
+  if (path === '/api/v2/spaces/1/permissions') {
+    return paged(url, [{ id: '1', principal: { type: 'group', id: 'group-1' }, operation: { key: 'read', targetType: 'space' } }])
+  }
+  if (path === '/api/v2/pages/102/permissions') {
+    return paged(url, [
+      { operation: 'read', principal: { principalType: 'user', principalId: 'user-2' } },
+      { operation: 'read', principal: { principalType: 'group', principalId: 'group-hr' } },
+    ], 250)
+  }
+  const cloudComment = (comment: (typeof COMMENTS)[number]) => ({
+    id: comment.id,
+    status: 'current',
+    // The inline comment was edited once: its list only has the newer form.
+    version: comment.id === '400'
+      ? { number: 2, authorId: comment.by, createdAt: '2026-12-02T08:00:00.000Z' }
+      : { number: 1, authorId: comment.by, createdAt: comment.at },
+    body: { [withBody ?? 'storage']: { representation: withBody, value: comment.body } },
+    ...(comment.id === '400'
+      ? { resolutionStatus: 'open', properties: { inlineMarkerRef: 'marker-1', inlineOriginalSelection: 'ask' } }
+      : {}),
+  })
+  if (path === '/api/v2/inline-comments/400/versions/1') return { number: 1, authorId: 'user-2', createdAt: COMMENTS[0].at }
+  const replies = /^\/api\/v2\/(?:footer|inline)-comments\/(\d+)\/children$/.exec(path)
+  if (replies) return paged(url, COMMENTS.filter((comment) => 'parent' in comment && comment.parent === replies[1]).map(cloudComment))
+  if (path === '/api/v2/pages/101/versions') {
+    return paged(url, [
+      { number: 3, authorId: 'user-1', createdAt: '2026-12-02T10:30:00.000Z', page: { id: '101', title: 'Guide' } },
+      ...HISTORY.toReversed().map(({ version, title, body, by, at }) => ({
+        number: version, authorId: by, createdAt: at,
+        page: { id: '101', title, ...(withBody ? { body: { [withBody]: { representation: withBody, value: body } } } : {}) },
+      })),
+    ])
+  }
   const content = /^\/api\/v2\/(pages|blogposts)\/(\d+)\/([a-z-]+)$/.exec(path)
   if (content) {
     const [, , pageId, what] = content
@@ -214,12 +290,12 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
     }
     if (what === 'labels') return paged(url, pageId === '101' ? [{ id: '1', name: 'how-to', prefix: 'global' }] : [])
     if (what === 'properties') return paged(url, pageId === '101' ? [{ key: 'editor', value: 'v2' }] : [])
-    if (what === 'footer-comments') return paged(url, [])
-    if (what === 'inline-comments') {
-      return paged(url, pageId === '101' ? [{ id: '400', resolutionStatus: 'open', properties: { inlineMarkerRef: 'marker-1' } }] : [])
-    }
+    if (what === 'footer-comments') return paged(url, pageId === '101' ? [cloudComment(COMMENTS[2])] : [])
+    if (what === 'inline-comments') return paged(url, pageId === '101' ? [cloudComment(COMMENTS[0])] : [])
   }
-  if (path === '/rest/api/user/bulk') return { results: [{ accountId: 'user-1', displayName: 'Aoi' }] }
+  if (path === '/rest/api/user/bulk') {
+    return { results: url.searchParams.getAll('accountId').flatMap((accountId) => (PEOPLE[accountId] ? [{ accountId, displayName: PEOPLE[accountId] }] : [])) }
+  }
   if (path === '/rest/api/content/101/child/attachment/att300/download') {
     return new Response(null, { status: 302, headers: { location: 'https://media.example.net/file?token=media-secret' } })
   }
@@ -247,9 +323,15 @@ export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }:
     ancestors: written.parent === '103' || written.id === '103' ? [{ id: '100' }, { id: '102' }]
       : written.parent ? [{ id: '100' }] : [],
     history: { createdDate: '2026-12-01T09:00:00.000Z', createdBy: { userKey: 'user-1', displayName: 'Aoi' } },
-    version: { number: written.id === '101' ? 3 : 1, when: '2026-12-02T10:30:00.000Z' },
+    version: {
+      number: written.id === '101' ? 3 : 1, when: '2026-12-02T10:30:00.000Z',
+      by: written.id === '101' ? { userKey: 'user-2', displayName: 'Ren' } : { userKey: 'user-1', displayName: 'Aoi' },
+    },
     metadata: { labels: { results: written.id === '101' ? [{ name: 'how-to', prefix: 'global' }] : [] } },
-    restrictions: { read: { restrictions: { user: { results: written.id === '102' ? [{ type: 'known' }] : [] }, group: { results: [] } } } },
+    restrictions: { read: { restrictions: {
+      user: { results: written.id === '102' ? [{ type: 'known', userKey: 'user-2', displayName: 'Ren' }] : [] },
+      group: { results: written.id === '102' ? [{ type: 'group', name: 'hr' }] : [] },
+    } } },
     ...(expand.includes('body.storage')
       ? { body: { storage: { value: written.body.replace('ri:account-id="user-1"', 'ri:userkey="user-1"'), representation: 'storage' } } }
       : {}),
@@ -259,6 +341,16 @@ export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }:
   const written = WRITTEN.map((page) => (page.parent === '106' ? { ...page, parent: '100' } : page))
 
   if (path === '/rest/api/server-information') return version === null ? undefined : { version, buildNumber: '9200' }
+  if (path === '/rest/api/space/DOCS/permissions') {
+    return [{ operation: { operationKey: 'read', targetType: 'space' }, subject: { type: 'group', displayName: 'staff' } }]
+  }
+  if (path === '/rest/api/content/101' && url.searchParams.get('status') === 'historical') {
+    const found = HISTORY.find(({ version: number }) => number === Number(url.searchParams.get('version')))
+    return found && {
+      id: '101', title: found.title, version: { number: found.version, when: found.at, by: { userKey: found.by, displayName: PEOPLE[found.by] } },
+      body: { storage: { value: found.body, representation: 'storage' } },
+    }
+  }
   if (path === '/rest/api/space/DOCS') return { key: 'DOCS', name: 'Documentation', homepage: { id: '100' } }
   if (path === '/rest/api/content/scan') {
     if (!scan) return undefined
@@ -286,11 +378,21 @@ export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }:
       }], _links: {} }
     }
     if (what === 'child/comment') {
-      return { results: [{ id: '400', extensions: { location: 'inline', inlineProperties: { markerRef: 'marker-1' } } }], _links: {} }
+      return { results: COMMENTS.map((comment) => ({
+        id: comment.id,
+        type: 'comment',
+        ancestors: 'parent' in comment ? [{ id: comment.parent, type: 'comment' }] : [],
+        history: { createdDate: comment.at, createdBy: { userKey: comment.by, displayName: PEOPLE[comment.by] } },
+        version: { number: 1, when: comment.at },
+        body: { storage: { value: comment.body.replace('ri:account-id="user-1"', 'ri:userkey="user-1"'), representation: 'storage' } },
+        extensions: comment.id === '400'
+          ? { location: 'inline', inlineProperties: { markerRef: 'marker-1', originalSelection: 'ask' } }
+          : { location: comment.id === '403' ? 'footer' : 'inline' },
+      })), _links: {} }
     }
     return { results: [{ key: 'editor', value: 'v2' }], _links: {} }
   }
-  if (path === '/rest/api/user') return { displayName: 'Aoi' }
+  if (path === '/rest/api/user') return { displayName: PEOPLE[url.searchParams.get('key') ?? url.searchParams.get('username') ?? ''] ?? 'Aoi' }
   if (path === '/download/attachments/101/diagram.png') return new Response(PNG)
   return undefined
 })

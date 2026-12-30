@@ -97,6 +97,17 @@ export interface CommentService {
   exportAll(): Promise<ReadonlyMap<string, readonly TransferredComment[]>>
   /** Adds the comments that are not there yet. What is not a comment is left out. */
   importInto(page: PageRecord, comments: readonly unknown[], importedBy: string | null): Promise<number>
+  /** What every comment of a page says now, to tell whether an imported one is as it came. */
+  statesOf(pageId: string): Promise<CommentState[]>
+}
+
+export interface CommentState {
+  readonly id: string
+  /** Null for the first comment of a thread. */
+  readonly threadId: string | null
+  readonly body: string
+  readonly resolvedAt: number | null
+  readonly updatedAt: number
 }
 
 export interface CommentUpdate {
@@ -322,6 +333,13 @@ export const createCommentService = ({ comments, pages, access, authz, mentions,
     },
 
     exportAll: () => exportComments(comments),
+
+    async statesOf(pageId) {
+      const [rows, { replies }] = await Promise.all([comments.listByPageId(pageId), comments.listDetails(pageId)])
+      const threads = new Map(replies.map(({ commentId, threadId }) => [commentId, threadId]))
+      return rows.map(({ comment: { id, body, resolvedAt, updatedAt } }) =>
+        ({ id, threadId: threads.get(id) ?? null, body, resolvedAt, updatedAt }))
+    },
 
     async importInto(page, transferred, importedBy) {
       const imported = readTransferredComments(page, transferred, importedBy, Date.now())

@@ -87,6 +87,7 @@ export const createTestProcess = (wiki: TestWiki, { adapters, env = {}, wrap = (
   const platform = createMigrationPlatform({
     jobs: wrap(database.migrations, 'jobs'),
     origins: wrap(database.contentOrigins, 'origins'),
+    content: database.importedContent,
     target: wrap(target, 'target'),
     env: { assetStorage: { type: 'local', dataDir: wiki.dir, publicBaseUrl: null }, migration: { ...TEST_ENV, ...env } },
     assetStorage: storage,

@@ -223,8 +223,13 @@ const diagram: Handler = (macro, context) => {
   const name = value(macro, 'diagramName') || value(macro, 'name')
   const preview = name ? context.resolve.attachment(`${name}.png`) : null
   const picture: Node[] = preview?.href ? [paragraph([{ t: 'image', src: preview.href, alt: name }])] : []
+  // The drawing itself is a file of the page, under the name of the diagram with or without an ending.
+  const drawing = name
+    ? [name, `${name}.drawio`, `${name}.gliffy`, `${name}.excalidraw`].map((file) => context.resolve.attachment(file)).find((file) => file.href)
+    : undefined
+  const source: Node[] = drawing?.href ? [paragraph([link(drawing.href, [text(`Source of the diagram ${name}`)])])] : []
   context.notes.issue('unsupported', 'macro-unknown', `The macro “${macro.name}” was not converted. ${picture.length ? 'Its picture and' : 'Its'} settings are kept on the page.`, macro.at)
-  return [...picture, ...placeholder(macro, context)]
+  return [...picture, ...source, ...placeholder(macro, context)]
 }
 
 const profile: Handler = (macro, context) => {
@@ -312,6 +317,7 @@ export const MACROS: Readonly<Record<string, Handler>> = {
   drawio: diagram,
   'inc-drawio': diagram,
   gliffy: diagram,
+  excalidraw: diagram,
   profile,
 }
 
