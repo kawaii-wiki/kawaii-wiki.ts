@@ -97,7 +97,7 @@ const none = { users: {}, pages: {}, files: {} }
 test('a computed cell shows its value or why it has none, and cannot be edited', async () => {
   const formula = property('f', 'Rest', 'formula', { formula: { version: 1, expression: '1', names: {}, result: 'number' } })
   const save = vi.fn<SaveValue>()
-  const wrapper = mount(BaseCell, { props: { baseId: 'b', property: formula, value: 12.5, references: none, rowTitle: 'First', editable: true, save } })
+  const wrapper = mount(BaseCell, { props: { baseId: 'b', property: formula, value: 12.5, references: none, rowTitle: 'First', rowPath: 'projects/first', editable: true, save } })
   expect(wrapper.text()).toBe('12.5')
   expect(wrapper.find('button').exists()).toBe(false)
   await wrapper.setProps({ value: null, error: 'divide_by_zero' })
@@ -115,7 +115,7 @@ test('a relation is chosen among the rows of the Base it links to', async () => 
   bases.query.mockResolvedValue({ rows: [{ id: 't1', path: 'tasks/build', title: 'Build', icon: '' }] })
   const relation = property('r', 'Tasks', 'relation', { relation: { base: 'tasks' } })
   const save = vi.fn<SaveValue>().mockResolvedValue(null)
-  const wrapper = mount(BaseCell, { attachTo: document.body, props: { baseId: 'b', property: relation, value: null as Json, references: none, rowTitle: 'First', editable: true, save } })
+  const wrapper = mount(BaseCell, { attachTo: document.body, props: { baseId: 'b', property: relation, value: null as Json, references: none, rowTitle: 'First', rowPath: 'projects/first', editable: true, save } })
   await wrapper.get('button').trigger('click')
   await flushPromises()
   expect(bases.query).toHaveBeenCalledWith('tasks', { limit: 20 })
