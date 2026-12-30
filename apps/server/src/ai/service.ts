@@ -41,7 +41,7 @@ import type { SpaceService } from '../services/spaces.ts'
 import { isUserActive, type UserService } from '../services/users.ts'
 import type { WebhookHostnameResolver } from '../services/webhooks.ts'
 import { embeddingText, hashOf, packVector, partsOf, similarity, storedParts, unpackVector } from './chunks.ts'
-import { isOllamaCloudModel, type AiEndpoint, type AiEnv } from './env.ts'
+import { endsUp, type AiEndpoint, type AiEnv } from './env.ts'
 import { createAiIndexer, type AiIndexer } from './indexer.ts'
 import { ASK_SYSTEM, ASSIST_SYSTEM, askMessage, assistMessage } from './prompts.ts'
 import { AI_PROTOCOLS, type AiMessage, type GenerateRequest } from './providers/index.ts'
@@ -70,6 +70,8 @@ const DOCUMENTS = 6
 const DOCUMENT_CHARS = 3_200
 const HITS = 20
 const HISTORY_PAIRS = 4
+/** More than this is cut off, whatever the provider was told about tokens. */
+const MAX_ANSWER_CHARS = 64_000
 const CONVERSATIONS = 50
 
 export interface AiScope {
@@ -207,7 +209,7 @@ export const createAiService = ({
   /** Where text sent to an endpoint ends up. */
   const locate = async (endpoint: AiEndpoint): Promise<{ target: AiTarget; locality: AiLocality }> => {
     const target = await transport.locate(endpoint.baseUrl)
-    return { target, locality: env!.forwardsToCloud || isOllamaCloudModel(endpoint) ? 'cloud' : target.locality }
+    return { target, locality: endsUp(env!, endpoint, target.locality) }
   }
 
   const mayReceive = async (path: string, locality: AiLocality): Promise<boolean> =>
@@ -322,11 +324,16 @@ export const createAiService = ({
 
   const generate = async (
     target: AiTarget, request: Omit<GenerateRequest, 'maxOutputTokens'>, signal: AbortSignal,
-  ) => AI_PROTOCOLS[env!.chat.kind].generate(
-    (path, headers, body) => transport.post(target, path, { headers, body, signal }),
-    env!.chat,
-    { ...request, maxOutputTokens: env!.maxOutputTokens },
-  )
+  ) => {
+    const result = await AI_PROTOCOLS[env!.chat.kind].generate(
+      (path, headers, body) => transport.post(target, path, { headers, body, signal }),
+      env!.chat,
+      { ...request, maxOutputTokens: env!.maxOutputTokens },
+    )
+    return result.text.length > MAX_ANSWER_CHARS
+      ? { ...result, text: result.text.slice(0, MAX_ANSWER_CHARS), truncated: true }
+      : result
+  }
 
   const deadline = (signal: AbortSignal): AbortSignal => AbortSignal.any([signal, AbortSignal.timeout(env!.timeoutMs)])
 
@@ -380,7 +387,8 @@ export const createAiService = ({
       kind: endpoint.kind,
       model: endpoint.model,
       locality,
-      host: locality === 'cloud' ? new URL(endpoint.baseUrl).host : null,
+      // An address on this network that passes text on does not say to whom.
+      host: locality === 'cloud' && found?.target.locality !== 'local' ? new URL(endpoint.baseUrl).host : null,
       reachable: Boolean(found),
     }
   }
@@ -423,6 +431,9 @@ export const createAiService = ({
       if (!signedIn(principal).ok) return unavailable('sign_in')
       if (!await isSiteEnabled()) return unavailable('disabled')
       const provider = await described(env.chat)
+      // Only somebody who may write there learns what its space allows.
+      const here = path === undefined ? null : normalizePath(path)
+      const writes = Boolean(here) && (can(principal!, 'page:update', { path: here! }) || can(principal!, 'page:create', { path: here! }))
       return {
         available: true,
         reason: null,
@@ -430,7 +441,7 @@ export const createAiService = ({
         embedding: env.embedding ? await described(env.embedding) : null,
         retentionDays: env.retentionDays,
         maxInputChars: env.maxInputChars,
-        allowedHere: path ? !isPersonalPath(normalizePath(path)) && await mayReceive(normalizePath(path), provider.locality) : null,
+        allowedHere: here === null ? null : writes && !isPersonalPath(here) && await mayReceive(here, provider.locality),
       }
     },
 
@@ -511,7 +522,7 @@ export const createAiService = ({
         const ranked = fuse([await byWords(asked, candidates), [...meaning?.keys() ?? []], before]).slice(0, DOCUMENTS)
 
         const historyChars = history.reduce((sum, turn) => sum + turn.question.length + turn.answer.length, 0)
-        const share = Math.floor((config.maxInputChars - historyChars - asked.length) / Math.max(1, ranked.length))
+        const share = Math.max(0, Math.floor((config.maxInputChars - historyChars - asked.length) / Math.max(1, ranked.length)))
         const documents: Array<{ page: PageRecord; text: string }> = []
         for (const pageId of ranked) {
           const page = await readable(who.value, pageId, found.locality)

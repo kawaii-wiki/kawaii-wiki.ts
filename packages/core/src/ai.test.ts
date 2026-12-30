@@ -35,6 +35,19 @@ const hostile = [
 ]
 
 describe('confineAiMarkdown', () => {
+  test.each([
+    'a.'.repeat(30_000),
+    `http:${')'.repeat(60_000)}a`,
+    '](x'.repeat(20_000),
+    `](${' '.repeat(60_000)}`,
+    '```x\n'.repeat(12_000),
+  ])('reads hostile length in reasonable time (%#)', (output) => {
+    const started = performance.now()
+    confineAiMarkdown(output, 'Text.')
+    expect(performance.now() - started).toBeLessThan(4_000)
+  })
+
+
   test.each(hostile)('takes the address out of %j', (output) => {
     const { markdown } = confineAiMarkdown(output, 'Text without any address.')
     expect(outside(markdown)).toEqual([])

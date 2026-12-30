@@ -63,8 +63,12 @@ const calmBlocks = (output: string, source: string): string => {
 }
 
 // A scheme, "//host" and "www." are what an editor or a browser takes for an address elsewhere.
-const ADDRESS = /(?:\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|mailto|tel|sms|blob):(?=[^\s<>"'`|])|\b[a-z][a-z0-9+.-]*:(?=\/\/)|(?<![:\w/])(?=\/\/+[^\s/])|\bwww\.(?=[a-z0-9-]))(?:(?!\]\()[^\s<>"'`|])*/gi
-const TRAILING = /[).,;:!?\]}*_~]+$/
+// The length of a scheme is bounded, so that long runs of "a.a.a" are not read over and over.
+const ADDRESS = /(?:\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|mailto|tel|sms|blob):(?=[^\s<>"'`|])|\b[a-z][a-z0-9+.-]{0,40}:(?=\/\/)|(?<![:\w/])(?=\/\/+[^\s/])|\bwww\.(?=[a-z0-9-]))(?:(?!\]\()[^\s<>"'`|])*/gi
+/** Punctuation that closes a sentence or a bracket, not the address. */
+const TRAILING = new Set(').,;:!?]}*_~')
+/** A target longer than this is judged by its beginning, which holds what makes it lead away. */
+const MAX_TARGET = 4_096
 const ELSEWHERE = /^[\u0000-\u0020]*(?:[a-z][a-z0-9+.-]*:|\/\/)/i
 
 interface Found {
@@ -79,7 +83,9 @@ const slashed = (text: string): string => text.replace(/\\/g, '/')
 const addressesIn = (text: string): Found[] => {
   const found: Found[] = []
   for (const match of slashed(text).matchAll(ADDRESS)) {
-    const address = match[0].replace(TRAILING, '')
+    let end = match[0].length
+    while (end > 0 && TRAILING.has(match[0][end - 1]!)) end -= 1
+    const address = match[0].slice(0, end)
     if (address) found.push({ address, start: match.index, length: address.length })
   }
   return found
@@ -94,8 +100,9 @@ const targetsIn = (text: string): Found[] => {
   const all = slashed(text)
   for (const match of all.matchAll(/\]\(/g)) {
     const start = match.index + 2
-    const end = all.indexOf(')', start)
-    const target = all.slice(start, end < 0 ? all.length : end).replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '')
+    const rest = all.slice(start, start + MAX_TARGET)
+    const end = rest.indexOf(')')
+    const target = (end < 0 ? rest : rest.slice(0, end)).replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '')
     if (ELSEWHERE.test(target.replace(/[\t\r\n]/g, ''))) found.push({ address: target, start, length: target.length })
   }
   return found

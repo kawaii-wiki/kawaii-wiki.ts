@@ -2,7 +2,7 @@
  * Which AI providers the operator set up. Keys stay in the environment: they are
  * never written to the database, sent to a browser or logged.
  */
-import { AI_PROVIDER_KINDS, type AiProviderKind } from '@kawaii-wiki/core'
+import { AI_PROVIDER_KINDS, type AiLocality, type AiProviderKind } from '@kawaii-wiki/core'
 import { optionalTrimmed, parseBoolean, parsePositiveInteger } from '../env.ts'
 
 export interface AiEndpoint {
@@ -46,9 +46,19 @@ export const DEFAULT_AI_BASE_URLS: Readonly<Record<AiProviderKind, string>> = {
   ollama: 'http://127.0.0.1:11434',
 }
 
-/** Ollama runs a model with such a name on its own servers, although the request goes to this network. */
-export const isOllamaCloudModel = (endpoint: AiEndpoint): boolean =>
-  endpoint.kind === 'ollama' && /[-:]cloud$/i.test(endpoint.model)
+/**
+ * Ollama runs a model with such a name on its own servers, although the request goes to this
+ * network. Its OpenAI-compatible address does the same, so the name alone counts.
+ */
+export const isCloudModel = ({ model }: AiEndpoint): boolean => /[-:]cloud$/i.test(model)
+
+/** Whether text goes on from an address on this network to a service outside it. */
+export const isForwarded = (env: Pick<AiEnv, 'forwardsToCloud'>, endpoint: AiEndpoint): boolean =>
+  env.forwardsToCloud || isCloudModel(endpoint)
+
+/** Where text sent to an endpoint ends up, given where its address is. */
+export const endsUp = (env: Pick<AiEnv, 'forwardsToCloud'>, endpoint: AiEndpoint, address: AiLocality): AiLocality =>
+  isForwarded(env, endpoint) ? 'cloud' : address
 
 const kindOf = (value: string, name: string): AiProviderKind => {
   if ((AI_PROVIDER_KINDS as readonly string[]).includes(value)) return value as AiProviderKind
@@ -118,8 +128,8 @@ export const loadAiEnv = (source: EnvSource): AiEnv | null => {
   if (localOnly && forwardsToCloud) {
     throw new Error('KAWAII_WIKI_AI_LOCAL_ONLY cannot be used with KAWAII_WIKI_AI_FORWARDS_TO_CLOUD.')
   }
-  if (localOnly && [chat, embedding].some((endpoint) => endpoint && isOllamaCloudModel(endpoint))) {
-    throw new Error('KAWAII_WIKI_AI_LOCAL_ONLY refuses Ollama cloud models.')
+  if (localOnly && [chat, embedding].some((endpoint) => endpoint && isCloudModel(endpoint))) {
+    throw new Error('KAWAII_WIKI_AI_LOCAL_ONLY refuses models that run in a cloud (names ending in "cloud").')
   }
 
   return {

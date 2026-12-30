@@ -112,6 +112,32 @@ describe('access rules', () => {
     expect(JSON.stringify(wiki.provider.generations().at(-1)!.body)).toContain('ZEBRAWORD')
   })
 
+  test('a page restricted to other people is not used', async () => {
+    const wiki = await createAiWiki()
+    await wiki.page('docs/open', 'The router password is in the hall.')
+    await wiki.page('docs/plan', 'The router password of the plan is PLANWORD.')
+    await wiki.allow('docs')
+    await wiki.index()
+    await wiki.must('PUT', '/api/page/access', wiki.admin.token, {
+      path: 'docs/plan', scope: 'page', members: [{ subjectType: 'user', subjectId: wiki.admin.id, role: 'full' }],
+    })
+    const { body } = await wiki.ask(wiki.author, 'Where is the router password?')
+    expect(citationPaths(body)).toEqual(['docs/open'])
+    const found = await wiki.must('POST', '/api/ai/search', wiki.author.token, { q: 'router password' })
+    expect((found.hits as Json[]).map(({ path }) => path)).toEqual(['docs/open'])
+    expect(JSON.stringify([found, wiki.provider.generations().map(({ body: sent }) => sent)])).not.toContain('PLANWORD')
+  })
+
+  test('only somebody who may write at a path learns what its space allows', async () => {
+    const wiki = await createAiWiki()
+    await wiki.page('docs/a', 'Text')
+    await wiki.allow('docs')
+    const reader = await wiki.account('reader')
+    const allowedHere = async (token: string): Promise<unknown> => (await wiki.must('GET', '/api/ai/status?path=docs/a', token)).allowedHere
+    expect(await allowedHere(wiki.author.token)).toBe(true)
+    expect(await allowedHere(reader.token)).toBe(false)
+  })
+
   test('trashed and archived pages are not used', async () => {
     const wiki = await createAiWiki()
     await wiki.page('docs/trashed', 'The router password is TRASHWORD.')
@@ -277,6 +303,17 @@ describe('the index', () => {
     expect((found.hits as Json[])[0]).toMatchObject({ path: 'docs/garage', match: 'meaning' })
     wiki.provider.reply = 'Behind the house [1].'
     expect(citationPaths((await wiki.ask(wiki.author, 'automobile')).body)).toEqual(['docs/garage'])
+  })
+
+  test('a model that runs in a cloud gets nothing from spaces limited to this network', async () => {
+    const wiki = await createAiWiki({ settings: { TS_WIKI_AI_EMBEDDING_MODEL: 'embed:120b-cloud', TS_WIKI_AI_MODEL: 'chat:cloud' } })
+    await wiki.page('docs/a', 'The router password is CLOUDWORD.')
+    await wiki.allow('docs', 'local')
+    await wiki.index()
+    expect((await wiki.ask(wiki.admin, 'router password')).body).toMatchObject({ answer: null })
+    expect(wiki.provider.sent()).not.toContain('CLOUDWORD')
+    expect(rows(wiki)).toHaveLength(0)
+    expect(await wiki.must('GET', '/api/ai/status', wiki.admin.token)).toMatchObject({ provider: { locality: 'cloud', host: null } })
   })
 
   test('turning AI off removes it', async () => {

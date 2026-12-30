@@ -13,9 +13,9 @@ import type { PageListingRecord, PageReadRepository } from '../repositories/page
 import type { PageService } from '../services/pages.ts'
 import type { SpaceService } from '../services/spaces.ts'
 import { embeddingText, hashOf, packVector, partsOf, storedParts, type StoredPart } from './chunks.ts'
-import type { AiEnv } from './env.ts'
+import { endsUp, isForwarded, type AiEnv } from './env.ts'
 import { AI_PROTOCOLS } from './providers/index.ts'
-import { AiError, type AiTransport } from './transport.ts'
+import { AiError, type AiTarget, type AiTransport } from './transport.ts'
 import type { AiLimits } from './usage.ts'
 
 const PAGES_PER_RUN = 50
@@ -57,9 +57,9 @@ export const createAiIndexer = ({
 
   const wanted = async (): Promise<PageListingRecord[]> => {
     // Where the provider is not reachable, keep what there is: nothing is sent anyway.
-    const locality: AiLocality | null = await transport.locate(endpoint.baseUrl)
-      .then((target) => (env.forwardsToCloud ? 'cloud' as const : target.locality))
-      .catch(() => null)
+    const locality: AiLocality | null = isForwarded(env, endpoint)
+      ? 'cloud'
+      : await transport.locate(endpoint.baseUrl).then((target) => target.locality).catch(() => null)
     const policies = new Map<string, boolean>()
     const out: PageListingRecord[] = []
     for (const page of await pageReads.listActiveSummaries()) {
@@ -76,8 +76,7 @@ export const createAiIndexer = ({
     return out
   }
 
-  const embed = async (texts: readonly string[]): Promise<number[][] | null> => {
-    const target = await transport.locate(endpoint.baseUrl)
+  const embed = async (target: AiTarget, texts: readonly string[]): Promise<number[][] | null> => {
     const vectors: number[][] = []
     for (let start = 0; start < texts.length; start += TEXTS_PER_REQUEST) {
       const spend = await limits.begin(null, 'index', endpoint.kind, endpoint.model)
@@ -112,7 +111,15 @@ export const createAiIndexer = ({
     const known = new Map(before?.model === model ? storedParts(before.chunks).map(({ h, v }) => [h, v]) : [])
     const missing = texts.filter((_, position) => !known.has(hashes[position]!))
     if (missing.length) {
-      const vectors = await embed(missing)
+      // Asked again for this page and for the address it goes to: the list was made before,
+      // and a name can point somewhere else by now.
+      const target = await transport.locate(endpoint.baseUrl)
+      const { aiPolicy } = await spaces.settingsAt(page.path)
+      if (!await isSiteEnabled() || !spaceAllowsAi(aiPolicy, endsUp(env, endpoint, target.locality))) {
+        await repository.removeIndex([pageId])
+        return true
+      }
+      const vectors = await embed(target, missing)
       if (!vectors) {
         // Give the page back, so that it is taken up when there is budget again.
         await repository.saveIndex({ ...before!, nextAttemptAt: 0 })
