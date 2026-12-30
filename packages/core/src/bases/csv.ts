@@ -2,7 +2,7 @@
 import { type AppError, validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
 import { dayOf, instantOf, isDateTime, isDay, isTimeZone } from './dates.ts'
-import { type BaseProperty, type DateValue, type Json, isDerivedType, isEditableType } from './model.ts'
+import { type BaseProperty, type DateValue, type Json, isEditableType } from './model.ts'
 import { type Expectation, VALUE_LIMITS, expectationFor, optionsOf, parseValue, valueText } from './values.ts'
 
 export const CSV_LIMITS = {
@@ -96,7 +96,7 @@ const unprotect = (text: string): string => text.startsWith("'") && LIKE_FORMULA
 
 /** What a file cannot carry, so that reading it again gives less than there was. */
 export const csvLoss = (type: string): 'name-only' | 'not-read' | null =>
-  type === 'person' ? 'name-only' : type === 'file' || isDerivedType(type) || !isEditableType(type) ? 'not-read' : null
+  type === 'person' ? 'name-only' : type === 'file' || !isEditableType(type) ? 'not-read' : null
 
 /** What ids stand for in a file. Whatever the reader may not see is left out. */
 export interface CsvNames {
@@ -111,10 +111,11 @@ export const csvTitle = protect
 export const csvCell = (property: BaseProperty, value: Json | undefined, names: CsvNames): string => {
   if (value === null || value === undefined) return ''
   const find = property.type === 'file' || property.type === 'page' ? names[property.type]
-    : ['person', 'created_by', 'updated_by'].includes(property.type) ? names.person : null
-  if (find) return protect((value as readonly string[]).flatMap((id) => find(id) ?? []).join(', '))
+    : property.type === 'relation' ? names.page
+      : ['person', 'created_by', 'updated_by'].includes(property.type) ? names.person : null
+  if (find && Array.isArray(value)) return protect((value as readonly string[]).flatMap((id) => find(id) ?? []).join(', '))
   const text = valueText(property, value)
-  return property.type === 'number' ? text : protect(text)
+  return property.type === 'number' || typeof value === 'number' ? text : protect(text)
 }
 
 export const DATE_ORDERS = ['ymd', 'dmy', 'mdy'] as const

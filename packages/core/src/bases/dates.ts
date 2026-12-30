@@ -52,6 +52,10 @@ export const instantOf = (wallClock: string, timeZone: string): number => {
   return wall - offsets[0]
 }
 
+/** What a clock in the zone shows at an instant, to the minute. */
+export const wallClockOf = (instant: number, timeZone: string): string =>
+  new Date(instant + offsetAt(instant, timeZone)).toISOString().slice(0, 16)
+
 /** The calendar day of an instant in a time zone. */
 export const dayOf = (instant: number, timeZone: string): string =>
   new Date(instant + offsetAt(instant, timeZone)).toISOString().slice(0, 10)

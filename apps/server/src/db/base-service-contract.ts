@@ -120,4 +120,35 @@ export const checkBases = async (services: Services): Promise<void> => {
   expect(await ask({ count: true })).toMatchObject({ total: 4 })
   value(await pages.restore('fish/eel', editor))
   expect((await ask({ search: 'eel' })).rows[0]!.values).toEqual({ [id('Size')]: 0.2, [id('Where')]: 'River', [id('Seen')]: { start: '2026-02-28T23:30', timeZone: 'America/New_York' } })
+
+  await checkRelations(services, base.id, id('Size'))
+}
+
+/** Relations, formulas and rollups follow the same rules over every database. */
+const checkRelations = async ({ bases, pages }: Services, fishBase: string, size: string): Promise<void> => {
+  value(await pages.create({ path: 'anglers', title: 'Anglers', content: '', status: 'verified' }, editor))
+  const anglers = value(await bases.create(editor, { page: 'anglers', properties: [] }))
+  const create = async (name: string, type: string, config: unknown): Promise<string> => value(await bases.addProperty(editor, anglers.id, {
+    name, type, config, expectedVersion: value(await bases.get(editor, anglers.id)).schemaVersion,
+  })).property.id
+  const caught = await create('Catch', 'relation', { relation: { base: fishBase, twoWay: true, inverseName: 'Angler' } })
+  const total = await create('Total', 'rollup', { rollup: { relation: caught, target: size, function: 'sum' } })
+  const twice = await create('Twice', 'formula', { formula: { expression: 'prop("Total") * 2' } })
+
+  const fish = value(await bases.query(editor, fishBase, { limit: 50 })).rows
+  const ids = fish.filter(({ title }) => ['鯛', 'Secret koi'].includes(title)).map((row) => row.id)
+  const ana = value(await bases.addRow(editor, anglers.id, { title: 'Ana', values: { [caught]: ids } })).row
+  const read = async (principal: Principal) => value(await bases.row(principal, anglers.id, ana.id)).row.values
+  expect(await read(editor)).toMatchObject({ [total]: 1070.1, [twice]: 2140.2 })
+  expect(await read(reader)).toEqual({ [caught]: ids.filter((item) => item !== fish.find(({ title }) => title === 'Secret koi')!.id), [total]: 70.1, [twice]: 140.2 })
+  expect(value(await bases.query(reader, anglers.id, { filter: { property: twice, operator: 'gt', value: 1000 } })).rows).toEqual([])
+
+  const side = value(await bases.get(editor, fishBase)).properties.find(({ name }) => name === 'Angler')!.id
+  const linked = async () => value(await bases.query(reader, fishBase, { filter: { property: side, operator: 'contains', value: ana.id } })).rows.map(({ title }) => title)
+  expect(await linked()).toEqual(['鯛'])
+  // Without the property that stores them, the other side keeps the links.
+  value(await bases.removeProperty(editor, anglers.id, caught, value(await bases.get(editor, anglers.id)).schemaVersion))
+  expect(await linked()).toEqual(['鯛'])
+  expect(value(await bases.row(editor, anglers.id, ana.id)).row.errors).toMatchObject({ [total]: 'missing_reference', [twice]: 'missing_reference' })
+  value(await bases.remove({ id: 'admin', role: 'admin' }, anglers.id))
 }

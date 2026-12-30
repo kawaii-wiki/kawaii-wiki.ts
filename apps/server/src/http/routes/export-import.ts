@@ -98,7 +98,7 @@ export const createExportImportRoutes = ({
   consumeRealtimeTicket,
   contentOrigins,
 }: ExportImportRoutesContext) => {
-  const manifestOf = async (services: Services, pages: readonly PageRecord[], assets: readonly AssetView[]) => {
+  const manifestOf = async (services: Services, principal: Principal | null, pages: readonly PageRecord[], assets: readonly AssetView[]) => {
     const reviews = await services.reviews.exportFor(pages, publicOrigin)
     const comments = await services.comments.exportAll()
     return {
@@ -128,7 +128,7 @@ export const createExportImportRoutes = ({
         comments: comments.get(page.id) ?? [],
       })),
       assets: assets.map((asset) => ({ ...asset, archivePath: `assets/${asset.storageName}` })),
-      bases: await services.baseBackup.export(pages),
+      bases: await services.baseBackup.export(principal, pages),
     }
   }
 
@@ -206,19 +206,30 @@ export const createExportImportRoutes = ({
     services: Services,
     { pages, bases = [] }: { readonly pages: readonly ImportedPage[]; readonly bases?: readonly ImportedBase[] },
     principal: Principal | null,
-    conflictPolicy: 'upsert' | 'skip' = 'upsert',
-    mayRestore: (base: ImportedBase) => Promise<boolean> = async () => true,
+    conflictPolicy: 'upsert' | 'skip' | undefined,
+    /** Which Bases may be restored, or `site` when the whole site is, which may change everything. */
+    mayRestore: 'site' | ((base: ImportedBase) => Promise<boolean>),
   ): Promise<BaseImportResult[]> => {
     const paths = new Map(pages.flatMap(({ id, path }) => id ? [[id, path]] : []))
-    const results: BaseImportResult[] = []
+    const carried = new Set(pages.map(({ path }) => path))
+    // What becomes of each Base is decided first: a relation is restored as the Bases on both its sides are.
+    const plans: ('refused' | 'kept' | 'restore')[] = []
     for (const base of bases) {
+      plans.push(mayRestore !== 'site' && !await mayRestore(base) ? 'refused'
+        : conflictPolicy === 'skip' && await services.baseBackup.homeOf(base.id) !== null ? 'kept' : 'restore')
+    }
+    const scope = {
+      bases: bases.filter((_, index) => plans[index] === 'restore'), carries: (path: string) => carried.has(path), everything: mayRestore === 'site',
+    }
+    const results: BaseImportResult[] = []
+    for (const [index, base] of bases.entries()) {
       const { id, name } = base
-      if (!await mayRestore(base)) {
+      if (plans[index] === 'refused') {
         results.push({ id, name, ok: false, error: forbidden('This Base belongs to a page that you cannot change here').message })
-      } else if (conflictPolicy === 'skip' && await services.baseBackup.homeOf(id) !== null) {
+      } else if (plans[index] === 'kept') {
         results.push({ id, name, ok: true })
       } else {
-        const restored = await services.baseBackup.restore(principal, base, (oldId) => paths.get(oldId))
+        const restored = await services.baseBackup.restore(principal, base, (oldId) => paths.get(oldId), scope)
         results.push({ id, name, ...(restored.ok ? { ok: true, ...restored.value } : { ok: false, error: restored.error.message }) })
       }
     }
@@ -285,7 +296,7 @@ export const createExportImportRoutes = ({
           owners: spaces.filter(({ type }) => type === 'personal').map(({ ownerId }) => ownerId),
         })
       }
-      const exported = await manifestOf(services, pages, unwrap(await services.assets.backup(principal, { personal })))
+      const exported = await manifestOf(services, principal, pages, unwrap(await services.assets.backup(principal, { personal })))
       const origins = await exportOrigins(contentOrigins, pages)
       const manifest = {
         ...exported,
@@ -318,7 +329,7 @@ export const createExportImportRoutes = ({
         // An automation rule may have changed labels or the status by now.
         await importOrigins(contentOrigins, await services.pages.findById(page.id) ?? page, source.origins)
       })
-      const bases = await importBases(services, body, writer, body.conflictPolicy)
+      const bases = await importBases(services, body, writer, body.conflictPolicy, 'site')
       for (const { key, access } of backups) {
         if (access === 'members' && restored.has(key)) await services.assets.settleSpace(key)
       }
@@ -347,7 +358,7 @@ export const createExportImportRoutes = ({
         .filter(({ pages: usedBy }) => usedBy.some(({ path }) => paths.has(path)))
         .map(({ asset }) => asset)
       audit(logger, 'space.export', { userId: principal?.id ?? null, path: space.key, pages: pages.length })
-      const exported = await manifestOf(services, pages, assets)
+      const exported = await manifestOf(services, principal, pages, assets)
       // Whoever manages the space takes along what they can read, and a rule can hide comments from them.
       const showsComments = await Promise.all(pages.map(({ path }) => services.pageAccess.canReadComments(principal, path)))
       const manifest = {
