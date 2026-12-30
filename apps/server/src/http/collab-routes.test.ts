@@ -155,3 +155,32 @@ test('somebody who leaves a space loses its open pages and events on every serve
   expect((await call(two, 'GET', '/api/page?path=team/a', undefined, ada.token)).status).toBe(200)
   expect((await call(two, 'PUT', '/api/page?path=team/a', { content: 'x' }, ada.token)).status).toBe(403)
 }, 30_000)
+
+test('a room is only the path of a page as the page has it', async () => {
+  open.dir = mkdtempSync(join(tmpdir(), 'collab-routes-'))
+  open.db = createDb(':memory:')
+  const app = startServer()
+  const account = async (name: string): Promise<{ token: string; user: { id: string } }> =>
+    (await call(app, 'POST', '/api/auth/register', { email: `${name}@example.com`, name, password: 'password' })).json
+  const admin = await account('admin')
+  const outsider = await account('outsider') as { token: string; user: { id: string } }
+  await call(app, 'PUT', '/api/admin/users/role', { userId: outsider.user.id, role: 'editor' }, admin.token)
+  await call(app, 'POST', '/api/spaces', { key: 'team', name: 'Team', access: 'members' }, admin.token)
+  await call(app, 'POST', '/api/pages', { path: 'team/a', title: 'A', content: 'for the team' }, admin.token)
+
+  const closeCode = async (room: string): Promise<number> => {
+    const { ticket } = (await call(app, 'POST', '/api/realtime/ticket', {}, outsider.token)).json
+    const url = new URL(`/api/collab/${encodeURIComponent(room)}?ticket=${encodeURIComponent(ticket)}`, app.server!.url)
+    const socket = new WebSocket(url.href.replace(/^http/, 'ws'))
+    open.sockets.push(socket)
+    // 0 is a socket that was let in and stays open.
+    return await Promise.race([new Promise<number>((resolve) => { socket.onclose = ({ code }) => resolve(code) }), Bun.sleep(1500).then(() => 0)])
+  }
+
+  // Each of these finds the page, and none of them is under the rules of its space.
+  for (const room of ['team/a', 'Team/a', 'TEAM/A', 'team/A', ' team/a', '/team/a', 'team//a']) {
+    expect([room, await closeCode(room)]).toEqual([room, 4403])
+  }
+  const editor = await edit(app, 'team/a', admin.token)
+  expect(editor.text()).toBe('for the team')
+}, 30_000)
