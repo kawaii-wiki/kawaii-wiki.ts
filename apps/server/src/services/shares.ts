@@ -97,8 +97,6 @@ export interface PageShareService {
   activeLinkPaths(): Promise<string[]>
   /** The pages that a link from above stops opening when they move like this. */
   closedByMoving(moves: ReadonlyArray<{ readonly pageId: string; readonly oldPath: string; readonly newPath: string }>): Promise<Set<string>>
-  /** Whether a link from above would open a new page at this path. */
-  opensNewPage(path: string): Promise<boolean>
   /** Call when a page has left this path in another way than through the page service, which ends its links itself. */
   endLinksTo(path: string): Promise<void>
   /** Call when a page has come to this path by moving, in another way than through the page service. */
@@ -374,14 +372,6 @@ export const createPageShareService = (
         for (const { id } of open) if (leaving.some((entry) => entry.token === link.token && entry.pageId === id)) opened.add(id)
       }
       return opened
-    },
-
-    async opensNewPage(path) {
-      const normalized = normalizePath(path)
-      const above = (await repository.listActive(Date.now()))
-        .filter((share) => share.includeSubpages && normalized.startsWith(`${share.path}/`))
-      for (const share of above) if ((await openShare(share.token)).ok) return true
-      return false
     },
 
     async endLinksTo(path) {

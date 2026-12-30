@@ -231,10 +231,6 @@ export interface AssetService {
    */
   canOpen(principal: Principal | null, storageName: string): Promise<boolean>
   accessPaths(storageName: string): Promise<string[]>
-  /** The files that the page at this path uses and nothing else does. */
-  usedOnlyBy(page: { readonly id: string; readonly path: string }): Promise<string[]>
-  /** Move files to the trash, where only those who can bring them back see them. */
-  discard(ids: readonly string[]): Promise<void>
   /**
    * Call after a page was written. Files that only the pages of a space for members, or of a personal one,
    * use belong to it: they stay out of sight for others when no page uses them any more. A file that a page
@@ -563,25 +559,6 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     },
     async accessPaths(storageName) {
       return await repository.listAccessPaths(storageName)
-    },
-    async usedOnlyBy(page) {
-      const found: string[] = []
-      for (const assetId of new Set((await repository.listReferences([page.id])).map(({ assetId }) => assetId))) {
-        const asset = await findActive(assetId)
-        if (!asset) continue
-        const elsewhere = [...await repository.listUsePaths(assetId), ...await repository.listMentions(asset.storageName)]
-        if (elsewhere.every((path) => path === page.path)) found.push(assetId)
-      }
-      return found
-    },
-    async discard(ids) {
-      const deletedAt = Date.now()
-      for (const id of ids) {
-        const asset = await findActive(id)
-        if (!asset) continue
-        await repository.update(id, { deletedAt })
-        await refreshPagesForAsset(asset)
-      }
     },
     async settle(page) {
       await settleAssets(spaceKeyOf(page.path), [page.id])
