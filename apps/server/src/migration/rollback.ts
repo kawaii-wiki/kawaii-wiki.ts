@@ -2,7 +2,7 @@
  * Takes back what a job wrote, and only that. A page that people have changed,
  * commented on or linked to since then stays, and the report says so.
  */
-import type { AppError, Principal } from '@kawaii-wiki/core'
+import { isPersonalPath, type AppError, type Principal } from '@kawaii-wiki/core'
 import type { MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
@@ -117,9 +117,17 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
       return void await work.change(start, start.state === 'writing' ? NEVER_WRITTEN : { ...WITHDRAWN, reason: 'already-gone' })
     }
     if (asset) {
-      const { filename, folder } = parseJson<StagedAsset>(start.data)
-      if (asset.filename !== filename || !await target.isInFolder(asset, folder)) return void await work.change(start, keep('changed-here'))
-      if (await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)) return void await work.change(start, keep('in-use'))
+      const { filename, folder, restricted } = parseJson<StagedAsset>(start.data)
+      const isChanged = asset.filename !== filename || !await target.isInFolder(asset, folder)
+      const isUsed = await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)
+      // What only some could see in the source is held by the restriction of its page, which goes with the page.
+      // A file that no page uses any more and that others could then open is trashed, whatever was done to it.
+      const isExposed = Boolean(restricted) && !isUsed && !isPersonalPath(asset.folder) && !await target.isPrivatePlace(asset.folder)
+      if (isChanged && !isExposed) return void await work.change(start, keep('changed-here'))
+      if (isUsed) return void await work.change(start, keep('in-use'))
+      if (isChanged) {
+        await run.log('warning', 'restricted-file-trashed', `Renamed or moved here, but nothing would restrict it without its page, so it went to the trash: ${asset.filename}`)
+      }
     }
     const item = await work.change(start, { state: 'withdrawing' })
     if (asset) {

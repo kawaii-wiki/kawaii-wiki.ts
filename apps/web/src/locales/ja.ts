@@ -1391,6 +1391,7 @@ export const ja = {
   migrationLogRestrictionSet: '制限を設定しました: {name}',
   migrationLogRestrictionChanged: '制限はこの Wiki で変更されているため、そのまま残します: {name}',
   migrationLogRestrictionKept: '制限で守る内容が残っているため、制限を残します: {name}',
+  migrationLogRestrictedFileTrashed: 'この Wiki で名前か場所が変更されていますが、ページがなくなると制限がかからないため、ゴミ箱に移しました: {name}',
   migrationWhyDuplicate: '同じ名前と中身のファイルがこのインポートにほかにもあるため、1 つだけを保存します。',
   migrationWhyRestrictedStaging: 'インポート元では一部の人だけが見られるため、閲覧制限のある内容を入れるスペースに入れます。',
   migrationWhyRestrictedSpaceOpen: '閲覧制限のある内容を入れるスペースが管理者だけのものではなくなったため、何も入れません。',

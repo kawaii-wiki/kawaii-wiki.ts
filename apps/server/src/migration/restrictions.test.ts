@@ -116,6 +116,41 @@ const standing = async ({ wiki }: TestProcess, path: string) =>
 const members = (server: Setup, ...names: Array<'ren' | 'mia' | 'hr'>): string[] =>
   names.map((name) => (name === 'hr' ? 'group:hr-team:viewer' : `user:${server[name].id}:viewer`)).sort()
 
+const opens = async (server: TestProcess, user: UserRecord | null, storageName: string): Promise<boolean> =>
+  server.wiki.services.assets.canOpen(user && await principal(server, user), storageName)
+
+/** Takes every connection of a person or group back. */
+const disconnect = async (server: TestProcess): Promise<void> => {
+  const { admin } = server.wiki
+  const { identities } = await server.service.identities({ limit: 50, offset: 0 })
+  const { groups } = await server.service.groups({ limit: 50, offset: 0 })
+  for (const { id } of identities) valueOf(await server.service.mapIdentity(id, null, admin))
+  for (const { id } of groups) valueOf(await server.service.mapGroup(id, null, admin))
+}
+
+/** What the preview's dialog does: it sends whether the item is taken along with every change. */
+const decide = async (server: TestProcess, jobId: string, externalId: string, decision: { included: boolean; path?: string }) =>
+  valueOf(await server.service.decide(jobId, (await itemOf(server, jobId, externalId)).id, decision, server.wiki.admin))
+
+const FILE = 'attachment:102/salaries.png'
+/** Page 103, which lies below 102, may also be viewed by Ren only. */
+const NESTED = [
+  object('ContentPermissionSet', '650', text('type', 'View'), reference('owningContent', 'Page', '103'), list('contentPermissions', 'ContentPermission', ['651'])),
+  object('ContentPermission', '651', text('type', 'View'), reference('userSubject', 'ConfluenceUserImpl', 'user-2')),
+]
+/** Page 102 may be viewed by the group hr only, and no longer by Ren as well. */
+const hrOnly = (): string => entitiesXml().replace('<element class="ContentPermission" package="x"><id name="id">602</id></element>', '')
+/** Page 102 may be viewed only by Aoi, whom nobody has connected. */
+const aoiOnly = (): string => entitiesXml()
+  .replace('<property name="groupName"><![CDATA[hr]]></property>', '<property name="userSubject" class="ConfluenceUserImpl" package="x"><id name="id">user-1</id></property>')
+  .replace(/(<id name="id">602<\/id>.*?)user-2/, '$1user-1')
+
+/** Page 101 may be viewed by Aoi only. */
+const GUIDE_AOI = [
+  object('ContentPermissionSet', '660', text('type', 'View'), reference('owningContent', 'Page', '101'), list('contentPermissions', 'ContentPermission', ['661'])),
+  object('ContentPermission', '661', text('type', 'View'), reference('userSubject', 'ConfluenceUserImpl', 'user-1')),
+]
+
 /** Puts a restriction there as somebody here would. */
 const restrictByHand = async ({ wiki }: TestProcess, path: string, who: readonly SpaceMember[]): Promise<void> =>
   wiki.services.restrictions.place(path, [restrictionRecord({ path, scope: 'subtree', members: who }, wiki.admin.id, Date.now())])
@@ -248,6 +283,63 @@ describe('view restrictions', () => {
   }, TIMEOUT_MS)
 })
 
+describe('the word of an administrator to import what is held back', () => {
+  test('is not given by a new path, so a page that cannot be restricted there is held back', async () => {
+    const server = await setup()
+    const archive = archiveWith([...SECRET_FILE, ...NESTED], hrOnly())
+    const job = await plan(server, MAPPING, archive)
+    await connect(server)
+    await run(server, job.id, 'prepare')
+    expect(await itemOf(server, job.id, 'page:103')).toMatchObject({ included: true, reason: 'restriction-mapped' })
+    // Away from the page above, one restriction would have to say both, and nobody is named by both.
+    await decide(server, job.id, 'page:103', { included: true, path: 'team/inside' })
+    expect(await itemOf(server, job.id, 'page:103')).toMatchObject({ included: false, reason: 'restricted' })
+    expect((await run(server, job.id, 'apply')).status).toBe('done')
+    expect(await exists(server, 'team/inside')).toBe(false)
+    expect(await exists(server, 'docs/secret/inside')).toBe(false)
+
+    // Ticking what is shown as held back says it.
+    const again = await plan(server, MAPPING, archive)
+    await decide(server, again.id, 'page:103', { included: true, path: 'team/inside' })
+    await decide(server, again.id, 'page:103', { included: true })
+    expect((await run(server, again.id, 'apply')).status).toBe('done')
+    expect(await exists(server, 'team/inside')).toBe(true)
+  }, TIMEOUT_MS)
+
+  test('is not given by taking a page out and putting it back', async () => {
+    const server = await setup()
+    const job = await plan(server)
+    await connect(server)
+    await run(server, job.id, 'prepare')
+    await decide(server, job.id, 'page:102', { included: false })
+    await decide(server, job.id, 'page:102', { included: true })
+    expect(await itemOf(server, job.id, 'page:102')).toMatchObject({ included: true, reason: 'restriction-mapped' })
+    await disconnect(server)
+    expect((await run(server, job.id, 'apply')).status).toBe('done')
+    expect(await exists(server, 'docs/secret')).toBe(false)
+  }, TIMEOUT_MS)
+
+  for (const [when, after] of [
+    ['its page is taken out', async (server: Setup, jobId: string) => void await decide(server, jobId, 'page:102', { included: false })],
+    ['the connections are taken back', async (server: Setup) => await disconnect(server)],
+  ] as const) {
+    test(`is not given for a file by taking it out and in again, so it is held when ${when}`, async () => {
+      const server = await setup()
+      const job = await plan(server)
+      await connect(server)
+      await run(server, job.id, 'prepare')
+      await decide(server, job.id, FILE, { included: false })
+      await decide(server, job.id, FILE, { included: true })
+      await after(server, job.id)
+      expect((await run(server, job.id, 'apply')).status).toBe('done')
+      expect(await exists(server, 'docs/secret')).toBe(false)
+      expect(await itemOf(server, job.id, FILE)).toMatchObject({ state: 'skipped', reason: 'restricted' })
+      const listed = valueOf(await server.wiki.services.assets.list(await principal(server, server.mia)))
+      expect(listed.map(({ filename }) => filename)).not.toContain('salaries.png')
+    }, TIMEOUT_MS)
+  }
+})
+
 describe('edit restrictions', () => {
   test('leave the page readable and let only those named edit it', async () => {
     const server = await setup()
@@ -296,6 +388,34 @@ describe('another import of the same source', () => {
     expect(await standing(server, 'docs/secret')).toEqual([{ scope: 'subtree', members: members(server, 'ren') }])
   }, TIMEOUT_MS)
 
+  test('closes a restricted page when the source narrows it to people nobody has connected, until a rollback', async () => {
+    const server = await setup()
+    await imported(server)
+    const job = await plan(server, { ...MAPPING, continues: await lastImport(server) }, archiveWith(SECRET_FILE, aoiOnly()))
+    expect(await itemOf(server, job.id, 'page:102')).toMatchObject({ included: false, reason: 'restricted' })
+    expect((await run(server, job.id, 'apply')).status).toBe('done')
+    // Nobody is named: only those with full access to the space get in.
+    expect(await standing(server, 'docs/secret')).toEqual([{ scope: 'subtree', members: [] }])
+    expect(await sees(server, server.ren, 'docs/secret')).toBe(false)
+    expect(await sees(server, server.ren, 'docs/secret/inside')).toBe(false)
+    expect(await standing(server, 'docs/guide')).toEqual([])
+
+    // With nothing below it any more, the page that the job did not write is not in the way of taking this back.
+    valueOf(await server.wiki.services.pages.purge('docs/secret/inside', server.wiki.admin))
+    expect((await run(server, job.id, 'rollBack')).status).toBe('done')
+    expect(await standing(server, 'docs/secret')).toEqual([{ scope: 'subtree', members: members(server, 'ren', 'hr') }])
+  }, TIMEOUT_MS)
+
+  test('closes an open page too when the source now restricts it to people nobody has connected', async () => {
+    const server = await setup()
+    await imported(server)
+    expect(await sees(server, server.mia, 'docs/guide')).toBe(true)
+    const job = await plan(server, { ...MAPPING, continues: await lastImport(server) }, archiveWith([...SECRET_FILE, ...GUIDE_AOI]))
+    expect((await run(server, job.id, 'apply')).status).toBe('done')
+    expect(await standing(server, 'docs/guide')).toEqual([{ scope: 'subtree', members: [] }])
+    expect(await sees(server, server.mia, 'docs/guide')).toBe(false)
+  }, TIMEOUT_MS)
+
   test('restricts a page that the source has restricted since, and a rollback keeps that while its history holds the text', async () => {
     const server = await setup()
     await imported(server)
@@ -323,6 +443,26 @@ describe('a rollback', () => {
     expect((await run(server, job.id, 'rollBack')).status).toBe('done')
     expect(await exists(server, 'docs/secret')).toBe(false)
     expect(await standing(server, 'docs/secret')).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('trashes a file of a restricted page that was renamed here, rather than leave it open to everyone', async () => {
+    for (const isKeptPage of [false, true]) {
+      const server = await setup()
+      const job = await imported(server)
+      const file = (await server.wiki.database.migrations.findItem((await itemOf(server, job.id, FILE)).id))!
+      valueOf(await server.wiki.services.assets.update(file.targetId, { filename: 'salaries-2026.png' }, server.wiki.admin))
+      if (isKeptPage) {
+        valueOf(await server.wiki.services.comments.create('docs/secret', { body: 'Kept by this.' }, server.wiki.admin))
+      }
+      expect((await run(server, job.id, 'rollBack')).status).toBe('done')
+      expect(await exists(server, 'docs/secret')).toBe(isKeptPage)
+      expect(await opens(server, null, file.targetPath!)).toBe(false)
+      expect(await opens(server, server.mia, file.targetPath!)).toBe(false)
+      // Where its page stays, the file stays with it, and is open to those of the page.
+      expect(await opens(server, server.ren, file.targetPath!)).toBe(isKeptPage)
+      const logged = valueOf(await server.service.log(job.id, 0, 500)).map(({ code }) => code)
+      expect(logged.includes('restricted-file-trashed')).toBe(!isKeptPage)
+    }
   }, TIMEOUT_MS)
 
   test('keeps a restriction while something is left where it holds, and one that was changed here', async () => {

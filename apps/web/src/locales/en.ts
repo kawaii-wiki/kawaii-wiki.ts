@@ -1392,6 +1392,7 @@ export const en = {
   migrationLogRestrictionSet: 'Restricted: {name}',
   migrationLogRestrictionChanged: 'The restriction was changed here, so it stays as it is: {name}',
   migrationLogRestrictionKept: 'The restriction stays, because what it protects is still there: {name}',
+  migrationLogRestrictedFileTrashed: 'Renamed or moved here, but nothing would restrict it without its page, so it went to the trash: {name}',
   migrationWhyDuplicate: 'This import has another file with the same name and content, so one copy is kept.',
   migrationWhyRestrictedStaging: 'Only some people can see it in the source, so it goes into the space for restricted content.',
   migrationWhyRestrictedSpaceOpen: 'The space for restricted content is not for administrators alone any more, so nothing goes there.',

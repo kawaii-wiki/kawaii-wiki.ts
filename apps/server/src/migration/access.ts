@@ -29,7 +29,13 @@ export type Unmapped = 'unknown' | 'nobody' | 'too-many'
 export type PageAccess =
   /** Neither viewing nor editing is restricted. */
   | { readonly kind: 'open' }
-  | { readonly kind: 'unmapped'; readonly why: Unmapped; readonly missing: readonly string[] }
+  | {
+    readonly kind: 'unmapped'
+    readonly why: Unmapped
+    /** As far as the source says them: whom each view restriction lets in. */
+    readonly views: ReadonlyArray<readonly SpaceMember[]>
+    readonly missing: readonly string[]
+  }
   | {
     readonly kind: 'restrict'
     /** Outermost first, the page itself last. */
@@ -131,6 +137,10 @@ export const tightened = (standing: readonly PageRestrictionRecord[], wanted: Wa
 /** Whether the restrictions that hold at a path let in only those whom every view restriction of the source lets in. */
 export const isCovered = (holding: readonly PageRestrictionRecord[], views: ReadonlyArray<readonly SpaceMember[]>): boolean =>
   views.every((view) => holding.some((record) => viewsWithin(membersOf(record), view)))
+
+/** Those whom what holds at a path and every view restriction of the source let in, which may be nobody. */
+export const narrowed = (holding: readonly PageRestrictionRecord[], views: ReadonlyArray<readonly SpaceMember[]>): SpaceMember[] =>
+  meetMembers([...holding.map(membersOf), ...views]).slice(0, MAX_MEMBERS)
 
 export const sameRestrictions = (left: readonly PageRestrictionRecord[], right: readonly PageRestrictionRecord[]): boolean => {
   const keys = (records: readonly PageRestrictionRecord[]): string =>

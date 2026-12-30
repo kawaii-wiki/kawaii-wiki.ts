@@ -9,14 +9,14 @@
 import { isPageStatus, normalizeLabels, parseJsonStringArray, type AppError, type Principal } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
-import { isCovered } from './access.ts'
+import { isCovered, narrowed } from './access.ts'
 import { sha256Hex } from './files.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { PageContent, PageDecision, Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { fidelityOf, historyFileOf, parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import { fidelityOf, historyFileOf, parseJson, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 
 /** How often a page is planned again because someone was faster. */
@@ -91,6 +91,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
   const work = createItemWork(run, deps)
   const imported = createImportedWork(run, deps, planner)
   const restrictions = createRestrictionWork(run, deps)
+  const { restrictedSpace } = parseJson<JobOptions>(run.job.options).target
 
   const findWritten = async (item: MigrationItemRecord): Promise<PageRecord | null> =>
     await findWrittenPage(target, item, await planner.contentOf(item))
@@ -153,14 +154,27 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (parseJson<StagedPage>(item.data).revisions) await deps.files.removeFile(run.job.sourceKey, historyFileOf(item.id))
   }
 
-  /** The source may restrict a page more than before, also one whose text this job leaves alone. */
+  /**
+   * The source may restrict a page more than before, also one whose text this job leaves alone or holds back.
+   * Where the new restriction cannot be set as such, the page keeps only those whom it and the source let in.
+   */
   const restrictImported = async (item: MigrationItemRecord): Promise<MigrationItemRecord> => {
-    if (!planner.mapsRestrictions || !item.data || (item.reason !== 'unchanged' && item.reason !== 'changed-here')) return item
+    if (!planner.mapsRestrictions || !item.data || item.reason === 'excluded') return item
     const origin = await work.originOf(item)
     const page = origin && await target.pageById(origin.targetId)
     if (page?.lifecycle !== 'active') return item
-    const access = await planner.accessOf({ ...item, targetId: page.id, targetPath: page.path })
-    return access.kind === 'restrict' ? await restrictions.set(item, access.steps, principal.id) : item
+    // Noted as the page of the item: a rollback does not count that one as being in the way of its own restriction.
+    const here = { targetId: page.id, targetPath: page.path }
+    const access = await planner.accessOf({ ...item, ...here })
+    if (access.kind === 'restrict') return await restrictions.set(await work.change(item, here), access.steps, principal.id)
+    // When the source does not say whom it lets in, there is nothing to narrow to.
+    if (access.kind !== 'unmapped' || access.why === 'unknown' || parseJson<StagedPage>(item.data).includedByAdmin) return item
+    const holding = await target.restrictionsHolding(page.path)
+    // Nothing to close where only those whom the source lets in can come, or only administrators.
+    if (isCovered(holding, access.views) || (!holding.length && await target.isPrivatePlace(page.path))) return item
+    const wanted = { path: page.path, scope: 'subtree' as const, members: narrowed(holding, access.views) }
+    const found = await work.change(item, here)
+    return await restrictions.set(found, [{ itemId: found.id, wanted }], principal.id)
   }
 
   /** A page that is as the source has it can still lack the comments and versions that an import now reads. */
@@ -196,6 +210,15 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     return access.kind === 'restrict' && isCovered(await target.restrictionsHolding(page.path), access.views) ? page : null
   }
 
+  /**
+   * A restricted file that no restricted page of this job holds: without the space for restricted content, or
+   * an administrator's word, nothing would keep anybody from it. Planning holds it back; this asks once more.
+   */
+  const isUnguarded = (item: MigrationItemRecord): boolean => {
+    const { restricted, includedByAdmin } = parseJson<StagedAsset>(item.data)
+    return planner.mapsRestrictions && Boolean(restricted) && !includedByAdmin && !restrictedSpace
+  }
+
   /** Files of restricted pages are decided before the pages, which link to them, and stored after them. */
   const applyOpenAsset = async (item: MigrationItemRecord): Promise<void> => {
     if (!await planner.restrictedHolderOf(item)) return await applyAsset(item)
@@ -219,7 +242,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     const holder = await planner.restrictedHolderOf(item)
     const restricted = holder && await restrictedPageOf(item, holder)
     if (item.state === 'writing' && !asset) {
-      if (holder && !restricted) {
+      if (holder ? !restricted : isUnguarded(item)) {
         return void await work.change(item, {
           state: 'skipped', action: 'none', reason: 'restricted',
           message: 'The page of this file is not restricted here with the file in it, so the file is held back.',

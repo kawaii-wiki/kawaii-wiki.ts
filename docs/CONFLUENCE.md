@@ -284,12 +284,29 @@ gets nothing from a restriction.
 - Who may view a whole space is not turned into anything. The report names them
   on the home page of the space; give the space here its members yourself.
 
+With the choice, apart from what goes into a space for restricted content, a
+restricted page or file is imported without its restriction only when you include
+it in the preview while it is shown as held back. That says that whoever reads its
+path may read it. Changing a path, or taking an item out and in again, does not
+say that. So a page that you take out of the space for restricted content by its
+path is held back until you include it once more, unless its restriction can be
+set there. Its files are included one by one in the same way; plan the changes
+again to see which are held back.
+
 Importing the same source again tightens what stands where Confluence has become
 stricter, also on pages whose text does not change. It never loosens a
 restriction, so someone you added to it here is removed when Confluence does not
-name them. A rollback removes the restrictions that the job set and nobody
-changed since. A restriction stays while something is left that it protects, such
-as the history of a page that the job updated, or a page that somebody added below.
+name them. Where the stricter restriction cannot be set, because nobody it names
+is connected or it would name more than 100, an earlier imported page keeps only
+those whom both what stood here and Confluence let in, which may leave only those
+with full access to the space. Connecting those people and importing again does
+not loosen it: add them to the restriction here, or remove it. When the
+restrictions cannot be read at all, what stands here stays as it is. A
+rollback removes the restrictions that the job set and nobody changed since. A
+restriction stays while something is left that it protects, such as the history of
+a page that the job updated, or a page that somebody added below. A file of a
+restricted page that was renamed or moved here goes to the trash in a rollback
+when no page uses it, because nothing would restrict it any more.
 
 ## People, dates and history
 

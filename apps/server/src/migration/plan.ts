@@ -246,7 +246,7 @@ export const createPlanner = (
 
     const of = async (page: MigrationItemRecord): Promise<PageAccess> => {
       const { restrictions, restricted } = parseJson<StagedPage>(page.data)
-      const unknown: PageAccess = { kind: 'unmapped', why: 'unknown', missing: [] }
+      const unknown: PageAccess = { kind: 'unmapped', why: 'unknown', views: [], missing: [] }
       if (!restrictions) return restricted ? unknown : { kind: 'open' }
       const path = page.targetPath ?? ''
       const missing = new Set<string>()
@@ -288,7 +288,7 @@ export const createPlanner = (
       // The source shows it to some people only, and does not say which.
       if (restricted && !views.length) return unknown
       const set = restrictionOfPage(carried, edit)
-      if (set && 'why' in set) return { kind: 'unmapped', why: set.why, missing: [...missing] }
+      if (set && 'why' in set) return { kind: 'unmapped', why: set.why, views, missing: [...missing] }
       if (set) steps.set(page.id, { itemId: page.id, wanted: { path, ...set } })
       return steps.size ? { kind: 'restrict', steps: [...steps.values()], views, missing: [...missing] } : { kind: 'open' }
     }

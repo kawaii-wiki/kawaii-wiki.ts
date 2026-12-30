@@ -138,6 +138,7 @@ const remarks: Texts = {
   'restriction-set': 'migrationLogRestrictionSet',
   'restriction-changed': 'migrationLogRestrictionChanged',
   'restriction-kept': 'migrationLogRestrictionKept',
+  'restricted-file-trashed': 'migrationLogRestrictedFileTrashed',
   'duplicate-filename': 'migrationWhyDuplicateFilename',
   'size-mismatch': 'migrationWhySizeMismatch',
   'file-changed': 'migrationWhyFileChanged',

@@ -464,10 +464,13 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
         && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
       if (isTaken) return err(conflict('Another page of this import already goes to this path'))
       // The path that an administrator chose is noted: it is the one way out of the space for restricted content.
-      // So is the word to import it, which planning alone must not take for its own.
+      // So is the word to import what is held back for its restriction. The preview sends `included` with every
+      // change, so only turning such an item on says that: not a new path, and not ticking one again that had
+      // its restriction. Taking an item out takes the word back.
+      const isConsent = decision.included === true && !item.included && item.reason === 'restricted'
       const noted = {
         ...(path === undefined || path === item.targetPath ? {} : { chosenPath: path }),
-        ...(decision.included === undefined ? {} : { includedByAdmin: decision.included }),
+        ...(isConsent || decision.included === false ? { includedByAdmin: isConsent } : {}),
       }
       const data = Object.keys(noted).length ? JSON.stringify({ ...parseJson<object>(item.data), ...noted }) : item.data
       const changed = { ...item, data, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
