@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-30
+
 ### Added
 
 - Spaces: a name, an owner, members and settings for the first part of page
