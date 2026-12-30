@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { baseCells, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
+import { baseAutomationRuns, baseAutomations, baseCells, baseForms, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
 import {
   type BaseCell, type BaseExtras, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../repositories/bases.ts'
@@ -67,6 +67,13 @@ const removeBase = (tx: SqliteTx, baseId: string, keepIncoming = false): void =>
   tx.delete(baseViews).where(eq(baseViews.baseId, baseId)).run()
   tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId)).run()
   tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId)).run()
+  // Which forms are open is no part of a backup: a Base that is written again has its forms closed.
+  tx.delete(baseForms).where(eq(baseForms.baseId, baseId)).run()
+  // Automations stay with a Base that is written again.
+  if (!keepIncoming) {
+    tx.delete(baseAutomationRuns).where(eq(baseAutomationRuns.baseId, baseId)).run()
+    tx.delete(baseAutomations).where(eq(baseAutomations.baseId, baseId)).run()
+  }
   tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId)).run()
   tx.delete(bases).where(eq(bases.id, baseId)).run()
 }
