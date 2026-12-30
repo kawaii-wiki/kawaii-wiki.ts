@@ -25,7 +25,11 @@ const covered = new Set([
 ])
 /** Passed on from another call, so the pattern below does not find them. */
 const indirect = [
-  'Could not fetch URL', 'Request body could not be read', 'The row has no title',
+  'Could not fetch URL',
+  'Link request not found',
+  'Request body could not be read',
+  'The directory could not be reached',
+  'The row has no title',
   'The AI provider took too long to answer',
   'The AI provider refused this request',
   'The AI provider is limiting requests; try again later',

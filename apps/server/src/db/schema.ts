@@ -1264,6 +1264,77 @@ export type AuditLogRow = typeof auditLog.$inferSelect
 export type SpaceRow = typeof spaces.$inferSelect
 export type SpaceMemberRow = typeof spaceMembers.$inferSelect
 
+/** Short-lived values of a sign-in that is under way, by the hash of their name. */
+export const identityExchanges = sqliteTable(
+  'identity_exchanges',
+  {
+    key: text('key').primaryKey(),
+    value: text('value').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('identity_exchanges_expires_idx').on(t.expiresAt)],
+)
+
+/** Accounts that a directory or SCIM made or switched off. */
+export const provisionedUsers = sqliteTable('provisioned_users', {
+  userId: text('user_id').primaryKey(),
+  createdBy: text('created_by'),
+  deactivatedBy: text('deactivated_by'),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+/** Group memberships that a directory or SCIM asks for. `managed` ones end when it stops asking. */
+export const membershipClaims = sqliteTable(
+  'membership_claims',
+  {
+    source: text('source').notNull(),
+    userId: text('user_id').notNull(),
+    groupKey: text('group_key').notNull(),
+    managed: integer('managed').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.source, t.userId, t.groupKey] }),
+    index('membership_claims_user_idx').on(t.userId, t.groupKey),
+  ],
+)
+
+export const scimUsers = sqliteTable('scim_users', {
+  userId: text('user_id').primaryKey(),
+  userNameKey: text('user_name_key').notNull().unique(),
+  userName: text('user_name').notNull(),
+  externalId: text('external_id').unique(),
+  data: text('data').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+export const scimGroups = sqliteTable('scim_groups', {
+  id: text('id').primaryKey(),
+  groupKey: text('group_key').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  displayKey: text('display_key').notNull().unique(),
+  externalId: text('external_id').unique(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+  deletedAt: integer('deleted_at'),
+})
+
+/** Sign-ins that matched an account which may not be linked without an administrator. */
+export const identityLinkRequests = sqliteTable('identity_link_requests', {
+  id: text('id').primaryKey(),
+  requestKey: text('request_key').notNull().unique(),
+  provider: text('provider').notNull(),
+  providerSubject: text('provider_subject').notNull(),
+  email: text('email').notNull(),
+  name: text('name').notNull(),
+  userId: text('user_id').notNull(),
+  reason: text('reason').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
 /** Vectors of the parts of a page, for search by meaning. No text of the page. */
 export const aiIndex = sqliteTable('ai_index', {
   pageId: text('page_id').primaryKey(),

@@ -16,7 +16,7 @@ export interface RealtimeRoutesContext {
   readonly collab: ReturnType<typeof createCollabRuntime>
   readonly mintRealtimeTicket: (principal: Principal | null) => Promise<{ ticket: string; expiresAt: number }>
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
-  /** The same person or key with the rights of now, or null when the account is deactivated. */
+  /** The same person or key with the rights of now, or null when the account is deactivated or the session has ended. */
   readonly renewPrincipal: (principal: Principal) => Promise<Principal | null>
 }
 

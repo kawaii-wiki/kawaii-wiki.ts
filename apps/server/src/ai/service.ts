@@ -200,10 +200,15 @@ export const createAiService = ({
     return ok(principal)
   }
 
-  /** The person with the rights of now. Null once they can no longer sign in. */
-  const renewed = async (principal: Principal): Promise<Principal | null> => {
+  /**
+   * The person with the rights of now. Null once they can no longer sign in, or
+   * the session that asked was ended while the model was at work.
+   */
+  const renewed = async (principal: Principal & { readonly sessionAt?: number }): Promise<Principal | null> => {
     const user = await users.findById(principal.id)
-    return isUserActive(user) ? authz.renewed(principal, user) : null
+    if (!isUserActive(user)) return null
+    if (principal.sessionAt !== undefined && user.tokenInvalidBefore > principal.sessionAt) return null
+    return authz.renewed(principal, user)
   }
 
   /** Where text sent to an endpoint ends up. */

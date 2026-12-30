@@ -14,6 +14,7 @@ import {
 import type { FtsTokenizer } from './db/migrate.ts'
 import type { AssetStorageConfig } from './storage/assets.ts'
 import { loadAiEnv, type AiEnv } from './ai/env.ts'
+import { loadIdentityEnv, type IdentityEnv } from './services/identity/config.ts'
 
 const LEGACY_INSECURE_JWT_SECRET = 'dev-insecure-secret-change-me'
 /** Unpredictable local fallback; local sessions intentionally reset on restart. */
@@ -101,6 +102,8 @@ export interface AuthEnv {
   readonly requireEmailVerification: boolean
   readonly requireTwoFactor: boolean
   readonly oidcProviders: readonly OidcProviderEnv[]
+  /** SAML, LDAP and SCIM. Absent when none is configured. */
+  readonly identity?: IdentityEnv
 }
 
 export interface AssetUploadEnv {
@@ -564,6 +567,7 @@ const loadAuthEnv = (source: EnvSource): AuthEnv => {
     requireEmailVerification: parseBoolean(source.TS_WIKI_REQUIRE_EMAIL_VERIFICATION),
     requireTwoFactor: parseBoolean(source.TS_WIKI_REQUIRE_2FA),
     oidcProviders: providers,
+    identity: loadIdentityEnv(source, providers.map(({ id }) => id), publicOrigin),
   }
 }
 

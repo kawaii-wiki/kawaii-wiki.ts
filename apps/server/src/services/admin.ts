@@ -20,6 +20,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { AdminRepository, AdminUserRecord } from '../repositories/admin.ts'
 import type { AuthzService } from './authz.ts'
+import type { AccountService } from './identity/accounts.ts'
 import { hashPassword } from './auth.ts'
 
 export interface AdminUserView {
@@ -29,6 +30,8 @@ export interface AdminUserView {
   readonly role: Role
   readonly groups: readonly string[]
   readonly disabledAt: number | null
+  /** The identity source that switched the account off and may switch it on again. */
+  readonly deactivatedBy: string | null
   readonly tokenInvalidBefore: number
   readonly createdAt: number
 }
@@ -126,14 +129,19 @@ export interface AdminService {
 const ROLES: readonly Role[] = ['admin', 'editor', 'viewer']
 const roleGroup = (role: Role): string => role === 'admin' ? 'admins' : role === 'editor' ? 'editors' : 'viewers'
 
-export const createAdminService = (repository: AdminRepository, authz?: AuthzService): AdminService => {
-  const toView = (u: AdminUserRecord, groupKeys?: readonly string[]): AdminUserView => ({
+export const createAdminService = (
+  repository: AdminRepository,
+  authz: AuthzService,
+  accounts: Pick<AccountService, 'changeRole' | 'deactivate' | 'deactivationSources'>,
+): AdminService => {
+  const toView = (u: AdminUserRecord, sources: ReadonlyMap<string, string>, groupKeys?: readonly string[]): AdminUserView => ({
     id: u.id,
     email: u.email,
     name: u.name,
     role: u.role,
     groups: groupKeys ?? [roleGroup(u.role)],
     disabledAt: u.disabledAt,
+    deactivatedBy: u.disabledAt === null ? null : sources.get(u.id) ?? null,
     tokenInvalidBefore: u.tokenInvalidBefore,
     createdAt: u.createdAt,
   })
@@ -145,20 +153,6 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
     } catch {
       return {}
     }
-  }
-
-  const protectLastActiveAdminDemotion = async (target: AdminUserRecord, nextRole: Role): Promise<Result<true, AppError>> => {
-    if (target.role === 'admin' && nextRole !== 'admin' && target.disabledAt === null && await repository.activeAdminCount() <= 1) {
-      return err(conflict('Cannot demote the last active admin'))
-    }
-    return ok(true)
-  }
-
-  const protectLastActiveAdminDeactivation = async (target: AdminUserRecord): Promise<Result<true, AppError>> => {
-    if (target.role === 'admin' && target.disabledAt === null && await repository.activeAdminCount() <= 1) {
-      return err(conflict('Cannot deactivate the last active admin'))
-    }
-    return ok(true)
   }
 
   return {
@@ -281,7 +275,6 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       const allowed = requirePermission(principal, 'admin:access')
       if (!allowed.ok) return allowed
       const rows = await repository.listUsers()
-      if (!authz) return ok(rows.map((user) => toView(user, [])))
       const memberships = await repository.listGroupMemberships()
       const keysByUser = new Map<string, string[]>()
       for (const membership of memberships) {
@@ -289,7 +282,8 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
         if (!list.includes(membership.key)) list.push(membership.key)
         keysByUser.set(membership.userId, list)
       }
-      return ok(rows.map((user) => toView(user, [...new Set([user.role === 'admin' ? 'admins' : user.role === 'editor' ? 'editors' : 'viewers', ...(keysByUser.get(user.id) ?? [])])])))
+      const sources = await accounts.deactivationSources()
+      return ok(rows.map((user) => toView(user, sources, [...new Set([user.role === 'admin' ? 'admins' : user.role === 'editor' ? 'editors' : 'viewers', ...(keysByUser.get(user.id) ?? [])])])))
     },
 
     async setUserRole(principal, userId, role) {
@@ -300,13 +294,14 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       const target = await repository.findUser(userId)
       if (!target) return err(notFound('User not found'))
 
-      const guarded = await protectLastActiveAdminDemotion(target, role)
-      if (!guarded.ok) return guarded
-
-      await repository.updateUserRole(userId, role)
-      await authz?.syncRoleGroup(userId, role)
-      await authz?.accessChanged()
-      return ok(toView({ ...target, role }))
+      // The check for the last administrator and the change are one transaction.
+      const result = await accounts.changeRole(userId, role)
+      if (result === 'last-admin') return err(conflict('Cannot demote the last active admin'))
+      if (result === 'unchanged') {
+        await authz.syncRoleGroup(userId, role)
+        await authz.accessChanged()
+      }
+      return ok(toView({ ...target, role }, await accounts.deactivationSources()))
     },
 
     async setUserPassword(principal, userId, password) {
@@ -318,7 +313,7 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       const passwordHash = await hashPassword(password)
       const tokenInvalidBefore = Date.now()
       await repository.updateUserPassword(userId, passwordHash, tokenInvalidBefore)
-      return ok({ ...toView(target), tokenInvalidBefore })
+      return ok({ ...toView(target, await accounts.deactivationSources()), tokenInvalidBefore })
     },
 
     async deactivateUser(principal, userId) {
@@ -326,13 +321,11 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       if (!allowed.ok) return allowed
       const target = await repository.findUser(userId)
       if (!target) return err(notFound('User not found'))
-      if (target.disabledAt !== null) return ok(toView(target))
-      const guarded = await protectLastActiveAdminDeactivation(target)
-      if (!guarded.ok) return guarded
-      const disabledAt = Date.now()
-      await repository.deactivateUser(userId, disabledAt)
-      await authz?.accessChanged()
-      return ok({ ...toView(target), disabledAt, tokenInvalidBefore: disabledAt })
+      // Also for an account that is off already: then no identity provider may switch it on again.
+      if (await accounts.deactivate(userId, null) === 'last-admin') {
+        return err(conflict('Cannot deactivate the last active admin'))
+      }
+      return ok(toView(await repository.findUser(userId) ?? target, await accounts.deactivationSources()))
     },
   }
 }

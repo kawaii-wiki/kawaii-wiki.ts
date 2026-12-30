@@ -71,8 +71,17 @@ async function resetPassword(user: AdminUserView): Promise<void> {
   }
 }
 
+/** An account that an identity provider switched off can still be kept off, whatever the provider says later. */
+const canDeactivate = (user: AdminUserView): boolean =>
+  user.id !== auth.user?.id && (!user.disabledAt || Boolean(user.deactivatedBy))
+
 async function deactivateUser(user: AdminUserView): Promise<void> {
-  if (user.disabledAt || !await dialogs.confirm({ message: t('deactivateUserConfirm', { email: user.email }), danger: true, confirmLabel: t('deactivate') })) return
+  const keep = Boolean(user.deactivatedBy)
+  if (!await dialogs.confirm({
+    message: t(keep ? 'keepDeactivatedConfirm' : 'deactivateUserConfirm', { email: user.email }),
+    danger: true,
+    confirmLabel: t(keep ? 'keepDeactivated' : 'deactivate'),
+  })) return
   error.value = null
   try {
     const updated = await Api.adminDeactivateUser(user.id)
@@ -139,10 +148,10 @@ async function deactivateUser(user: AdminUserView): Promise<void> {
                 <button
                   class="btn-danger py-1 text-xs"
                   type="button"
-                  :disabled="Boolean(u.disabledAt) || u.id === auth.user?.id"
+                  :disabled="!canDeactivate(u)"
                   @click="deactivateUser(u)"
                 >
-                  {{ t('deactivate') }}
+                  {{ t(u.deactivatedBy ? 'keepDeactivated' : 'deactivate') }}
                 </button>
               </div>
             </td>

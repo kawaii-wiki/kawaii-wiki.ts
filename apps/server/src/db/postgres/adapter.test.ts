@@ -32,7 +32,7 @@ describe.skipIf(!testPostgresUrl)('postgres database adapter', () => {
     bus.close()
 
     await adapter.realtimeTicketRepo.insert({ ticket: 't', userId: 'u', expiresAt: 1, createdAt: 0 })
-    expect(await adapter.realtimeTicketRepo.consume('t')).toEqual({ userId: 'u', expiresAt: 1 })
+    expect(await adapter.realtimeTicketRepo.consume('t')).toEqual({ userId: 'u', expiresAt: 1, createdAt: 0 })
     await adapter.auditLogRepo.record(
       { action: 'test', userId: null, path: null, data: '{}', createdAt: 1 },
       { retentionMs: Number.MAX_SAFE_INTEGER, maxRows: 10 },

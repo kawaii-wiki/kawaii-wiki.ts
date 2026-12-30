@@ -45,12 +45,9 @@ export const useAuth = defineStore('auth', () => {
     ready.value = true
   }
 
-  async function login(
-    email: string,
-    password: string,
-    totpCode?: string,
-  ): Promise<'signed-in' | { status: 'two-factor-setup-required'; setupToken: string }> {
-    const res = await Api.login({ email, password, totpCode })
+  type SignInOutcome = 'signed-in' | { status: 'two-factor-setup-required'; setupToken: string }
+
+  const accept = (res: Awaited<ReturnType<typeof Api.login>>): SignInOutcome => {
     if ('twoFactorSetupRequired' in res) {
       setToken(null)
       user.value = null
@@ -59,6 +56,15 @@ export const useAuth = defineStore('auth', () => {
     setToken(res.token)
     user.value = res.user
     return 'signed-in'
+  }
+
+  async function login(email: string, password: string, totpCode?: string): Promise<SignInOutcome> {
+    return accept(await Api.login({ email, password, totpCode }))
+  }
+
+  /** Signs in with the username and password of a directory. */
+  async function loginDirectory(provider: string, username: string, password: string, totpCode?: string): Promise<SignInOutcome> {
+    return accept(await Api.ldapLogin(provider, { username, password, totpCode }))
   }
 
   async function register(email: string, name: string, password: string): Promise<'signed-in' | 'verification-required'> {
@@ -78,5 +84,5 @@ export const useAuth = defineStore('auth', () => {
     user.value = null
   }
 
-  return { user, ready, isAuthed, canEdit, isAdmin, fetchMe, login, register, logout }
+  return { user, ready, isAuthed, canEdit, isAdmin, fetchMe, login, loginDirectory, register, logout }
 })

@@ -165,6 +165,20 @@ describe('access rules', () => {
     expect((await wiki.must('GET', '/api/ai/conversations', wiki.author.token)).conversations).toEqual([])
   })
 
+  test('an answer is discarded when the session is ended while it is written', async () => {
+    const wiki = await createAiWiki()
+    await seed(wiki)
+    await wiki.index()
+    wiki.provider.reply = 'The password is in the blue cabinet [1].'
+    wiki.provider.during = async () => {
+      await Bun.sleep(2)
+      await wiki.must('PUT', '/api/auth/password', wiki.author.token, { currentPassword: 'password', newPassword: 'another-password' })
+    }
+    const { status, body } = await wiki.ask(wiki.author, 'Where is the router password?')
+    expect(status).toBe(409)
+    expect(JSON.stringify(body)).not.toContain('blue cabinet')
+  })
+
   test('a suggestion is discarded when the page may no longer be edited', async () => {
     const wiki = await createAiWiki()
     await seed(wiki)

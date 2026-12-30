@@ -7,16 +7,23 @@ export interface PageLink {
   readonly label: string
   readonly kind: 'wikilink' | 'markdown'
 }
-const WIKI_LINK = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g
+/*
+ * A page is read by these on every save and view, and it has no length limit:
+ * none of them may scan the rest of the text again from each bracket. A wiki link
+ * therefore holds no `[[` of its own.
+ */
+const WIKI_LINK = /\[\[((?:[^\]|[]|\[(?!\[))+)(?:\|((?:[^\][]|\[(?!\[))+))?\]\]/g
+/** A wiki link that opens at `lastIndex`: up to the first `]]`, with no `[[` inside. */
+const WIKI_LINK_HERE = /\[\[((?:[^\][]|\[(?!\[)|\](?!\]))*)\]\]/y
 
 export const installWikiLinkRule = (renderer: MarkdownIt): void => {
   renderer.inline.ruler.before('emphasis', 'wikilink', (state, silent) => {
     if (state.src.charCodeAt(state.pos) !== 0x5b || state.src.charCodeAt(state.pos + 1) !== 0x5b) {
       return false
     }
-    const end = state.src.indexOf(']]', state.pos + 2)
-    if (end === -1) return false
-    const raw = state.src.slice(state.pos + 2, end)
+    WIKI_LINK_HERE.lastIndex = state.pos
+    const raw = WIKI_LINK_HERE.exec(state.src)?.[1]
+    if (raw === undefined) return false
     const [rawPath = '', rawLabel = ''] = raw.split('|')
     const path = normalizeLinkPath(rawPath)
     if (!path) return false
@@ -31,7 +38,7 @@ export const installWikiLinkRule = (renderer: MarkdownIt): void => {
       text.content = rawLabel.trim() || rawPath.trim()
       state.push('link_close', 'a', -1)
     }
-    state.pos = end + 2
+    state.pos = WIKI_LINK_HERE.lastIndex
     return true
   })
 }
@@ -91,7 +98,8 @@ export const extractPageLinksWith = (renderer: MarkdownIt, content: string): Pag
   return links
 }
 
-const MARKDOWN_LINK = /(!?)\[([^\]\n]+)\]\(([^)\s]+)\)/g
+// Bounded rather than without `[`, which the label of a link may hold.
+const MARKDOWN_LINK = /(!?)\[([^\]\n]{1,1000})\]\(([^)\s]{1,2048})\)/g
 
 const splitHrefSuffix = (href: string): { base: string; suffix: string } => {
   const hashIndex = href.indexOf('#')
