@@ -294,51 +294,71 @@ const readFrom = promisify(read)
 const writeTo = promisify(write)
 const closeFile = promisify(close)
 
-/**
- * The content of a packed archive inside an archive, in a temporary file that is
- * read a piece at a time, so that no number of them fills the memory. The file
- * loses its name as soon as it is open, so nothing stays behind.
- */
-const spooled = (content: () => AsyncIterable<Uint8Array>, size: number) => {
-  let opened: Promise<number> | null = null
-  const unpack = async (): Promise<number> => {
-    const path = join(tmpdir(), `kawaii-wiki-part-${randomUUID()}`)
-    const file = await openFile(path, 'wx+', 0o600)
-    try {
-      await unlink(path)
-      let at = 0
-      for await (const piece of content()) {
-        for (let done = 0; done < piece.byteLength;) {
-          const { bytesWritten } = await writeTo(file, piece, done, piece.byteLength - done, at)
-          done += bytesWritten
-          at += bytesWritten
-        }
-      }
-      return file
-    } catch (error) {
-      await closeFile(file)
-      throw error
-    }
+const temporaryFile = async (): Promise<number> => {
+  const path = join(tmpdir(), `kawaii-wiki-part-${randomUUID()}`)
+  const file = await openFile(path, 'wx+', 0o600)
+  try {
+    await unlink(path)
+  } catch (error) {
+    await closeFile(file)
+    throw error
   }
+  return file
+}
+
+/**
+ * Where the packed archives inside an archive are unpacked: one temporary file,
+ * read a piece at a time, so that neither the memory nor the open files grow
+ * with their number. It loses its name as soon as it is open, so nothing stays
+ * behind.
+ */
+const createSpool = () => {
+  let file: Promise<number> | null = null
+  let end = 0
   return {
-    size,
-    async read(offset: number, length: number): Promise<Uint8Array> {
-      const file = await (opened ??= unpack().catch((error: unknown) => {
-        opened = null
-        throw error
-      }))
-      const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - offset)))
-      for (let done = 0; done < buffer.length;) {
-        const { bytesRead } = await readFrom(file, buffer, done, buffer.length - done, offset + done)
-        if (!bytesRead) throw damaged('it ends too early')
-        done += bytesRead
+    /** Room for a part of this size, which is filled with `content` when it is first read. */
+    add(size: number, content: () => AsyncIterable<Uint8Array>): ByteSource {
+      const start = end
+      end += size
+      let unpacked: { readonly into: Promise<number>; readonly ready: Promise<number> } | null = null
+      const unpack = async (into: Promise<number>): Promise<number> => {
+        const opened = await into
+        let at = start
+        for await (const piece of content()) {
+          for (let done = 0; done < piece.byteLength;) {
+            const { bytesWritten } = await writeTo(opened, piece, done, piece.byteLength - done, at)
+            done += bytesWritten
+            at += bytesWritten
+          }
+        }
+        return opened
       }
-      return buffer
+      return {
+        size,
+        async read(offset, length) {
+          const into = (file ??= temporaryFile().catch((error: unknown) => {
+            file = null
+            throw error
+          }))
+          if (unpacked?.into !== into) unpacked = { into, ready: unpack(into) }
+          const opened = await unpacked.ready.catch((error: unknown) => {
+            unpacked = null
+            throw error
+          })
+          const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - offset)))
+          for (let done = 0; done < buffer.length;) {
+            const { bytesRead } = await readFrom(opened, buffer, done, buffer.length - done, start + offset + done)
+            if (!bytesRead) throw damaged('it ends too early')
+            done += bytesRead
+          }
+          return buffer
+        },
+      }
     },
     async close(): Promise<void> {
-      const file = await opened?.catch(() => null)
-      opened = null
-      if (typeof file === 'number') await closeFile(file)
+      const opened = await file?.catch(() => null)
+      file = null
+      if (typeof opened === 'number') await closeFile(opened)
     },
   }
 }
@@ -388,11 +408,9 @@ const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolea
         'A part inside the archive is too large to be unpacked here. Unpack the download, put the files of all parts into one ZIP, and upload that.',
       )
     }
-    const file = spooled(() => stream(entry.name), entry.size)
-    spools.push(file)
-    return file
+    return spool.add(entry.size, () => stream(entry.name))
   }
-  const spools: Array<ReturnType<typeof spooled>> = []
+  const spool = createSpool()
 
   // What is left of the limits for the archives inside this one.
   const left = { files: limits.files - files.size, expandedBytes: limits.expandedBytes - [...files.values()].reduce((sum, { size }) => sum + size, 0) }
@@ -416,9 +434,7 @@ const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolea
     bytes,
     text: async (name, maxBytes) => new TextDecoder().decode(await bytes(name, maxBytes)),
     nested,
-    close: async () => {
-      for (const file of spools) await file.close()
-    },
+    close: () => spool.close(),
   }
 }
 

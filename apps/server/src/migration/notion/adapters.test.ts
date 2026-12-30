@@ -101,6 +101,7 @@ describe('the Notion API', () => {
     const others = [
       'https://attacker.example/beacon.png?X-Amz-Signature=1',
       'https://s3.us-west-2.amazonaws.com/a-bucket-of-anyone/beacon.png?X-Amz-Signature=1',
+      'https://prod-files-secure.s3.s3.amazonaws.com/beacon.png?X-Amz-Signature=1',
       'http://file.notion.so/plain.png?X-Amz-Signature=1',
     ]
     const space = workspace()
@@ -120,7 +121,7 @@ describe('the Notion API', () => {
     expect([...asked]).toEqual(['https://prod-files-secure.s3.us-west-2.amazonaws.com'])
     const written = contentOf(items, ID.second)
     for (const url of others) expect(written).toContain(`url: ${url}`)
-    expect(written).not.toContain('prod-files-secure')
+    expect(written).not.toContain('chart.png?')
   })
 
   test('keeps a block that it cannot read, with its source and a link to it', async () => {

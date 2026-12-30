@@ -77,7 +77,8 @@ const captioned = (node: BlockNode, context: BlockContext): Block[] => {
 /** Where Notion keeps the files that it holds: its own hosts and buckets, not any bucket of the same cloud. */
 const isNotionFileHost = ({ hostname, pathname }: URL): boolean =>
   hostname === 'file.notion.so' || hostname === 'file.notion.com' || hostname.endsWith('.notion-static.com')
-  || /^prod-files-secure\.s3\.[a-z0-9-]+\.amazonaws\.com$/.test(hostname)
+  // The region has its own shape: a bucket with a dot in its name must not look like one of these.
+  || /^prod-files-secure\.s3\.[a-z]{2}-[a-z]+-\d\.amazonaws\.com$/.test(hostname)
   || (/^s3[.-]us-west-2\.amazonaws\.com$/.test(hostname)
     && /^\/(?:secure\.notion-static\.com|public\.notion-static\.com|prod-files-secure)\//.test(pathname))
 

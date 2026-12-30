@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { crc32, deflateRawSync } from 'node:zlib'
+import { existsSync, readdirSync } from 'node:fs'
 import { zipSync } from 'fflate'
 import { openArchive, type ArchiveLimits, type ByteSource } from './archive.ts'
 import { MigrationSourceError } from './errors.ts'
@@ -39,6 +40,22 @@ describe('an archive inside an archive', () => {
     const outer = await open(zipOf({ 'one.zip': part, 'two.zip': part }), { files: 5 })
     await outer.nested('one.zip')
     expect(await codeOf(outer.nested('two.zip'))).not.toBe('fine')
+  })
+
+  test('takes one open file for however many packed parts there are', async () => {
+    const names = Array.from({ length: 40 }, (_, index) => `${index}.zip`)
+    const outer = await open(zipOf(Object.fromEntries(names.map((name, index) => [name, zipOf({ 'a.md': `page ${index} `.repeat(50) })]))))
+    const openFiles = (): number => (existsSync('/proc/self/fd') ? readdirSync('/proc/self/fd').length : 0)
+    const before = openFiles()
+
+    const parts = []
+    for (const name of names) parts.push(await outer.nested(name))
+    expect(openFiles() - before).toBeLessThan(5)
+    // And again, after the file was given back.
+    for (const _round of [1, 2]) {
+      for (const [index, part] of parts.entries()) expect(await part.text('a.md', 1_000)).toStartWith(`page ${index} `)
+      await outer.close()
+    }
   })
 
   test('is read from a file when it was packed, not held in memory, and again after it was closed', async () => {
