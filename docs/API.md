@@ -178,6 +178,18 @@ Webhooks and automation rules get `space.created`, `space.updated`,
 `space.archived`, `space.unarchived`, `space.deleted`, `space.restored`, and
 `space.purged`. They get nothing about personal spaces or the pages in them.
 
+## Import jobs
+
+Imports that run in the background, with a preview and a rollback, have routes
+below `/api/admin/migrations`. They are described in
+[MIGRATION.md](MIGRATION.md#http-api) and follow the stability policy above.
+`code`, `reason` and the `metadata` of an item may get new values at any time.
+
+`GET /api/export/site` includes `origins` for each page: the source, the id there,
+the hash of the imported text, and when it was imported. `POST /api/import/site`
+accepts them, so that a newer version of the same source can still update the
+page. A page that was changed after its import is still known as changed.
+
 ## Comments
 
 A comment is about the whole page, about one block of it (a heading, paragraph,

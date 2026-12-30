@@ -11,12 +11,19 @@ export interface PageWriteEffectsInput {
   readonly path?: string
   readonly from?: string
   readonly principal: Principal | null
-  readonly auditAction: string
+  /** Null when the change is part of a larger one that has an entry of its own. */
+  readonly auditAction: string | null
   readonly auditData?: Record<string, unknown>
   readonly automation?: AutomationEvent
   readonly mirror?: 'save' | 'delete' | 'move' | 'none'
   /** Nobody could see the page any more, so open pages are not told. */
   readonly unseen?: boolean
+  /**
+   * The effects may have happened already, before the server stopped. People are
+   * not notified again. The git mirror and an automation event with an id do
+   * nothing the second time.
+   */
+  readonly repeated?: boolean
   /** The page before, so that the people hear of it whom the text mentions now and did not before. Left out: nobody does. */
   readonly mentionsSince?: Page | null
 }

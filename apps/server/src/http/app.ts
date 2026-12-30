@@ -69,6 +69,10 @@ import { createSpaceRoutes } from './routes/spaces.ts'
 import { createStaticRoutes } from './routes/static.ts'
 import { createSystemRoutes } from './routes/system.ts'
 import { APP_VERSION } from '../version.ts'
+import type { MigrationAdapter } from '../migration/adapter.ts'
+import { createMigrationPlatform } from '../migration/index.ts'
+import { createMigrationTarget } from '../migration/target.ts'
+import { createMigrationRoutes } from './routes/migrations.ts'
 import { createTemplateRoutes } from './routes/templates.ts'
 
 export interface AppDeps {
@@ -87,6 +91,10 @@ export interface AppDeps {
    * drivers supply their own factory — Postgres uses in-memory limiters.
    */
   readonly rateLimiterFactory?: RateLimiterFactory
+  /** Instead of the built-in sources for import jobs. */
+  readonly migrationAdapters?: readonly MigrationAdapter[]
+  /** Import jobs stop at a safe point when it aborts. */
+  readonly stopping?: AbortSignal
 }
 
 interface TokenPrincipal {
@@ -105,6 +113,7 @@ const COMMENT_RATE_LIMIT_ATTEMPTS = 10
 const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
 const REALTIME_TICKET_TTL_MS = 30_000
+const API_KEY_ACTOR = /^api-key:(.+)$/
 
 const tokenPrincipalFromPayload = (payload: unknown): TokenPrincipal | null => {
   const data = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null
@@ -142,6 +151,8 @@ export const createApp = ({
   webhookFetcher,
   webhookResolver,
   rateLimiterFactory: suppliedRateLimiterFactory,
+  migrationAdapters,
+  stopping,
 }: AppDeps) => {
   const logger = createAuditLogger(database.auditLogRepo, suppliedLogger, env.audit)
   const assetStorage = suppliedAssetStorage ?? createAssetStorage(env.assetStorage)
@@ -529,13 +540,15 @@ export const createApp = ({
     if (page?.lifecycle === 'active') await services.assets.settle(page)
     const shared = sharedPageWrite(input)
     const told = shared ?? { action, path, from }
-    await services.notifications.pageChanged(told.action, told.path, told.from, principal?.id ?? null)
-    if (page && action !== 'deleted' && input.mentionsSince !== undefined) {
-      await services.notifications.notifyPageMentions({ page, previous: input.mentionsSince, actorId: principal?.id ?? null })
+    if (!input.repeated) {
+      await services.notifications.pageChanged(told.action, told.path, told.from, principal?.id ?? null)
+      if (page && action !== 'deleted' && input.mentionsSince !== undefined) {
+        await services.notifications.notifyPageMentions({ page, previous: input.mentionsSince, actorId: principal?.id ?? null })
+      }
     }
     if (!shared) return
     await mirrorPageWrite(shared)
-    audit(logger, shared.auditAction, { userId: principal?.id ?? null, path: shared.path, ...shared.auditData })
+    if (shared.auditAction) audit(logger, shared.auditAction, { userId: principal?.id ?? null, path: shared.path, ...shared.auditData })
     if (shared.automation) await publishAutomation(shared.automation)
   }
 
@@ -615,6 +628,25 @@ export const createApp = ({
       return { stored: isConflict && current.ok ? current.value : null }
     },
   })
+
+  const principalForActor = async (actorId: string): Promise<Principal | null> => {
+    const key = API_KEY_ACTOR.exec(actorId)?.[1]
+    return key ? await services.apiKeys.principalFor(key) : await principalForUserId(actorId)
+  }
+
+  const migrations = createMigrationPlatform({
+    jobs: database.migrations,
+    origins: database.contentOrigins,
+    env,
+    assetStorage,
+    logger,
+    adapters: migrationAdapters,
+    fetcher: webhookFetcher,
+    resolver: webhookResolver,
+    target: createMigrationTarget({ services, assetStorage, pageWriteEffects, publishAutomation, principalForActor }),
+  })
+  migrations.runner.start()
+  stopping?.addEventListener('abort', () => migrations.runner.stop(), { once: true })
 
   const commandsFor = (auditData?: Record<string, unknown>) => createPageCommands({
     services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation,
@@ -707,6 +739,7 @@ export const createApp = ({
       pageWriteEffects,
       assetStorage,
       consumeRealtimeTicket,
+      contentOrigins: database.contentOrigins,
     }))
     .use(createSearchRoutes({ requireSearchRead, canReadAssets }))
     .use(createRealtimeRoutes({
@@ -747,6 +780,7 @@ export const createApp = ({
       publishAutomation,
       assetStorage,
     }))
+    .use(createMigrationRoutes({ migrations: migrations.service }))
     .use(createStaticRoutes({
       env,
       services,

@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { docxFile, pdfFile } from '../apps/server/src/attachments/test-support.ts'
+import { PNG, zipOf } from '../apps/server/src/migration/test-support.ts'
 
 // This flow owns a fresh database and cannot be replayed against the same
 // server after setup has completed. The structural assertions below remain
@@ -570,6 +571,72 @@ test('a space is created, gets a member, and takes pages out of the sight of oth
     await admin.evaluate(() => { document.documentElement.style.fontSize = '200%' })
     expect(await admin.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   }
+})
+
+test('an archive is previewed, imported and rolled back from the administration', async ({ page, request }) => {
+  const { token } = await (await request.post('/api/auth/login', { data: { email: 'owner@example.com', password: 'correct horse battery staple' } })).json() as { token: string }
+  const importedPage = async (): Promise<number> =>
+    (await request.get('/api/page?path=archive/start', { headers: { authorization: `Bearer ${token}` } })).status()
+  const barriers = async () => {
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    return await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main, [role="dialog"]')
+  }
+  await page.goto('/_login')
+  await page.evaluate((value) => localStorage.setItem('token', value), token)
+  await page.goto('/_admin#migrations')
+
+  await page.getByRole('button', { name: 'New import job' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Old notes')
+  await page.getByLabel('Folder for the pages').fill('archive')
+  expect(await barriers()).toEqual([])
+  await page.getByRole('button', { name: 'Create import job' }).click()
+  await expect(page.getByRole('heading', { name: 'Old notes' })).toBeFocused()
+
+  await page.getByLabel('ZIP archive').setInputFiles({
+    name: 'notes.zip', mimeType: 'application/zip',
+    buffer: Buffer.from(zipOf({ 'start.md': '# Start\n\n![Logo](logo.png) [Next](next.md)', 'next.md': '# Next', 'logo.png': PNG, 'tool.exe': 'x' })),
+  })
+  await page.getByRole('button', { name: 'Upload and check' }).click()
+  await page.getByRole('button', { name: 'Preview changes' }).click()
+  await expect(page.getByText('Nothing has been written yet.')).toBeVisible()
+  await expect(page.getByRole('row', { name: 'New 2 1' })).toBeVisible()
+  await expect(page.getByRole('row', { name: /tool\.exe/ })).toContainText('Not supported')
+  expect(await importedPage()).toBe(404)
+
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.getByRole('button', { name: 'Change next' }).click()
+  const change = page.getByRole('dialog', { name: 'Change next' })
+  expect(await barriers()).toEqual([])
+  await change.getByLabel('Path').fill('archive/second')
+  await change.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('row', { name: /archive\/second/ })).toHaveCount(1)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+
+  await page.getByRole('button', { name: 'Import into the wiki' }).click()
+  const confirm = page.getByRole('dialog', { name: 'Import into the wiki' })
+  await expect(confirm.getByRole('button', { name: 'Import into the wiki' })).toBeDisabled()
+  await confirm.getByLabel('There is a current backup of this wiki').check()
+  await confirm.getByRole('button', { name: 'Import into the wiki' }).click()
+  await expect(page.getByText('Imported, some content simplified')).toBeVisible()
+  expect(await importedPage()).toBe(200)
+  const report = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Report to read (HTML)' }).click()
+  expect((await report).suggestedFilename()).toMatch(/^import-.*\.html$/)
+
+  await page.getByRole('button', { name: 'All import jobs' }).click()
+  await page.getByRole('button', { name: 'New import job' }).click()
+  await page.getByLabel('Newer version of').selectOption({ index: 1 })
+  await expect(page.getByLabel('Newer version of').locator('option:checked')).toHaveText(/^\s*Old notes, .*, 2 pages\s*$/)
+  await expect(page.getByLabel('Folder for the pages')).toHaveValue('archive')
+  expect(await barriers()).toEqual([])
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Old notes' }).click()
+
+  await page.getByRole('button', { name: 'Roll back import' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Roll back import' }).click()
+  await expect(page.getByText('Rolled back in full')).toBeVisible()
+  expect(await importedPage()).toBe(404)
+  expect(await barriers()).toEqual([])
 })
 
 test('comments stay with their text, are answered on a phone, and are attached again by keyboard', async ({ page, request }) => {

@@ -1,0 +1,371 @@
+/** Import jobs as an administrator sees them, from the upload to the rollback. */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { userMention } from '@kawaii-wiki/core'
+import { createDb, type DB } from '../db/client.ts'
+import { PNG, zipOf } from '../migration/test-support.ts'
+import type { MigrationImportedView, MigrationItemView, MigrationJobDetails } from '../migration/views.ts'
+import { createApp, type App, type AppDeps } from './app.ts'
+import { createSqliteDatabaseAdapter } from './database-adapter.ts'
+import { testEnv } from './test-support.ts'
+
+const TIMEOUT_MS = 30_000
+
+interface Fixture {
+  readonly db: DB
+  readonly dir: string
+  readonly app: App
+  readonly logs: Array<Record<string, unknown>>
+  readonly admin: string
+}
+const open: Fixture[] = []
+
+afterEach(() => {
+  for (const { db, dir } of open.splice(0)) {
+    db.$client.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const request = (app: App, method: string, path: string, token?: string, body?: unknown): Promise<Response> => {
+  const isRaw = body instanceof Uint8Array
+  return app.handle(new Request(`http://localhost${path}`, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': isRaw ? 'application/octet-stream' : 'application/json' }),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    ...(body === undefined ? {} : { body: isRaw ? Uint8Array.from(body) : JSON.stringify(body) }),
+  }))
+}
+
+const send = async <T = unknown>(app: App, method: string, path: string, token?: string, body?: unknown): Promise<T> => {
+  const response = await request(app, method, path, token, body)
+  if (response.status !== 200) throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`)
+  return await response.json() as T
+}
+
+const register = async (app: App, name: string): Promise<string> =>
+  (await send<{ token: string }>(app, 'POST', '/api/auth/register', undefined, { email: `${name}@example.com`, name, password: 'password' })).token
+
+const startApp = (db: DB, dir: string, logs: Array<Record<string, unknown>>, change: Partial<AppDeps> = {}): App => {
+  const log = (entry: object) => { logs.push({ ...entry }) }
+  return createApp({ database: createSqliteDatabaseAdapter(db), env: testEnv(dir), logger: { info: log, warn: log, error: log }, ...change })
+}
+
+const createFixture = async (change: Partial<AppDeps> = {}): Promise<Fixture> => {
+  const dir = mkdtempSync(join(tmpdir(), 'migrations-'))
+  const db = createDb(':memory:')
+  const logs: Array<Record<string, unknown>> = []
+  const app = startApp(db, dir, logs, change)
+  const fixture = { db, dir, app, logs, admin: await register(app, 'admin') }
+  open.push(fixture)
+  return fixture
+}
+
+type Job = MigrationJobDetails
+const jobOf = async (answer: Promise<{ job: Job }>): Promise<Job> => (await answer).job
+
+const settle = async ({ app, admin }: Fixture, id: string): Promise<Job> => {
+  for (let tries = 0; tries < 500; tries += 1) {
+    const job = await jobOf(send(app, 'GET', `/api/admin/migrations/${id}`, admin))
+    if (job.status !== 'active') return job
+    await Bun.sleep(10)
+  }
+  throw new Error('The job does not end')
+}
+
+const act = async (fixture: Fixture, id: string, action: string, body?: unknown): Promise<Job> => {
+  await send(fixture.app, 'POST', `/api/admin/migrations/${id}/${action}`, fixture.admin, body)
+  return settle(fixture, id)
+}
+
+const importedInto = async ({ app, admin }: Fixture): Promise<MigrationImportedView[]> =>
+  (await send<{ imported: MigrationImportedView[] }>(app, 'GET', '/api/admin/migration-sources', admin)).imported
+
+const createJob = async ({ app, admin }: Fixture, archive: Uint8Array, target = {}, continues?: string): Promise<Job> => {
+  const job = await jobOf(send(app, 'POST', '/api/admin/migrations', admin, { adapter: 'markdown-zip', name: 'Notes', target, continues }))
+  return jobOf(send(app, 'PUT', `/api/admin/migrations/${job.id}/source?offset=0`, admin, archive))
+}
+const stageJob = async (fixture: Fixture, archive: Uint8Array, target = {}, continues?: string): Promise<Job> => {
+  const { id } = await createJob(fixture, archive, target, continues)
+  await act(fixture, id, 'check')
+  return act(fixture, id, 'prepare')
+}
+const applyJob = async (fixture: Fixture, archive: Uint8Array, target = {}, continues?: string): Promise<Job> =>
+  act(fixture, (await stageJob(fixture, archive, target, continues)).id, 'apply', { backupConfirmed: true })
+
+const itemsOf = async ({ app, admin }: Fixture, id: string, query = ''): Promise<MigrationItemView[]> =>
+  (await send<{ items: MigrationItemView[] }>(app, 'GET', `/api/admin/migrations/${id}/items?${query}`, admin)).items
+const contentOf = async ({ app, admin }: Fixture, path: string): Promise<string> =>
+  (await send<{ page: { content: string } }>(app, 'GET', `/api/page?path=${encodeURIComponent(path)}`, admin)).page.content
+const paths = ({ db }: Fixture): string[] =>
+  (db.$client.prepare('SELECT path FROM pages ORDER BY path').all() as Array<{ path: string }>).map(({ path }) => path)
+
+const NOTES = {
+  'home.md': '# Home\n\nSee [the guide](guide/start.md#setup) and [[guide/start]].\n\n![Logo](img/logo.png)\n',
+  'guide/start.md': '---\ntitle: Getting started\n---\n\nBack [home](../home.md).\n',
+  'img/logo.png': PNG,
+}
+
+describe('import jobs', () => {
+  test('go from the upload over the plan to the wiki, and back', async () => {
+    const fixture = await createFixture()
+    const uploaded = await createJob(fixture, zipOf(NOTES), { pathPrefix: 'notes' })
+    expect(uploaded).toMatchObject({ phase: 'source', status: 'waiting', actions: ['upload', 'check', 'delete'] })
+
+    const checked = await act(fixture, uploaded.id, 'check')
+    expect(checked).toMatchObject({ phase: 'preflight', status: 'waiting', inventory: { pages: 2, assets: 1, unsupported: 0, findings: [] } })
+
+    const staged = await act(fixture, uploaded.id, 'prepare')
+    expect(staged).toMatchObject({ phase: 'stage', status: 'waiting', summary: { pages: { created: 2 }, assets: { created: 1 } } })
+    expect(paths(fixture)).toEqual([])
+    expect((await send<{ assets: unknown[] }>(fixture.app, 'GET', '/api/assets', fixture.admin)).assets).toEqual([])
+
+    const applied = await act(fixture, uploaded.id, 'apply', { backupConfirmed: true })
+    expect(applied).toMatchObject({ phase: 'apply', status: 'done', outcome: 'complete', message: null })
+    expect(paths(fixture)).toEqual(['notes/guide/start', 'notes/home'])
+    expect(await contentOf(fixture, 'notes/home')).toMatch(
+      /^# Home\n\nSee \[the guide\]\(\/notes\/guide\/start#setup\) and \[\[\/notes\/guide\/start\|guide\/start\]\]\.\n\n!\[Logo\]\(\/assets\/[\w-]+\.png\)\n$/,
+    )
+
+    const withdrawn = await act(fixture, uploaded.id, 'roll-back')
+    expect(withdrawn).toMatchObject({ phase: 'rollback', status: 'done', outcome: 'complete' })
+    expect(paths(fixture)).toEqual([])
+    expect((await send<{ assets: unknown[] }>(fixture.app, 'GET', '/api/assets', fixture.admin)).assets).toEqual([])
+    expect((await itemsOf(fixture, uploaded.id, 'state=withdrawn&kind=page')).map(({ path }) => path)).toEqual(['notes/home', 'notes/guide/start'])
+
+    // Every step has one entry, and the pages are in the report instead.
+    const events = fixture.logs.filter(({ type, action }) => type === 'audit' && String(action).startsWith('migration.'))
+    expect(events.map(({ action, phase }) => (phase ? `${action} ${phase}` : action))).toEqual([
+      'migration.create', 'migration.check', 'migration.prepare', 'migration.apply', 'migration.finish apply', 'migration.roll_back', 'migration.finish rollback',
+    ])
+    expect(events[4]).toMatchObject({ outcome: 'complete', pages: { created: 2 }, assets: { created: 1 } })
+  }, TIMEOUT_MS)
+
+  test('run with an API key of an administrator for as long as the key is valid', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const { apiKey, secret } = await send<{ apiKey: { id: string }; secret: string }>(app, 'POST', '/api/admin/api-keys', admin, { name: 'Import', role: 'admin' })
+    const first = await stageJob({ ...fixture, admin: secret }, zipOf(NOTES))
+    expect(await act({ ...fixture, admin: secret }, first.id, 'apply', { backupConfirmed: true })).toMatchObject({ status: 'done', outcome: 'complete' })
+
+    const second = await stageJob(fixture, zipOf({ 'later.md': 'Later' }))
+    await send(app, 'DELETE', `/api/admin/api-keys/${apiKey.id}`, admin)
+    fixture.db.$client.prepare("UPDATE migration_jobs SET phase = 'apply', status = 'active', actor_id = ?, next_attempt_at = 0 WHERE id = ?")
+      .run(`api-key:${apiKey.id}`, second.id)
+    // Another job wakes the runner, which then also finds this one.
+    await stageJob(fixture, zipOf(NOTES))
+    expect(await settle(fixture, second.id)).toMatchObject({ phase: 'apply', status: 'failed', reason: 'actor' })
+    expect(paths(fixture)).toEqual(['guide/start', 'home'])
+    expect(await act(fixture, second.id, 'resume')).toMatchObject({ status: 'done', outcome: 'complete' })
+  }, TIMEOUT_MS)
+
+  test('without a change in the source change nothing', async () => {
+    const fixture = await createFixture()
+    await applyJob(fixture, zipOf(NOTES))
+    const before = fixture.db.$client.prepare('SELECT id, updated_at FROM pages ORDER BY id').all()
+    const [notes] = await importedInto(fixture)
+    expect(notes).toMatchObject({ adapter: 'markdown-zip', name: 'Notes', pathPrefix: '', pages: 2, assets: 1 })
+    const again = await applyJob(fixture, zipOf(NOTES), {}, notes!.id)
+    expect(again).toMatchObject({ status: 'done', outcome: 'complete', continues: { name: 'Notes', importedAt: notes!.importedAt }, summary: { pages: { unchanged: 2 }, assets: { unchanged: 1 } } })
+    expect(again.sameAs).toHaveLength(1)
+    expect(fixture.db.$client.prepare('SELECT id, updated_at FROM pages ORDER BY id').all()).toEqual(before)
+  }, TIMEOUT_MS)
+
+  test('do not take another archive for a newer version because its files have the same names', async () => {
+    const fixture = await createFixture()
+    await applyJob(fixture, zipOf({ 'README.md': 'Team A' }))
+    const other = await applyJob(fixture, zipOf({ 'README.md': 'Team B' }))
+    expect(other).toMatchObject({ outcome: 'partial', continues: null, summary: { pages: { conflicts: 1, updated: 0 } } })
+    expect((await itemsOf(fixture, other.id)).map(({ path, reason }) => [path, reason])).toEqual([['readme', 'path-taken']])
+    expect(await contentOf(fixture, 'readme')).toBe('Team A')
+    const unknown = await request(fixture.app, 'POST', '/api/admin/migrations', fixture.admin, { adapter: 'markdown-zip', continues: 'unknown' })
+    expect([unknown.status, await unknown.json()]).toMatchObject([422, { error: { field: 'continues' } }])
+  }, TIMEOUT_MS)
+
+  test('leave comments at their text, and tell nobody about the people that a text mentions', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const [rita, sam] = [await register(app, 'rita'), await register(app, 'sam')]
+    const mentionsOf = async (token: string): Promise<string[]> =>
+      (await send<{ notifications: Array<{ kind: string; path: string }> }>(app, 'GET', '/api/notifications', token)).notifications
+        .filter(({ kind }) => kind === 'mention').map(({ path }) => path)
+    const mention = async (token: string): Promise<string> => {
+      const { user } = await send<{ user: { id: string; name: string } }>(app, 'GET', '/api/auth/me', token)
+      return userMention(user)
+    }
+    const [toRita, toSam] = [await mention(rita), await mention(sam)]
+    const thread = async () =>
+      (await send<{ comments: Array<{ body: string; anchor: { exact: string; state: string } }> }>(app, 'GET', '/api/page/comments?path=plan', rita)).comments
+        .map(({ body, anchor }) => [body, anchor.exact, anchor.state])
+
+    await applyJob(fixture, zipOf({ 'plan.md': `Ask ${toRita} about the rollback.\n` }), { defaultStatus: 'verified' })
+    await send(app, 'POST', '/api/page/comments', rita, { path: 'plan', body: 'Which one?', anchor: { blockId: 'p-000000', exact: 'the rollback' } })
+    const newer = await applyJob(fixture, zipOf({ 'plan.md': `# Plan\n\nAsk ${toSam} first.\n\nAsk ${toRita} about the rollback.\n` }), {}, (await importedInto(fixture))[0]!.id)
+    expect(newer).toMatchObject({ outcome: 'complete', summary: { pages: { updated: 1 } } })
+    expect(await thread()).toEqual([['Which one?', 'the rollback', 'attached']])
+
+    expect(await act(fixture, newer.id, 'roll-back')).toMatchObject({ status: 'done', outcome: 'complete' })
+    expect(await contentOf(fixture, 'plan')).toBe(`Ask ${toRita} about the rollback.\n`)
+    expect(await thread()).toEqual([['Which one?', 'the rollback', 'attached']])
+
+    await send(app, 'POST', '/api/pages', admin, { path: 'written', title: 'Written', content: `Ask ${toRita} and ${toSam}.`, status: 'verified' })
+    expect([await mentionsOf(rita), await mentionsOf(sam)]).toEqual([['written'], ['written']])
+  }, TIMEOUT_MS)
+
+  test('need a confirmed backup, and steps in the right order', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const { id } = await createJob(fixture, zipOf(NOTES))
+    const status = async (action: string, body?: unknown) => (await request(app, 'POST', `/api/admin/migrations/${id}/${action}`, admin, body)).status
+    expect(await status('prepare')).toBe(409)
+    expect(await status('roll-back')).toBe(409)
+    await act(fixture, id, 'check')
+    await act(fixture, id, 'prepare')
+    expect(await status('apply', { backupConfirmed: false })).toBe(422)
+    expect(await status('apply', {})).toBe(422)
+    expect(paths(fixture)).toEqual([])
+    expect((await request(app, 'GET', '/api/admin/migrations/unknown', admin)).status).toBe(404)
+  }, TIMEOUT_MS)
+
+  test('go on after a restart of the server', async () => {
+    const fixture = await createFixture()
+    const { id } = await stageJob(fixture, zipOf(NOTES))
+    // What a server leaves behind that dies while it applies a job.
+    fixture.db.$client.exec(`UPDATE migration_jobs SET phase = 'apply', status = 'active', claim_id = 'dead', next_attempt_at = 1, attempts = 1,
+      actor_id = (SELECT id FROM users)`)
+    const app = startApp(fixture.db, fixture.dir, fixture.logs)
+    const { id: other } = await createJob({ ...fixture, app }, zipOf(NOTES))
+    await send(app, 'POST', `/api/admin/migrations/${other}/check`, fixture.admin)
+    expect(await settle({ ...fixture, app }, id)).toMatchObject({ phase: 'apply', status: 'done', outcome: 'complete' })
+    expect(paths(fixture)).toEqual(['guide/start', 'home'])
+  }, TIMEOUT_MS)
+
+  test('are for administrators only, also what they have read so far', async () => {
+    const fixture = await createFixture()
+    const { app, dir, admin } = fixture
+    const { id } = await stageJob(fixture, zipOf({ ...NOTES, 'secret.md': 'HIDDEN-BODY' }))
+    const [item] = await itemsOf(fixture, id)
+    const editor = await register(app, 'editor')
+    const base = `/api/admin/migrations/${id}`
+    const routes: Array<[string, string, unknown?]> = [
+      ['GET', '/api/admin/migration-sources'], ['GET', '/api/admin/migrations'], ['POST', '/api/admin/migrations', { adapter: 'markdown-zip' }],
+      ['GET', base], ['DELETE', base], ['PUT', `${base}/source?offset=0`, new Uint8Array([1])], ['POST', `${base}/check`], ['POST', `${base}/prepare`],
+      ['POST', `${base}/apply`, { backupConfirmed: true }], ['POST', `${base}/cancel`], ['POST', `${base}/resume`], ['POST', `${base}/roll-back`],
+      ['GET', `${base}/items`], ['PATCH', `${base}/items/${item!.id}`, { included: false }], ['GET', `${base}/log`], ['GET', `${base}/log?format=text`],
+      ['GET', `${base}/report`], ['GET', `${base}/report?format=html`],
+    ]
+    for (const [method, path, body] of routes) {
+      for (const token of [undefined, editor]) expect([path, (await request(app, method, path, token, body)).status]).toEqual([path, 403])
+    }
+    expect((await jobOf(send(app, 'GET', base, admin))).status).toBe('waiting')
+
+    // Nothing of it is in a page, a search, an asset or a download.
+    for (const token of [undefined, editor, admin]) {
+      for (const path of ['/api/pages', '/api/search?q=BODY', '/api/graph', '/feed.xml', '/api/admin/pages', '/api/export/site', '/api/assets']) {
+        expect(await (await request(app, 'GET', path, token)).text()).not.toContain('HIDDEN')
+      }
+    }
+    const names = readdirSync(join(dir, 'migrations'))
+    expect(names.length).toBeGreaterThan(1)
+    for (const name of names) {
+      const [key = '', rest = ''] = name.split(/\.(.*)/)
+      for (const path of [name, `migrations/${name}`, `migrations/${key}/${rest}`, `..%2Fmigrations%2F${name}`, `migrations%2F${key}%2F${rest}`]) {
+        expect([path, (await request(app, 'GET', `/assets/${path}`, admin)).status]).toEqual([path, 404])
+      }
+    }
+    const details = JSON.stringify([await send(app, 'GET', base, admin), await send(app, 'GET', '/api/admin/migrations', admin)])
+    for (const name of names) expect(details).not.toContain(name.split('.')[0]!)
+  }, TIMEOUT_MS)
+
+  test('send their report and log as downloads that run nothing', async () => {
+    const fixture = await createFixture()
+    const { id } = await applyJob(fixture, zipOf({ 'a.md': '---\ntitle: <script>alert(1)</script>\n---\nText' }))
+    for (const [path, type] of [['report', 'application/json'], ['report?format=csv', 'text/csv'], ['report?format=html&lang=ja', 'text/html'], ['log?format=text', 'text/plain']]) {
+      const response = await request(fixture.app, 'GET', `/api/admin/migrations/${id}/${path}`, fixture.admin)
+      expect(response.headers.get('content-type')).toBe(`${type}; charset=utf-8`)
+      expect(response.headers.get('content-disposition')).toStartWith('attachment; filename="import-')
+      const text = await response.text()
+      expect(text.length).toBeGreaterThan(50)
+      if (type === 'text/html') expect(text).not.toContain('<script>')
+    }
+    const { entries } = await send<{ entries: Array<{ code: string }> }>(fixture.app, 'GET', `/api/admin/migrations/${id}/log`, fixture.admin)
+    expect(entries.map(({ code }) => code)).toEqual(['preflight-waiting', 'stage-waiting', 'apply-done'])
+  }, TIMEOUT_MS)
+
+  test('tell each webhook about each page once', async () => {
+    const received: Array<{ type: string; path: string }> = []
+    const fixture = await createFixture({
+      webhookResolver: async () => ['93.184.216.34'],
+      webhookFetcher: async (_url, init) => {
+        const { type, data } = JSON.parse(String(init?.body)) as { type: string; data: { page?: { path: string }; asset?: { filename: string } } }
+        received.push({ type, path: data.page?.path ?? data.asset?.filename ?? '' })
+        return new Response('ok')
+      },
+    })
+    await send(fixture.app, 'POST', '/api/admin/webhooks', fixture.admin, {
+      targetUrl: 'https://example.com/hook', secret: 'signing-secret', eventTypes: ['page.created', 'page.updated', 'page.deleted', 'asset.uploaded'],
+    })
+    await applyJob(fixture, zipOf(NOTES))
+    for (let tries = 0; received.length < 3 && tries < 200; tries += 1) await Bun.sleep(10)
+    expect(received).toEqual([
+      { type: 'asset.uploaded', path: 'logo.png' }, { type: 'page.created', path: 'home' }, { type: 'page.created', path: 'guide/start' },
+    ])
+  }, TIMEOUT_MS)
+})
+
+describe('where pages came from', () => {
+  test('is part of a backup, so that a restored wiki updates the same pages', async () => {
+    const source = await createFixture()
+    await applyJob(source, zipOf(NOTES))
+    await send(source.app, 'PUT', '/api/page?path=home', source.admin, { content: 'Changed by a person' })
+    const backup = await send<{ pages: Array<{ path: string; origins: object[] }> }>(source.app, 'GET', '/api/export/site', source.admin)
+    expect(backup.pages.find(({ path }) => path === 'home')?.origins).toMatchObject([{ externalId: 'page:home.md', unchanged: false }])
+    expect(JSON.stringify(backup)).not.toContain('jobId')
+
+    const target = await createFixture()
+    await send(target.app, 'POST', '/api/import/site', target.admin, { pages: backup.pages })
+    const again = await send<typeof backup>(target.app, 'GET', '/api/export/site', target.admin)
+    expect(again.pages.map(({ path, origins }) => ({ path, origins }))).toEqual(backup.pages.map(({ path, origins }) => ({ path, origins })))
+
+    // The jobs are not in the backup, so the name of the import is gone.
+    const [earlier] = await importedInto(target)
+    expect(earlier).toMatchObject({ adapter: 'markdown-zip', name: null, pages: 2 })
+    const job = await applyJob(target, zipOf({ ...NOTES, 'home.md': '# Home 2\n', 'guide/start.md': '# Start 2\n' }), {}, earlier!.id)
+    const items = await itemsOf(target, job.id, 'kind=page')
+    expect(items.map(({ path, state, reason }) => [path, state, reason])).toEqual([['home', 'skipped', 'changed-here'], ['guide/start', 'applied', null]])
+    expect(paths(target)).toEqual(['guide/start', 'home'])
+  }, TIMEOUT_MS)
+
+  test('is only taken from a backup as far as it makes sense', async () => {
+    const fixture = await createFixture()
+    const { app, admin, db } = fixture
+    const origins = [null, 5, {}, { source: 'x', externalId: 'y', sourceHash: 'a', appliedHash: 'b', url: 'javascript:alert(1)', metadata: 'no', importedAt: 'no' }]
+    const { results } = await send<{ results: Array<{ ok: boolean }> }>(app, 'POST', '/api/import/site', admin, {
+      pages: [{ path: 'a', title: 'A', content: 'A', labels: '[]', origins }],
+    })
+    expect(results).toMatchObject([{ ok: true }])
+    expect(db.$client.prepare('SELECT source, url, metadata, target_version, imported_at FROM content_origins').all())
+      .toEqual([{ source: 'x', url: null, metadata: '{}', target_version: 0, imported_at: 0 }])
+    expect(await importedInto(fixture)).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('is known for a full archive of another wiki, with labels, order and files', async () => {
+    const source = await createFixture()
+    await send(source.app, 'POST', '/api/pages', source.admin, { path: 'docs/a', title: 'A', content: '[B](/docs/b) [[docs/b]]', labels: ['x'], navOrder: 2, status: 'verified' })
+    await send(source.app, 'POST', '/api/pages', source.admin, { path: 'docs/b', title: 'B', content: 'B', status: 'verified' })
+    const archive = new Uint8Array(await (await request(source.app, 'GET', '/api/export/site?format=zip', source.admin)).arrayBuffer())
+    const target = await createFixture()
+    expect((await applyJob(target, archive)).outcome).toBe('complete')
+    const pick = async ({ app, admin }: Fixture) => {
+      const { page } = await send<{ page: Record<string, unknown> }>(app, 'GET', '/api/page?path=docs/a', admin)
+      const { title, content, labels, navOrder, status } = page
+      return { title, content, labels, navOrder, status }
+    }
+    expect(await pick(target)).toEqual(await pick(source))
+    expect(readFileSync(join(target.dir, 'migrations', readdirSync(join(target.dir, 'migrations'))[0]!)).equals(archive)).toBe(true)
+  }, TIMEOUT_MS)
+})

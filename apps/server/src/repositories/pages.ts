@@ -179,7 +179,8 @@ export interface PageWriteRepository {
   /** All or none. Returns the moved pages, and throws DuplicatePagePathError when a new path is taken. */
   move(input: MovePagesWrite): Promise<PageRecord[]>
   remove(input: RemovePageWrite): Promise<PageRecord | undefined>
-  purge(pageId: string, path: string): Promise<void>
+  /** With `expectedUpdatedAt`, only while the stored page still has this version; otherwise throw StalePageWriteError. */
+  purge(pageId: string, path: string, expectedUpdatedAt?: number): Promise<void>
   /**
    * Delete what is still recorded under the paths of a space whose pages are gone: the versions of pages
    * that moved out of it, with the reviews of these versions, redirects, public links and view counts.

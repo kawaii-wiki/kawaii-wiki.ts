@@ -35,6 +35,24 @@ Versioning; API compatibility details are in `docs/API.md`.
 - A page that was moved away, or that the reader may no longer see, does not stay
   on the screen.
 
+## [1.4.0] - 2026-12-30
+
+### Added
+
+- Import jobs (Admin → Import jobs): check a source, preview every change, import
+  in the background, and roll back. Jobs go on after a restart and can be
+  cancelled and resumed. The first source is a ZIP archive of Markdown files. A
+  newer version of an archive updates the pages of the import that an
+  administrator chooses.
+- A report for each import (web page, CSV, JSON) that names what was simplified,
+  left out or failed.
+- A contract and a test harness for further import sources, described in
+  `docs/MIGRATION.md`.
+- Settings `KAWAII_WIKI_MIGRATION_*` for limits, retention, private networks and
+  the encryption of credentials.
+- `origins` for each page in `GET /api/export/site`, accepted by
+  `POST /api/import/site`.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

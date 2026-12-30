@@ -56,6 +56,8 @@ remote libSQL/Turso はプロバイダーのバックアップ、ポイントイ
 
 ローカルアセットは `DATA_DIR/assets` にあり、データベースと一緒にコピーする必要があります。R2は可能であればバケットのversioning/retentionを有効化し、バケットを別途exportまたはreplicateします。データベースにはアセットのメタデータ、R2には実データがあるため、完全な復元には両方が必要です。
 
+`DATA_DIR/migrations`（R2ではバケットの `migrations/`）には、[インポートジョブ](MIGRATION.ja.md)のファイルがあります。Wikiの復元には不要です。ない場合、準備中だったジョブは止まるため、作り直してください。書き込み中だったジョブは、残りのファイルを書き込めません。
+
 ## SQLite から PostgreSQL / MySQL への移行
 
 `db:migrate-to` はSQLiteの全canonical tableを**新規の空**PostgreSQL/MySQLデータベースへコピーし、対象の検索インデックスを再構築します。`--verify` はテーブルごとの件数とchecksumを比較します。ローカル/R2のアセット実データはコピーしません。添付ファイルの本文もコピーせず、移行先でファイルを読み直します。
@@ -83,7 +85,7 @@ Elasticsearchを有効にする場合は、プライマリDBをバックアッ�
 
 ## シークレットの扱い
 
-- `DATABASE_URL`、`LIBSQL_AUTH_TOKEN`、`ELASTICSEARCH_*`、`R2_*`、`JWT_SECRET` は基盤のシークレットマネージャーまたはマウントしたシークレットファイルに保存します。実値をGit、管理画面の設定テンプレート、shell history、Issueログへ入れないでください。
+- `DATABASE_URL`、`LIBSQL_AUTH_TOKEN`、`ELASTICSEARCH_*`、`R2_*`、`JWT_SECRET`、`KAWAII_WIKI_MIGRATION_SECRET` は基盤のシークレットマネージャーまたはマウントしたシークレットファイルに保存します。実値をGit、管理画面の設定テンプレート、shell history、Issueログへ入れないでください。
 - リモートサービスはTLSを使い、アプリケーションDB/schema、Elasticsearchのindex prefix、R2 bucketだけに権限を限定します。
 - 漏えいの疑いがある場合と旧バックエンド削除前に認証情報をrotateします。バックアップは暗号化し、復元権限を制限してください。
 

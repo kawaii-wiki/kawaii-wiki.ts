@@ -383,6 +383,13 @@ details[open] > .icon-control::after {
   min-width: 36rem;
 }
 
+/* A table of a few short columns that fits on every screen. */
+.admin-content .compact-table {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .admin-template-layout,
 .admin-import-grid,
 .admin-api-grid,

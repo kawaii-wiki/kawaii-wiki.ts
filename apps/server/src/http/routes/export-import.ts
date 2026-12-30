@@ -29,6 +29,8 @@ import type { Services } from '../../services/index.ts'
 import { replaceMissingSpaceAdmins } from './spaces.ts'
 import type { AssetStorage } from '../../storage/assets.ts'
 import type { RestoredBase } from '../../services/base-backup.ts'
+import { exportOrigins, importOrigins } from '../../migration/origin-transfer.ts'
+import type { ContentOriginRepository } from '../../repositories/migrations.ts'
 import { OFFICIAL_DOCS_VERSION, officialDocumentationPages } from '../../official-docs.ts'
 
 const optionalText = t.Optional(t.Union([t.String(), t.Null()]))
@@ -43,6 +45,8 @@ export interface ExportImportRoutesContext {
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
   readonly assetStorage: AssetStorage
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
+  /** Where pages were imported from. */
+  readonly contentOrigins: ContentOriginRepository
 }
 
 const importedPageSchema = t.Object({
@@ -53,6 +57,7 @@ const importedPageSchema = t.Object({
   ownerId: optionalText, reviewAt: optionalNumber, publishAt: optionalNumber,
   reviews: t.Optional(t.Array(t.Unknown())),
   comments: t.Optional(t.Array(t.Unknown())),
+  origins: t.Optional(t.Array(t.Unknown())),
 })
 
 const importedBaseSchema = t.Object({
@@ -90,6 +95,7 @@ export const createExportImportRoutes = ({
   pageWriteEffects,
   assetStorage,
   consumeRealtimeTicket,
+  contentOrigins,
 }: ExportImportRoutesContext) => {
   const manifestOf = async (services: Services, pages: readonly PageRecord[], assets: readonly AssetView[]) => {
     const reviews = await services.reviews.exportFor(pages, publicOrigin)
@@ -150,6 +156,7 @@ export const createExportImportRoutes = ({
     pages: readonly ImportedPage[],
     principal: Principal | null,
     conflictPolicy: 'upsert' | 'skip' = 'upsert',
+    onImported: (page: PageRecord, source: ImportedPage) => Promise<void> = async () => undefined,
   ): Promise<Array<{ path: string; ok: boolean; error?: string }>> => {
     const results: Array<{ path: string; ok: boolean; error?: string }> = []
     const owners = new Set<string>()
@@ -184,6 +191,7 @@ export const createExportImportRoutes = ({
         })
         await services.reviews.addImported(result.page, source.reviews ?? [], principal?.id ?? null)
         await services.comments.importInto(result.page, source.comments ?? [], principal?.id ?? null)
+        await onImported(result.page, source)
         results.push({ path: result.page.path, ok: true })
       } catch (error) {
         results.push({ path: source.path, ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -275,8 +283,11 @@ export const createExportImportRoutes = ({
           owners: spaces.filter(({ type }) => type === 'personal').map(({ ownerId }) => ownerId),
         })
       }
+      const exported = await manifestOf(services, pages, unwrap(await services.assets.backup(principal, { personal })))
+      const origins = await exportOrigins(contentOrigins, pages)
       const manifest = {
-        ...await manifestOf(services, pages, unwrap(await services.assets.backup(principal, { personal }))),
+        ...exported,
+        pages: exported.pages.map((page) => ({ ...page, origins: origins.get(page.id) ?? [] })),
         spaces,
         personalSpaces: personal ? 'included' as const : 'left-out' as const,
       }
@@ -299,7 +310,12 @@ export const createExportImportRoutes = ({
       }
       const restored = new Set(spaces.filter((space) => space.restored).map(({ key }) => key))
       const writer = principal && await services.spaces.asRestorer(principal, [...restored].filter(isPersonalSpaceKey))
-      const results = await importPages(services, body.pages, writer, body.conflictPolicy)
+      // Not when a single space is imported: an origin decides which page the next import from its source changes.
+      const results = await importPages(services, body.pages, writer, body.conflictPolicy, async (page, source) => {
+        if (!source.origins?.length) return
+        // An automation rule may have changed labels or the status by now.
+        await importOrigins(contentOrigins, await services.pages.findById(page.id) ?? page, source.origins)
+      })
       const bases = await importBases(services, body, writer, body.conflictPolicy)
       for (const { key, access } of backups) {
         if (access === 'members' && restored.has(key)) await services.assets.settleSpace(key)

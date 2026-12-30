@@ -43,6 +43,7 @@ const repositoryDocumentationSources: readonly RepositoryDocumentationSource[] =
   { path: 'docs/reference/upgrading', title: '更新とロールバック', description: 'バックアップを前提とした安全な更新手順。', sourcePath: '../../../docs/UPGRADING.md' },
   { path: 'docs/reference/api', title: 'API互換性ポリシー', description: 'REST/OpenAPIの1.x安定性方針。', sourcePath: '../../../docs/API.md' },
   { path: 'docs/reference/mcp', title: 'MCPサーバー', description: '個人用APIキーで使うMCPサーバーの設定、ツール、制限。', sourcePath: '../../../docs/MCP.md' },
+  { path: 'docs/reference/migration', title: 'インポートジョブ', description: '大量のページの取り込み、確認、取り消しと、アダプターの書き方。', sourcePath: '../../../docs/MIGRATION.md' },
   { path: 'docs/reference/deploy-free', title: '低コストデプロイ', description: '無料・低コスト環境へのデプロイガイド。', sourcePath: '../../../docs/DEPLOY_FREE.md' },
   { path: 'docs/reference/design', title: 'アーキテクチャ', description: '設計、データフロー、検索、型安全性。', sourcePath: '../../../docs/DESIGN.md' },
   { path: 'docs/reference/handoff', title: '実装ハンドオフ', description: '実装状況、判断、拡張方法、注意点。', sourcePath: '../../../docs/HANDOFF.md' },

@@ -275,5 +275,23 @@ export const ja: LocaleServerErrors = {
   'You do not have permission to create every one of these pages': '移動先または複製先に、作成する権限のないページがあります。',
   'You do not have permission to move every page below this one': 'このページの下に、移動する権限のないページがあります。',
 
+  'A part of the file has the wrong size': 'ファイルの一部の大きさが正しくありません。もう一度アップロードしてください。',
+  'A required value is missing': '必須の値が入力されていません。',
+  'Another page of this import already goes to this path': 'このインポートの別のページが、すでにこのパスを使います。',
+  'Confirm that there is a backup of this wiki': 'このWikiのバックアップがあることを確認してください。',
+  'Credentials cannot be stored safely. An operator has to set KAWAII_WIKI_MIGRATION_SECRET or JWT_SECRET.': '認証情報を安全に保存できません。サーバーの運用担当者が KAWAII_WIKI_MIGRATION_SECRET か JWT_SECRET を設定する必要があります。',
+  'Page "{path}" has changed, so it was not deleted.': '「{path}」は変更されていたため、削除しませんでした。',
+  'The address must start with http:// or https://': 'アドレスは http:// か https:// で始めてください。',
+  'The credential is too short': '認証情報が短すぎます。',
+  'The file is larger than this wiki accepts for an import': 'ファイルが、このWikiでインポートできる大きさを超えています。',
+  'The folder for the imported pages is too long': 'ページを入れるフォルダのパスが長すぎます。',
+  'The import job is not in a state that allows this. Reload it and try again.': '今の状態のインポートジョブでは、この操作はできません。再読み込みしてから、もう一度試してください。',
+  'The upload does not continue where it stopped. Reload it and try again.': 'アップロードの続きの位置が合いません。再読み込みしてから、もう一度試してください。',
+  'The value is not valid': '値が正しくありません。',
+  'There are too many open import jobs. Finish or delete some first.': '終わっていないインポートジョブが多すぎます。先にどれかを終えるか、削除してください。',
+  'This value contains a credential. Enter it in the field for credentials.': '認証情報が含まれています。認証情報の欄に入力してください。',
+  'This wiki does not know that earlier import any more': '選んだインポートの記録がこのWikiにありません。再読み込みしてから、選び直してください。',
+  'Unknown kind of source': 'インポート元の種類が正しくありません。',
+
   'Request body could not be read': '送信した内容を読み取れませんでした。もう一度試してください。',
 }

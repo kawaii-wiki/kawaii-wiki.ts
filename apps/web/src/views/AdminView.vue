@@ -20,6 +20,7 @@ const panels = [
   { id: 'assets', label: 'assets', category: 'content', keywords: 'adminKeywordsAssets', component: defineAsyncComponent(() => import('@/components/admin/AdminAssetsPanel.vue')) },
   { id: 'attachment-text', label: 'adminAttachmentText', category: 'content', keywords: 'adminKeywordsAttachmentText', component: defineAsyncComponent(() => import('@/components/admin/AdminAttachmentTextPanel.vue')) },
   { id: 'import', label: 'adminImport', category: 'content', keywords: 'adminKeywordsImport', component: defineAsyncComponent(() => import('@/components/admin/AdminImportPanel.vue')) },
+  { id: 'migrations', label: 'adminMigrations', category: 'content', keywords: 'adminKeywordsMigrations', component: defineAsyncComponent(() => import('@/components/admin/AdminMigrationsPanel.vue')) },
   { id: 'trash', label: 'adminTrash', category: 'content', keywords: 'adminKeywordsTrash', component: defineAsyncComponent(() => import('@/components/admin/AdminTrashPanel.vue')) },
   { id: 'users', label: 'adminUsers', category: 'access', keywords: 'adminKeywordsUsers', component: defineAsyncComponent(() => import('@/components/admin/AdminUsersPanel.vue')) },
   { id: 'groups', label: 'adminGroups', category: 'access', keywords: 'adminKeywordsGroups', component: defineAsyncComponent(() => import('@/components/admin/AdminGroupsPanel.vue')) },

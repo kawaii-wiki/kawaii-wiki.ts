@@ -95,6 +95,11 @@ backup. For R2, enable bucket versioning/retention where available and export or
 replicate the bucket independently. The database contains asset metadata; R2
 contains the bytes, so both are required for a complete restore.
 
+`DATA_DIR/migrations`, or `migrations/` in the bucket, holds the files of
+[import jobs](MIGRATION.md). It is not needed for a restore of the wiki. Without
+it, a job that was being prepared stops and has to be created again, and one that
+was being applied cannot write its remaining files.
+
 ## Moving SQLite to PostgreSQL or MySQL
 
 `db:migrate-to` copies every canonical table from SQLite into a **fresh, empty**
@@ -139,7 +144,7 @@ database writes remain authoritative during an Elasticsearch outage.
 ## Secret handling
 
 - Store `DATABASE_URL`, `LIBSQL_AUTH_TOKEN`, `ELASTICSEARCH_*` credentials,
-  `R2_*` credentials, and `JWT_SECRET` in the platform secret manager or mounted
+  `R2_*` credentials, `JWT_SECRET`, and `KAWAII_WIKI_MIGRATION_SECRET` in the platform secret manager or mounted
   secret files. Never put real values in Git, Admin config templates, shell
   history, or issue logs.
 - Use TLS for remote services and credentials restricted to the application

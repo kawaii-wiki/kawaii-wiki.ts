@@ -68,7 +68,8 @@ if (env.search.backend === 'elasticsearch') {
 }
 
 const assetStorage = createAssetStorage(env.assetStorage)
-const app = createApp({ database, env, assetStorage, searchIndexer, elasticsearchHealth }).listen(env.port)
+const stopping = new AbortController()
+const app = createApp({ database, env, assetStorage, searchIndexer, elasticsearchHealth, stopping: stopping.signal }).listen(env.port)
 
 const attachmentTextWorker: AttachmentTextWorker | undefined = env.attachmentText.enabled
   ? startAttachmentTextWorker({
@@ -84,6 +85,7 @@ const shutdown = async () => {
   app.server?.stop(true)
   searchWorker?.stop()
   attachmentTextWorker?.stop()
+  stopping.abort()
   closeSearch()
   await database.close()
   process.exit(0)

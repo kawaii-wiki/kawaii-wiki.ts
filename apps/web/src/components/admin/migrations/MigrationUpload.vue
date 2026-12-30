@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { Api, type MigrationJobDetails } from '@/lib/api'
+import { formatBytes } from '@/lib/assets'
+import { friendlyError } from '@/lib/friendlyErrors'
+import { useI18n } from '@/lib/i18n'
+import FileInput from '@/components/FileInput.vue'
+
+const props = defineProps<{ job: MigrationJobDetails }>()
+const emit = defineEmits<{ uploaded: []; changed: [job: MigrationJobDetails] }>()
+const { t } = useI18n()
+
+const file = ref<File | null>(null)
+const upload = ref<AbortController | null>(null)
+const error = ref<string | null>(null)
+const progress = computed(() => t('migrationUploading', { done: formatBytes(props.job.sourceSize), total: formatBytes(file.value?.size ?? 0) }))
+
+/** Whatever has arrived stays there, so an upload that was cut off goes on from that point. */
+async function start(): Promise<void> {
+  const chosen = file.value
+  if (!chosen) return
+  const { id, partSize } = props.job
+  let arrived = props.job.sourceSize
+  error.value = null
+  if (arrived > chosen.size || (arrived < chosen.size && arrived % partSize !== 0)) {
+    error.value = t('migrationUploadOtherFile')
+    return
+  }
+  const control = new AbortController()
+  upload.value = control
+  try {
+    while (arrived < chosen.size) {
+      const job = await Api.adminUploadMigrationPart(id, arrived, chosen.slice(arrived, arrived + partSize), control.signal)
+      arrived = job.sourceSize
+      emit('changed', job)
+    }
+    emit('uploaded')
+  } catch (e) {
+    if (!control.signal.aborted) error.value = friendlyError(e)
+  } finally {
+    upload.value = null
+  }
+}
+
+onBeforeUnmount(() => upload.value?.abort())
+</script>
+
+<template>
+  <form class="grid gap-3" @submit.prevent="start">
+    <div class="grid gap-1.5">
+      <span class="text-sm font-medium">{{ t('migrationArchive') }}</span>
+      <FileInput accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="upload !== null" @change="file = $event?.[0] ?? null" />
+      <p v-if="job.sourceSize && !upload" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
+    </div>
+    <div v-if="upload" class="grid max-w-lg gap-1.5">
+      <progress class="w-full accent-[var(--c-accent)]" :value="job.sourceSize" :max="file?.size ?? 1" :aria-label="t('migrationArchive')"></progress>
+      <p class="text-sm">{{ progress }}</p>
+    </div>
+    <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn-primary" type="submit" :disabled="!file || upload !== null">{{ t('migrationUpload') }}</button>
+      <button v-if="upload" class="btn-ghost" type="button" @click="upload.abort()">{{ t('migrationCancel') }}</button>
+    </div>
+  </form>
+</template>

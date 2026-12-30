@@ -274,9 +274,14 @@ export interface PageService {
   getByPath(path: string): Promise<Result<PageRecord, AppError>>
   /** The page at a path in any lifecycle state, including archived and deleted pages. */
   findAny(path: string): Promise<PageRecord | undefined>
+  /** The page with this id in any lifecycle state. */
+  findById(id: string): Promise<PageRecord | undefined>
   resolveByPath(path: string): Promise<Result<ResolvedPage, AppError>>
-  /** `asRow` makes the page a row of a Base. The page and the row appear together or not at all. */
-  create(input: PageInput, principal: Principal | null, asRow?: (page: PageRecord) => BaseRowWrite): Promise<Result<PageRecord, AppError>>
+  /**
+   * `asRow` makes the page a row of a Base. The page and the row appear together or not at all.
+   * With an `id` of the caller's choice, a caller that was interrupted can tell whether the page exists already.
+   */
+  create(input: PageInput, principal: Principal | null, asRow?: (page: PageRecord) => BaseRowWrite, id?: string): Promise<Result<PageRecord, AppError>>
   copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<PageRecord, AppError>>
   planCopy(fromPath: string, newPath: string, principal: Principal | null, options?: PageTreeOptions): Promise<Result<PageCopyPlan, AppError>>
   /** Copy a page and the pages below it, all or none. Links between them lead to the copies. */
@@ -309,7 +314,8 @@ export interface PageService {
   /** Move a page and the pages below it, all or none. */
   moveTree(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<MovedPage[], AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
-  purge(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
+  /** With `expectedUpdatedAt`, only while the page still has this version. */
+  purge(path: string, principal: Principal | null, expectedUpdatedAt?: number): Promise<Result<{ path: string }, AppError>>
   /** What is left of a space after its pages were purged, see the repository. The caller has checked who asks. */
   forgetSpace(key: string): Promise<void>
 }
@@ -513,7 +519,9 @@ export const createPageService = (
     && (isPublished(page) || can(principal, 'page:update', { path: page.path, asActive: true }))
 
   /** The new page that an input describes, when this person may create it and the path is free. */
-  const candidateFor = async (input: PageInput, principal: Principal | null): Promise<Result<PageRecord, AppError>> => {
+  const candidateFor = async (
+    input: PageInput, principal: Principal | null, id: string = crypto.randomUUID(),
+  ): Promise<Result<PageRecord, AppError>> => {
     const validated = validatePageInput({ ...input, locale: input.locale ?? defaultLocale() })
     if (!validated.ok) return validated
     const v = validated.value
@@ -526,7 +534,7 @@ export const createPageService = (
     const { html, toc } = renderPageMarkdown(v.content)
     const now = Date.now()
     return ok({
-      id: crypto.randomUUID(),
+      id,
       path: v.path,
       title: v.title,
       description: v.description,
@@ -909,12 +917,16 @@ export const createPageService = (
       return await findByPath(path)
     },
 
+    async findById(id) {
+      return await pageWrites.findById(id)
+    },
+
     async resolveByPath(path) {
       return await resolvePath(path)
     },
 
-    async create(input, principal, asRow) {
-      const candidate = await candidateFor(input, principal)
+    async create(input, principal, asRow, id) {
+      const candidate = await candidateFor(input, principal, id)
       if (!candidate.ok) return candidate
       let page: PageRecord | undefined
       try {
@@ -1190,7 +1202,7 @@ export const createPageService = (
       return deleted ? ok({ path: deleted.path }) : err(notFound(`Page "${path}" disappeared while it was being deleted`))
     },
 
-    async purge(path, principal) {
+    async purge(path, principal, expectedUpdatedAt) {
       const target = normalizePath(path)
       const isPersonal = isPersonalSpaceKey(spaceKeyOf(target))
       const allowed = isPersonal ? await requirePagePermission(principal, 'space:manage', target) : requirePermission(principal, 'admin:access')
@@ -1198,7 +1210,12 @@ export const createPageService = (
 
       const current = await findByPath(path)
       if (!current) return err(notFound(`No page at "${path}"`))
-      await pageWrites.purge(current.id, current.path)
+      try {
+        await pageWrites.purge(current.id, current.path, expectedUpdatedAt)
+      } catch (error) {
+        if (error instanceof StalePageWriteError) return err(conflict(`Page "${path}" has changed, so it was not deleted.`))
+        throw error
+      }
       touchDerived()
       return ok({ path: current.path })
     },

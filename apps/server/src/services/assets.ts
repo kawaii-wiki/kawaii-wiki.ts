@@ -176,6 +176,8 @@ export interface RecordAssetInput {
   readonly authorId: string | null
   /** The page that the file is for. In a space that is not open to the site the file belongs to that space. */
   readonly path?: string
+  /** The storage name was made up just now, so there is no page to look for that uses it. */
+  readonly isUnused?: boolean
 }
 
 export interface UpdateAssetInput {
@@ -439,8 +441,10 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
         deletedAt: null,
       }
       await repository.insert(asset)
-      await attachExistingPages(asset)
-      await refreshPagesForAsset(asset)
+      if (!input.isUnused) {
+        await attachExistingPages(asset)
+        await refreshPagesForAsset(asset)
+      }
       return ok(toView(asset, urlForStorageName))
     },
     async list(principal, folder, query) {

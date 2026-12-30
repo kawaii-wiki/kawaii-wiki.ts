@@ -147,6 +147,22 @@ export interface LocalizationEnv {
   readonly dateFormat: 'short' | 'medium' | 'long' | null
 }
 
+/** Limits for import jobs. */
+export interface MigrationEnv {
+  readonly maxSourceBytes: number
+  /** All files of an archive together, unpacked. */
+  readonly maxExpandedBytes: number
+  /** Pages, files and other things in one job. */
+  readonly maxItems: number
+  /** Days until the content of a finished or abandoned job is deleted. */
+  readonly retentionDays: number
+  /** Requests to a source over HTTP. */
+  readonly requestsPerSecond: number
+  readonly allowPrivateSources: boolean
+  /** Encrypts credentials. Null when only a secret is there that changes with every start. */
+  readonly secret: string | null
+}
+
 export interface Env {
   readonly port: number
   readonly database: DatabaseConfig
@@ -169,6 +185,7 @@ export interface Env {
   readonly assetStorage: AssetStorageConfig
   readonly git: GitEnv
   readonly realtime: RealtimeEnv
+  readonly migration: MigrationEnv
 }
 
 const isProduction = (source: EnvSource): boolean =>
@@ -596,6 +613,18 @@ const loadLocalizationEnv = (source: EnvSource): LocalizationEnv => ({
   dateFormat: parseDateFormat(source.TS_WIKI_DATE_FORMAT),
 })
 
+const MIB = 1024 * 1024
+
+const loadMigrationEnv = (source: EnvSource): MigrationEnv => ({
+  maxSourceBytes: parsePositiveInteger(source.TS_WIKI_MIGRATION_MAX_SOURCE_MB, 2_048, 'TS_WIKI_MIGRATION_MAX_SOURCE_MB') * MIB,
+  maxExpandedBytes: parsePositiveInteger(source.TS_WIKI_MIGRATION_MAX_EXPANDED_MB, 10_240, 'TS_WIKI_MIGRATION_MAX_EXPANDED_MB') * MIB,
+  maxItems: parsePositiveInteger(source.TS_WIKI_MIGRATION_MAX_ITEMS, 100_000, 'TS_WIKI_MIGRATION_MAX_ITEMS'),
+  retentionDays: parsePositiveInteger(source.TS_WIKI_MIGRATION_RETENTION_DAYS, 30, 'TS_WIKI_MIGRATION_RETENTION_DAYS'),
+  requestsPerSecond: parsePositiveInteger(source.TS_WIKI_MIGRATION_REQUESTS_PER_SECOND, 5, 'TS_WIKI_MIGRATION_REQUESTS_PER_SECOND'),
+  allowPrivateSources: parseBoolean(source.TS_WIKI_MIGRATION_ALLOW_PRIVATE),
+  secret: optionalTrimmed(source.TS_WIKI_MIGRATION_SECRET) ?? optionalTrimmed(source.JWT_SECRET),
+})
+
 export const loadEnv = (input: EnvSource = process.env): Env => {
   const source = withKawaiiWikiAliases(input)
   const production = isProduction(source)
@@ -673,5 +702,6 @@ export const loadEnv = (input: EnvSource = process.env): Env => {
       instanceId: source.TS_WIKI_INSTANCE_ID ?? crypto.randomUUID(),
       pollIntervalMs: Number(source.TS_WIKI_EVENT_POLL_MS ?? 250),
     },
+    migration: loadMigrationEnv(source),
   }
 }
