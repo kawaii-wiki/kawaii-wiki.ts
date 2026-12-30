@@ -115,7 +115,10 @@ const calmAddresses = (output: string, source: string): ConfinedMarkdown => {
       if (known.has(address)) continue
       const written = text.slice(start, start + length)
       removed.add(written)
-      text = text.slice(0, start) + defused(written) + text.slice(start + length)
+      // A link or image that lost its target is also taken apart, or it would stay one that
+      // leads to nowhere on the wiki itself, such as a broken picture.
+      const before = find === targetsIn ? `${text.slice(0, start - 2)}] (` : text.slice(0, start)
+      text = before + defused(written) + text.slice(start + length)
     }
   }
   return { markdown: text, removed: [...removed].slice(0, MAX_REPORTED) }

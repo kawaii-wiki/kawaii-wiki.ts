@@ -26,3 +26,9 @@ export interface CommentableEditor {
   currentPlace(): CommentPlace | null
   showMark(mark: CommentMark): void
 }
+
+/** A source editor also says what is selected, for writing help. */
+export interface AssistableEditor extends CommentableEditor {
+  /** Null when nothing is selected. */
+  selectedText(): { from: number; text: string } | null
+}

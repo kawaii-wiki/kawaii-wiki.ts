@@ -18,7 +18,7 @@ describe('AI configuration', () => {
   })
 
   test('refuses what would not work or not be safe', () => {
-    for (const values of [
+    const refused: Array<Record<string, string>> = [
       { PROVIDER: 'other', MODEL: 'm' },
       { PROVIDER: 'openai', API_KEY: 'sk' },
       { PROVIDER: 'openai', MODEL: 'm' },
@@ -30,7 +30,8 @@ describe('AI configuration', () => {
       { PROVIDER: 'ollama', MODEL: 'big:120b-cloud', LOCAL_ONLY: 'true' },
       { PROVIDER: 'ollama', MODEL: 'm', EMBEDDING_MODEL: 'e:cloud', LOCAL_ONLY: 'true' },
       { PROVIDER: 'ollama', MODEL: 'm', TIMEOUT_SECONDS: '-1' },
-    ]) {
+    ]
+    for (const values of refused) {
       expect(() => loadAiEnv(source(values))).toThrow()
     }
   })

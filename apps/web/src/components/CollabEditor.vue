@@ -14,8 +14,8 @@ import { vMarkdownEnhance } from '@/lib/markdownEnhance'
 import { useI18n } from '@/lib/i18n'
 import { baseActions, blockActions, markdownTextActions, mediaActions, mentionCompletionSource, slashCompletionSource, type EditorAction } from '@/lib/editorActions'
 import { usePreviewComments } from '@/composables/usePreviewComments'
-import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
-import { commentMarks, placeAtCursor, scrollToMark, showMarks } from '@/lib/sourceComments'
+import { NO_MARKS, type AssistableEditor, type EditorCommentMarks } from '@/lib/editorComments'
+import { commentMarks, placeAtCursor, scrollToMark, selectedText, showMarks } from '@/lib/sourceComments'
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
@@ -137,8 +137,9 @@ function insertAsset(markdown: string): void {
 
 const markedText = (): EditorCommentMarks => props.comments ?? NO_MARKS
 watch(() => props.comments, () => showMarks(view, markedText()))
-defineExpose<CommentableEditor>({
+defineExpose<AssistableEditor>({
   currentPlace: () => (view ? placeAtCursor(view.state, markedText()) : null),
+  selectedText: () => selectedText(view),
   showMark: (mark) => {
     mode.value = 'write'
     void nextTick(() => scrollToMark(view, mark, markedText()))

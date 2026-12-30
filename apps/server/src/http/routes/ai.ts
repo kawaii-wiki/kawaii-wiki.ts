@@ -1,5 +1,5 @@
 import { t } from 'elysia'
-import { AI_ASSIST_ACTIONS, AI_QUESTION_MAX_CHARS, type AiAssistAction, type Principal } from '@kawaii-wiki/core'
+import { AI_QUESTION_MAX_CHARS, type Principal } from '@kawaii-wiki/core'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import type { AiEnv } from '../../ai/env.ts'
 import type { BaseApp } from '../base.ts'
@@ -32,12 +32,13 @@ export const createAiRoutes = ({ env, logger, requireSearchRead, enforceAiLimit,
     .post('/api/ai/assist', async ({ body, services, principal, request, server }) => {
       enforceAiLimit(request, server, principal)
       wait(server, request)
-      const result = unwrap(await services.ai.assist(principal, { ...body, action: body.action as AiAssistAction }, request.signal))
+      const result = unwrap(await services.ai.assist(principal, body, request.signal))
       audit(logger, 'ai.assist', { userId: principal!.id, path: body.path, operation: body.action, ...provider })
       return result
     }, {
       body: t.Object({
-        action: t.Union(AI_ASSIST_ACTIONS.map((action) => t.Literal(action))),
+        // Spelled out, so that the browser's client keeps the type of each; the service checks the list.
+        action: t.Union([t.Literal('rewrite'), t.Literal('summarize'), t.Literal('translate'), t.Literal('continue'), t.Literal('custom')]),
         path: t.String({ maxLength: 1000 }),
         text: t.String({ maxLength: MAX_TEXT }),
         instruction: t.Optional(t.String({ maxLength: 4000 })),

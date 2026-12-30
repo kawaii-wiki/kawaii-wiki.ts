@@ -92,5 +92,10 @@ export const scrollToMark = (view: EditorView | null, mark: CommentMark, { block
   view.focus()
 }
 
+export const selectedText = (view: EditorView | null): { from: number; text: string } | null => {
+  const range = view?.state.selection.main
+  return view && range && !range.empty ? { from: range.from, text: view.state.sliceDoc(range.from, range.to) } : null
+}
+
 export const placeAtCursor = (state: EditorState, { blocks }: EditorCommentMarks): CommentPlace | null =>
   placeInSource(state.doc, state.selection.main, blocks)

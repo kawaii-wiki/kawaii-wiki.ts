@@ -28,7 +28,7 @@ export interface AiWiki extends Wiki {
   readonly provider: FakeProvider
   readonly admin: Account
   /** Someone who may write, but has no rights of an administrator. */
-  readonly editor: Account
+  readonly author: Account
   page(path: string, content: string, by?: Account, extra?: Json): Promise<Json>
   allow(space: string, policy?: 'off' | 'local' | 'any'): Promise<void>
   ask(by: Account, question: string, extra?: Json): Promise<{ status: number; body: Json }>
@@ -51,13 +51,13 @@ export const createAiWiki = async (
   const wiki = createWiki((base) => ({ ...base, ai }), app)
   const background = createServices(wiki.db, { ai: ai ? { ...ai, indexQuietMs: 0 } : null })
   const admin = await wiki.account('admin')
-  const editor = await wiki.editor(admin, 'editor')
+  const author = await wiki.editor(admin, 'editor')
   if (enabled && ai) await wiki.must('PUT', '/api/admin/ai', admin.token, { enabled: true })
   return {
     ...wiki,
     provider,
     admin,
-    editor,
+    author,
     async page(path, content, by = admin, extra = {}) {
       const { page } = await wiki.must('POST', '/api/pages', by.token, { path, title: path.split('/').at(-1), content, status: 'verified', ...extra }) as { page?: Json }
       return page ?? {}

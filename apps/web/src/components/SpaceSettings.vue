@@ -28,6 +28,7 @@ const icon = ref('')
 const description = ref('')
 const access = ref<SpaceAccess>('site')
 const publicSharing = ref(true)
+const aiPolicy = ref<SpaceView['aiPolicy']>('off')
 const ownerId = ref('')
 const people = ref<SpaceSubjectView[]>([])
 const skipExisting = ref(false)
@@ -45,6 +46,7 @@ watch(() => props.space, (space) => {
   description.value = space.description
   access.value = space.access
   publicSharing.value = space.publicSharing
+  aiPolicy.value = space.aiPolicy
   ownerId.value = space.owner?.id ?? ''
 }, { immediate: true })
 
@@ -92,6 +94,7 @@ async function save(): Promise<void> {
     ...(access.value === space.access ? {} : { access: access.value }),
     ...(ownerId.value === (space.owner?.id ?? '') ? {} : { ownerId: ownerId.value || null }),
     ...(publicSharing.value === space.publicSharing && !closes.value ? {} : { publicSharing: publicSharing.value }),
+    ...(aiPolicy.value === space.aiPolicy ? {} : { aiPolicy: aiPolicy.value }),
   }
   if (await run(() => Api.updateSpace(space.key, { name: name.value, icon: icon.value, description: description.value, ...changes }), t('spaceSaved'))) emit('changed')
 }
@@ -169,6 +172,13 @@ async function importPages(files: FileList | null): Promise<void> {
             <span class="block text-[var(--c-text-muted)]">{{ t('spacePublicSharingHint') }}</span>
           </span>
         </label>
+        <FormField :label="t('aiSpacePolicy')" for-id="space-settings-ai" :hint="t('aiSpacePolicyHint')">
+          <select id="space-settings-ai" v-model="aiPolicy" class="input">
+            <option value="off">{{ t('aiSpacePolicyOff') }}</option>
+            <option value="local">{{ t('aiSpacePolicyLocal') }}</option>
+            <option value="any">{{ t('aiSpacePolicyAny') }}</option>
+          </select>
+        </FormField>
       </template>
       <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('personalSpaceHint') }}</p>
       <button class="btn-primary justify-self-start" type="submit" :disabled="busy || !name.trim()">{{ t('saveSpace') }}</button>

@@ -29,6 +29,7 @@ const panels = [
   { id: 'webhooks', label: 'adminWebhooks', category: 'automation', keywords: 'adminKeywordsWebhooks', component: defineAsyncComponent(() => import('@/components/admin/AdminWebhookSubscriptionsPanel.vue')) },
   { id: 'webhook-deliveries', label: 'adminDeliveries', category: 'automation', keywords: 'adminKeywordsWebhookDeliveries', component: defineAsyncComponent(() => import('@/components/admin/AdminWebhookDeliveriesPanel.vue')) },
   { id: 'automation', label: 'adminAutomation', category: 'automation', keywords: 'adminKeywordsAutomation', component: defineAsyncComponent(() => import('@/components/admin/AdminAutomationPanel.vue')) },
+  { id: 'ai', label: 'adminAi', category: 'system', keywords: 'adminKeywordsAi', component: defineAsyncComponent(() => import('@/components/admin/AdminAiPanel.vue')) },
   { id: 'git', label: 'adminGit', category: 'system', keywords: 'adminKeywordsGit', component: defineAsyncComponent(() => import('@/components/admin/AdminGitPanel.vue')) },
   { id: 'api', label: 'adminApi', category: 'system', keywords: 'adminKeywordsApi', component: defineAsyncComponent(() => import('@/components/admin/AdminApiPanel.vue')) },
   { id: 'backends', label: 'adminBackends', category: 'system', keywords: 'adminKeywordsBackends', component: defineAsyncComponent(() => import('@/components/admin/AdminBackendsPanel.vue')) },

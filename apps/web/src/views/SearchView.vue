@@ -7,6 +7,7 @@ import { pageStatuses, statusLabel } from '@/lib/labels'
 import { useListNavigation, useSearch, type SearchFilters } from '@/composables/useSearch'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import AiSearchPanel from '@/components/ai/AiSearchPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -286,6 +287,8 @@ onMounted(async () => {
       <p v-if="search.tokenizerHint.value">{{ t('searchHintCjk') }}</p>
       <p v-if="search.shortQueryHint.value">{{ t('searchHintShort') }}</p>
     </div>
+
+    <AiSearchPanel :query="search.q.value" :space-key="spaceKey" :path-prefix="pathPrefix" />
 
     <p v-if="search.error.value" class="mb-4 text-sm text-red-700 dark:text-red-400">{{ search.error.value }}</p>
     <Skeleton v-if="search.loading.value && !search.hits.value.length" :label="t('searching')" :lines="4" />

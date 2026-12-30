@@ -11,6 +11,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/_verify-email', name: 'verify-email', component: () => import('@/views/LoginView.vue') },
   { path: '/setup', name: 'setup', component: () => import('@/views/SetupView.vue') },
   { path: '/_search', name: 'search', component: () => import('@/views/SearchView.vue') },
+  { path: '/_ask', name: 'ask', component: () => import('@/views/AskView.vue') },
   { path: '/_events', name: 'events', component: () => import('@/views/EventsView.vue') },
   { path: '/_graph', name: 'graph', component: () => import('@/views/GraphView.vue') },
   { path: '/_tags', name: 'tags', component: () => import('@/views/TagsView.vue') },
