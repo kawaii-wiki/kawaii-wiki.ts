@@ -56,11 +56,16 @@ const insertRows = (tx: SqliteTx, writes: readonly BaseRowWrite[]): void => {
   insertCells(tx, writes.flatMap(({ cells }) => cells))
 }
 
+/** Part of moving a page, and of releasing a row: the page is no longer a row. */
+export const endBaseRow = (tx: SqliteTx, pageId: string): void => {
+  tx.delete(baseCells).where(eq(baseCells.rowId, pageId)).run()
+  tx.delete(baseRows).where(eq(baseRows.pageId, pageId)).run()
+}
+
 /** Part of deleting a page for good: it is no longer a row, and the Bases that belong to it go. */
 export const forgetPageInBases = (tx: SqliteTx, pageId: string): void => {
   for (const { id } of tx.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId)).all()) removeBase(tx, id)
-  tx.delete(baseCells).where(eq(baseCells.rowId, pageId)).run()
-  tx.delete(baseRows).where(eq(baseRows.pageId, pageId)).run()
+  endBaseRow(tx, pageId)
   tx.delete(baseViews).where(eq(baseViews.pageId, pageId)).run()
 }
 
@@ -254,10 +259,7 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     return chunksOf(ids).flatMap((chunk) => db.select(linkedPage).from(pages).where(inArray(pages.id, chunk)).all())
   },
   async removeRow(pageId) {
-    db.transaction((tx) => {
-      tx.delete(baseCells).where(eq(baseCells.rowId, pageId)).run()
-      tx.delete(baseRows).where(eq(baseRows.pageId, pageId)).run()
-    })
+    db.transaction((tx) => endBaseRow(tx, pageId))
     await db.$syncAfterWrite?.()
   },
 })

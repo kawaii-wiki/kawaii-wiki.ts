@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { Api, getToken } from '@/lib/api'
 import { useAuth } from '@/stores/auth'
+import { useSpaces } from '@/stores/spaces'
 
 // Underscore-prefixed routes are reserved actions; everything else is a wiki
 // path resolved against the page store (the Wiki.js convention, simplified).
@@ -21,13 +22,15 @@ export const routes: RouteRecordRaw[] = [
   { path: '/_redirects', name: 'redirects', component: () => import('@/components/admin/AdminRedirectsPanel.vue'), meta: { requiresEdit: true } },
   { path: '/_templates', name: 'templates', component: () => import('@/views/PageTemplatesView.vue'), meta: { requiresEdit: true } },
   { path: '/_admin', name: 'admin', component: () => import('@/views/AdminView.vue'), meta: { requiresAdmin: true } },
+  { path: '/_spaces', name: 'spaces', component: () => import('@/views/SpacesView.vue') },
+  { path: '/_spaces/:key', name: 'space', component: () => import('@/views/SpaceView.vue') },
   { path: '/_history/:path(.*)*', name: 'history', component: () => import('@/views/HistoryView.vue') },
-  { path: '/_new', name: 'new', component: () => import('@/views/PageEdit.vue'), meta: { requiresEdit: true } },
+  { path: '/_new', name: 'new', component: () => import('@/views/PageEdit.vue'), meta: { requiresSpaceEdit: true } },
   {
     path: '/_edit/:path(.*)*',
     name: 'edit',
     component: () => import('@/views/PageEdit.vue'),
-    meta: { requiresEdit: true },
+    meta: { requiresSpaceEdit: true },
   },
   {
     path: '/:path(.*)*',
@@ -68,6 +71,13 @@ export const createWikiRouter = () => {
     const requiresEdit = Boolean(to.meta.requiresEdit)
     if ((requiresAdmin && !auth.isAdmin) || (requiresEdit && !auth.canEdit)) {
       return { name: 'login', query: { redirect: to.fullPath } }
+    }
+    if (to.meta.requiresSpaceEdit) {
+      const spaces = useSpaces()
+      if (auth.isAuthed && !spaces.loaded) await spaces.refresh()
+      const path = paramToPath(to.params.path)
+      if (path && auth.isAuthed && spaces.canEditSomewhere && !spaces.canEditAt(path)) return { path: `/${path}` }
+      if (!spaces.canEditSomewhere) return { name: 'login', query: { redirect: to.fullPath } }
     }
   })
 

@@ -329,7 +329,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
           </FormField>
           <label v-if="bulkTarget?.type === 'checkbox'" class="flex items-center gap-2"><input type="checkbox" @change="setForSelected(bulkTarget!)(($event.target as HTMLInputElement).checked || null, null)" />{{ t('baseChecked') }}</label>
           <BaseValueInput
-            v-else-if="bulkTarget" ref="bulkInput" :key="bulkTarget.id" bulk :base-id="base.id" :property="bulkTarget" :value="null" :references="state.references.value"
+            v-else-if="bulkTarget" ref="bulkInput" :key="bulkTarget.id" bulk :base-id="base.id" :property="bulkTarget" :value="null" :references="state.references.value" :path="base.page.path"
             :save="setForSelected(bulkTarget)" @close="closeMenu"
           />
           <button v-if="bulkTarget" class="btn-ghost justify-self-start" type="button" @click="clearSelected">{{ t('baseClearInSelected', { count: editableSelected.length }) }}</button>

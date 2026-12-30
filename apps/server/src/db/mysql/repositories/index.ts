@@ -28,6 +28,7 @@ import { createMysqlPageTemplateRepository } from './page-templates.ts'
 import { createMysqlBaseRepository } from './bases.ts'
 import { createMysqlPageReadRepository } from './pages.ts'
 import { createMysqlReviewRepository } from './reviews.ts'
+import { createMysqlSpaceRepository } from './spaces.ts'
 
 /** MySQL composition of the driver-neutral repository surface. */
 export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositories => ({
@@ -59,4 +60,5 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   pageReads: createMysqlPageReadRepository(db),
   bases: createMysqlBaseRepository(db),
   reviews: createMysqlReviewRepository(db),
+  spaces: createMysqlSpaceRepository(db),
 })

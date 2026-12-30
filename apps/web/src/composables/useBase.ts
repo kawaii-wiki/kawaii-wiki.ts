@@ -20,7 +20,7 @@ import {
   type BaseView,
 } from '@/lib/api'
 import { friendlyError, friendlyErrorMessage, isConflict } from '@/lib/friendlyErrors'
-import { onBaseEvent, onWikiEvent } from '@/lib/realtime'
+import { onAccessChange, onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { useToast } from '@/composables/useToast'
 
 export interface BaseSource {
@@ -179,6 +179,7 @@ export const useBase = (source: () => BaseSource) => {
   })
 
   const stops = [
+    onAccessChange(scheduleReload),
     onBaseEvent((event) => { if (event.base === base.value?.id) scheduleReload() }),
     // A title, a status or the trash belongs to the page of a row.
     onWikiEvent((event) => {

@@ -63,6 +63,8 @@ export interface SiteSettings {
   readonly enableMath: boolean
   readonly enableEmoji: boolean
   readonly enableMermaid: boolean
+  /** Whether people who can create pages can have a space that only they can see. */
+  readonly personalSpaces: boolean
 }
 
 export interface PublicSettings extends SiteSettings {
@@ -99,6 +101,7 @@ export interface SettingsPatch {
   readonly enableMath?: boolean
   readonly enableEmoji?: boolean
   readonly enableMermaid?: boolean
+  readonly personalSpaces?: boolean
 }
 
 export const BUILT_IN_NAV_KEYS: readonly BuiltInNavKey[] = [
@@ -140,6 +143,7 @@ export const SITE_SETTING_KEYS = [
   'enableMath',
   'enableEmoji',
   'enableMermaid',
+  'personalSpaces',
 ] as const satisfies readonly (keyof SiteSettings)[]
 
 export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number]
@@ -179,6 +183,7 @@ export const defaultSiteSettings = (): SiteSettings => ({
   enableMath: false,
   enableEmoji: true,
   enableMermaid: false,
+  personalSpaces: false,
 })
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = defaultSiteSettings()

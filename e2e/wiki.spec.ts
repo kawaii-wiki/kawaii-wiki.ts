@@ -493,6 +493,86 @@ test('a page is submitted, approved by someone else, and no longer verified afte
   expect(await barriers()).toEqual([])
 })
 
+test('a space is created, gets a member, and takes pages out of the sight of others', async ({ browser, request }) => {
+  const send = async (method: string, path: string, token: string | null, data?: unknown) => {
+    const response = await request.fetch(path, { method, data, headers: token ? { authorization: `Bearer ${token}` } : {} })
+    expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true)
+    return await response.json()
+  }
+  const signedIn = async (token: string): Promise<Page> => {
+    const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4100', viewport: { width: 1280, height: 900 } })
+    await context.addInitScript((value) => localStorage.setItem('token', value), token)
+    return await context.newPage()
+  }
+  const isUsable = async (view: Page): Promise<void> => {
+    await expect.poll(() => view.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    expect(await view.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+    expect(await violations(view, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main, [role="dialog"]')).toEqual([])
+  }
+
+  const owner = await send('POST', '/api/auth/login', null, { email: 'owner@example.com', password: 'correct horse battery staple' })
+  const reader = await send('POST', '/api/auth/register', null, { email: 'space-reader@example.com', name: 'E2E Reader', password: 'correct horse battery staple' })
+  for (const [path, title] of [['plans/launch', 'Launch plan'], ['plans/launch/budget', 'Launch budget']]) {
+    await send('POST', '/api/pages', owner.token, { path, title, content: 'Text', status: 'verified' })
+  }
+
+  const admin = await signedIn(owner.token)
+  await admin.goto('/_spaces')
+  await admin.getByRole('button', { name: 'Create space' }).click()
+  const creation = admin.getByRole('dialog', { name: 'Create space' })
+  await creation.getByLabel('Name').fill('Secret plans')
+  await expect(creation.getByText('start with /secret-plans/')).toBeVisible()
+  await creation.getByLabel('Members only').check()
+  await isUsable(admin)
+  await creation.getByRole('button', { name: 'Create space' }).click()
+  await expect(admin).toHaveURL(/\/_spaces\/secret-plans$/)
+  await expect(admin.getByText('No pages in this space yet')).toBeVisible()
+
+  // The reader has the pages open while they move away.
+  const guest = await signedIn(reader.token)
+  await guest.goto('/plans/launch/budget')
+  await expect(guest.getByRole('heading', { name: 'Launch budget', level: 1 })).toBeVisible()
+  await expect(guest.getByRole('navigation').getByText('Secret plans')).toHaveCount(0)
+
+  await admin.goto('/plans/launch')
+  await admin.getByText('More actions', { exact: true }).click()
+  await admin.getByRole('button', { name: 'Move', exact: true }).click()
+  const move = admin.getByRole('dialog', { name: 'Move page' })
+  await move.getByLabel('Space').selectOption({ label: 'Secret plans' })
+  await expect(move.getByLabel('Also move the 1 page below')).toBeChecked()
+  await expect(move.getByText('can no longer read it.').first()).toBeVisible()
+  await isUsable(admin)
+  await move.getByRole('button', { name: 'Move', exact: true }).click()
+  await expect(admin).toHaveURL(/\/secret-plans\/launch$/)
+  await expect(guest.getByRole('heading', { name: 'Launch budget', level: 1 })).toHaveCount(0)
+
+  // As a member the reader gets the space at once, on a phone too.
+  await admin.goto('/_spaces/secret-plans?section=members')
+  await admin.getByLabel('Person or group').selectOption({ label: 'E2E Reader' })
+  await admin.getByRole('button', { name: 'Add member' }).click()
+  await expect(admin.getByLabel('Role of E2E Reader')).toHaveValue('viewer')
+  // The last person with full access stays, and the page says why.
+  await admin.getByLabel('Role of E2E Owner').selectOption('viewer')
+  await expect(admin.getByRole('alert')).toContainText('at least one person with full access')
+  await expect(admin.getByLabel('Role of E2E Owner')).toHaveValue('full')
+  await guest.setViewportSize({ width: 320, height: 720 })
+  await guest.goto('/_spaces')
+  await guest.getByRole('main').getByRole('link', { name: 'Secret plans' }).click()
+  await expect(guest.getByRole('main').getByRole('link', { name: 'Launch budget' })).toBeVisible()
+  await expect(guest.getByRole('button', { name: 'Settings' })).toHaveCount(0)
+  await isUsable(guest)
+
+  await admin.setViewportSize({ width: 320, height: 720 })
+  await admin.emulateMedia({ colorScheme: 'dark' })
+  for (const path of ['/_spaces', '/_spaces/secret-plans?section=members', '/_spaces/secret-plans?section=settings', '/_admin#spaces']) {
+    await admin.goto(path)
+    await expect(admin.getByRole('main').getByRole('heading', { level: path.startsWith('/_admin') ? 2 : 1 }).first()).toBeVisible()
+    await isUsable(admin)
+    await admin.evaluate(() => { document.documentElement.style.fontSize = '200%' })
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  }
+})
+
 test('an archive is previewed, imported and rolled back from the administration', async ({ page, request }) => {
   const { token } = await (await request.post('/api/auth/login', { data: { email: 'owner@example.com', password: 'correct horse battery staple' } })).json() as { token: string }
   const importedPage = async (): Promise<number> =>

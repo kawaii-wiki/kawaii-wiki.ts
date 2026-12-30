@@ -20,9 +20,10 @@ import {
   positionsAfter,
   validationError,
 } from '@kawaii-wiki/core'
-import type { BaseCell, BaseKind, BaseLifecycle, BaseRepository, BaseRowEntry } from '../repositories/bases.ts'
+import type { BaseCell, BaseKind, BaseLifecycle, BaseRepository } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { valuesByRow } from './base-query.ts'
+import { canBeRowOf, everyRow } from './base-rows.ts'
 import type { BaseChange } from './bases.ts'
 import type { AssetService } from './assets.ts'
 import type { PageService } from './pages.ts'
@@ -49,7 +50,7 @@ export interface BackedUpBase {
 
 export interface RestoredBase {
   readonly rows: number
-  /** Rows whose page is missing, or is a row of another Base. */
+  /** Rows whose page is missing, is a row of another Base, or cannot be a row of this one. */
   readonly skippedRows: number
   /** Values that do not fit the type of their property, or name a person, page or file that is not here. */
   readonly skippedValues: number
@@ -62,7 +63,8 @@ export interface BaseBackupService {
   export(pages: readonly Pick<PageRecord, 'id' | 'path'>[]): Promise<BackedUpBase[]>
   /** Replaces the Base with this id, or creates it. `pathOf` tells the path of a page by the id it had in the backup. */
   restore(principal: Principal | null, backup: BackedUpBase, pathOf: (oldId: string) => string | undefined): Promise<Result<RestoredBase, AppError>>
-  exists(id: string): Promise<boolean>
+  /** The path of the page that the Base with this id belongs to, or null when there is none. */
+  homeOf(id: string): Promise<string | null>
 }
 
 export const createBaseBackupService = ({ repository, pages, assets, users, onChange = () => undefined }: {
@@ -72,18 +74,10 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
   readonly users: () => Promise<readonly { readonly id: string }[]>
   readonly onChange?: (change: BaseChange) => void
 }): BaseBackupService => {
-  const everyRow = async (baseId: string): Promise<BaseRowEntry[]> => {
-    const rows: BaseRowEntry[] = []
-    for (;;) {
-      const batch = await repository.listRows(baseId, rows.at(-1) ?? null, 1_000)
-      rows.push(...batch)
-      if (batch.length < 1_000) return rows
-    }
-  }
-
   return {
-    async exists(id) {
-      return await repository.find(id) !== undefined
+    async homeOf(id) {
+      const base = await repository.find(id)
+      return base ? (await repository.findPages([base.pageId]))[0]?.path ?? '' : null
     },
 
     async export(exported) {
@@ -100,7 +94,7 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
           views: (await repository.listViews(base.id))
             .filter(({ pageId }) => pageId === null || paths.has(pageId))
             .map(({ id, name, type, config, pageId }) => ({ id, name, type, config: JSON.parse(config) as Json, page: pageId === null ? null : paths.get(pageId)! })),
-          rows: (await everyRow(base.id)).flatMap(({ id }) => paths.has(id) ? [{ page: paths.get(id)!, values: values.get(id) ?? {} }] : []),
+          rows: (await everyRow(repository, base.id)).flatMap(({ id }) => paths.has(id) ? [{ page: paths.get(id)!, values: values.get(id) ?? {} }] : []),
         })
       }
       return backups
@@ -165,13 +159,13 @@ export const createBaseBackupService = ({ repository, pages, assets, users, onCh
 
       const rowIds = await Promise.all(backup.rows.map(({ page }) => pageAt(page)))
       const taken = new Set((await repository.findRows(rowIds.filter((id) => id !== null))).filter(({ baseId }) => baseId !== backup.id).map(({ id }) => id))
-      const usable = backup.rows.flatMap(({ values }, index) => {
+      const usable = backup.rows.flatMap(({ page, values }, index) => {
         const id = rowIds[index]!
-        return id === null || id === home || taken.has(id) || rowIds.indexOf(id) !== index ? [] : [{ id, values }]
+        return id === null || id === home || taken.has(id) || rowIds.indexOf(id) !== index || !canBeRowOf(backup.page, page) ? [] : [{ id, values }]
       })
       // Rows that were added since the backup was made, or were in the trash then, are not taken out.
       const restoredIds = new Set(usable.map(({ id }) => id))
-      const later = existing ? (await everyRow(backup.id)).filter(({ id }) => !restoredIds.has(id) && id !== home) : []
+      const later = existing ? (await everyRow(repository, backup.id)).filter(({ id }) => !restoredIds.has(id) && id !== home) : []
       const theirValues = valuesByRow(await repository.cellsOfRows(later.map(({ id }) => id)))
       const all = [...usable, ...later.map(({ id }) => ({ id, values: theirValues.get(id) ?? {} }))]
       const places = positionsAfter(null, all.length)

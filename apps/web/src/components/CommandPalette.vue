@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { normalizePath } from '@kawaii-wiki/core'
-import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import { useListNavigation, useSearch } from '@/composables/useSearch'
 import { Api } from '@/lib/api'
 import ModalDialog from '@/components/ModalDialog.vue'
@@ -18,8 +18,8 @@ interface CommandItem {
 }
 
 const router = useRouter()
-const auth = useAuth()
 const pages = usePages()
+const spaces = useSpaces()
 const open = ref(false)
 const input = ref<HTMLInputElement | null>(null)
 const search = useSearch({ limit: 8, debounceMs: 120, scope: 'title' })
@@ -92,7 +92,7 @@ const items = computed<CommandItem[]>(() => {
   for (const page of localPages.value) pushPage(page.path, page.title, `/${page.path}`, page.icon)
 
   const normalized = normalizePath(search.q.value)
-  if (auth.canEdit && normalized && !pages.list.some((page) => page.path === normalized)) {
+  if (normalized && spaces.canEditAt(normalized) && !pages.list.some((page) => page.path === normalized)) {
     out.push({
       key: `create:${normalized}`,
       label: t('createNamedPage', { path: normalized }),
@@ -108,7 +108,7 @@ const items = computed<CommandItem[]>(() => {
   }
 
   const todayPage = pageByPath.value.get(todayNotePath.value)
-  if (todayPage || auth.canEdit) {
+  if (todayPage || spaces.canEditAt(todayNotePath.value)) {
     pushCommand({
       key: 'today-note',
       icon: todayPage?.icon || '🗓️',
@@ -128,6 +128,22 @@ const items = computed<CommandItem[]>(() => {
     })
   }
 
+  for (const space of spaces.list) {
+    if (space.createdAt === null) continue
+    pushCommand({
+      key: `space:${space.key}`,
+      icon: space.icon,
+      label: space.name,
+      detail: t('space'),
+      run: () => router.push(`/_spaces/${space.key}`),
+    })
+  }
+  pushCommand({
+    key: 'spaces',
+    label: t('spaces'),
+    detail: t('spacesHint'),
+    run: () => router.push('/_spaces'),
+  })
   pushCommand({
     key: 'events',
     label: t('events'),
@@ -164,7 +180,7 @@ const items = computed<CommandItem[]>(() => {
     detail: t('findMissingPages'),
     run: () => router.push('/_links'),
   })
-  if (auth.canEdit) {
+  if (spaces.canEditSomewhere) {
     pushCommand({
       key: 'new',
       label: t('newPage'),

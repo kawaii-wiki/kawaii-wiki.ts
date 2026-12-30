@@ -16,6 +16,7 @@ import {
   conflict,
   validationError,
   isPageStatus,
+  isPersonalPath,
 } from '@kawaii-wiki/core'
 import type { AdminRepository, AdminUserRecord } from '../repositories/admin.ts'
 import type { AuthzService } from './authz.ts'
@@ -193,19 +194,22 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       const rows = await repository.listRevisionCandidates()
       const keptByPage = new Map<string, number>()
       const deleteIds: string[] = []
+      let deletedFromPersonalSpaces = 0
       for (const row of rows) {
         const kept = keptByPage.get(row.pageId) ?? 0
         if (kept < keepLatest) {
           keptByPage.set(row.pageId, kept + 1)
           continue
         }
-        if (row.createdAt < olderThan) deleteIds.push(row.id)
+        if (row.createdAt >= olderThan) continue
+        deleteIds.push(row.id)
+        if (isPersonalPath(row.path)) deletedFromPersonalSpaces += 1
       }
 
       await repository.deleteRevisions(deleteIds)
       return ok({
         ...await repository.historyStats(),
-        deleted: deleteIds.length,
+        deleted: deleteIds.length - deletedFromPersonalSpaces,
         olderThan,
         keepLatest,
       })
@@ -300,7 +304,8 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       if (!guarded.ok) return guarded
 
       await repository.updateUserRole(userId, role)
-      if (authz) await authz.syncRoleGroup(userId, role)
+      await authz?.syncRoleGroup(userId, role)
+      await authz?.accessChanged()
       return ok(toView({ ...target, role }))
     },
 
@@ -326,6 +331,7 @@ export const createAdminService = (repository: AdminRepository, authz?: AuthzSer
       if (!guarded.ok) return guarded
       const disabledAt = Date.now()
       await repository.deactivateUser(userId, disabledAt)
+      await authz?.accessChanged()
       return ok({ ...toView(target), disabledAt, tokenInvalidBefore: disabledAt })
     },
   }

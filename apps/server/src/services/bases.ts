@@ -65,6 +65,7 @@ import {
   createBaseQueryEngine,
   valuesByRow,
 } from './base-query.ts'
+import { canBeRowOf } from './base-rows.ts'
 import type { PageAccessService } from './page-access.ts'
 import { type CsvExport, type CsvImportInput, type CsvImportResult, type ImportLookup, exportBaseCsv, importBaseCsv } from './base-csv.ts'
 import type { PageService } from './pages.ts'
@@ -977,6 +978,7 @@ export const createBaseService = ({
       if (page.lifecycle !== 'active') refuse(notFound(`No page at "${path}"`))
       if (!can(principal, 'page:update', { path: page.path })) refuse(forbidden())
       if (page.id === opened.base.pageId) refuse(validationError('The page of a Base cannot be one of its rows', 'path'))
+      if (!canBeRowOf(opened.home.path, page.path)) refuse(validationError('A Base in a personal space and its rows stay together in that space', 'path'))
       if ((await repository.findRows([page.id])).length) refuse(conflict('This page is a row of a Base already'))
       const added = await repository.addRows([{
         row: { pageId: page.id, baseId: id, position: await endPosition(id), version: 1, updatedBy: principal?.id ?? null, updatedAt: Date.now() },

@@ -85,6 +85,38 @@ describe('git sync runtime wiring', () => {
     db.$client.close()
   })
 
+  test('a public link follows neither a renamed file nor another text at its path', async () => {
+    const db = createDb(':memory:')
+    const services = createServices(db)
+    const handlers = createGitSyncHandlers({ services, bus: createEventBus(), systemPrincipal: admin, authoritative: true })
+    const write = (path: string, content: string) => handlers.upsert(path, { title: path, description: '', content }, true)
+    const share = async (path: string): Promise<string> => {
+      const shared = await services.shares.create({ path }, admin)
+      if (!shared.ok) throw new Error(shared.error.message)
+      return shared.value.token
+    }
+    const open = async (token: string): Promise<string | null> => {
+      const shared = await services.shares.resolve(token)
+      return shared.ok ? shared.value.page.content : null
+    }
+    for (const path of ['renamed', 'replaced', 'missing']) await write(path, `Text of ${path}`)
+    const [renamed, replaced, missing] = [await share('renamed'), await share('replaced'), await share('missing')]
+
+    await handlers.remove('renamed', true)
+    await services.pages.restore('renamed', admin)
+    expect(await open(renamed)).toBeNull()
+
+    // Without a rename nobody knows whether the next file is the same page. The same text says so.
+    for (const path of ['replaced', 'missing']) await handlers.remove(path)
+    expect([await open(replaced), await open(missing)]).toEqual([null, null])
+    await write('replaced', 'Not for everyone')
+    await write('missing', 'Text of missing')
+    expect([await open(replaced), await open(missing)]).toEqual([null, 'Text of missing'])
+    await write('missing', 'A later version')
+    expect(await open(missing)).toBe('A later version')
+    db.$client.close()
+  })
+
   test('a restart with Git as the source of truth keeps drafts private and leaves unchanged pages alone', async () => {
     const root = mkdtempSync(join(tmpdir(), 'kw-git-sync-'))
     const db = createDb(':memory:')
@@ -150,6 +182,36 @@ describe('git sync runtime wiring', () => {
     expect(await status()).toBe('draft')
     await handlers.upsert('docs/draft', { ...file, content: 'reviewed\n' }, true)
     expect(await status()).toBe('verified')
+    db.$client.close()
+  })
+
+  test('leaves personal and archived spaces alone, whatever the repository says', async () => {
+    const db = createDb(':memory:')
+    const services = createServices(db)
+    const user = await services.users.create({ email: 'owner@example.com', name: 'Owner', password: 'password', role: 'admin' })
+    if (!user.ok) throw new Error(user.error.message)
+    const owner = async (): Promise<Principal> => (await services.authz.principalsForUsers([user.value], []))[0]!
+    await services.settings.update(await owner(), { personalSpaces: true })
+    const personal = await services.spaces.openPersonal(await owner())
+    if (!personal.ok) throw new Error(personal.error.message)
+    const notes = `${personal.value.space.key}/notes`
+    for (const path of [notes, 'old/page', 'docs/db-only']) {
+      expect((await services.pages.create({ path, title: 'Mine', content: 'mine' }, await owner())).ok).toBe(true)
+    }
+    expect((await services.spaces.setState(await owner(), 'old', 'archived')).ok).toBe(true)
+    const events: WikiEvent[] = []
+    const bus = createEventBus()
+    bus.subscribe((event) => events.push(event))
+    const handlers = createGitSyncHandlers({ services, bus, authoritative: true })
+    const file = { title: 'From Git', description: '', content: 'from git' }
+
+    for (const path of [notes, `${personal.value.space.key}/planted`, 'old/page', 'old/planted']) await handlers.upsert(path, file, true)
+    await handlers.remove(notes)
+    await handlers.remove('old/page')
+    await handlers.reconcile?.([])
+
+    expect((await services.pages.allActive()).map(({ path, content }) => [path, content]).sort()).toEqual([['old/page', 'mine'], [notes, 'mine']])
+    expect(events).toEqual([{ type: 'page:changed', action: 'deleted', path: 'docs/db-only' }])
     db.$client.close()
   })
 

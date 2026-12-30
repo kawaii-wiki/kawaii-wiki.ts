@@ -68,6 +68,38 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 `GET /api/export/site` は、ページごとの `reviews` に承認した人の名前も含めます。`POST /api/import/site` で取り込むと、元のWikiのアドレスと一緒に `GET /api/page/review` の `external` に表示されます。書き出した元のWikiに戻した場合も含めて、ページの承認にはなりません。
 
+## スペース
+
+ロールと個人スペースの扱いは[スペース](SPACES.ja.md)で説明しています。スペースのキーは、ページのパスの先頭部分で、そのスペースのページの `spaceKey` と同じです。だれも設定していないスペースでも、パスの先頭部分をそのままキーとして使えます。
+
+| ルート | 用途 |
+| --- | --- |
+| `GET /api/spaces` | 呼び出した人が開けるスペース。`limit` と `offset` を指定できる。`state=deleted` なら、復元できる削除済みのスペース |
+| `POST /api/spaces` | `name`。任意で `key`、`description`、`icon`、`access`（`site`、`members`）、`publicSharing`、`aiPolicy`（`off`、`local`、`any`） |
+| `POST /api/spaces/personal` | 呼び出した人の個人スペース。なければ作る。任意で `name` |
+| `PUT /api/spaces/order` | 一覧の順に並べた `keys`。管理者だけ |
+| `GET`・`PATCH /api/spaces/{key}` | 1つのスペース。`PATCH` には `key` を除く `POST` の項目と `ownerId` を指定できる。`access` を `members` に変えると、同じリクエストで `publicSharing` を `true` にしない限り、公開リンクはオフになる |
+| `POST /api/spaces/{key}/archive`・`/unarchive`・`/restore`、`DELETE /api/spaces/{key}` | 状態の変更 |
+| `DELETE /api/spaces/{key}/purge` | 削除済みのスペースを、ページごと完全に削除。サイト全体に公開していないスペースでは、ファイルと、外に移ったページがそこにあったときの版も削除 |
+| `GET`・`PUT`・`DELETE /api/spaces/{key}/members` | `subjectType`（`everyone`、`group`、`user`）、`subjectId`。`PUT` には `role`（`viewer`、`editor`、`full`）も指定 |
+| `GET /api/spaces/{key}/candidates` | メンバーに追加できる人とグループ |
+| `GET /api/spaces/{key}/export` | スペースとそのページ。`format=zip` なら、ファイルも含むアーカイブ |
+| `POST /api/spaces/{key}/import` | エクスポートの `pages`（コメントの `comments` を含む）と `bases`。任意で `conflictPolicy`（`upsert`、`skip`） |
+| `GET /api/admin/personal-spaces` | 停止したアカウントの個人スペース |
+| `POST /api/admin/personal-spaces/{key}/hand-over`、`DELETE /api/admin/personal-spaces/{key}` | ページを `toPath` へ移すか、スペースを完全に削除 |
+
+`GET /api/spaces` の `key`、`pages`、`updatedAt` はこれまでと同じで、ほかの項目が加わりました。`pages` は呼び出した人が読めるページの数なので、`0` のこともあります。`role` は呼び出した人のロールです。一部のページだけを読める場合は `null` になります。開けないスペースへの応答は、存在しないスペースと同じ `404` です。フルアクセスを持つ最後の人を外そうとすると、`409` を返します。
+
+`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、下位のページの数（`subpages`）、妨げになるもの（`conflicts`、`refused`）、ほかのページにあるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`、同じスペースの中での移動も含む）、データベースの行ではなくなるページ（`endedRows`）が入ります。`links` には、リンクが書き換わるページ（`rewritten`）、新しいパスへ転送される古いパスのまま残るページ（`redirected`）、リンクが切れるページ（`broken`）が入ります。
+
+`POST /api/assets` には、ファイルを使うページの `path` を指定できます。メンバーのみのスペースと個人スペースのページには、必ず指定してください。指定すると、ファイルは最初からそのスペースのものになります。指定しない場合、どのページでもまだ使われていないファイルは、サイト全体のものとして扱われます。このアップロードには、サイトでの `asset:write` が必要です。スペースでのロールだけではできません。`GET /api/redirects` にも、同じようにサイトでの `page:update` が必要です。
+
+`GET /api/export/site` には、メンバーと設定を含む `spaces` と、`personalSpaces` が入ります。`personalSpaces` は、`personalSpaces=include` を付けて呼び出さない限り `left-out` です。`POST /api/import/site` は `spaces` を受け取り、復元したスペースと、見つからなかったメンバー（`skippedMembers`）を返します。
+
+だれが何を読めるか、編集できるかが変わると、イベントストリームに `{"type":"access:changed"}` が届きます。何が変わったかは含まれません。表示中の内容を読み込み直してください。
+
+Webhookと自動化ルールには、`space.created`、`space.updated`、`space.archived`、`space.unarchived`、`space.deleted`、`space.restored`、`space.purged` が届きます。個人スペースとそのページについては、何も届きません。
+
 ## インポートジョブ
 
 変更内容の確認と取り消しができ、バックグラウンドで動くインポートのルートは `/api/admin/migrations` 以下にあります。詳しくは [MIGRATION.ja.md](MIGRATION.ja.md#http-api) を参照してください。上の安定性方針に従います。`code`、`reason`、アイテムの `metadata` には、新しい値が加わることがあります。
@@ -80,7 +112,7 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 | ルート | 用途 |
 | --- | --- |
-| `GET /api/page/comments?path=` | 古い順のすべてのコメントと、呼び出した人ができること（`policy`） |
+| `GET /api/page/comments?path=` | 古い順のすべてのコメントと、呼び出した人ができること（`policy`）。[アーカイブしたスペース](SPACES.ja.md)のコメントは、だれも変更できない（`archived: true`） |
 | `POST /api/page/comments` | `path`、`body`。任意で、返信なら `threadId`、場所を指すなら `anchor` |
 | `PUT /api/page/comments/{id}` | `body` |
 | `POST /api/page/comments/{id}/resolve`、`/reopen` | スレッドを解決する、再開する |

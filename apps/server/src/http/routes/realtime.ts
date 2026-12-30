@@ -1,8 +1,8 @@
 import { t } from 'elysia'
-import { type Principal, requirePermission, unauthorized } from '@kawaii-wiki/core'
+import { type Principal, can, unauthorized } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import { isPublished } from '../../services/page-access.ts'
-import type { EventBus, WikiEvent } from '../../realtime/bus.ts'
+import type { BaseEvent, EventBus, PageEvent, WikiEvent } from '../../realtime/bus.ts'
 import { createCollabRuntime, createPresenceRuntime } from '../../realtime/runtime.ts'
 import type { CollabSeed } from '../../realtime/collab.ts'
 import { HttpError, unwrap } from '../errors.ts'
@@ -16,6 +16,8 @@ export interface RealtimeRoutesContext {
   readonly collab: ReturnType<typeof createCollabRuntime>
   readonly mintRealtimeTicket: (principal: Principal | null) => Promise<{ ticket: string; expiresAt: number }>
   readonly consumeRealtimeTicket: (ticket: string | null | undefined) => Promise<Principal | null>
+  /** The same person or key with the rights of now, or null when the account is deactivated. */
+  readonly renewPrincipal: (principal: Principal) => Promise<Principal | null>
 }
 
 /** y-websocket reconnects after other codes, but not after 44xx. */
@@ -23,7 +25,7 @@ export const COLLAB_REFUSED = 4403
 export const COLLAB_ROOM_GONE = 4409
 
 /** The event as this principal may see it, or null when it would reveal a hidden page. */
-const visibleEvent = async (services: Services, principal: Principal, event: WikiEvent): Promise<WikiEvent | null> => {
+const visibleEvent = async (services: Services, principal: Principal, event: PageEvent | BaseEvent): Promise<PageEvent | BaseEvent | null> => {
   // An event about a hidden row would tell that the row exists.
   if (event.type === 'base:changed') return await services.bases.canSee(principal, event.base, event.row) ? event : null
   const page = await services.pages.findAny(event.path)
@@ -45,8 +47,32 @@ export const createRealtimeRoutes = ({
   collab,
   mintRealtimeTicket,
   consumeRealtimeTicket,
-}: RealtimeRoutesContext) => (app: BaseApp) =>
-  app
+  renewPrincipal,
+}: RealtimeRoutesContext) => {
+  const canRead = async (principal: Principal | null, path: string): Promise<boolean> => {
+    const page = await services.pages.findAny(path)
+    return page
+      ? await services.pageAccess.canSee(principal, page)
+      : await services.pageAccess.canReadPath(principal, path)
+  }
+
+  const canEdit = async (principal: Principal, path: string): Promise<boolean> =>
+    (await services.pages.getByPath(path)).ok && can(principal, 'page:update', { path })
+
+  // Connections outlive a request, so somebody who loses access is sent away.
+  bus.subscribe((event) => {
+    if (event.type !== 'access:changed') return
+    void presenceRuntime.recheck(async (principal, path) => {
+      const renewed = principal && await renewPrincipal(principal)
+      return (!principal || renewed !== null) && await canRead(renewed, path)
+    }).catch(() => undefined)
+    void collab.recheck(async (principal, room) => {
+      const renewed = await renewPrincipal(principal)
+      return renewed && await canEdit(renewed, room) ? renewed : null
+    }).catch(() => undefined)
+  })
+
+  return (app: BaseApp) => app
     .post('/api/realtime/ticket', ({ principal }) => mintRealtimeTicket(principal))
     .get('/api/events', async ({ request, query, principal }) => {
       const realtimePrincipal = principal ?? await consumeRealtimeTicket(query.ticket)
@@ -56,6 +82,7 @@ export const createRealtimeRoutes = ({
       const encoder = new TextEncoder()
       let unsubscribe: (() => void) | null = null
       let pending: Promise<void> = Promise.resolve()
+      let reader = realtimePrincipal
       let heartbeat: ReturnType<typeof setInterval> | null = null
       const cleanup = () => {
         unsubscribe?.()
@@ -72,25 +99,33 @@ export const createRealtimeRoutes = ({
               cleanup()
             }
           }
-          sse(': connected\n\n')
-          unsubscribe = bus.subscribe((event) => {
-            // Events carry paths, so each reader only gets the ones they may see. The chain keeps their order.
-            pending = pending
-              .then(async () => {
-                const visible = await visibleEvent(services, realtimePrincipal, event)
-                if (visible) sse(`data: ${JSON.stringify(visible)}\n\n`)
-              })
-              .catch(() => undefined)
-          })
-          heartbeat = setInterval(() => sse(': ping\n\n'), 25000)
-          request.signal.addEventListener('abort', () => {
+          const end = () => {
             cleanup()
             try {
               controller.close()
             } catch {
               /* already closed */
             }
+          }
+          const send = async (event: WikiEvent): Promise<void> => {
+            if (event.type === 'access:changed') {
+              const renewed = await renewPrincipal(reader)
+              if (!renewed || !can(renewed, 'page:read')) return end()
+              reader = renewed
+              return sse(`data: ${JSON.stringify(event)}\n\n`)
+            }
+            // Not every change of the rules is announced, so decide by the ones of now.
+            reader = { ...reader, policy: await services.authz.policy() }
+            const visible = await visibleEvent(services, reader, event)
+            if (visible) sse(`data: ${JSON.stringify(visible)}\n\n`)
+          }
+          sse(': connected\n\n')
+          unsubscribe = bus.subscribe((event) => {
+            // Events carry paths, so each reader only gets the ones they may see. The chain keeps their order.
+            pending = pending.then(() => send(event)).catch(() => undefined)
           })
+          heartbeat = setInterval(() => sse(': ping\n\n'), 25000)
+          request.signal.addEventListener('abort', end)
         },
         cancel: cleanup,
       })
@@ -114,20 +149,15 @@ export const createRealtimeRoutes = ({
         void (async () => {
           const { path, ticket, mode } = ws.data.query
           const principal = await consumeRealtimeTicket(ticket)
-          const page = await services.pages.findAny(path)
-          const readable = page
-            ? await services.pageAccess.canSee(principal, page)
-            : await services.pageAccess.canReadPath(principal, path)
-          if (!readable) {
+          if (!await canRead(principal, path)) {
             ws.close(1008, principal ? 'Read access required' : 'Authentication required')
             return
           }
           const user = principal ? await services.users.findById(principal.id) : null
           presenceRuntime.open(ws.id, ws, path, {
             name: user?.name ?? 'Guest',
-            userId: principal?.id,
             mode,
-          })
+          }, principal)
         })().catch(() => ws.close(1011, 'Presence authentication failed'))
       },
       close(ws) {
@@ -150,8 +180,7 @@ export const createRealtimeRoutes = ({
             ws.close(1008, 'Authentication required')
             return
           }
-          const editable = (await services.pages.getByPath(room)).ok && requirePermission(principal, 'page:update', { path: room }).ok
-          if (!editable) {
+          if (!await canEdit(principal, room)) {
             ws.close(COLLAB_REFUSED, 'This page cannot be edited')
             return
           }
@@ -159,7 +188,8 @@ export const createRealtimeRoutes = ({
             const { content: text, updatedAt } = unwrap(await services.pages.getByPath(room))
             return { text, updatedAt }
           }
-          if (!await collab.open(ws.id, room, (data) => ws.raw.send(data), readPage, principal, ws.data.query.session)) {
+          const refuse = (): void => { ws.close(COLLAB_REFUSED, 'This page cannot be edited') }
+          if (!await collab.open(ws.id, room, (data) => ws.raw.send(data), readPage, principal, ws.data.query.session, refuse)) {
             ws.close(COLLAB_ROOM_GONE, 'This editing session has ended')
           }
         })().catch(() => ws.close(1011, 'Collab authentication failed'))
@@ -171,3 +201,4 @@ export const createRealtimeRoutes = ({
         collab.close(ws.id)
       },
     })
+}

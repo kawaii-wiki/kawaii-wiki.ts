@@ -61,11 +61,16 @@ const insertRows = async (tx: MysqlTx, writes: readonly BaseRowWrite[]): Promise
   await insertCells(tx, writes.flatMap(({ cells }) => cells))
 }
 
+/** Part of moving a page, and of releasing a row: the page is no longer a row. */
+export const endBaseRow = async (tx: MysqlTx, pageId: string): Promise<void> => {
+  await tx.delete(baseCells).where(eq(baseCells.rowId, pageId))
+  await tx.delete(baseRows).where(eq(baseRows.pageId, pageId))
+}
+
 /** Part of deleting a page for good: it is no longer a row, and the Bases that belong to it go. */
 export const forgetPageInBases = async (tx: MysqlTx, pageId: string): Promise<void> => {
   for (const { id } of await tx.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId))) await removeBase(tx, id)
-  await tx.delete(baseCells).where(eq(baseCells.rowId, pageId))
-  await tx.delete(baseRows).where(eq(baseRows.pageId, pageId))
+  await endBaseRow(tx, pageId)
   await tx.delete(baseViews).where(eq(baseViews.pageId, pageId))
 }
 
@@ -249,9 +254,6 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     return found.flat()
   },
   async removeRow(pageId) {
-    await db.transaction(async (tx) => {
-      await tx.delete(baseCells).where(eq(baseCells.rowId, pageId))
-      await tx.delete(baseRows).where(eq(baseRows.pageId, pageId))
-    })
+    await db.transaction((tx) => endBaseRow(tx, pageId))
   },
 })

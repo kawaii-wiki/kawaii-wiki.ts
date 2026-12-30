@@ -44,6 +44,7 @@ describe('comment service', () => {
       comments: createSqliteCommentRepository(db),
       pages: services.pages,
       access: services.pageAccess,
+      authz: services.authz,
       mentions: services.mentions,
       searchIndexer: fakeIndexer(indexed),
     })
