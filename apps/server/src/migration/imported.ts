@@ -18,7 +18,10 @@ import { sha256Hex } from './files.ts'
 import type { ItemDeps } from './items.ts'
 import type { Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
-import { historyFileOf, identityIdOf, originIdOf, parseJson, sourceTime, stableId, stableJson, type StagedPage } from './staged.ts'
+import {
+  boundToSpace, historyFileOf, identityIdOf, originIdOf, parseJson, sourceTime, stableId, stableJson, threadRootsOf,
+  type JobOptions, type StagedPage,
+} from './staged.ts'
 
 const MAX_COMMENT = 5000
 const MAX_NAME = 255
@@ -76,24 +79,15 @@ const placed = (anchor: CommentAnchor, marked: boolean, blocks: readonly Content
   return place && (place.range || !anchor.exact) ? anchorAt(place, anchor.quote) : { ...anchor, lost: true }
 }
 
-/** The comment that began the thread of each comment. A loop or a lost parent begins a thread of its own. */
-const rootsOf = (comments: readonly SourceComment[]): Map<string, SourceComment> => {
-  const byKey = new Map(comments.map((comment) => [comment.key, comment]))
-  return new Map(comments.map((comment) => {
-    const seen = new Set([comment.key])
-    let root = comment
-    for (let parent = byKey.get(root.parentKey ?? ''); parent && !seen.has(parent.key); parent = byKey.get(root.parentKey ?? '')) {
-      seen.add(parent.key)
-      root = parent
-    }
-    return [comment.key, root]
-  }))
-}
-
 export const createImportedWork = (
   run: JobRun, { content, files, target }: Pick<ItemDeps, 'content' | 'files' | 'target'>, planner: Pick<Planner, 'resolve'>,
 ): ImportedWork => {
   const source = run.job.source ?? ''
+  const { restrictedSpace } = parseJson<JobOptions>(run.job.options).target
+
+  /** The ids of what imports have noted on a page, of one kind, with the job that noted each. */
+  const notedOn = async (pageId: string, wanted: AttributionKind): Promise<Map<string, string | null>> =>
+    new Map((await content.listByPage(pageId)).flatMap(({ kind, refId, jobId }) => (kind === wanted ? [[refId, jobId] as const] : [])))
 
   const peopleOf = async (people: ReadonlyArray<SourcePerson | undefined>): Promise<(person: SourcePerson | undefined) => Person> => {
     const ids = [...new Set(people.flatMap((person) => (person?.key ? [identityIdOf(source, person.key)] : [])))]
@@ -139,15 +133,19 @@ export const createImportedWork = (
       }
       return { record, person, written: written ?? null }
     })
-    await content.addRevisions(revisions.map(({ record }) => record))
-    await content.saveAttributions(revisions.map(({ record, person, written }) => attribution('revision', record.id, page.id, person, written)))
+    // A version that was imported before and is not there any more was removed here, and stays removed.
+    const known = await notedOn(page.id, 'revision')
+    const fresh = revisions.filter(({ record }) => !known.has(record.id))
+    await content.addRevisions(fresh.map(({ record }) => record))
+    await content.saveAttributions(fresh.map(({ record, person, written }) => attribution('revision', record.id, page.id, person, written)))
   }
 
   const addAuthors = async (item: MigrationItemRecord, staged: StagedPage, page: PageRecord): Promise<void> => {
     const { provenance, times } = staged
     if (!provenance) return
     const by = await peopleOf([provenance.author, provenance.editor, provenance.owner])
-    const editor = by(provenance.editor ?? provenance.author)
+    // Nobody is named when the source does not say who wrote this version.
+    const editor = by(provenance.editor)
     const id = currentRevisionId(page.id, staged)
     const records = [attribution('revision', id, page.id, editor, times?.updatedAt ?? null)]
     if (item.action === 'create') {
@@ -171,8 +169,11 @@ export const createImportedWork = (
     const blocks = listBlocks(page.renderedHtml)
     const by = await peopleOf(comments.map(({ author }) => author))
     const idOf = ({ key }: SourceComment): string => stableId(originIdOf(source, `comment:${key}`))
-    const roots = rootsOf(comments)
-    const values = comments.map((comment, index) => {
+    const roots = threadRootsOf(comments, ({ key }) => key, ({ parentKey }) => parentKey)
+    const values: Array<{ value: TransferredComment; person: Person; written: number | null }> = []
+    for (const [index, comment] of comments.entries()) {
+      // Finding the words of a comment on a long page takes a moment, and there may be thousands.
+      await run.pause()
       const root = roots.get(comment.key) ?? comment
       const written = sourceTime(comment.createdAt, now)
       const createdAt = written ?? staged.times?.updatedAt ?? now
@@ -190,13 +191,17 @@ export const createImportedWork = (
         updatedAt,
         anchor: root === comment && comment.anchor ? placed(comment.anchor, Boolean(comment.marked), blocks) : null,
       }
-      return { value, person, written: written ?? null }
-    })
+      values.push({ value, person, written: written ?? null })
+    }
     const there = new Set((await target.commentsOf(page.id)).map(({ id }) => id))
+    // What an earlier job brought and is not there any more was deleted here. It stays deleted, with its replies.
+    const known = await notedOn(page.id, 'comment')
+    const deleted = new Set([...known].flatMap(([id, jobId]) => (jobId !== run.job.id && !there.has(id) ? [id] : [])))
+    const wanted = values.filter(({ value }) => !deleted.has(value.id) && !deleted.has(value.threadId ?? ''))
     // Noted first: a comment without this note would count as written here, and could not be rolled back.
-    await content.saveAttributions(values.filter(({ value }) => !there.has(value.id))
+    await content.saveAttributions(wanted.filter(({ value }) => !there.has(value.id))
       .map(({ value, person, written }) => attribution('comment', value.id, page.id, person, written, stateOf(value))))
-    await target.addComments(page, values.map(({ value }) => value), principal)
+    await target.addComments(page, wanted.map(({ value }) => value), principal)
   }
 
   /** What this job added to the page, and which of its comments can go. */
@@ -231,7 +236,7 @@ export const createImportedWork = (
           revision: {
             id: currentRevisionId(pageId, staged),
             action: updatedAt > createdAt || staged.revisions ? 'updated' : 'created',
-            authorId: by(provenance.editor ?? provenance.author).userId,
+            authorId: by(provenance.editor).userId,
           },
         },
       }
@@ -240,7 +245,9 @@ export const createImportedWork = (
     async add(item, page, principal, written) {
       const staged = parseJson<StagedPage>(item.data)
       // Only an administrator puts what some people may see where others can read it, and then it is written.
-      if (!written && staged.restricted && !await target.isPrivateSpace(spaceKeyOf(page.path))) return
+      // Asked again here: the space may have been opened, or the page moved, since its text was written.
+      if (staged.restricted && !await target.isPrivateSpace(spaceKeyOf(page.path))
+        && (!written || boundToSpace(restrictedSpace, staged.restricted, staged, page.path))) return
       if (written) await addAuthors(item, staged, page)
       await addHistory(item, staged, page)
       await addComments(staged, page, principal)

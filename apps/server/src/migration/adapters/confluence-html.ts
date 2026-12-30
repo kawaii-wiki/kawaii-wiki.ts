@@ -280,7 +280,8 @@ const readExport = async (context: Context): Promise<Export> => {
         name,
         node,
         author: person('author') || undefined,
-        editor: person('editor') || undefined,
+        // Without a name beside "last modified" the export does not say who wrote the text as it is now.
+        editor: person('editor') || (words(metadata).includes('modified') ? undefined : person('author') || undefined),
         ...datesOf(words(metadata)),
         comments: page ? commentCount(page.root) : 0,
         attachments,

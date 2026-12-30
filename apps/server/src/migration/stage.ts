@@ -112,7 +112,10 @@ export const cleanInventory = (inventory: MigrationInventory, redact: Redact): M
 
 type ToRecord = (item: MigrationItem, position: number) => Promise<MigrationItemRecord>
 
-const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, assetBytes: number): ToRecord => {
+/** What a job noted of the batch that was being read when it stopped. */
+type Noted = ReadonlyMap<string, MigrationItemRecord>
+
+const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, assetBytes: number, noted: Noted): ToRecord => {
   const { job, redact } = run
   const withoutSecrets = createContentRedactor(secrets)
   // A link may carry a credential, and as part of a reference it is encoded. Databases refuse the zero byte.
@@ -176,23 +179,26 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
     return { ...record, data: JSON.stringify(data) }
   }
 
-  /** What an earlier attempt read of this file, when the source still says the same of it. */
-  const loadedBefore = async (item: SourceAsset, id: string): Promise<MigrationItemRecord | null> => {
-    const known = await deps.jobs.findItem(id)
+  /**
+   * The content that an earlier attempt loaded of this file, when the source
+   * still says the same of it. Only the content: whether the file is restricted,
+   * and where it goes, is taken from what was read now.
+   */
+  const loadedBefore = async (item: SourceAsset, id: string): Promise<Uint8Array | null> => {
+    const known = noted.get(id)
     if (known?.kind !== 'asset' || known.state !== 'staged') return null
     const staged = parseJson<StagedAsset>(known.data)
     if (stableJson(withoutChecksum(staged.metadata)) !== stableJson(item.metadata ?? {})) return null
     const bytes = await deps.files.getFile(job.sourceKey, id)
-    return bytes && sha256Hex(bytes) === staged.metadata?.sha256 ? known : null
+    return bytes && sha256Hex(bytes) === staged.metadata?.sha256 ? bytes : null
   }
 
   const asset = async (item: SourceAsset, position: number, load: SourceAsset['load']): Promise<MigrationItemRecord> => {
     const record = base(item, position)
     try {
-      const earlier = await loadedBefore(item, record.id)
-      if (earlier) return earlier
       const isWhole = (bytes: Uint8Array) => item.expectedSize === undefined || bytes.byteLength === item.expectedSize
-      let bytes = await load(assetBytes)
+      const earlier = await loadedBefore(item, record.id)
+      let bytes = earlier && (!deps.strictSizes || isWhole(earlier)) ? earlier : await load(assetBytes)
       // A download that ended early is asked for once more.
       if (deps.strictSizes && !isWhole(bytes) && bytes.byteLength <= assetBytes) bytes = await load(assetBytes)
       if (bytes.byteLength > assetBytes) throw new MigrationSourceError('too-large', 'The file is too large.')
@@ -240,8 +246,30 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
   }
 }
 
+/**
+ * Takes out what was noted from `position` on: files of the batch that an
+ * interrupted attempt was reading. The batch is read again as a whole, and the
+ * source may say something else of it by now: a restriction may be new.
+ */
+const takeNoted = async (run: JobRun, deps: StageDeps, position: number): Promise<Noted> => {
+  const noted = new Map<string, MigrationItemRecord>()
+  for (let after = position - 1; ;) {
+    const items = await deps.jobs.listItems(run.job.id, {}, { after, limit: PLAN_BATCH })
+    for (const { id } of items) {
+      const item = await deps.jobs.findItem(id)
+      if (item) noted.set(id, item)
+    }
+    const last = items.at(-1)
+    if (!last) break
+    after = last.position
+  }
+  if (noted.size) await deps.jobs.removeItems(run.job.id, run.claimId, position)
+  return noted
+}
+
 const readSource = async (run: JobRun, deps: StageDeps, source: OpenedSource, assetBytes: number, start: StageCheckpoint | null): Promise<void> => {
-  const toRecord = createStager(run, deps, source.secrets, assetBytes)
+  const noted = start?.step === 'read' ? await takeNoted(run, deps, start.position) : new Map<string, MigrationItemRecord>()
+  const toRecord = createStager(run, deps, source.secrets, assetBytes, noted)
   let position = start?.step === 'read' ? start.position : 0
   if (!start) {
     await run.pause()

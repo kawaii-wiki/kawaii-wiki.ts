@@ -19,6 +19,7 @@ import type { MigrationIssue } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 import { anchoredReferencesIn, type MigrationReference, referencesIn, replaceReferences } from './references.ts'
 import {
+  boundToSpace,
   fidelityOf,
   itemIdOf,
   originIdOf,
@@ -115,10 +116,8 @@ export const createPlanner = (
   const source = job.source ?? ''
   const { pathPrefix, conflicts, defaultStatus, restrictedSpace } = parseJson<JobOptions>(job.options).target
   const isStaging = (path: string): boolean => Boolean(restrictedSpace) && spaceKeyOf(path) === restrictedSpace
-  /** Whether the job puts it into the restricted space by itself: nobody has decided about it. */
-  const goesToStaging = (item: MigrationItemRecord, restricted: boolean | undefined): boolean =>
-    Boolean(restrictedSpace && restricted)
-    && (item.included ? item.reason === STAGED_RESTRICTED || item.reason === SPACE_OPEN || item.reason === TARGET_OPEN : item.reason === 'restricted')
+  /** Held back only because some people alone may see it, and nobody has said anything else about it. */
+  const isUndecided = (item: MigrationItemRecord): boolean => !item.included && item.reason === 'restricted'
   const originOf = async (externalId: string): Promise<ContentOriginRecord | undefined> =>
     (await origins.find([originIdOf(source, externalId)]))[0]
 
@@ -229,7 +228,8 @@ export const createPlanner = (
   const contentOf = async (item: MigrationItemRecord): Promise<PageContent> => {
     const {
       metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
-      provenance: _provenance, comments: _comments, times: _times, revisions: _revisions, ...page
+      provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
+      chosenPath: _chosenPath, brought: _brought, ...page
     } = parseJson<StagedPage>(item.data)
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references)
@@ -299,12 +299,13 @@ export const createPlanner = (
     return { targetId, targetPath: target.storageNameFor(targetId, filename, mime) }
   }
 
-  const holderPathOf = async ({ pageExternalId }: StagedAsset): Promise<string | null> => {
-    const [holder] = pageExternalId ? await jobs.findItems([itemIdOf(job.id, pageExternalId)]) : []
-    return holder?.kind === 'page' ? holder.targetPath : null
+  /** The page that holds the file, when it is in this job. */
+  const holderOf = async ({ pageExternalId }: StagedAsset): Promise<MigrationItemRecord | null> => {
+    const holder = pageExternalId ? await jobs.findItem(itemIdOf(job.id, pageExternalId)) : undefined
+    return holder?.kind === 'page' ? holder : null
   }
   const folderPathFor = async (staged: StagedAsset): Promise<string> =>
-    await holderPathOf(staged) ?? ((restrictedSpace && staged.restricted ? restrictedSpace : pathPrefix) || '')
+    (await holderOf(staged))?.targetPath ?? ((restrictedSpace && staged.restricted ? restrictedSpace : pathPrefix) || '')
 
   /** The first file of this job with the same name and content, when one copy does for both. */
   const sameFile = async (item: MigrationItemRecord, staged: StagedAsset, holder: string): Promise<MigrationItemSummary | null> => {
@@ -327,8 +328,10 @@ export const createPlanner = (
     place: (item) => (item.kind === 'page' ? placePage(item) : placeAsset(item)),
 
     async decidePage(item) {
-      const { restricted } = parseJson<StagedPage>(item.data)
-      const toStaging = goesToStaging(item, restricted)
+      const staged = parseJson<StagedPage>(item.data)
+      const { restricted } = staged
+      const isBoundAt = (path: string | null): boolean => boundToSpace(restrictedSpace, restricted, staged, path)
+      const toStaging = isUndecided(item) && isBoundAt(item.targetPath)
       // An earlier import may have left it where more than administrators read. Whatever happens to it now, say so.
       const warned = async (issues: readonly MigrationIssue[]): Promise<MigrationIssue[]> => {
         const others = issues.filter(({ code }) => code !== SINCE_IMPORT.code)
@@ -353,12 +356,15 @@ export const createPlanner = (
       const known = await findPlace(item, content)
       const place = !isPage(known) || await target.accepts(known?.path ?? item.targetPath ?? '') ? known : leave(SPACE_CLOSED)
       if (!isPage(place)) return stay(place)
-      if (toStaging && place && !await target.isPrivateSpace(spaceKeyOf(place.path))) return stay(leave(TARGET_OPEN))
+      // An earlier import, or somebody here, may have put the page where others read it.
+      const spot = place?.path ?? item.targetPath ?? ''
+      const isBound = isBoundAt(spot)
+      if (isBound && !await target.isPrivateSpace(spaceKeyOf(spot))) return stay({ ...leave(TARGET_OPEN), targetPath: spot })
       const goal: MigrationItemChanges = place
         ? { action: 'update', targetId: place.id, targetPath: place.path }
         : { action: 'create', targetId: await newPageId(item) }
       return {
-        changes: { ...remarks, ...goal, reason: toStaging ? STAGED_RESTRICTED : null, message: null },
+        changes: { ...remarks, ...goal, reason: isBound ? STAGED_RESTRICTED : null, message: null },
         write: {
           existing: place,
           input: place ? content.input : { ...content.input, status: content.input.status ?? defaultStatus },
@@ -368,20 +374,23 @@ export const createPlanner = (
 
     async decideAsset(item) {
       const staged = parseJson<StagedAsset>(item.data)
-      const toStaging = goesToStaging(item, staged.restricted)
+      const holderItem = await holderOf(staged)
+      const holder = holderItem?.targetPath ?? null
+      // A file goes where its page goes, also when an administrator has put that elsewhere.
+      const isBound = boundToSpace(restrictedSpace, staged.restricted, parseJson<StagedPage>(holderItem?.data || '{}'), holder)
+      const toStaging = isUndecided(item) && isBound
       if (!item.included && !toStaging) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
       const included: MigrationItemChanges = toStaging ? { included: true } : {}
       const origin = await originOf(item.externalId)
       if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
-      const holder = await holderPathOf(staged)
-      if (toStaging && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
+      if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
       // Its page is where an earlier import put it, which more than administrators may read.
-      if (toStaging && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
-      const place = holder ?? (toStaging ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
+      if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
+      const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
       if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
       const first = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
       if (first) return { ...leave('duplicate'), targetId: first.targetId, targetPath: first.targetPath }
-      return { ...included, action: 'create', reason: toStaging ? STAGED_RESTRICTED : null, message: null, ...await newAsset(item, origin) }
+      return { ...included, action: 'create', reason: isBound ? STAGED_RESTRICTED : null, message: null, ...await newAsset(item, origin) }
     },
   }
 }

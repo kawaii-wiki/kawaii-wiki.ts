@@ -30,7 +30,7 @@ import { createPlanner } from './plan.ts'
 import { reportParts, type ReportFormat, type ReportLanguage } from './report.ts'
 import type { MigrationRunner } from './runner.ts'
 import { sourcePartsOf } from './source.ts'
-import { readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
+import { parseJson, readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 import {
   actionsOf,
@@ -437,11 +437,13 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const isTaken = path !== undefined && path !== item.targetPath
         && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
       if (isTaken) return err(conflict('Another page of this import already goes to this path'))
-      const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
+      // The path that an administrator chose is noted: it is the one way out of the space for restricted content.
+      const data = path === undefined || path === item.targetPath ? item.data : JSON.stringify({ ...parseJson<object>(item.data), chosenPath: path })
+      const changed = { ...item, data, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, target: deps.target }, job.value)
       const plan = item.kind === 'page' ? (await planner.decidePage(changed)).changes : await planner.decideAsset(changed)
-      const next = { included: changed.included, targetPath: changed.targetPath, ...plan, updatedAt: Date.now() }
+      const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
       record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })
       return ok(itemView({ ...item, ...next }))

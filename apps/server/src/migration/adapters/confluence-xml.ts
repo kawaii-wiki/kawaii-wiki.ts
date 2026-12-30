@@ -4,8 +4,9 @@ import type { ArchiveAdapter, ArchiveContext, MigrationBatch, MigrationInventory
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
+import { MAX_COMMENT_SOURCE } from '../confluence/convert.ts'
 import { contentItems, isUnsupported, namedAttachments, unreadableItem, unsupportedItem, type EmitSettings } from '../confluence/emit.ts'
-import { PAGE_TYPES, type Attachment, type PageData } from '../confluence/model.ts'
+import { MAX_COMMENTS, PAGE_TYPES, type Attachment, type PageData } from '../confluence/model.ts'
 import {
   capabilities, countFinding, countNodes, inventory, MAX_HISTORY_CHARS, MAX_VERSIONS, parseJiraUrl, parseSpaceKeys, readersFinding,
 } from '../confluence/shared.ts'
@@ -166,6 +167,26 @@ const newestVersions = (page: ExportPage, texts: Texts): ExportPage['history'] =
 
 const bodyOf = (value: string | null): PageData['body'] => (value === null ? null : { format: 'storage', value })
 
+/** All comments of one page bring at most this much text. */
+const MAX_PAGE_COMMENT_BYTES = 10 * 1024 * 1024
+
+/**
+ * The comments of a page with their texts. A text is unpacked anew for every
+ * comment that names it, and many can name the same one, so what a page may
+ * bring is counted before anything is unpacked.
+ */
+const commentsOf = (page: ExportPage, texts: Texts): NonNullable<PageData['comments']> => {
+  let left = MAX_PAGE_COMMENT_BYTES
+  return page.comments.map(({ bodyId, ...comment }, index) => {
+    const size = texts.sizeOf(bodyId)
+    // A character takes up to four bytes, and a longer comment is not converted at all.
+    if (index >= MAX_COMMENTS || size > MAX_COMMENT_SOURCE * 4 || size > left) return comment
+    left -= size
+    const value = bodyOf(texts.of(bodyId))
+    return value ? { ...comment, body: value } : comment
+  })
+}
+
 const dataOf = (
   page: ExportPage, body: string | null, settings: EmitSettings, attachments: readonly Attachment[], texts: Texts, history: boolean,
 ): PageData => ({
@@ -177,10 +198,7 @@ const dataOf = (
   updatedAt: page.updatedAt,
   version: page.version,
   labels: page.labels,
-  comments: page.comments.map(({ bodyId, ...comment }) => {
-    const value = bodyOf(texts.of(bodyId))
-    return value ? { ...comment, body: value } : comment
-  }),
+  comments: commentsOf(page, texts),
   ...(history ? {
     history: newestVersions(page, texts).map(({ bodyId, ...version }) => ({ ...version, body: bodyOf(texts.of(bodyId)) })),
   } : {}),

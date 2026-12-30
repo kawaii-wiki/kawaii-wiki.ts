@@ -9,6 +9,7 @@ import type {
 } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { migrationReference, referencesIn } from '../references.ts'
+import { threadRootsOf } from '../staged.ts'
 import type { FileLink, Link, PageEnvironment, PageTarget, PageTree, Resolver } from './context.ts'
 import { CONVERTER_VERSION, convertBody, convertComment } from './convert.ts'
 import { link, paragraph, text } from './ir.ts'
@@ -243,16 +244,8 @@ const detail = (value: string): string => value.slice(0, MAX_METADATA)
 
 /** Comments as readers count them: a reply is of the kind of the comment that began its thread. */
 const kindsOf = (comments: readonly Comment[]): Comment['kind'][] => {
-  const byId = new Map(comments.map((comment) => [comment.id, comment]))
-  return comments.map((comment) => {
-    const seen = new Set([comment.id])
-    let root = comment
-    for (let parent = byId.get(root.parentId ?? ''); parent && !seen.has(parent.id); parent = byId.get(root.parentId ?? '')) {
-      seen.add(parent.id)
-      root = parent
-    }
-    return root.kind
-  })
+  const roots = threadRootsOf(comments, ({ id }) => id, ({ parentId }) => parentId)
+  return comments.map((comment) => (roots.get(comment.id) ?? comment).kind)
 }
 
 const metadataOf = (node: ContentNode, data: PageData, settings: EmitSettings, mentions: readonly string[], markers: readonly string[]): SourcePage['metadata'] => {
@@ -353,14 +346,16 @@ const anchorOf = (
 ): Pick<SourceComment, 'anchor' | 'marked'> => {
   const marked = comment.markerRef ? markers.get(comment.markerRef) : undefined
   if (marked) return { anchor: marked, marked: true }
-  const words = comment.originalSelection?.replace(/\s+/g, ' ').trim().slice(0, 1_000)
+  // Cut first: many comments can share one very long selection.
+  const words = comment.originalSelection?.slice(0, 4_000).replace(/\s+/g, ' ').trim().slice(0, 1_000)
   return words
     ? { anchor: { blockId: '', kind: 'paragraph', quote: words, exact: words, prefix: '', suffix: '', blockText: words, position: 0, lost: false } }
     : {}
 }
 
 const commentsOf = (data: PageData, settings: EmitSettings, environment: PageEnvironment): SourceComment[] => {
-  const markers = new Map(data.body?.format === 'storage'
+  // The page is read a second time for this, so only when a comment asks for it.
+  const markers = new Map(data.body?.format === 'storage' && data.comments?.some(({ markerRef }) => markerRef)
     ? readInlineCommentMarkers(data.body.value).map(({ ref, anchor }) => [ref, anchor] as const)
     : [])
   return (data.comments ?? []).slice(0, MAX_COMMENTS).flatMap((comment): SourceComment[] => {

@@ -150,9 +150,13 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
   /** A page that is as the source has it can still lack the comments and versions that an import now reads. */
   const addToUnchanged = async (item: MigrationItemRecord): Promise<void> => {
     if (item.reason !== 'unchanged' || !item.data) return
-    const { comments, revisions } = parseJson<StagedPage>(item.data)
-    const page = comments?.length || revisions ? await target.pageById(item.targetId) : undefined
-    if (page?.lifecycle === 'active') await imported.add(item, page, principal, false)
+    const staged = parseJson<StagedPage>(item.data)
+    const { comments, revisions, brought } = staged
+    const page = !brought && (comments?.length || revisions) ? await target.pageById(item.targetId) : undefined
+    if (page?.lifecycle !== 'active') return
+    await imported.add(item, page, principal, false)
+    // A later attempt of the job would add again what somebody has deleted in the meantime.
+    await work.change(item, { data: JSON.stringify({ ...staged, brought: true }) })
   }
 
   const applyPage = async (start: MigrationItemRecord): Promise<void> => {
@@ -166,6 +170,10 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   const applyAsset = async (start: MigrationItemRecord): Promise<void> => {
     let item = start
+    // Nothing was stored yet, so where it goes is checked again: the space may have been opened since.
+    if (item.state === 'writing' && !await target.assetById(item.targetId) && !await target.trashedAssetById(item.targetId)) {
+      item = await work.change(item, { state: 'staged' })
+    }
     if (item.state === 'staged') {
       const changes = await planner.decideAsset(item)
       item = await work.change(item, changes.action === 'none' ? leaveOut(changes) : { ...changes, state: 'writing' })

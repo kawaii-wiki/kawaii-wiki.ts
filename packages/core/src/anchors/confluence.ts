@@ -3,7 +3,7 @@
  * `<ac:inline-comment-marker ac:ref="…">`, and the comment itself refers to that `ref`.
  */
 import { readBlocks, type BlockDraft, type BlockRules, type ContentBlock } from './blocks.ts'
-import { attributeOf, plainTextOf } from './markup.ts'
+import { attributeOf, plainTextOf, type PlainText } from './markup.ts'
 import { anchorAt, findAnchor, type CommentAnchor } from './resolve.ts'
 
 export interface InlineCommentMarker {
@@ -50,8 +50,15 @@ interface MarkedWords {
 
 /** The place of a position in the raw text among its characters without extra spaces. */
 const plainPosition = (origins: readonly number[], raw: number): number => {
-  const index = origins.findIndex((origin) => origin >= raw)
-  return index < 0 ? origins.length - 1 : index
+  // The origins only grow, so the first one that is far enough is found by halves.
+  let low = 0
+  let high = origins.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (origins[middle]! < raw) low = middle + 1
+    else high = middle
+  }
+  return Math.min(low, origins.length - 1)
 }
 
 export const readInlineCommentMarkers = (storage: string): InlineCommentMarker[] => {
@@ -72,11 +79,16 @@ export const readInlineCommentMarkers = (storage: string): InlineCommentMarker[]
       if (ref && block && !marked.has(ref)) marked.set(ref, { block, start: block.raw.length, end: block.raw.length })
     },
   })
+  // Once for each block: a long one can hold thousands of markers.
+  const positions = new Map(drafts.map((draft, position) => [draft, position]))
+  const read = new Map<BlockDraft, PlainText>()
   return [...marked].map(([ref, { block, start, end }]) => {
-    const { text: words, origins } = plainTextOf(block.raw)
+    const plain = read.get(block) ?? plainTextOf(block.raw)
+    read.set(block, plain)
+    const { text: words, origins } = plain
     const text = words || (block.image ?? '')
     const range = { start: plainPosition(origins, start), end: plainPosition(origins, end) }
-    const position = drafts.indexOf(block)
+    const position = positions.get(block) ?? -1
     return {
       ref,
       anchor: anchorAt({

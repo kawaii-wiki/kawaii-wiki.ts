@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
   baseCells,
@@ -145,10 +145,10 @@ export const createSqliteMigrationRepository = (db: DB): MigrationRepository => 
       db.update(migrationItems).set({ data: '', previous: null }).where(eq(migrationItems.jobId, jobId)).run()
       await synced(undefined)
     },
-    async removeItems(jobId, claimId) {
+    async removeItems(jobId, claimId, position = 0) {
       const removed = db.transaction((tx) => {
         const held = tx.select({ id: migrationJobs.id }).from(migrationJobs).where(stillLooksLike(jobId, { claimId })).get()
-        if (held) tx.delete(migrationItems).where(eq(migrationItems.jobId, jobId)).run()
+        if (held) tx.delete(migrationItems).where(and(eq(migrationItems.jobId, jobId), gte(migrationItems.position, position))).run()
         return Boolean(held)
       })
       return synced(removed)

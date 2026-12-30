@@ -85,6 +85,9 @@ export const readBlocks = (source: string, rules: BlockRules): BlockDraft[] => {
   const drafts: BlockDraft[] = []
   const open: OpenElement[] = [{ name: '', block: null, whole: false, hidden: false }]
   const current = (): OpenElement => open.at(-1)!
+  // How many elements of each name are open, so that an end without a beginning is not looked for.
+  const named = new Map<string, number>()
+  const count = (name: string, by: number): void => { named.set(name, (named.get(name) ?? 0) + by) }
 
   readMarkup(source, {
     text(text) {
@@ -96,8 +99,10 @@ export const readBlocks = (source: string, rules: BlockRules): BlockDraft[] => {
       rules.onTag?.(tag, parent.block)
       if (parent.block && separatesWords(tag.name)) parent.block.raw += '\n'
       if (tag.closing) {
-        const index = open.findLastIndex((element) => element.name === tag.name)
-        if (index > 0) open.length = index
+        const index = named.get(tag.name) ? open.findLastIndex((element) => element.name === tag.name) : -1
+        if (index > 0) {
+          for (const { name } of open.splice(index)) count(name, -1)
+        }
         if (current().block && separatesWords(tag.name)) current().block!.raw += '\n'
         return
       }
@@ -108,7 +113,10 @@ export const readBlocks = (source: string, rules: BlockRules): BlockDraft[] => {
         element.block.image ??= picture
         element.block.sources.push(attributeOf(tag.attributes, 'src') ?? '')
       }
-      if (!tag.empty) open.push(element)
+      if (!tag.empty) {
+        open.push(element)
+        count(element.name, 1)
+      }
     },
   })
   return drafts

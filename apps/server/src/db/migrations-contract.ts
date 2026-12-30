@@ -122,6 +122,9 @@ const checkItems = async (jobs: MigrationRepository): Promise<void> => {
   expect(await jobs.findItem('full-0')).toMatchObject({ data: '', previous: null, title: 'Page 0' })
   expect(await jobs.removeItems('full', 'lost')).toBe(false)
   expect(await list({})).toHaveLength(5)
+  // Only the items from the given place on, when a source is read again from there.
+  expect(await jobs.removeItems('full', 'd', 3)).toBe(true)
+  expect(await list({})).toHaveLength(3)
 }
 
 const checkLog = async (jobs: MigrationRepository): Promise<void> => {

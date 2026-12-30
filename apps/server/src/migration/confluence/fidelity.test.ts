@@ -9,12 +9,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
+import type { MigrationItemRecord, MigrationRepository } from '../../repositories/migrations.ts'
+import type { PageRecord } from '../../repositories/pages.ts'
 import { migrationAdapters } from '../adapters/index.ts'
+import { createImportedWork } from '../imported.ts'
+import type { JobRun } from '../run.ts'
 import type { MigrationJobInput } from '../service.ts'
+import { threadRootsOf } from '../staged.ts'
+import type { MigrationTarget } from '../target.ts'
 import {
   createTestProcess, createTestWiki, lastImport, PNG, run, valueOf, workOff, type ProcessOptions, type TestProcess,
 } from '../test-support.ts'
-import { CLOUD, cloudSite, EMAIL, entitiesXml, TOKEN, xmlExport } from './test-space.ts'
+import { CLOUD, cloudSite, EMAIL, entitiesXml, htmlExport, TOKEN, xmlExport } from './test-space.ts'
 
 const TIMEOUT_MS = 30_000
 const open: Array<{ db: DB; dir: string }> = []
@@ -420,4 +426,291 @@ describe('what is private', () => {
     expect(await exists(server, 'vault/docs/secret')).toBe(false)
     expect(await exists(server, 'vault/docs/secret/inside')).toBe(false)
   }, TIMEOUT_MS)
+})
+
+/** The test space with more objects in its export. */
+const withObjects = (objects: string, xml = entitiesXml()) => xml.replace('</hibernate-generic>', `${objects}</hibernate-generic>`)
+
+/** A file of the page "Inside", which only some may see because of the page above it. */
+const withSecretFile = () => xmlExport({
+  'entities.xml': withObjects(`<object class="Attachment" package="x"><id name="id">320</id><property name="title"><![CDATA[salaries.png]]></property>
+<property name="containerContent" class="Page" package="x"><id name="id">103</id></property></object>`),
+  'attachments/103/320/1': Uint8Array.from([...PNG, 1]),
+})
+const SECRET_FILE = 'attachment:103/salaries.png'
+const storedSecrets = (server: Setup) => rows(server, "SELECT folder FROM assets WHERE filename = 'salaries.png'")
+
+const openUp = async ({ wiki }: TestProcess, key: string): Promise<void> => {
+  valueOf(await wiki.services.spaces.update(wiki.admin, key, { access: 'site' }))
+}
+
+describe('what is restricted stays so when a step is repeated or decided again', () => {
+  test('a file that failed is not stored after the space was opened', async () => {
+    let fails = true
+    const server = await setup({
+      wrap: (part, name) => (name !== 'target' ? part : {
+        ...part,
+        createAsset: async (...args: Parameters<MigrationTarget['createAsset']>) => {
+          if (fails && args[0].filename === 'salaries.png') {
+            fails = false
+            return { ok: false, error: { kind: 'internal', message: 'The storage is away.' } }
+          }
+          return await (part as unknown as MigrationTarget).createAsset(...args)
+        },
+      }) as typeof part,
+    })
+    const vault = await privateSpace(server)
+    const done = await imported(server, { target: { restrictedSpace: vault } }, withSecretFile())
+    expect((await itemOf(server, done.id, SECRET_FILE)).state).toBe('failed')
+    await openUp(server, vault)
+    await run(server, done.id, 'resume')
+    expect(await itemOf(server, done.id, SECRET_FILE)).toMatchObject({ state: 'skipped', reason: 'restricted-space-open' })
+    expect(storedSecrets(server)).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('a server that stopped while it stored a file asks about the space again', async () => {
+    let stops = true
+    const server = await setup({
+      wrap: (part, name) => (name !== 'target' ? part : {
+        ...part,
+        createAsset: async (...args: Parameters<MigrationTarget['createAsset']>) => {
+          if (stops && args[0].filename === 'salaries.png') {
+            stops = false
+            throw new Error('the server stopped')
+          }
+          return await (part as unknown as MigrationTarget).createAsset(...args)
+        },
+      }) as typeof part,
+    })
+    const vault = await privateSpace(server)
+    const job = await plan(server, { target: { restrictedSpace: vault } }, withSecretFile())
+    await run(server, job.id, 'apply')
+    await openUp(server, vault)
+    server.db.$client.exec('UPDATE migration_jobs SET next_attempt_at = 0')
+    await workOff(server)
+    expect(await itemOf(server, job.id, SECRET_FILE)).toMatchObject({ state: 'skipped', reason: 'restricted-space-open' })
+    expect(storedSecrets(server)).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('leaving a file out and taking it in again keeps it bound for the space', async () => {
+    const server = await setup()
+    const vault = await privateSpace(server)
+    const job = await plan(server, { target: { restrictedSpace: vault } }, withSecretFile())
+    const { id } = await itemOf(server, job.id, SECRET_FILE)
+    valueOf(await server.service.decide(job.id, id, { included: false }, server.wiki.admin))
+    valueOf(await server.service.decide(job.id, id, { included: true }, server.wiki.admin))
+    await openUp(server, vault)
+    await run(server, job.id, 'apply')
+    expect((await itemOf(server, job.id, SECRET_FILE)).reason).toBe('restricted-space-open')
+    expect(storedSecrets(server)).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('a page that was moved into the open gets no new text, also when the write is tried again', async () => {
+    let fails = false
+    const server = await setup({
+      wrap: (part, name) => (name !== 'target' ? part : {
+        ...part,
+        updatePage: async (...args: Parameters<MigrationTarget['updatePage']>) => {
+          if (fails && args[0].path === 'vault/docs/secret') {
+            fails = false
+            return { ok: false, error: { kind: 'internal', message: 'The database is away.' } }
+          }
+          return await (part as unknown as MigrationTarget).updatePage(...args)
+        },
+      }) as typeof part,
+    })
+    const vault = await privateSpace(server)
+    await imported(server, { target: { restrictedSpace: vault } })
+    const newer = xmlExport({ 'entities.xml': entitiesXml().replace('<p>Salaries.</p>', '<p>New salary table.</p>') })
+    const job = await plan(server, { target: { restrictedSpace: vault, conflicts: 'replace' }, continues: await lastImport(server) }, newer)
+    fails = true
+    await run(server, job.id, 'apply')
+    valueOf(await server.wiki.services.pages.move('vault/docs/secret', 'docs/secret', server.wiki.admin))
+    await run(server, job.id, 'resume')
+    expect(await itemOf(server, job.id, 'page:102')).toMatchObject({ state: 'skipped', reason: 'restricted-target-open' })
+    expect((await page(server, 'docs/secret')).content).not.toContain('New salary table.')
+  }, TIMEOUT_MS)
+
+  test('a path that an administrator gives such a page is where it and its files go', async () => {
+    const server = await setup()
+    const vault = await privateSpace(server)
+    const job = await plan(server, { target: { restrictedSpace: vault } }, withSecretFile())
+    const { id } = await itemOf(server, job.id, 'page:103')
+    valueOf(await server.service.decide(job.id, id, { path: 'docs/no-longer-secret' }, server.wiki.admin))
+    await run(server, job.id, 'apply')
+    expect((await page(server, 'docs/no-longer-secret')).content).toBeTruthy()
+    expect(storedSecrets(server)).toHaveLength(1)
+    expect((await itemOf(server, job.id, SECRET_FILE)).state).toBe('applied')
+    // The other restricted page was not spoken of, and is where it was bound for.
+    expect(await exists(server, 'vault/docs/secret')).toBe(true)
+  }, TIMEOUT_MS)
+})
+
+describe('a source that changes while it is read', () => {
+  /** A Cloud site whose answers can change, and a job store that is lost once, right before a batch is noted. */
+  const interrupted = async (answers: Record<string, (url: URL) => unknown>, download?: () => Uint8Array<ArrayBuffer>) => {
+    const site = cloudSite({ answers })
+    let interrupts = true
+    const server = await setup({
+      fetcher: async (url, init) => (download && url.startsWith('https://media.example.net/')
+        ? new Response(download()) : await site.fetcher(url, init)),
+      wrap: (part, name) => (name !== 'jobs' ? part : {
+        ...part,
+        addItems: async (...args: Parameters<MigrationRepository['addItems']>) => {
+          if (interrupts && args[2].length > 1) {
+            interrupts = false
+            throw new Error('the database went away')
+          }
+          return await (part as unknown as MigrationRepository).addItems(...args)
+        },
+      }) as typeof part,
+    })
+    const { id } = valueOf(await server.service.create(
+      { adapter: 'confluence-cloud', options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL }, secrets: { token: TOKEN } }, server.wiki.admin,
+    ))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    // The file of the batch was noted on its own, before the batch.
+    expect((await itemsOf(server, id)).map(({ externalId }) => externalId)).toEqual(['attachment:101/diagram.png'])
+    const goOn = async (): Promise<void> => {
+      server.db.$client.exec('UPDATE migration_jobs SET next_attempt_at = 0')
+      await workOff(server)
+    }
+    return { server, id, goOn }
+  }
+
+  test('a restriction that is added before the reading goes on holds the file back, too', async () => {
+    let restricted = false
+    const { server, id, goOn } = await interrupted({
+      '/api/v2/pages/101/restriction-state': () => ({ state: restricted ? 'VIEW_RESTRICTED' : 'OPEN' }),
+    })
+    restricted = true
+    await goOn()
+    await run(server, id, 'apply')
+    expect(await itemOf(server, id, 'attachment:101/diagram.png')).toMatchObject({ state: 'skipped', reason: 'restricted' })
+    expect(rows(server, 'SELECT count(*) AS n FROM assets')).toEqual([{ n: 0 }])
+  }, TIMEOUT_MS)
+
+  test('a new version of a file that appears before the reading goes on is the one that arrives', async () => {
+    let version = 2
+    let bytes = Uint8Array.from(PNG)
+    const { server, id, goOn } = await interrupted({
+      '/api/v2/pages/101/attachments': () => ({
+        results: [{ id: 'att300', title: 'diagram.png', mediaType: 'image/png', fileSize: bytes.byteLength, version: { number: version }, webuiLink: '/x' }],
+        _links: {},
+      }),
+    }, () => bytes)
+    version = 3
+    bytes = Uint8Array.from([...PNG, 7])
+    await goOn()
+    await run(server, id, 'apply')
+    expect(await itemOf(server, id, 'attachment:101/diagram.png')).toMatchObject({ state: 'applied', size: bytes.byteLength })
+    expect(rows(server, 'SELECT count(*) AS n FROM migration_items GROUP BY position HAVING n > 1')).toEqual([])
+  }, TIMEOUT_MS)
+})
+
+describe('what was never published, or was deleted here', () => {
+  test('an unpublished draft is not taken for an earlier version', async () => {
+    const server = await setup()
+    const draft = `<object class="Page" package="x"><id name="id">299</id><property name="title"><![CDATA[Guide]]></property>
+<property name="originalVersion" class="Page" package="x"><id name="id">101</id></property><property name="version"><![CDATA[1]]></property>
+<property name="contentStatus"><![CDATA[draft]]></property><property name="lastModificationDate">2026-12-03 09:00:00.000</property>
+<collection name="bodyContents" class="java.util.Collection"><element class="BodyContent" package="x"><id name="id">9299</id></element></collection></object>
+<object class="BodyContent" package="x"><id name="id">9299</id><property name="body"><![CDATA[<p>Not to be read yet.</p>]]></property>
+<property name="content" class="Page" package="x"><id name="id">299</id></property><property name="bodyType">2</property></object>`
+    const job = await imported(server, {}, xmlExport({ 'entities.xml': withObjects(draft) }))
+    const versions = await history(server, 'docs/guide')
+    expect(versions.map(({ content }) => content).join('\n')).not.toContain('Not to be read yet.')
+    // The version whose number the draft carries is there.
+    expect(versions.map(({ content }) => content)).toContain('First words.')
+    expect(job.inventory?.findings.map(({ code }) => code)).toContain('drafts-skipped')
+  }, TIMEOUT_MS)
+
+  test('a later import brings back no comment and no version that somebody removed here', async () => {
+    const server = await setup()
+    await imported(server)
+    const found = await comments(server, 'docs/guide')
+    const root = found.find(({ anchor }) => anchor)!
+    const reply = found.find(({ threadId }) => threadId === root.id)!
+    const other = found.find(({ id }) => id !== root.id && id !== reply.id)!
+    valueOf(await server.wiki.services.comments.remove(reply.id, server.wiki.admin))
+    valueOf(await server.wiki.services.comments.remove(other.id, server.wiki.admin))
+    valueOf(await server.wiki.services.admin.purgeHistory(server.wiki.admin, { keepLatest: 0, olderThanDays: 1 }))
+    const left = (await comments(server, 'docs/guide')).map(({ id }) => id)
+    const versions = (await history(server, 'docs/guide')).length
+    await imported(server, { continues: await lastImport(server) })
+    expect((await comments(server, 'docs/guide')).map(({ id }) => id)).toEqual(left)
+    expect(await history(server, 'docs/guide')).toHaveLength(versions)
+  }, TIMEOUT_MS)
+
+  test('nobody is named as the writer of a text when the source does not say who changed it', async () => {
+    const server = await setup()
+    // Version three, and no word of who made it: the creator is not taken for that person.
+    const xml = entitiesXml().replace(/<property name="lastModifier" class="ConfluenceUserImpl"[^\n]*?<\/property>(?=\s*<property name="contentStatus"><!\[CDATA\[current\]\]><\/property>\s*<collection name="labellings")/, '')
+    expect(xml).not.toBe(entitiesXml())
+    await imported(server, {}, xmlExport({ 'entities.xml': xml }))
+    expect((await history(server, 'docs/guide'))[0]!.authorName ?? null).toBeNull()
+
+    const exported = await setup()
+    const job = valueOf(await exported.service.create(
+      { adapter: 'confluence-html', options: { allPagesOpen: true } }, exported.wiki.admin,
+    ))
+    valueOf(await exported.service.upload(job.id, 0, htmlExport()))
+    await run(exported, job.id, 'check')
+    await run(exported, job.id, 'prepare')
+    await run(exported, job.id, 'apply')
+    // "Created by Aoi, last modified on" names no one for the change.
+    expect((await history(exported, 'docs/guide'))[0]!.authorName ?? null).toBeNull()
+  }, TIMEOUT_MS)
+})
+
+describe('much in a small upload', () => {
+  test('many comments that name one long text bring only so much of it', async () => {
+    const server = await setup()
+    const comments_ = Array.from({ length: 100 }, (_, at) => `<object class="Comment" package="x"><id name="id">c${at}</id>
+<property name="containerContent" class="Page" package="x"><id name="id">101</id></property>
+<collection name="bodyContents" class="java.util.Collection"><element class="BodyContent" package="x"><id name="id">9999</id></element></collection></object>`).join('')
+    const long = `<object class="BodyContent" package="x"><id name="id">9999</id><property name="body"><![CDATA[<p>${'word '.repeat(30_000)}</p>]]></property><property name="bodyType">2</property></object>`
+    const job = await plan(server, {}, xmlExport({ 'entities.xml': withObjects(long + comments_) }))
+    // Ten mebibytes hold the three comments of the space and sixty-nine of these.
+    expect((await itemOf(server, job.id, 'page:101')).issues).toContainEqual(expect.objectContaining({ code: 'comments-dropped', message: expect.stringContaining(': 31') }))
+  }, TIMEOUT_MS)
+
+  test('replies that hang on replies, and loops, are sorted into threads in one pass', () => {
+    const chain = Array.from({ length: 100_000 }, (_, at) => ({ id: `${at}`, parent: at ? `${at - 1}` : undefined }))
+    const started = performance.now()
+    const roots = threadRootsOf(chain, ({ id }) => id, ({ parent }) => parent)
+    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(roots.get('99999')!.id).toBe('0')
+    const loop = threadRootsOf(
+      [{ id: 'a', parent: 'b' }, { id: 'b', parent: 'a' }, { id: 'c', parent: 'b' }, { id: 'd', parent: 'gone' }],
+      ({ id }) => id, ({ parent }) => parent,
+    )
+    // One of the two that name each other begins the thread of both.
+    expect([loop.get('a')!.id, loop.get('b')!.id, loop.get('c')!.id, loop.get('d')!.id]).toEqual(['a', 'a', 'a', 'd'])
+  })
+
+  test('the words of one comment after the other are looked for, with room for the server in between', async () => {
+    let pauses = 0
+    let added = 0
+    const work = createImportedWork(
+      { job: { id: 'job', source: 'source', options: JSON.stringify({ target: {} }) }, pause: async () => { pauses += 1 } } as unknown as JobRun,
+      {
+        content: { findIdentities: async () => [], listByPage: async () => [], saveAttributions: async () => undefined },
+        files: {},
+        target: {
+          accepts: async () => true, commentsOf: async () => [], isPrivateSpace: async () => false,
+          addComments: async (_page: unknown, values: readonly unknown[]) => { added = values.length },
+        },
+      } as unknown as Parameters<typeof createImportedWork>[1],
+      { resolve: async (texts) => [...texts] },
+    )
+    const comments_ = Array.from({ length: 5 }, (_, at) => ({ key: `${at}`, body: 'Said.' }))
+    await work.add(
+      { data: JSON.stringify({ comments: comments_ }) } as MigrationItemRecord,
+      { id: 'page', path: 'docs/page', renderedHtml: '<p>Text.</p>' } as PageRecord,
+      { id: 'u', role: 'admin' }, false,
+    )
+    expect([pauses, added]).toEqual([5, 5])
+  })
 })

@@ -34,6 +34,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 ### Fixed
 
 - Links to Confluence blog posts that name the day lead to the imported post.
+- Words of a Confluence page that stand in several elements can no longer form a
+  link to a page or file of an import.
 
 ## [1.8.0] - 2026-12-30
 

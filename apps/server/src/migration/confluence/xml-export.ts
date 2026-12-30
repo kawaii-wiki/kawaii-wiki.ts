@@ -114,6 +114,9 @@ const numberOf = (object: ExportObject, name: string): number | undefined => {
 const isHistory = (object: ExportObject): boolean =>
   object.references.has('originalVersion') || valueOf(object, 'originalVersionId') !== undefined
 
+/** Not a draft, and not deleted. */
+const isPublished = (object: ExportObject): boolean => (valueOf(object, 'contentStatus') ?? 'current') === 'current'
+
 interface RawPage {
   readonly id: string
   readonly object: ExportObject
@@ -159,6 +162,8 @@ interface Collected {
   readonly bodyOwners: Map<string, string>
   appObjects: number
   templates: number
+  /** Drafts that stand beside the earlier versions of a page. */
+  drafts: number
 }
 
 const PAGE_CLASSES: Readonly<Record<string, ContentType>> = {
@@ -170,6 +175,11 @@ const collect = (into: Collected, object: ExportObject): void => {
   const type = lookup(PAGE_CLASSES, object.class)
   if (type) {
     if (isHistory(object)) {
+      // The unpublished draft of a page stands there too, with the number of one of its versions.
+      if (!isPublished(object)) {
+        if (valueOf(object, 'contentStatus') === 'draft') into.drafts += 1
+        return
+      }
       const original = idOf(object, 'originalVersion') ?? valueOf(object, 'originalVersionId')!
       into.versions.set(original, (into.versions.get(original) ?? 0) + 1)
       const version = numberOf(object, 'version')
@@ -202,7 +212,7 @@ const collect = (into: Collected, object: ExportObject): void => {
     }
     case 'Comment': {
       const pageId = idOf(object, 'containerContent') ?? idOf(object, 'content')
-      if (!pageId || isHistory(object)) break
+      if (!pageId || isHistory(object) || !isPublished(object)) break
       into.comments.push({
         id, pageId, parentId: idOf(object, 'parent'), authorId: idOf(object, 'creator'),
         createdAt: valueOf(object, 'creationDate'), updatedAt: valueOf(object, 'lastModificationDate'),
@@ -267,7 +277,7 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     spaces: [], pages: [], comments: [], attachments: [], bodyPages: new Map(), bodyTypes: new Map(), properties: new Map(),
     labels: new Map(), labellings: [], restricted: new Set(), restrictionSets: new Set(), setOwners: new Map(),
     setEntries: new Map(), permissions: new Map(), spaceReaders: [], users: new Map(), displayNames: new Map(),
-    inactive: new Set(), versions: new Map(), history: new Map(), bodyOwners: new Map(), appObjects: 0, templates: 0,
+    inactive: new Set(), versions: new Map(), history: new Map(), bodyOwners: new Map(), appObjects: 0, templates: 0, drafts: 0,
   }
   for await (const object of readObjects(archive.stream(ENTITIES), signal)) {
     collect(into, object)
@@ -370,7 +380,7 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     }
   }).filter(({ groups, users, anonymous }) => groups.length > 0 || users > 0 || anonymous)
 
-  let drafts = 0
+  let { drafts } = into
   let trashed = 0
   const pages = new Map<string, ExportPage>()
   for (const { id, object, type } of into.pages) {

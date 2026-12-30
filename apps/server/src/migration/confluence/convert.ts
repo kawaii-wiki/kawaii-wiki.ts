@@ -64,7 +64,7 @@ export const convertBody = (body: PageBody, environment: PageEnvironment, maxByt
 }
 
 /** The longest text of a comment that is read. A comment of this wiki holds far less. */
-const MAX_COMMENT_SOURCE = 200_000
+export const MAX_COMMENT_SOURCE = 200_000
 
 /** The text of a comment, or null when it cannot be read. */
 export const convertComment = (body: PageBody, environment: PageEnvironment): string | null => {

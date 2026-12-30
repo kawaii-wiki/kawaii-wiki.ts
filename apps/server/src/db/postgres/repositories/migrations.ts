@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
 import {
   baseCells,
@@ -139,11 +139,11 @@ export const createPostgresMigrationRepository = (db: PostgresDb): MigrationRepo
     async clearItems(jobId) {
       await db.update(migrationItems).set({ data: '', previous: null }).where(eq(migrationItems.jobId, jobId))
     },
-    async removeItems(jobId, claimId) {
+    async removeItems(jobId, claimId, position = 0) {
       return db.transaction(async (tx) => {
         const [held] = await tx.select({ id: migrationJobs.id }).from(migrationJobs)
           .where(stillLooksLike(jobId, { claimId })).for('update')
-        if (held) await tx.delete(migrationItems).where(eq(migrationItems.jobId, jobId))
+        if (held) await tx.delete(migrationItems).where(and(eq(migrationItems.jobId, jobId), gte(migrationItems.position, position)))
         return Boolean(held)
       })
     },

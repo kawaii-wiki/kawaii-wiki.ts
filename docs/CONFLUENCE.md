@@ -215,7 +215,12 @@ its own: it cannot know that an account here is the person named there. Instead:
   page are in the report (`restrictedUsers`, `restrictedGroups`, `restrictedBy`).
 
 The job checks the space again when it writes. If it was opened in the meantime,
-nothing restricted goes there. A page that is not restricted never links to the
+nothing restricted goes there. That also holds when a write is tried again, and
+when an item was left out and taken in again in the preview. There is one way out
+of the space: give a restricted page a path outside it in the preview, and the
+page and its files go there, for everyone who reads that path.
+
+A page that is not restricted never links to the
 title or address in this wiki of one that is. Pages that an earlier import made
 readable and that are restricted in the source now are reported; nothing is
 changed there.
@@ -240,6 +245,8 @@ With **Also import earlier versions of pages**, each version keeps its number in
 the order, its title, text, author and time. Up to 200 versions of a page are
 read, and as much text as fits; the report says when versions are missing. The
 message of a version is not stored: the history of the wiki has no place for it.
+When the source does not say who changed a page last, as an HTML export often
+does not, nobody is named for its current version.
 
 ## Comments
 
@@ -253,7 +260,9 @@ an orphaned comment. Mentions in comments are written as text, so that nobody
 here is notified or taken for the person that is named.
 
 A later import of the same source adds comments and versions that are new. It
-does not change comments that are in the wiki already.
+does not change comments that are in the wiki already, and as long as the import
+that brought them stands, it does not bring back a comment or a version that
+somebody deleted here.
 
 A rollback removes the comments and versions that the import added. A comment that
 someone edited or answered stays, with its whole thread, and so does its page.
@@ -340,10 +349,13 @@ of inline comment marks, and the number of comments by kind.
   each merged cell once. The lists that macros make on one page hold 2,000
   entries together. A page with more than 300,000 elements, or with a text
   larger than a page may be before or after conversion, is left out with that
-  reason. A single object of an XML export may have 16 MiB.
+  reason. A single object of an XML export may have 16 MiB. The comments of one
+  page bring at most 10 MiB of text, and a comment of more than 200,000
+  characters of source is left out; the report counts what did not come.
 - **HTML and links**: nothing that runs is taken over. Only `http`, `https` and
   `mailto` addresses become links, and user names and passwords in addresses are
-  removed. Text of a page cannot pose as a link between imported pages.
+  removed. Text of a page or a comment cannot pose as a link between imported
+  pages.
 - **Connections**: only `GET`, with a rate limit and retries for `429` and server
   errors. Private addresses need the permission of an operator. The token is
   sent only to the configured site (or `api.atlassian.com` for access tokens),

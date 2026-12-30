@@ -227,8 +227,8 @@ export interface MigrationRepository {
   retryItems(jobId: string, now: number): Promise<number>
   /** Forget the staged content, keep what the report needs. */
   clearItems(jobId: string): Promise<void>
-  /** Forget all items, before the source is read from the start. */
-  removeItems(jobId: string, claimId: string): Promise<boolean>
+  /** Forget the items from `position` on, before the source is read again from there. */
+  removeItems(jobId: string, claimId: string, position?: number): Promise<boolean>
   findItem(id: string): Promise<MigrationItemRecord | undefined>
   findItems(ids: readonly string[]): Promise<MigrationItemSummary[]>
   /** Whether another page of this job goes to the path already. */
