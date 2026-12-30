@@ -153,7 +153,7 @@ describe('access rules', () => {
 
     await wiki.must('PUT', '/api/page?path=docs/a', wiki.admin.token, { content: 'The router password moved to the desk.' })
     const kept = answerOf(await conversation(wiki, wiki.admin.token, body.conversationId)).citations as Json[]
-    expect(kept.find(({ path }) => path === 'docs/a')).toMatchObject({ changed: true })
+    expect(kept.find(({ path }) => path === 'docs/a')).toMatchObject({ changed: true, excerpt: '' })
     expect(kept.find(({ path }) => path === 'docs/b')).toMatchObject({ changed: false })
   })
 

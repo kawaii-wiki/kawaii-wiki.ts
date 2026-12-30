@@ -700,15 +700,17 @@ export const createAiService = ({
         for (const { n, pageId, revisionId } of withheld ? [] : sources!.cited ?? []) {
           const page = (await look(pageId))!
           const cited = (await pageReads.listRevisions(page.id)).find((revision) => revision.id === revisionId)
+          const changed = Boolean(cited) && cited!.content !== page.content
           citations.push({
             n,
             pageId,
             path: page.path,
             title: page.title,
             revisionId,
-            excerpt: excerptOf(passageOf(page, question, undefined, DOCUMENT_CHARS), question),
+            // What the page says now would pass for the words that were used; the version is linked instead.
+            excerpt: changed ? '' : excerptOf(passageOf(page, question, undefined, DOCUMENT_CHARS), question),
             draft: !isPublished(page),
-            changed: Boolean(cited) && cited!.content !== page.content,
+            changed,
           })
         }
         messages.push({ id: record.id, role: 'assistant', content: withheld ? '' : record.content, citations, withheld })
