@@ -122,7 +122,7 @@ const verdictOf = ({ verdict, findings }: MigrationChecks): string => {
             <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.expected) }}</td>
             <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.read) }}</td>
             <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.present) }}</td>
-            <td class="break-normal py-1.5 pl-3" :class="row.status === 'short' ? 'font-semibold' : ''">{{ stateOf(row) }}</td>
+            <td class="break-keep py-1.5 pl-3 [overflow-wrap:normal]" :class="row.status === 'short' ? 'font-semibold' : ''">{{ stateOf(row) }}</td>
           </tr>
         </tbody>
       </table>
