@@ -34,6 +34,8 @@ export const toErrorResponse = (error: unknown): { status: number; body: ErrorBo
     return { status: 422, body: { error: { kind: 'validation', message } } }
   }
   if (code === 'NOT_FOUND') return { status: 404, body: { error: notFound() } }
+  // A route that reads its own body refuses it in its own words.
+  if (code === 'PARSE' && (error as { cause?: unknown }).cause instanceof HttpError) return toErrorResponse((error as { cause: HttpError }).cause)
   if (code === 'PARSE') return { status: 400, body: { error: { kind: 'validation', message: 'Request body could not be read' } } }
   return { status: 500, body: { error: internal() } }
 }

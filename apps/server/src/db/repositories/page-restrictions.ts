@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull, like } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { pageRestrictions, pageShares } from '../schema.ts'
+import { pageRestrictions, pageRevisions, pageShares, pages } from '../schema.ts'
 import { newRevision } from './spaces.ts'
 import { coversPath, type PageRestrictionRecord, type PageRestrictionRepository } from '../../repositories/page-restrictions.ts'
 
@@ -23,13 +23,24 @@ export const createSqlitePageRestrictionRepository = (db: DB): PageRestrictionRe
   async replace(path, restriction, at) {
     db.transaction((tx) => {
       tx.delete(pageRestrictions).where(eq(pageRestrictions.path, path)).run()
-      if (restriction) {
-        tx.insert(pageRestrictions).values(restriction).run()
-        endCoveredLinks(tx, restriction, at)
+      for (const record of [restriction ?? []].flat()) {
+        tx.insert(pageRestrictions).values(record).run()
+        endCoveredLinks(tx, record, at)
       }
       newRevision(tx)
     })
     await db.$syncAfterWrite?.()
+  },
+
+  async isInUse(path, scope, exceptPageId) {
+    const near = `${path}%`
+    const found = [
+      ...await db.select({ id: pages.id, path: pages.path }).from(pages).where(like(pages.path, near)).all(),
+      ...await db.selectDistinct({ id: pageRevisions.pageId, path: pageRevisions.path }).from(pageRevisions)
+        .where(like(pageRevisions.path, near)).all(),
+    ]
+    // The database compares less exactly than the paths do, so what it finds is compared again.
+    return found.some((other) => other.id !== exceptPageId && coversPath({ path, scope }, other.path))
   },
 
   async insert(restrictions, at) {

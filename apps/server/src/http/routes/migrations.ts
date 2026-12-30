@@ -66,6 +66,14 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
       unwrap(await migrations.mapIdentity(params.id, body.userId, administrator(principal))), {
       body: t.Object({ userId: t.Union([t.String({ minLength: 1, maxLength: 200 }), t.Null()]) }),
     })
+    .get('/api/admin/migration-groups', ({ query }) =>
+      migrations.groups({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
+      query: t.Object({ limit: limitSchema, offset: offsetSchema }),
+    })
+    .put('/api/admin/migration-groups/:id', async ({ params, body, principal }) =>
+      unwrap(await migrations.mapGroup(params.id, body.groupKey, administrator(principal))), {
+      body: t.Object({ groupKey: t.Union([t.String({ minLength: 1, maxLength: 200 }), t.Null()]) }),
+    })
     .get('/api/admin/migrations', ({ query }) =>
       migrations.list({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
       query: t.Object({ limit: limitSchema, offset: offsetSchema }),
@@ -80,6 +88,7 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
           conflicts: t.Optional(t.Union([t.Literal('keep'), t.Literal('replace')])),
           defaultStatus: t.Optional(pageStatusSchema),
           restrictedSpace: t.Optional(t.String({ maxLength: 200 })),
+          mapRestrictions: t.Optional(t.Boolean()),
         })),
         continues: t.Optional(t.String({ maxLength: 100 })),
         options: t.Optional(t.Record(t.String(), t.Union([t.String(), t.Boolean()]))),

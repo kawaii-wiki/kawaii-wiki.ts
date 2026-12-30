@@ -1,5 +1,6 @@
 /**
- * Buttons: a property without values that does something to its row when it is pressed.
+ * Buttons: a property without values that does something to its row when it is pressed. Automations
+ * do the same things, by themselves.
  *
  * A button does nothing that the person who presses it could not do by hand. Its settings only say what
  * to do; every permission is checked again, with the rights of that person, each time it is pressed.
@@ -41,21 +42,41 @@ export interface ButtonDependencies {
 const leadsBack = (property: BaseProperty | undefined, baseId: string): boolean =>
   property?.type === 'relation' && property.config.relation?.base === baseId
 
+/** What can be wrong with the actions, said of a button or of an automation. */
+const REFUSALS = {
+  button: (field: string) => ({
+    value: validationError('A button can only set values that are typed or chosen', field),
+    base: validationError('The Base of a button action was not found', field),
+    template: validationError('The template of a button action was not found', field),
+    link: validationError('A button can only link a new row through a relation with this Base', field),
+    gone: validationError('This button refers to something that is not there any more; change its settings', field),
+  }),
+  automation: (field: string) => ({
+    value: validationError('An automation can only set values that are typed or chosen', field),
+    base: validationError('The Base of an automation action was not found', field),
+    template: validationError('The template of an automation action was not found', field),
+    link: validationError('An automation can only link a new row through a relation with this Base', field),
+    gone: validationError('This automation refers to something that is not there any more; change its settings', field),
+  }),
+} as const
+
 /** The settings of a button, checked against what the one who makes it may see. */
 export const configureButton = async (
   { find, templates, check, refuse }: ButtonDependencies,
   principal: Principal | null, opened: OpenBase, draft: Pick<BaseProperty, 'id' | 'name' | 'type'>, input: unknown,
+  kind: keyof typeof REFUSALS = 'button',
 ): Promise<BaseProperty> => {
+  const wrong = REFUSALS[kind](draft.name)
   const parsed = parseConfig(draft, input ?? {})
   if (!parsed.ok) return refuse(parsed.error)
   const actions: ButtonAction[] = []
   for (const action of parsed.value.button!.actions) {
     if (action.type === 'set') {
       const property = opened.properties.find(({ id }) => id === action.property)
-      if (!property || !canBeSet(property)) refuse(validationError('A button can only set values that are typed or chosen', draft.name))
+      if (!property || !canBeSet(property)) refuse(wrong.value)
       if (action.token) {
         const fits = action.token === 'me' ? property!.type === 'person' : property!.type === 'date'
-        if (!fits) refuse(validationError('A button can only set values that are typed or chosen', draft.name))
+        if (!fits) refuse(wrong.value)
         actions.push(action)
         continue
       }
@@ -63,12 +84,12 @@ export const configureButton = async (
       actions.push({ ...action, value: checked!.value })
       continue
     }
-    const target = await find(principal, action.base) ?? refuse(validationError('The Base of a button action was not found', draft.name))
+    const target = await find(principal, action.base) ?? refuse(wrong.base)
     if (action.template !== undefined && !(target.canEdit && (await templates(action.base)).some(({ id }) => id === action.template))) {
-      refuse(validationError('The template of a button action was not found', draft.name))
+      refuse(wrong.template)
     }
     if (action.link !== undefined && !leadsBack(target.properties.find(({ id }) => id === action.link), opened.base.id)) {
-      refuse(validationError('A button can only link a new row through a relation with this Base', draft.name))
+      refuse(wrong.link)
     }
     actions.push(action)
   }
@@ -89,8 +110,10 @@ export interface PressedButton {
 export const planPress = async (
   { find, templates, check, refuse }: ButtonDependencies,
   principal: Principal | null, opened: OpenBase, entry: BaseRowEntry, button: BaseProperty, timeZone: string,
+  /** `me`: who "me" stands for, when it is not the one who acts. Null: nobody, and nothing is written for it. */
+  { kind = 'button', me = principal?.id ?? null }: { readonly kind?: keyof typeof REFUSALS; readonly me?: string | null } = {},
 ): Promise<PressedButton> => {
-  const gone = validationError('This button refers to something that is not there any more; change its settings', button.name)
+  const { gone } = REFUSALS[kind](button.name)
   const editsRow = can(principal, 'page:update', { path: entry.path })
   const now = Date.now()
   const values: Record<string, unknown> = {}
@@ -100,7 +123,8 @@ export const planPress = async (
       const property = opened.properties.find(({ id }) => id === action.property)
       if (!property || !canBeSet(property)) refuse(gone)
       if (!editsRow) refuse(forbidden())
-      values[property!.id] = action.token === 'me' ? [principal!.id]
+      if (action.token === 'me' && me === null) continue
+      values[property!.id] = action.token === 'me' ? [me]
         : action.token === 'today' ? { start: dayOf(now, timeZone) }
         : action.token === 'now' ? { start: wallClockOf(now, timeZone), timeZone }
         : action.value

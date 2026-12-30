@@ -18,6 +18,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/_changes', name: 'changes', component: () => import('@/views/ChangesView.vue') },
   { path: '/_reviews', name: 'reviews', component: () => import('@/views/ReviewsView.vue') },
   { path: '/_share/:token/:pageId?', name: 'shared', component: () => import('@/views/SharedPageView.vue') },
+  { path: '/_form/:token', name: 'form', component: () => import('@/views/FormView.vue') },
   { path: '/_u/:id', name: 'user-profile', component: () => import('@/views/UserProfileView.vue') },
   { path: '/_redirects', name: 'redirects', component: () => import('@/components/admin/AdminRedirectsPanel.vue'), meta: { requiresEdit: true } },
   { path: '/_templates', name: 'templates', component: () => import('@/views/PageTemplatesView.vue'), meta: { requiresEdit: true } },
@@ -41,7 +42,7 @@ export const routes: RouteRecordRaw[] = [
 
 export const createWikiRouter = () => {
   let setupNeeded: boolean | null = null
-  const anonymousAllowedRoutes = new Set(['login', 'reset-password', 'verify-email', 'setup', 'shared'])
+  const anonymousAllowedRoutes = new Set(['login', 'reset-password', 'verify-email', 'setup', 'shared', 'form'])
   const needsFirstRunSetup = async (): Promise<boolean> => {
     if (setupNeeded === false) return false
     setupNeeded = await Api.setupStatus().then((status) => status.needsSetup).catch(() => false)

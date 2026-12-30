@@ -2,13 +2,14 @@
 import type { AppError } from '../errors.ts'
 import { validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
+import { type FormConfig, parseForm, readForm } from './forms.ts'
 import { type BaseProperty, TITLE_PROPERTY } from './model.ts'
 import {
   type Aggregate, type DateInterval, type Filter, type Sort,
   DATE_INTERVALS, QUERY_LIMITS, isDateProperty, isGroupable, parseAggregates, parseFilter, parseSorts, queryable,
 } from './query.ts'
 
-export const VIEW_TYPES = ['table', 'board', 'list', 'gallery', 'calendar', 'timeline', 'chart'] as const
+export const VIEW_TYPES = ['table', 'board', 'list', 'gallery', 'calendar', 'timeline', 'chart', 'form'] as const
 export type ViewType = (typeof VIEW_TYPES)[number]
 export const isViewType = (type: string): type is ViewType => (VIEW_TYPES as readonly string[]).includes(type)
 
@@ -41,6 +42,8 @@ export interface ViewConfig {
   readonly chart?: ChartType
   /** How long the groups of a date are. */
   readonly groupDates?: DateInterval
+  /** Form: what it asks for. */
+  readonly form?: FormConfig
 }
 
 export const GROUP_LEVELS = 2
@@ -103,8 +106,11 @@ export const parseViewConfig = (input: unknown, properties: readonly BasePropert
   if (columns.includes(null)) return err(validationError('The columns name a property that does not exist', 'columns'))
   const layout = parseLayout(input, properties)
   if (!layout.ok) return layout
+  const form = input.form === undefined || input.form === null ? null : parseForm(input.form, properties)
+  if (form && !form.ok) return form
   return ok({
     ...layout.value,
+    ...(form ? { form: form.value } : {}),
     ...(filter.value ? { filter: filter.value } : {}),
     ...(sorts.value.length ? { sorts: sorts.value } : {}),
     ...(groupBy.value.length ? { groupBy: groupBy.value } : {}),
@@ -136,7 +142,8 @@ export const readViewConfig = (stored: unknown, properties: readonly BasePropert
     columns: list('columns').filter((column) => parseColumn(column, properties)),
     ...Object.fromEntries(LAYOUT_KEYS.filter((key) => fitsLayout(key, stored[key], properties)).map((key) => [key, stored[key]])),
   }, properties)
-  return parsed.ok ? parsed.value : {}
+  const config = parsed.ok ? parsed.value : {}
+  return stored.form === undefined || stored.form === null ? config : { ...config, form: readForm(stored.form, properties) }
 }
 
 /** The conditions of a filter that are about these properties, in the groups that they are in. */
@@ -206,6 +213,8 @@ export const keepUnseen = (stored: ViewConfig, sent: ViewConfig, unseen: Readonl
     // Relations cannot group rows, place them or cover them, and nothing else is kept from a reader.
     ...(sent.groupBy ? { groupBy: sent.groupBy } : {}),
     ...layoutOf(sent),
+    // A form asks for nothing that could be kept from whoever edits it.
+    ...(sent.form ? { form: sent.form } : {}),
     ...(aggregates.length ? { aggregates } : {}),
     ...(columns.length ? { columns } : {}),
   }

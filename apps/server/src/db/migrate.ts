@@ -786,6 +786,53 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     );
     CREATE INDEX IF NOT EXISTS base_templates_base_idx ON base_templates(base_id);
 
+    CREATE TABLE IF NOT EXISTS base_forms (
+      view_id         TEXT PRIMARY KEY,
+      base_id         TEXT NOT NULL,
+      token           TEXT NOT NULL UNIQUE,
+      audience        TEXT NOT NULL,
+      owner_id        TEXT NOT NULL,
+      approved        TEXT NOT NULL,
+      submissions     INTEGER NOT NULL,
+      max_submissions INTEGER NOT NULL,
+      created_at      INTEGER NOT NULL,
+      updated_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS base_forms_base_idx ON base_forms(base_id);
+
+    CREATE TABLE IF NOT EXISTS base_automations (
+      id         TEXT PRIMARY KEY,
+      base_id    TEXT NOT NULL,
+      name       TEXT NOT NULL,
+      enabled    INTEGER NOT NULL,
+      config     TEXT NOT NULL,
+      owner_id   TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS base_automations_base_idx ON base_automations(base_id);
+
+    CREATE TABLE IF NOT EXISTS base_automation_runs (
+      id              TEXT PRIMARY KEY,
+      automation_id   TEXT NOT NULL,
+      base_id         TEXT NOT NULL,
+      row_id          TEXT NOT NULL,
+      actor_id        TEXT,
+      origin_id       TEXT NOT NULL,
+      chain           TEXT NOT NULL,
+      status          TEXT NOT NULL,
+      attempts        INTEGER NOT NULL,
+      done            INTEGER NOT NULL,
+      next_attempt_at INTEGER,
+      error_kind      TEXT,
+      error           TEXT,
+      created_at      INTEGER NOT NULL,
+      updated_at      INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS base_automation_runs_base_idx ON base_automation_runs(base_id, created_at);
+    CREATE INDEX IF NOT EXISTS base_automation_runs_due_idx ON base_automation_runs(next_attempt_at);
+    CREATE INDEX IF NOT EXISTS base_automation_runs_origin_idx ON base_automation_runs(origin_id);
+
     CREATE TABLE IF NOT EXISTS search_outbox (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
       page_id         TEXT NOT NULL,
@@ -996,6 +1043,17 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
       name        TEXT NOT NULL,
       deactivated INTEGER NOT NULL,
       user_id     TEXT,
+      mapped_by   TEXT,
+      mapped_at   INTEGER,
+      created_at  INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS external_groups (
+      id          TEXT PRIMARY KEY,
+      site        TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      group_key   TEXT,
       mapped_by   TEXT,
       mapped_at   INTEGER,
       created_at  INTEGER NOT NULL

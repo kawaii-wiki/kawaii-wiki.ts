@@ -280,4 +280,30 @@ export const checkImportedContent = async (database: DatabaseAdapter, dir: strin
   await importAll({ continues: await lastImport(server) })
   expect(await written()).toEqual(fromSource)
   expect((await people()).total).toBe(known)
+
+  await checkImportedGroups(wiki)
+}
+
+/** The groups that permissions of a source name, and the group of this wiki that each one is connected to. */
+const checkImportedGroups = async ({ database, services, admin }: Awaited<ReturnType<typeof createTestWiki>>): Promise<void> => {
+  const content = database.importedContent
+  const [wikiGroup] = valueOf(await services.authz.listGroups(admin)).filter(({ key }) => key !== 'guests')
+  const group = (id: string, name: string) =>
+    ({ id, site: 'confluence-xml', externalId: id, name, groupKey: null, mappedBy: null, mappedAt: null, createdAt: 1 })
+  const before = await content.countGroups()
+  await content.saveGroups([group('contract-b', 'aaa-b'), group('contract-a', 'aaa-a')])
+  expect(await content.countGroups()).toBe(before + 2)
+  expect((await content.listGroups(2, 0)).map(({ id, groupName }) => [id, groupName])).toEqual([['contract-a', null], ['contract-b', null]])
+
+  await content.mapGroup('contract-a', wikiGroup!.key, admin.id, 5)
+  // A later read that does not know the name keeps it, and the connection stays.
+  await content.saveGroups([group('contract-a', '')])
+  expect(await content.findGroups(['contract-a', 'nothing']))
+    .toEqual([{ ...group('contract-a', 'aaa-a'), groupKey: wikiGroup!.key, mappedBy: admin.id, mappedAt: 5 }])
+  expect((await content.listGroups(1, 0))[0]!.groupName).toBe(wikiGroup!.name)
+  await content.saveGroups([group('contract-a', 'aaa-0')])
+  expect((await content.findGroups(['contract-a']))[0]!.name).toBe('aaa-0')
+
+  await content.mapGroup('contract-a', null, admin.id, 6)
+  expect((await content.findGroups(['contract-a']))[0]).toMatchObject({ groupKey: null, mappedBy: null, mappedAt: null })
 }

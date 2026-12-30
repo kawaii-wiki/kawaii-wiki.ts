@@ -92,6 +92,8 @@ export type {
   PressedRow,
   PropertyChange,
 } from './services/bases.ts'
+export type { FormClosed, FormPublication, FormQuestion, FormToFill } from './services/base-forms.ts'
+export type { AutomationRunView, AutomationView } from './services/base-automations.ts'
 export type {
   MigrationAdapterView,
   MigrationImportedView,
@@ -101,6 +103,6 @@ export type {
   MigrationJobView,
   MigrationLogView,
 } from './migration/views.ts'
-export type { MigrationIdentityList } from './migration/service.ts'
+export type { MigrationGroupList, MigrationIdentityList } from './migration/service.ts'
 export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
 export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'

@@ -1,5 +1,6 @@
 /** What every driver must do for Bases. Called from each driver's own test file. */
 import { expect } from 'bun:test'
+import type { BaseFlowRepository } from '../repositories/base-flows.ts'
 import { type BaseCell, type BaseLink, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError } from '../repositories/bases.ts'
 import type { PageRecord, PageRevisionRecord, PageWriteRepository } from '../repositories/pages.ts'
 
@@ -29,7 +30,7 @@ const rowWrite = (pageId: string, position: string, cells: readonly BaseCell[] =
 const current = { id: 'base', schemaVersion: 1 }
 const sorted = (cells: readonly BaseCell[]): string[] => cells.map(({ rowId, propertyId, value }) => `${rowId} ${propertyId} ${value}`).sort()
 
-export const checkBaseRepository = async (bases: BaseRepository, pages: PageWriteRepository): Promise<void> => {
+export const checkBaseRepository = async (bases: BaseRepository, pages: PageWriteRepository, flows: BaseFlowRepository): Promise<void> => {
   const addPage = async (id: string, asRow?: BaseRowWrite): Promise<void> => {
     const page = pageOf(id, `fish/${id}`)
     await pages.create(page, revisionOf(page), asRow)
@@ -169,14 +170,14 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect(await bases.cellsOfRows(['carp'])).toEqual([])
   expect(await pages.findById('carp')).toBeDefined()
 
-  await checkLinks(bases, pages)
+  await checkLinks(bases, pages, flows)
 }
 
 const link = (propertyId: string, rowId: string, targetId: string): BaseLink => ({ propertyId, rowId, targetId })
 const linksOf = (links: readonly BaseLink[]): string[] => links.map(({ propertyId, rowId, targetId }) => `${propertyId} ${rowId} ${targetId}`).sort()
 
 /** The links of relations: made with rows, turned round or taken away with their properties and rows. */
-const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository): Promise<void> => {
+const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository, flows: BaseFlowRepository): Promise<void> => {
   const addPage = async (id: string, asRow?: BaseRowWrite): Promise<void> => {
     const page = pageOf(id, `linked/${id}`)
     await pages.create(page, revisionOf(page), asRow)
@@ -212,7 +213,13 @@ const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository): Pr
   // Written again, as from a backup, a Base keeps what other Bases link to.
   const settings = { baseId: 'right', locked: true, defaultTemplate: 'first' }
   const templates = [{ id: 'first', baseId: 'right', name: 'First', title: 'New', content: '', cells: '{}', position: 'a', createdAt: 1, updatedAt: 1 }]
+  // Writing a Base again closes its forms: which ones are open is no part of a backup.
+  await flows.saveForm({
+    viewId: 'asked', baseId: 'right', token: 'asked', audience: 'public', ownerId: 'ana', approved: 'digest',
+    submissions: 0, maxSubmissions: 1, createdAt: 1, updatedAt: 1,
+  })
   await bases.replace((await bases.find('right'))!, await bases.listProperties('right'), await bases.listViews('right'), [write('x', 'right'), write('y', 'right')], { settings, templates })
+  expect(await flows.findForm('asked')).toBeUndefined()
   expect(await all()).toEqual(['likes a x', 'likes b x'])
   expect(await bases.findSettings('right')).toEqual(settings)
   expect(await bases.listTemplates('right')).toEqual(templates)

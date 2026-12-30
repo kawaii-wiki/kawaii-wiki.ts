@@ -5,7 +5,7 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
-## [1.12.0] - 2026-12-30
+## [1.14.0] - 2026-12-30
 
 ### Added
 
@@ -21,6 +21,46 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - An import job now fails after its attempts when a file of its source never
   arrives, instead of trying forever because other files beside it had arrived.
+
+## [1.13.0] - 2026-12-30
+
+### Added
+
+- A Confluence import can carry page restrictions over, when the job asks for it.
+  Who may view or edit a page in the source becomes a page restriction here that
+  names the accounts and groups that an administrator has connected. It is set
+  before the page is written, only tightens on later imports, and a rollback
+  takes it back unless it was changed or still protects something.
+- Groups that the permissions of a source name are listed under Import jobs,
+  where an administrator can connect each one to a group. Nothing is matched by
+  name.
+- API: `target.mapRestrictions` for import jobs and
+  `/api/admin/migration-groups`.
+
+## [1.12.0] - 2026-12-30
+
+### Added
+
+- Bases: a form view. Someone who may edit the Base opens it for the signed-in
+  people who can see it, or for anyone with its link, and each answer becomes a
+  row with the rights of that person. Forms are rate limited, close after a set
+  number of answers, check where an answer is sent from, and take files only
+  from signed-in people. A form closes when a property that it asks changes its
+  type, when a public form would show a new choice, and when its Base is
+  restored.
+- Bases: automations that set values, add rows or tell the webhooks of the site
+  when a row is added or changed. They act with the rights of the person who
+  saved them last, stop at loops, retry, and are in the audit log.
+- API: `/api/base-views/:viewId/form`, `/api/forms/:token` and
+  `/api/bases/:id/automations`, the webhook event `base.automation.notify`, and
+  automations in site and space exports.
+
+### Changed
+
+- The `base_forms`, `base_automations` and `base_automation_runs` tables are
+  added when the server starts.
+- A restored or imported automation is switched off unless the same one is
+  there already.
 
 ## [1.11.0] - 2026-12-30
 

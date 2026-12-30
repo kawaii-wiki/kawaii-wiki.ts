@@ -47,6 +47,7 @@ import {
   isAtOrBelow,
   restrictionRecord,
   restrictionsNeededAt,
+  type PageRestrictionRecord,
   type PageRestrictionRepository,
 } from '../repositories/page-restrictions.ts'
 import type { AuthzService } from './authz.ts'
@@ -141,6 +142,17 @@ export interface RestrictionService {
    * having been moved by the wiki, such as a file that Git has renamed.
    */
   keep(fromPath: string, toPath: string): Promise<void>
+  /** What stands at exactly this path, for an import that sets restrictions by its source. */
+  standingAt(path: string): Promise<PageRestrictionRecord[]>
+  /** Everything that holds at this path, from above too. */
+  holdingAt(path: string): Promise<PageRestrictionRecord[]>
+  /**
+   * Put these in the place of what stands at the path. Only for an import: it
+   * decides by its source, only tightens, and takes back what it set itself.
+   */
+  place(path: string, restrictions: readonly PageRestrictionRecord[]): Promise<void>
+  /** Whether a page or a version of one is left where a restriction of this scope at this path holds. */
+  isInUse(path: string, scope: RestrictionScope, exceptPageId?: string): Promise<boolean>
   /** The restrictions on the paths that `includes` names. */
   backup(includes: (path: string) => boolean): Promise<RestrictionBackup[]>
   /**
@@ -434,6 +446,23 @@ export const createRestrictionService = ({
       const now = Date.now()
       await repository.insert(needed.map((restriction) => restrictionRecord(restriction, null, now)), now)
       await authz.accessChanged()
+    },
+
+    async standingAt(path) {
+      return (await repository.list()).filter((restriction) => restriction.path === path)
+    },
+
+    async holdingAt(path) {
+      return (await repository.list()).filter((restriction) => coversPath(restriction, path))
+    },
+
+    async place(path, restrictions) {
+      await repository.replace(path, restrictions, Date.now())
+      await authz.accessChanged()
+    },
+
+    async isInUse(path, scope, exceptPageId) {
+      return await repository.isInUse(path, scope, exceptPageId)
     },
 
     async backup(includes) {

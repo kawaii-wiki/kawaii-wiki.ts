@@ -735,7 +735,7 @@ describe('much in a small upload', () => {
           addComments: async (_page: unknown, values: readonly unknown[]) => { added = values.length },
         },
       } as unknown as Parameters<typeof createImportedWork>[1],
-      { resolve: async (texts) => [...texts] },
+      { resolve: async (texts) => [...texts], mapsRestrictions: false, accessOf: async () => ({ kind: 'open' }) },
     )
     const comments_ = Array.from({ length: 5 }, (_, at) => ({ key: `${at}`, body: 'Said.' }))
     await work.add(

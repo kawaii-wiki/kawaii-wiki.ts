@@ -2,11 +2,11 @@
  * The first half of a job: find out what is in the source, read it into the
  * staging space, and plan the changes. Neither the source nor the wiki changes.
  */
-import type { ExternalIdentityRecord, ImportedContentRepository } from '../repositories/imported-content.ts'
+import type { ExternalGroupRecord, ExternalIdentityRecord, ImportedContentRepository } from '../repositories/imported-content.ts'
 import type { ContentOriginRepository, MigrationItemRecord, MigrationRepository } from '../repositories/migrations.ts'
 import type {
-  MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourcePage, SourcePerson, SourceRevision,
-  SourceUnsupported,
+  MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourcePage, SourcePerson, SourcePrincipal,
+  SourceRevision, SourceUnsupported,
 } from './adapter.ts'
 import { createContentRedactor, type MigrationSecrets, type Redact } from './credentials.ts'
 import { MigrationSourceError } from './errors.ts'
@@ -44,7 +44,7 @@ export interface StageDeps {
   readonly jobs: MigrationRepository
   readonly files: MigrationFiles
   readonly limits: MigrationLimits
-  readonly content: Pick<ImportedContentRepository, 'saveIdentities'>
+  readonly content: Pick<ImportedContentRepository, 'saveIdentities' | 'saveGroups'>
   readonly origins: Pick<ContentOriginRepository, 'listBySource'>
   /** A file over a connection that is not of the size the source says was cut off on the way. */
   readonly strictSizes: boolean
@@ -60,6 +60,29 @@ const timesOf = (page: SourcePage, now: number): StagedPage['times'] => {
 const peopleOf = ({ provenance, history = [], comments = [] }: SourcePage): SourcePerson[] =>
   [provenance?.author, provenance?.editor, provenance?.owner, ...history.map(({ author }) => author), ...comments.map(({ author }) => author)]
     .flatMap((person) => (person?.key ? [person] : []))
+
+/** Whom the permissions of a page name, so that an administrator can connect them. */
+const principalsOf = ({ restrictions = [], spaceReaders = [] }: SourcePage): SourcePrincipal[] =>
+  [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders].filter(({ key }) => key)
+
+const groupsOf = (principals: readonly SourcePrincipal[], source: string, now: number): ExternalGroupRecord[] => {
+  const found = new Map<string, ExternalGroupRecord>()
+  for (const { kind, key, name = '' } of principals) {
+    if (kind !== 'group') continue
+    const id = identityIdOf(source, key)
+    found.set(id, {
+      id,
+      site: siteOf(source),
+      externalId: key.slice(0, MAX_PERSON),
+      name: found.get(id)?.name || name.slice(0, MAX_PERSON),
+      groupKey: null,
+      mappedBy: null,
+      mappedAt: null,
+      createdAt: now,
+    })
+  }
+  return [...found.values()]
+}
 
 const identitiesOf = (people: readonly SourcePerson[], source: string, now: number): ExternalIdentityRecord[] => {
   const found = new Map<string, ExternalIdentityRecord>()
@@ -159,7 +182,10 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
   const page = async (item: SourcePage, position: number): Promise<MigrationItemRecord> => {
     const { kind: _kind, externalId: _id, title, url: _url, issues = [], history = [], ...staged } = item
     // Who wrote it, what was said about it and where it stands do not change what the page says.
-    const { path: _path, metadata: _metadata, restricted: _restricted, parent: _parent, provenance: _provenance, comments: _comments, ...hashed } = staged
+    const {
+      path: _path, metadata: _metadata, restricted: _restricted, parent: _parent, provenance: _provenance, comments: _comments,
+      restrictions: _restrictions, spaceReaders: _spaceReaders, ...hashed
+    } = staged
     const size = Buffer.byteLength(staged.content)
     const shortened: MigrationIssue[] = title.trim().length > MAX_TITLE
       ? [{ severity: 'lossy', code: 'title-shortened', message: `The title was cut off: ${title}`.slice(0, MAX_MESSAGE) }]
@@ -172,7 +198,10 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
       ...base({ ...item, issues: [...shortened, ...cut, ...issues] }, position), size, sourceHash: sha256Hex(stableJson({ ...hashed, title })),
     }
     if (size > deps.limits.pageBytes) return failed(record, 'too-large', 'The text of the page is too large.')
-    await deps.content.saveIdentities(identitiesOf(peopleOf(item), job.source ?? '', now))
+    const principals = principalsOf(item)
+    const users = principals.filter(({ kind }) => kind === 'user')
+    await deps.content.saveIdentities(identitiesOf([...peopleOf(item), ...users], job.source ?? '', now))
+    await deps.content.saveGroups(groupsOf(principals, job.source ?? '', now))
     if (revisions.length) await deps.files.putFile(job.sourceKey, historyFileOf(record.id), new TextEncoder().encode(JSON.stringify(revisions)))
     const times = timesOf(item, now)
     const data: StagedPage = { ...staged, ...(times ? { times } : {}), ...(revisions.length ? { revisions: revisions.length } : {}) }
@@ -316,14 +345,20 @@ const placeItem = async (
   await run.changeItem(item.id, await planner.place(item))
 }
 
-const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: 'place' | 'plan', from: number): Promise<void> => {
+/** Forgets the place of a page that no administrator chose. */
+const unplaceItem = async (run: JobRun, item: MigrationItemRecord): Promise<void> => {
+  if (item.kind === 'page' && !parseJson<StagedPage>(item.data).chosenPath) await run.changeItem(item.id, { targetPath: null })
+}
+
+const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: 'unplace' | 'place' | 'plan', from: number): Promise<void> => {
   for (let after = from; ;) {
     const items = await deps.jobs.listItems(run.job.id, { states: ['staged'] }, { after, limit: PLAN_BATCH })
     for (const { id, kind } of items) {
       await run.pause()
       const item = await deps.jobs.findItem(id)
       if (!item) continue
-      if (step === 'place') await placeItem(run, deps, planner, item)
+      if (step === 'unplace') await unplaceItem(run, item)
+      else if (step === 'place') await placeItem(run, deps, planner, item)
       else await run.changeItem(id, kind === 'page' ? (await planner.decidePage(item)).changes : await planner.decideAsset(item))
     }
     const last = items.at(-1)
@@ -358,7 +393,8 @@ export const stageJob = async (
 ): Promise<void> => {
   const start = run.job.checkpoint ? parseJson<StageCheckpoint>(run.job.checkpoint) : null
   if (!start || start.step === 'read') await readSource(run, deps, await openSource(), assetBytes, start)
+  if (start?.step === 'unplace') await planItems(run, deps, planner, 'unplace', start.after)
   if (start?.step !== 'plan') await planItems(run, deps, planner, 'place', start?.step === 'place' ? start.after : -1)
   await planItems(run, deps, planner, 'plan', start?.step === 'plan' ? start.after : -1)
-  if (start?.step !== 'plan') await noteGone(run, deps)
+  if (start?.step !== 'plan' && start?.step !== 'unplace') await noteGone(run, deps)
 }

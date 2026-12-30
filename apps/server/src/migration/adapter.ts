@@ -83,6 +83,28 @@ export interface SourcePerson {
   readonly deactivated?: boolean
 }
 
+/**
+ * Somebody whom a permission of the source names. They count here only once an
+ * administrator has connected them to an account or a group of this wiki.
+ */
+export interface SourcePrincipal {
+  readonly kind: 'user' | 'group'
+  /** The account id of a person, as in `SourcePerson`; the id of a group, or else its name. */
+  readonly key: string
+  readonly name?: string
+  readonly deactivated?: boolean
+}
+
+/** What one page or folder of the source restricts. */
+export interface SourceRestriction {
+  /** The item of this source that has it, when it is a page. */
+  readonly externalId?: string
+  /** Only these view it and what is below it. Left out: not limited. */
+  readonly view?: readonly SourcePrincipal[]
+  /** Only these change it. It counts for that item alone. */
+  readonly edit?: readonly SourcePrincipal[]
+}
+
 /** Who wrote a page and when, as far as the source says. Dates are ISO 8601. */
 export interface SourceProvenance {
   readonly createdAt?: string
@@ -151,6 +173,14 @@ export interface SourcePage extends SourceItem {
   readonly pinned?: boolean
   /** Reviews from an export of this wiki. */
   readonly reviews?: readonly unknown[]
+  /**
+   * Every restriction that holds for this page, those from above first and its
+   * own last. Left out when one of them cannot be known: then nothing is
+   * mapped, and `restricted` decides alone. Empty when nothing is restricted.
+   */
+  readonly restrictions?: readonly SourceRestriction[]
+  /** Who views the whole space, on its home page and only for the report: space permissions are not carried over. */
+  readonly spaceReaders?: readonly SourcePrincipal[]
 }
 
 export interface SourceAsset extends SourceItem {
