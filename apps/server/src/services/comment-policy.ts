@@ -18,6 +18,10 @@ export interface CommentPolicyView {
 const PREFIX = 'kawaii-wiki-comments-'
 const GROUP_PREFIX = `${PREFIX}group-`
 
+/** The group that the labels of a page give its comments to, when one does. */
+export const commentGroupOf = (labels: readonly string[]): string | null =>
+  labels.find((label) => label.startsWith(GROUP_PREFIX))?.slice(GROUP_PREFIX.length).trim() || null
+
 const modeOf = (labels: readonly string[], groupKey: string | null): CommentAccessMode => {
   if (labels.includes(COMMENTS_OFF_LABEL)) return 'off'
   if (labels.includes(`${PREFIX}read-only`)) return 'read-only'
@@ -41,7 +45,7 @@ export const commentPolicyFor = (
   { readable, archived }: { readonly readable: boolean; readonly archived: boolean },
 ): CommentPolicyView => {
   const labels = parseJsonStringArray(page.labels)
-  const groupKey = labels.find((label) => label.startsWith(GROUP_PREFIX))?.slice(GROUP_PREFIX.length).trim() || null
+  const groupKey = commentGroupOf(labels)
   const mode = modeOf(labels, groupKey)
   return {
     mode,

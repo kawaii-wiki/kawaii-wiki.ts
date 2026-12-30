@@ -32,7 +32,7 @@ describe.skipIf(!testMysqlUrl)('mysql database adapter', () => {
     bus.close()
 
     await adapter.realtimeTicketRepo.insert({ ticket: 't', userId: 'u', expiresAt: 1, createdAt: 0 })
-    expect(await adapter.realtimeTicketRepo.consume('t')).toEqual({ userId: 'u', expiresAt: 1 })
+    expect(await adapter.realtimeTicketRepo.consume('t')).toEqual({ userId: 'u', expiresAt: 1, createdAt: 0 })
     expect(await adapter.realtimeTicketRepo.consume('t')).toBeUndefined() // single-use
     await adapter.auditLogRepo.record(
       { action: 'test', userId: null, path: null, data: '{}', createdAt: 1 },

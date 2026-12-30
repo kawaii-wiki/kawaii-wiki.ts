@@ -4,6 +4,11 @@
  */
 export const en = [
   // Accounts and signing in
+  'Invalid username or password',
+  'Single sign-on failed',
+  'Your email domain is not allowed for this sign-in method',
+  'An administrator has to link this sign-in to your existing account',
+  'The directory could not be reached',
   'Account is deactivated',
   'An account with that email already exists',
   'Cannot deactivate the last active admin',
@@ -103,6 +108,12 @@ export const en = [
   'Unknown preference key: {setting}',
 
   // Administration
+  'This sign-in is already linked to another account',
+  'Link request not found',
+  'A directory sync is already running',
+  'The directory returned no users, so nothing was changed',
+  'Two directory entries have the same unique attribute, so nothing was changed',
+  'The sync would deactivate {count} accounts, more than the limit of {limit}, so nothing was changed',
   'API key name is required',
   'API key name must be 100 characters or fewer',
   'An API key needs the page:read scope',

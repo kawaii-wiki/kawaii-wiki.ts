@@ -9,12 +9,14 @@ export interface RealtimeTicketRecord {
   readonly ticket: string
   readonly userId: string
   readonly expiresAt: number
+  /** When the session that asked for the ticket was signed in. */
   readonly createdAt: number
 }
 
 export interface ConsumedRealtimeTicket {
   readonly userId: string
   readonly expiresAt: number
+  readonly createdAt: number
 }
 
 export interface RealtimeTicketRepository {

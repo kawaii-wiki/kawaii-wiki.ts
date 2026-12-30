@@ -117,6 +117,9 @@ OIDC supports `OIDC_ENABLED`, `OIDC_PROVIDER_ID`, `OIDC_PROVIDER_LABEL`,
 `OIDC_DEFAULT_ROLE`. Repeat them as `OIDC_1_*`, `OIDC_2_*`, or use the JSON
 array `KAWAII_WIKI_OIDC_PROVIDERS`.
 
+SAML, LDAP and SCIM are set with `SAML_*`, `LDAP_*` and `SCIM_*` variables. See
+[SAML, LDAP and SCIM](ENTERPRISE_AUTH.md).
+
 Who can read and edit the pages of a space, and whether people can have a personal
 space, is set in the interface and not with variables. See [Spaces](SPACES.md).
 

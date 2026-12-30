@@ -28,7 +28,7 @@ const renderDefault = (value: unknown): string => {
 }
 
 /**
- * Columns that name a page, a file or a link, and must be compared as SQLite and
+ * Columns that name a page, a file, a link or a person, and must be compared as SQLite and
  * PostgreSQL compare them. The usual collation of MySQL takes é for e, か for が
  * and A for a, so a lookup found a page under spellings that the access rules,
  * which compare characters, were never asked about.
@@ -56,6 +56,14 @@ const EXACT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   email_verifications: ['token'],
   spaces: ['key'],
   space_members: ['space_key', 'subject_id'],
+  // Names and identifiers from identity providers, and the groups they are mapped to.
+  groups: ['key'],
+  auth_accounts: ['provider', 'provider_subject'],
+  identity_exchanges: ['key'],
+  membership_claims: ['source', 'user_id', 'group_key'],
+  scim_users: ['user_name_key', 'user_name', 'external_id'],
+  scim_groups: ['group_key', 'display_key', 'external_id'],
+  identity_link_requests: ['request_key', 'provider', 'provider_subject'],
 }
 
 /**
