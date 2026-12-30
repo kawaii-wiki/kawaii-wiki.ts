@@ -20,7 +20,7 @@ const shown = computed(() => orderedColumns(properties.value, props.state.config
 const canEdit = computed(() => props.state.canEditView.value)
 const labelOf = (key: string | null): string => property.value ? groupText(property.value, key, props.state.references.value) : ''
 const colorOf = (key: string | null): string | undefined => property.value?.config.options?.find(({ id }) => id === key)?.color
-const filled = (row: BaseRowView): BaseProperty[] => shown.value.filter((item) => valueLabel(item, valueIn(row, item), props.state.references.value) !== '')
+const filled = (row: BaseRowView): BaseProperty[] => shown.value.filter((item) => row.errors?.[item.id] || valueLabel(item, valueIn(row, item), props.state.references.value) !== '')
 
 const dragged = ref<{ row: BaseRowView; from: string | null } | null>(null)
 const over = ref<string | null | undefined>(undefined)
@@ -83,7 +83,7 @@ const add = async (key: string | null): Promise<void> => {
           <dl v-if="filled(row).length" class="mt-1 grid gap-1 text-sm">
             <div v-for="item in filled(row)" :key="item.id" class="flex min-w-0 gap-2">
               <dt class="max-w-[40%] shrink-0 truncate text-[var(--c-text-muted)]">{{ item.name }}</dt>
-              <dd class="min-w-0"><BaseValue :property="item" :value="valueIn(row, item)" :references="state.references.value" links wrap /></dd>
+              <dd class="min-w-0"><BaseValue :property="item" :value="valueIn(row, item)" :references="state.references.value" :error="row.errors?.[item.id]" links wrap /></dd>
             </div>
           </dl>
         </li>

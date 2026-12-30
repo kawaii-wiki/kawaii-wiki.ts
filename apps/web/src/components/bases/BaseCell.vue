@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** A value that can be edited in place: in a table, on a card, and in the properties of a page. */
 import { computed, ref } from 'vue'
-import { type BaseProperty, type Json, isEditableType } from '@kawaii-wiki/core'
+import { type BaseProperty, type FormulaErrorCode, type Json, isEditableType } from '@kawaii-wiki/core'
 import type { BaseReferences } from '@/lib/api'
 import { type SaveValue, valueLabel } from '@/lib/bases'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
@@ -21,13 +21,16 @@ const props = defineProps<{
   wrap?: boolean
   tabindex?: number
   save: SaveValue
+  /** Why a formula or a rollup has no value here. */
+  error?: FormulaErrorCode
 }>()
 const { t } = useI18n()
 
 const button = ref<HTMLElement | null>(null)
 const input = ref<InstanceType<typeof BaseValueInput> | null>(null)
 const editing = ref(false)
-const canEdit = computed(() => props.editable && isEditableType(props.property.type))
+// A relation is chosen like a value, though it is not kept in the cell.
+const canEdit = computed(() => props.editable && (isEditableType(props.property.type) || props.property.type === 'relation'))
 const label = computed(() => {
   const value = valueLabel(props.property, props.value, props.references)
   return t('baseEditCell', { property: props.property.name, row: props.rowTitle, value: value || t('baseEmptyValue') })
@@ -64,7 +67,7 @@ const finish = (): void => {
     <BaseValue :property="property" :value="value" :references="references" :wrap="wrap" />
   </button>
   <div v-else class="min-h-8 min-w-0 px-2 py-1.5">
-    <BaseValue :property="property" :value="value" :references="references" :wrap="wrap" links />
+    <BaseValue :property="property" :value="value" :references="references" :wrap="wrap" :error="error" links />
   </div>
   <AnchoredPanel v-if="editing" :anchor="button" :label="property.name" @close="leave">
     <BaseValueInput ref="input" :base-id="baseId" :property="property" :value="value" :references="references" :path="rowPath" :save="save" @close="finish" />

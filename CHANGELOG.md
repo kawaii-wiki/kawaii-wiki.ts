@@ -35,6 +35,46 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - Links to Confluence blog posts that name the day lead to the imported post.
 
+## [1.7.0] - 2026-12-30
+
+### Added
+
+- Bases: relation, formula and rollup properties. Relations link rows of one Base
+  to rows of another, one-way or two-way. Formulas are read and run by an
+  interpreter of their own, with checks and suggestions while they are written.
+  Rollups count, total and list what a relation links to. See `docs/BASES.md`.
+- Computed values are worked out for each reader from the rows that this reader
+  may see, so hidden rows do not show in values, filters, order, groups, totals,
+  CSV files or events. The API reports cells without a value in `errors`.
+- A relation is listed only for readers who can see the Base it leads to, so
+  that the other side of a two-way relation does not tell the name of a closed
+  Base. Saving a view keeps what it says about the relations that the saver is
+  not shown.
+- A mapping of Notion property types, rollup calculations and formulas for a
+  later import (`@kawaii-wiki/core`).
+
+### Changed
+
+- The `base_links` table is added when the server starts.
+- `base:changed` events are also sent for Bases that link to the one that
+  changed, and name the row for new, adopted and released rows too.
+
+### Fixed
+
+- Totals of a Base view gave 0 for numbers below 0.000001.
+
+## [1.6.3] - 2026-12-30
+
+### Security
+
+- On MySQL and MariaDB, paths were compared without regard to accents, capitals
+  and the Japanese voicing marks, while the access rules compare characters.
+  Somebody with the editor role could make a public link to a page that a page
+  rule keeps from them, or to one in a members-only space, by writing its path as
+  `téam/a`. SQLite, libSQL, and PostgreSQL are not affected. Upgrade to this
+  release: it changes these columns when it starts, and links made with another
+  spelling no longer open. It can take a while on a large wiki.
+
 ## [1.6.2] - 2026-12-30
 
 ### Security

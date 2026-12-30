@@ -1,6 +1,6 @@
 {
   "name": "@kawaii-wiki/core",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "license": "0BSD",
   "private": true,
   "type": "module",

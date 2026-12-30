@@ -4,7 +4,7 @@
  * Only one cell is a tab stop, so the keyboard gets past a long table in one step.
  */
 import { computed, nextTick, ref } from 'vue'
-import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor, isEditableType } from '@kawaii-wiki/core'
+import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor, isEditableType, queryable } from '@kawaii-wiki/core'
 import type { BaseReferences, BaseRowGroup, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { aggregateLabels, aggregateText, groupText, orderedColumns, titleProperty, typeLabel, valueForGroup, valueIn } from '@/lib/bases'
@@ -65,7 +65,7 @@ const isStop = (row: string, column: number): boolean =>
   active.value && props.state.findRow(active.value.row) ? active.value.row === row && active.value.column === column : row === firstRow.value && column === 0
 
 /** A cell that only shows a value has nothing in it to focus, so its box takes the focus itself. */
-const hasControl = (row: BaseRowView, property: BaseProperty): boolean => row.canEdit && isEditableType(property.type)
+const hasControl = (row: BaseRowView, property: BaseProperty): boolean => row.canEdit && (isEditableType(property.type) || property.type === 'relation')
 const onKeydown = (event: KeyboardEvent): void => {
   const target = event.target as HTMLElement
   const cell = target.closest<HTMLElement>('[data-column]')
@@ -253,7 +253,7 @@ const setTotal = (id: string, name: string): void => {
               >
                 <BaseCell
                   :base-id="state.base.value!.id" :property="column.property" :value="valueIn(row, column.property)" :references="state.references.value"
-                  :row-title="row.title" :row-path="row.path" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" :save="(value, expected, names) => save(row, column.property, value, expected, names)"
+                  :row-title="row.title" :row-path="row.path" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" :save="(value, expected, names) => save(row, column.property, value, expected, names)" :error="row.errors?.[column.property.id]"
                 />
               </td>
               <td class="text-center">
@@ -286,7 +286,7 @@ const setTotal = (id: string, name: string): void => {
               <span class="block truncate" :class="totalOf(column.property.id) ? '' : 'base-total-empty'">{{ totalOf(column.property.id) ? totalText(column.property, state.answer.value.aggregates) : t('baseTotal') }}</span>
               <select class="absolute inset-0 h-full w-full cursor-pointer opacity-0" :value="totalOf(column.property.id)?.function ?? ''" :aria-label="t('baseTotalOf', { name: column.property.name })" @change="setTotal(column.property.id, ($event.target as HTMLSelectElement).value)">
                 <option value="">{{ t('baseNoTotal') }}</option>
-                <option v-for="name in aggregatesFor(column.property.type)" :key="name" :value="name">{{ t(aggregateLabels[name]) }}</option>
+                <option v-for="name in aggregatesFor(queryable(column.property).type)" :key="name" :value="name">{{ t(aggregateLabels[name]) }}</option>
               </select>
             </label>
           </td>
