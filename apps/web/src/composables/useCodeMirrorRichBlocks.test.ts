@@ -11,9 +11,23 @@ const SKETCH = '![Idea](/assets/1-idea.excalidraw.png "kw:excalidraw v=1")'
 const DRAWN = '![Idea](/assets/2-drawn.excalidraw.png "kw:excalidraw v=1")'
 const TWICE = `## Before\n\n${SKETCH}\n\n## After\n\n${SKETCH}\n`
 
+const views: EditorView[] = []
+const editorWith = (source: string): EditorView => {
+  const view = new EditorView({ state: EditorState.create({ doc: source }), parent: document.body })
+  views.push(view)
+  return view
+}
+
+// A view that stays alive measures later, when the page of the test is gone.
+afterEach(() => {
+  for (const view of views.splice(0)) view.destroy()
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+})
+
 /** Opens the dialog for the sketch on whose line the cursor stands. */
 const edit = (source: string, cursor: number) => {
-  const view = new EditorView({ state: EditorState.create({ doc: source }), parent: document.body })
+  const view = editorWith(source)
   let rich!: ReturnType<typeof useCodeMirrorRichBlocks>
   mount(defineComponent({
     setup() {
@@ -31,8 +45,6 @@ const edit = (source: string, cursor: number) => {
 }
 
 describe('a diagram that is changed from the source', () => {
-  afterEach(() => { document.body.innerHTML = '' })
-
   test('is the one at the cursor, also when another says the same', () => {
     const { view, save } = edit(TWICE, TWICE.lastIndexOf(SKETCH) + 3)
     save()
@@ -56,10 +68,8 @@ describe('a diagram that is changed from the source', () => {
 })
 
 describe('synced blocks from the source', () => {
-  afterEach(() => { document.body.innerHTML = '' })
-
   const open = (source: string, cursor: number) => {
-    const view = new EditorView({ state: EditorState.create({ doc: source }), parent: document.body })
+    const view = editorWith(source)
     let rich!: ReturnType<typeof useCodeMirrorRichBlocks>
     mount(defineComponent({
       setup() {
