@@ -311,8 +311,8 @@ test('computed types are not converted, and a preview of a change says nothing a
 test('the work of formulas is bounded, and a few queries compute at a time', async () => {
   const { db, services, projects, projectOf, id } = await setup()
   const repository = createDatabaseRepositories(db).bases
-  const small = (computeLimits: ComputeLimits) => createBaseService({
-    repository, pages: services.pages, access: services.pageAccess, assets: services.assets, users: async () => [], timeZone: () => 'UTC', computeLimits,
+  const small = (computeLimits: ComputeLimits, queryLimits: { milliseconds?: number } = {}) => createBaseService({
+    repository, pages: services.pages, access: services.pageAccess, assets: services.assets, users: async () => [], timeZone: () => 'UTC', computeLimits, queryLimits,
   })
   const hours = await id(projects.id, 'Hours')
   const sorted = { sorts: [{ property: hours, direction: 'asc' }] }
@@ -328,6 +328,11 @@ test('the work of formulas is bounded, and a few queries compute at a time', asy
     expect(Object.values(rows[0]!.errors!)).toContain('limit')
     expect(value(await bases.row(editor, projects.id, projectOf.alpha.id)).row.values).toMatchObject({ [await id(projects.id, 'Budget')]: 50 })
   }
+
+  // A request that has run too long stops too.
+  const slow = small({}, { milliseconds: -1 })
+  expect(await failure(slow.query(editor, projects.id, sorted))).toStartWith('validation: This Base is too large')
+  expect(await failure(slow.exportCsv(editor, projects.id, {}))).toStartWith('validation: This Base is too large')
 
   const busy = small({ running: 1, waiting: 0 })
   const answers = await Promise.all([busy.query(editor, projects.id, sorted), busy.query(editor, projects.id, sorted)])

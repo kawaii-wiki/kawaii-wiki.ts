@@ -182,9 +182,10 @@ export const createApp = ({
       if (!isPersonal) audit(logger, action, { userId: actorId, path: row?.path ?? home, baseId, ...(row ? { rowId: row.id } : {}), ...data })
       if (action === 'base.export') return
       // With a row, only those who may see its page hear of it. The rows of an import are reported one by one.
-      // Bases that link to this one may show something else now.
+      // Bases that link to this one may show something else now. Of a personal space they only hear with a row to name,
+      // which only its owner receives.
       if (action !== 'base.import') {
-        for (const base of [baseId, ...related]) bus.emit({ type: 'base:changed', base, ...(row ? { row: row.id } : {}) })
+        for (const base of [baseId, ...(row || !isPersonal ? related : [])]) bus.emit({ type: 'base:changed', base, ...(row ? { row: row.id } : {}) })
       }
       if (isPersonal) return
       // Webhooks and automation rules hear of it too. A row is a page, so rules find it like any other.
