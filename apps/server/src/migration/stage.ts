@@ -161,7 +161,7 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
     const shortened: MigrationIssue[] = title.trim().length > MAX_TITLE
       ? [{ severity: 'lossy', code: 'title-shortened', message: `The title was cut off: ${title}`.slice(0, MAX_MESSAGE) }]
       : []
-    const revisions = historyWithin(history)
+    const revisions = historyWithin(history).map((revision) => ({ ...revision, title: revision.title.slice(0, MAX_TITLE).toWellFormed() }))
     const cut: MigrationIssue[] = revisions.length < history.length
       ? [{ severity: 'lossy', code: 'history-cut', message: `Only the newest ${revisions.length} of ${history.length} earlier versions fit.` }]
       : []

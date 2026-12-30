@@ -1,6 +1,8 @@
 /** What every driver must do for import jobs. Called from each driver's own test files. */
 import { expect } from 'bun:test'
 import type { DatabaseAdapter } from '../http/database-adapter.ts'
+import { migrationAdapters } from '../migration/adapters/index.ts'
+import { xmlExport } from '../migration/confluence/test-space.ts'
 import { createTestProcess, createTestWiki, lastImport, PNG, run, stageArchive, valueOf, workOff, zipOf } from '../migration/test-support.ts'
 import type {
   ContentOriginRecord, ContentOriginRepository, MigrationItemRecord, MigrationJobRecord, MigrationRepository,
@@ -223,4 +225,56 @@ export const checkMigrationJobs = async (database: DatabaseAdapter, dir: string)
   expect((await kept('page')).map(({ path, reason, message }) => [path, reason, message]))
     .toEqual([['guide', 'in-use', 'comment'], ['row', 'in-use', 'base'], ['table', 'in-use', 'base']])
   expect(await Promise.all(['home', 'guide', 'old'].map(contentOf))).toEqual([null, '# Guide\n', 'As it was'])
+}
+
+/** A Confluence import with its people, earlier versions and comments: stored, connected to an account, and taken back. */
+export const checkImportedContent = async (database: DatabaseAdapter, dir: string): Promise<void> => {
+  const wiki = await createTestWiki(database, dir)
+  const { services, admin } = wiki
+  const server = createTestProcess(wiki, { adapters: migrationAdapters })
+  const account = valueOf(await services.users.create({ email: 'ren@example.com', name: 'Ren Here', password: 'a long enough password', role: 'editor' }))
+  const input = { adapter: 'confluence-xml', options: { history: true } }
+  const importAll = async (more: { continues?: string } = {}): Promise<string> => {
+    const { id } = await stageArchive(server, xmlExport(), { ...input, ...more })
+    expect((await run(server, id, 'apply')).status).toBe('done')
+    return id
+  }
+  const written = async () => ({
+    versions: valueOf(await services.pages.history('docs/guide')).map(({ authorId, authorName }) => [authorId, authorName]),
+    comments: valueOf(await services.comments.list('docs/guide')).map(({ authorId, authorName }) => `${authorId} ${authorName}`).sort(),
+  })
+  const fromSource = {
+    versions: [[null, 'Ren'], [null, 'Ren'], [null, 'Aoi']],
+    comments: ['null Aoi', 'null Aoi', 'null Ren'],
+  }
+
+  const first = await importAll()
+  expect(await written()).toEqual(fromSource)
+  const people = async () => (await server.service.identities({ limit: 10, offset: 0 }))
+  const { total, identities } = await people()
+  expect(total).toBe(2)
+  expect(identities.map(({ name, deactivated, userId }) => [name, deactivated, userId])).toEqual([['Aoi', false, null], ['Ren', true, null]])
+  const ren = identities[1]!
+  expect(ren.contributions).toBeGreaterThan(0)
+
+  valueOf(await server.service.mapIdentity(ren.id, account.id, admin))
+  expect((await people()).identities[1]).toMatchObject({ userId: account.id, userName: 'Ren Here' })
+  expect(await written()).toEqual({
+    versions: [[account.id, 'Ren Here'], [account.id, 'Ren Here'], [null, 'Aoi']],
+    comments: [`${account.id} Ren Here`, 'null Aoi', 'null Aoi'].sort(),
+  })
+  valueOf(await server.service.mapIdentity(ren.id, null, admin))
+  expect(await written()).toEqual(fromSource)
+
+  const page = valueOf(await services.pages.getByPath('docs/guide'))
+  expect((await run(server, first, 'rollBack')).status).toBe('done')
+  expect((await services.pages.getByPath('docs/guide')).ok).toBe(false)
+  expect(await database.importedContent.listByPage(page.id)).toEqual([])
+
+  // The names stay after a rollback. A newer version of one export then adds nobody and nothing twice.
+  await importAll()
+  const known = (await people()).total
+  await importAll({ continues: await lastImport(server) })
+  expect(await written()).toEqual(fromSource)
+  expect((await people()).total).toBe(known)
 }

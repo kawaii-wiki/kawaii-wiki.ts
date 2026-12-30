@@ -21,6 +21,7 @@ import type { JobRun } from './run.ts'
 import { historyFileOf, identityIdOf, originIdOf, parseJson, sourceTime, stableId, stableJson, type StagedPage } from './staged.ts'
 
 const MAX_COMMENT = 5000
+const MAX_NAME = 255
 
 /** The account and the name that stand for a person of the source. */
 interface Person {
@@ -99,7 +100,8 @@ export const createImportedWork = (
     const known = new Map((await content.findIdentities(ids)).map((identity) => [identity.id, identity]))
     return (person) => {
       const identity = person?.key ? known.get(identityIdOf(source, person.key)) : undefined
-      return { identityId: identity?.id ?? null, authorName: identity?.name || person?.name || null, userId: identity?.userId ?? null }
+      const authorName = (identity?.name || person?.name || '').slice(0, MAX_NAME).toWellFormed() || null
+      return { identityId: identity?.id ?? null, authorName, userId: identity?.userId ?? null }
     }
   }
 

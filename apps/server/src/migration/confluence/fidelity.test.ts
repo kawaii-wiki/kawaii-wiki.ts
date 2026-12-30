@@ -171,6 +171,35 @@ describe('files', () => {
     expect(rows(staged, "SELECT folder FROM assets WHERE filename LIKE 'salaries%'")).toEqual([{ folder: expect.stringMatching(/^vault(\/|$)/) }])
   }, TIMEOUT_MS)
 
+  test('a download that ends early is asked for once more, and never stored short', async () => {
+    const downloadOf = async (cut: (nth: number) => boolean) => {
+      const site = cloudSite()
+      let asked = 0
+      const fetcher: typeof site.fetcher = async (address, init) => {
+        const answer = await site.fetcher(address, init)
+        // The bytes come from the address that the download was redirected to.
+        if (!address.startsWith('https://media.example.net/') || !cut(++asked)) return answer
+        return new Response((await answer.arrayBuffer()).slice(0, 4), { status: 200, headers: answer.headers })
+      }
+      const server = await setup({ fetcher })
+      const { id } = valueOf(await server.service.create({
+        adapter: 'confluence-cloud', options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL }, secrets: { token: TOKEN },
+      }, server.wiki.admin))
+      await run(server, id, 'check')
+      await run(server, id, 'prepare')
+      const file = (await itemsOf(server, id)).find((item) => item.kind === 'asset')!
+      return { asked: () => asked, file }
+    }
+
+    const once = await downloadOf((nth) => nth === 1)
+    expect(once.file).toMatchObject({ state: 'staged', size: PNG.byteLength })
+    expect(once.asked()).toBe(2)
+
+    const always = await downloadOf(() => true)
+    expect(always.file).toMatchObject({ state: 'failed', reason: 'size-mismatch' })
+    expect(always.asked()).toBe(2)
+  }, TIMEOUT_MS)
+
   test('a file that a process has read is not read again when another goes on', async () => {
     const downloads: string[] = []
     const site = cloudSite()
