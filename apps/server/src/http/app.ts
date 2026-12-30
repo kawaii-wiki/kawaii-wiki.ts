@@ -14,6 +14,7 @@ import {
   unauthorized,
 } from '@kawaii-wiki/core'
 import type { Env } from '../env.ts'
+import type { LdapConnector } from '../services/identity/ldap-client.ts'
 import type { MailSender } from '../services/index.ts'
 import { createCollabRuntime, createPresenceRuntime } from '../realtime/runtime.ts'
 import { createAssetStorage, type AssetStorage } from '../storage/assets.ts'
@@ -56,6 +57,9 @@ import { createAuthRoutes } from './routes/auth.ts'
 import { type BaseFlowRoutesContext, createBaseFlowRoutes } from './routes/base-flows.ts'
 import { type BaseRoutesContext, createBaseRoutes } from './routes/bases.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
+import { createIdentityRoutes } from './routes/identity.ts'
+import { createScimRoutes } from './routes/scim.ts'
+import { createSsoRoutes } from './routes/sso.ts'
 import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
 import { createCommentRoutes } from './routes/comments.ts'
@@ -86,6 +90,8 @@ export interface AppDeps {
   readonly searchIndexer?: SearchIndexer
   readonly elasticsearchHealth?: () => Promise<ElasticsearchHealth>
   readonly mailSender?: MailSender
+  /** How LDAP directories are reached, in place of the network. */
+  readonly ldapConnector?: LdapConnector
   readonly webhookFetcher?: WebhookFetcher
   readonly webhookResolver?: WebhookHostnameResolver
   /**
@@ -114,6 +120,7 @@ const PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS = 120
 const COMMENT_RATE_LIMIT_ATTEMPTS = 10
 /** A shared page asks for itself and then for each of its pictures. */
 const SHARE_RATE_LIMITS = { read: 600, write: 30 } as const
+const SSO_RATE_LIMIT_ATTEMPTS = 100
 /** Each can keep the server busy for seconds. The web app asks again after changes, so queries come often. */
 const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240, button: 120 } as const
 /** `read` and `submit` are per visitor and form, `total` is what one form takes from everyone together. */
@@ -121,6 +128,9 @@ const FORM_RATE_LIMITS = { read: 60, submit: 5, total: 30 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
 const REALTIME_TICKET_TTL_MS = 30_000
 const API_KEY_ACTOR = /^api-key:(.+)$/
+
+/** A signed-in person, and when the token behind the session was issued. */
+type SessionPrincipal = Principal & { readonly sessionAt?: number }
 
 const tokenPrincipalFromPayload = (payload: unknown): TokenPrincipal | null => {
   const data = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null
@@ -155,6 +165,7 @@ export const createApp = ({
   searchIndexer,
   elasticsearchHealth,
   mailSender,
+  ldapConnector,
   webhookFetcher,
   webhookResolver,
   rateLimiterFactory: suppliedRateLimiterFactory,
@@ -174,6 +185,7 @@ export const createApp = ({
     localization: env.localization,
     mail: env.mail,
     mailSender,
+    ldapConnector,
     logger,
     webhookFetcher,
     webhookResolver,
@@ -227,6 +239,7 @@ export const createApp = ({
     read: createAppRateLimiter(SHARE_RATE_LIMITS.read),
     write: createAppRateLimiter(SHARE_RATE_LIMITS.write),
   }
+  const ssoLimiter = createAppRateLimiter(SSO_RATE_LIMIT_ATTEMPTS)
   const baseLimiters = {
     query: createAppRateLimiter(BASE_RATE_LIMITS.query),
     export: createAppRateLimiter(BASE_RATE_LIMITS.export),
@@ -291,42 +304,58 @@ export const createApp = ({
     return services.authz.principalForUser(user)
   }
 
+  /** The account as far as it may act for a session that was signed in at `sessionAt`, or null. */
+  const userOfSession = async (userId: string, sessionAt: number) => {
+    const user = await services.users.findById(userId)
+    return isUserActive(user) && user.tokenInvalidBefore <= sessionAt ? user : null
+  }
+
   const renewPrincipal = async (principal: Principal): Promise<Principal | null> => {
     if (principal.id.startsWith('api-key:')) return services.authz.renewed(principal, null)
     const user = await services.users.findById(principal.id)
     return isUserActive(user) ? services.authz.renewed(principal, user) : null
   }
 
-  const principalForToken = async (jwt: JwtVerifier, token: string | null | undefined): Promise<Principal | null> => {
+  /**
+   * `renewPrincipal` for a connection that stays open: it also ends with the
+   * session that opened it, as after "End sessions".
+   */
+  const renewConnection = async (principal: SessionPrincipal): Promise<SessionPrincipal | null> => {
+    if (principal.sessionAt === undefined) return renewPrincipal(principal)
+    const user = await userOfSession(principal.id, principal.sessionAt)
+    return user ? { ...await services.authz.renewed(principal, user), sessionAt: principal.sessionAt } : null
+  }
+
+  const principalForToken = async (jwt: JwtVerifier, token: string | null | undefined): Promise<SessionPrincipal | null> => {
     const apiKeyPrincipal = await services.apiKeys.resolve(token)
     if (apiKeyPrincipal) return apiKeyPrincipal
 
     const tokenPrincipal = await verifyTokenPrincipal(jwt, token)
     if (!tokenPrincipal) return null
     if (tokenPrincipal.mfaSetup) return null
-    const user = await services.users.findById(tokenPrincipal.id)
-    if (!isUserActive(user)) return null
-    if (user.tokenInvalidBefore > tokenPrincipal.issuedAtMs) return null
-    return services.authz.principalForUser(user)
+    const user = await userOfSession(tokenPrincipal.id, tokenPrincipal.issuedAtMs)
+    if (!user) return null
+    return { ...await services.authz.principalForUser(user), sessionAt: tokenPrincipal.issuedAtMs }
   }
 
   const realtimeTicketRepo = database.realtimeTicketRepo
 
-  const mintRealtimeTicket = async (principal: Principal | null): Promise<{ ticket: string; expiresAt: number }> => {
+  const mintRealtimeTicket = async (principal: SessionPrincipal | null): Promise<{ ticket: string; expiresAt: number }> => {
     if (!principal) throw new HttpError(unauthorized())
-    const createdAt = Date.now()
+    const now = Date.now()
     const ticket = `${crypto.randomUUID()}-${crypto.randomUUID()}`
-    const expiresAt = createdAt + REALTIME_TICKET_TTL_MS
-    await realtimeTicketRepo.cleanupExpired(createdAt)
-    await realtimeTicketRepo.insert({ ticket, userId: principal.id, expiresAt, createdAt })
+    const expiresAt = now + REALTIME_TICKET_TTL_MS
+    await realtimeTicketRepo.cleanupExpired(now)
+    await realtimeTicketRepo.insert({ ticket, userId: principal.id, expiresAt, createdAt: principal.sessionAt ?? now })
     return { ticket, expiresAt }
   }
 
-  const consumeRealtimeTicket = async (ticket: string | null | undefined): Promise<Principal | null> => {
+  const consumeRealtimeTicket = async (ticket: string | null | undefined): Promise<SessionPrincipal | null> => {
     if (!ticket) return null
     const row = await realtimeTicketRepo.consume(ticket)
     if (!row || row.expiresAt <= Date.now()) return null
-    return principalForUserId(row.userId)
+    const user = await userOfSession(row.userId, row.createdAt)
+    return user ? { ...await services.authz.principalForUser(user), sessionAt: row.createdAt } : null
   }
 
   const canReadAssets = async (principal: Principal | null): Promise<boolean> =>
@@ -397,6 +426,14 @@ export const createApp = ({
       principal,
       'Too many credential attempts; try again later',
     )
+  }
+
+  const enforceSsoLimit = (
+    request: Request,
+    server: RequestIpServer | null | undefined,
+    scope: string,
+  ): void => {
+    enforceRateLimit(ssoLimiter, request, server, `sso:${scope}`, null, 'Too many authentication attempts; try again later')
   }
 
   const enforceAssetUploadLimit = (
@@ -531,6 +568,15 @@ export const createApp = ({
       }))
   }, 60_000)
   unrefTimer(reviewReminderTimer)
+
+  for (const directory of services.identity.ldap.values()) {
+    if (!directory.syncIntervalMs) continue
+    unrefTimer(setInterval(() => {
+      void services.identity.runScheduledSync(directory.id).catch((error) => logger.warn({
+        type: 'ldap', action: 'sync_failed', provider: directory.id, error: error instanceof Error ? error.message : String(error),
+      }))
+    }, directory.syncIntervalMs))
+  }
 
   const bus = database.createRealtimeBus(env.realtime)
   services.authz.onAccessChange(() => bus.emit({ type: 'access:changed' }))
@@ -765,7 +811,28 @@ export const createApp = ({
       enforceAuthLimit,
       enforceCredentialLimit,
       publishAutomation,
+      publicOrigin: env.auth.publicOrigin,
+      oidcRedirectUri: (id) => env.auth.oidcProviders.find((provider) => provider.id === id)?.redirectUri,
     }))
+    .use(createSsoRoutes({
+      authPolicy,
+      logger,
+      publicOrigin: env.auth.publicOrigin,
+      oidcRedirectUris: env.auth.oidcProviders.map(({ redirectUri }) => redirectUri),
+      samlEnabled: (env.auth.identity?.saml.length ?? 0) > 0,
+      publishAutomation,
+      enforceAuthLimit,
+      enforceSsoLimit,
+      createRateLimiter: createAppRateLimiter,
+      clientIp: (request, server) => clientIp(request, server, env.trustProxyHeaders),
+    }))
+    .use(createScimRoutes({
+      services,
+      logger,
+      createRateLimiter: createAppRateLimiter,
+      clientIp: (request, server) => clientIp(request, server, env.trustProxyHeaders),
+    }))
+    .use(createIdentityRoutes({ logger }))
     .use(createPageRoutes({
       logger,
       commands: commandsFor(),
@@ -821,7 +888,7 @@ export const createApp = ({
       collab,
       mintRealtimeTicket,
       consumeRealtimeTicket,
-      renewPrincipal,
+      renewPrincipal: renewConnection,
     }))
     .use(createAdminRoutes({
       logger,

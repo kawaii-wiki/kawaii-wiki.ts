@@ -199,6 +199,15 @@ are stored; `renderedHtml` holds a place for each, not the text of the block.
 `synced=expand`, and answers with the header `x-synced-blocks` when the page
 refers to blocks.
 
+## Single sign-on and provisioning
+
+[SAML, LDAP and SCIM](ENTERPRISE_AUTH.md) add `GET /api/auth/discovery?email=`,
+`POST /api/auth/ldap/{provider}/login` (the answer of `/api/auth/login`), the
+browser routes `/api/auth/saml/{provider}/metadata`, `acs` and `finish`, and for
+administrators `/api/admin/identity`. `GET /api/auth/providers` lists the new
+providers with `kind` `saml` or `ldap`. SCIM 2.0 is under `/scim/v2` and follows
+RFC 7643 and 7644, with their error format, instead of the rules of `/api`.
+
 ## Import jobs
 
 Imports that run in the background, with a preview and a rollback, have routes

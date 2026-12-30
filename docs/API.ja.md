@@ -117,6 +117,15 @@ Webhookと自動化ルールには、`space.created`、`space.updated`、`space.
 `synced=expand` を受け取り、ページがブロックを参照する場合は `x-synced-blocks`
 ヘッダーを付けます。
 
+## シングルサインオンとプロビジョニング
+
+[SAML、LDAP、SCIM](ENTERPRISE_AUTH.ja.md)により、`GET /api/auth/discovery?email=`、
+`POST /api/auth/ldap/{provider}/login`(応答は `/api/auth/login` と同じ)、ブラウザー
+向けの `/api/auth/saml/{provider}/metadata`、`acs`、`finish`、管理者向けの
+`/api/admin/identity` が加わります。`GET /api/auth/providers` は、新しいプロバイダーを
+`kind` が `saml` か `ldap` として返します。SCIM 2.0は `/scim/v2` にあり、`/api` の
+規則ではなくRFC 7643と7644に従い、エラー形式もそれに合わせます。
+
 ## インポートジョブ
 
 変更内容の確認と取り消しができ、バックグラウンドで動くインポートのルートは `/api/admin/migrations` 以下にあります。詳しくは [MIGRATION.ja.md](MIGRATION.ja.md#http-api) を参照してください。上の安定性方針に従います。`code`、`reason`、アイテムの `metadata` には、新しい値が加わることがあります。

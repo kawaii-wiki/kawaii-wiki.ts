@@ -26,6 +26,9 @@ export type {
   SearchIndexStatus,
 } from './services/search.ts'
 export type { AssetView, AssetUsagePage, AssetUsageView } from './services/assets.ts'
+export type { IdentityWarning } from './services/identity/config.ts'
+export type { IdentityLinkRequestView, IdentityOverview, IdentityProviderView } from './services/identity/index.ts'
+export type { LdapSyncReport } from './services/identity/ldap.ts'
 export type { AttachmentTextState, AttachmentTextView, AttachmentTextList } from './services/attachment-texts.ts'
 export type { CommentView } from './services/comments.ts'
 export type { ActivePageShareView, PageShareView, ShareBlock, SharedPage, SharedTreeEntry } from './services/shares.ts'

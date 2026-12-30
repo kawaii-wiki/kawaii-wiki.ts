@@ -66,6 +66,9 @@ import type {
   SpaceView,
   PageSyncedBlocks,
   SyncedBlockAnswer,
+  IdentityLinkRequestView,
+  IdentityOverview,
+  LdapSyncReport,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
@@ -87,6 +90,9 @@ import { API_BASE_URL } from './url'
 import { friendlyErrorMessage } from './friendlyErrors'
 
 export type { OwnedPersonalApiKeyView, PersonalApiKeyView } from '@kawaii-wiki/server/contracts'
+export type {
+  IdentityLinkRequestView, IdentityOverview, IdentityProviderView, IdentityWarning, LdapSyncReport,
+} from '@kawaii-wiki/server/contracts'
 export type {
   ExternalReviewView,
   PageReviewView,
@@ -801,6 +807,8 @@ export interface AdminUserView {
   role: 'admin' | 'editor' | 'viewer'
   groups: string[]
   disabledAt: number | null
+  /** The identity source that switched the account off and may switch it on again. */
+  deactivatedBy: string | null
   tokenInvalidBefore: number
   createdAt: number
 }
@@ -1197,6 +1205,19 @@ export const Api = {
     call<{ user: PublicUser }>(client().api.auth.password.put(body)).then((d) => d.user),
   authProviders: () =>
     call<{ providers: PublicAuthProvider[] }>(client().api.auth.providers.get()).then((d) => d.providers),
+  /**
+   * Whether this browser is the one that the server gave this session token to.
+   * Asked of the page's own address, which is where the sign-in came back to.
+   */
+  acceptHandover: async (token: string): Promise<boolean> =>
+    (await fetch(new URL('/api/auth/handover', window.location.origin), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }),
+    })).ok,
+  /** Providers that sign in addresses of this domain. */
+  authDiscovery: (email: string) =>
+    call<{ providers: string[] }>(client().api.auth.discovery.get({ query: { email } })).then((d) => d.providers),
+  ldapLogin: (provider: string, body: { username: string; password: string; totpCode?: string }) =>
+    call<AuthResult | TwoFactorSetupRequiredResult>(client().api.auth.ldap({ provider }).login.post(body)),
   totpSetup: (setupToken?: string) =>
     call<{ secret: string; otpauthUrl: string }>(client().api.auth.totp.setup.post(setupToken ? { setupToken } : undefined)),
   totpEnable: (code: string, setupToken?: string) =>
@@ -1673,6 +1694,17 @@ export const Api = {
   adminAnalytics: () => call<AnalyticsSummary>(client().api.admin.analytics.get()),
   adminUsers: () =>
     call<{ users: AdminUserView[] }>(client().api.admin.users.get({ query: { limit: 1_000 } })).then((d) => d.users),
+  adminIdentity: () => call<IdentityOverview>(client().api.admin.identity.get()),
+  adminTestDirectory: (provider: string) =>
+    call<{ ok: true }>(client().api.admin.identity.ldap({ provider }).test.post()),
+  adminSyncDirectory: (provider: string) =>
+    call<LdapSyncReport>(client().api.admin.identity.ldap({ provider }).sync.post()),
+  adminApproveLinkRequest: (id: string) =>
+    call<{ request: IdentityLinkRequestView }>(client().api.admin.identity['link-requests']({ id }).approve.post()),
+  adminDismissLinkRequest: (id: string) =>
+    call<{ id: string }>(client().api.admin.identity['link-requests']({ id }).delete()),
+  adminEndProviderSessions: (provider: string) =>
+    call<{ users: number }>(client().api.admin.identity.providers({ provider })['end-sessions'].post()),
   adminGroups: () =>
     call<{ groups: AuthzGroupView[] }>(client().api.admin.groups.get()).then((d) => d.groups),
   adminCreateGroup: (body: { key: string; name: string; description?: string }) =>

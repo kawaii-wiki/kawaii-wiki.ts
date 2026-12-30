@@ -1238,3 +1238,74 @@ export const contentAttributions = mysqlTable(
     index('content_attributions_job_idx').on(t.jobId),
   ],
 )
+
+/** Short-lived values of a sign-in that is under way, by the hash of their name. */
+export const identityExchanges = mysqlTable(
+  'identity_exchanges',
+  {
+    key: varchar('key', { length: 255 }).primaryKey(),
+    value: text('value').notNull(),
+    expiresAt: millis('expires_at').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('identity_exchanges_expires_idx').on(t.expiresAt)],
+)
+
+/** Accounts that a directory or SCIM made or switched off. */
+export const provisionedUsers = mysqlTable('provisioned_users', {
+  userId: varchar('user_id', { length: 255 }).primaryKey(),
+  createdBy: varchar('created_by', { length: 100 }),
+  deactivatedBy: varchar('deactivated_by', { length: 100 }),
+  updatedAt: millis('updated_at').notNull(),
+})
+
+/** Group memberships that a directory or SCIM asks for. `managed` ones end when it stops asking. */
+export const membershipClaims = mysqlTable(
+  'membership_claims',
+  {
+    source: varchar('source', { length: 100 }).notNull(),
+    userId: varchar('user_id', { length: 255 }).notNull(),
+    groupKey: varchar('group_key', { length: 100 }).notNull(),
+    managed: millis('managed').notNull(),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.source, t.userId, t.groupKey] }),
+    index('membership_claims_user_idx').on(t.userId, t.groupKey),
+  ],
+)
+
+export const scimUsers = mysqlTable('scim_users', {
+  userId: varchar('user_id', { length: 255 }).primaryKey(),
+  userNameKey: varchar('user_name_key', { length: 255 }).notNull().unique(),
+  userName: varchar('user_name', { length: 255 }).notNull(),
+  externalId: varchar('external_id', { length: 255 }).unique(),
+  data: text('data').notNull(),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+})
+
+export const scimGroups = mysqlTable('scim_groups', {
+  id: varchar('id', { length: 255 }).primaryKey(),
+  groupKey: varchar('group_key', { length: 100 }).notNull().unique(),
+  displayName: varchar('display_name', { length: 255 }).notNull(),
+  displayKey: varchar('display_key', { length: 255 }).notNull().unique(),
+  externalId: varchar('external_id', { length: 255 }).unique(),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+  deletedAt: millis('deleted_at'),
+})
+
+/** Sign-ins that matched an account which may not be linked without an administrator. */
+export const identityLinkRequests = mysqlTable('identity_link_requests', {
+  id: varchar('id', { length: 255 }).primaryKey(),
+  requestKey: varchar('request_key', { length: 255 }).notNull().unique(),
+  provider: varchar('provider', { length: 100 }).notNull(),
+  providerSubject: varchar('provider_subject', { length: 255 }).notNull(),
+  email: varchar('email', { length: 255 }).notNull(),
+  name: varchar('name', { length: 255 }).notNull(),
+  userId: varchar('user_id', { length: 255 }).notNull(),
+  reason: varchar('reason', { length: 32 }).notNull(),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+})

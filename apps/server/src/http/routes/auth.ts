@@ -8,10 +8,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import type { User } from '../../db/schema.ts'
-import {
-  verifyPassword,
-  verifyTotpCode,
-} from '../../services/auth.ts'
+import { verifyPassword } from '../../services/auth.ts'
 import type { AuthProviderCallbackParams } from '../../services/auth-providers.ts'
 import { isUserActive } from '../../services/users.ts'
 import type { AutomationEvent } from '../../services/webhooks.ts'
@@ -20,13 +17,10 @@ import { HttpError, unwrap } from '../errors.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { publicUser } from '../representations.ts'
 import type { BaseApp } from '../base.ts'
+import { createSessions, type JwtSigner } from '../sessions.ts'
+import { handOverCookie, secureOrigin, startedState } from '../sign-in-cookies.ts'
+import { providerRedirect, redirectResponse } from './sso.ts'
 
-interface JwtSigner {
-  sign(payload: Record<string, unknown>): Promise<string>
-  verify(token: string): Promise<unknown>
-}
-
-const MFA_SETUP_TOKEN_TTL_SECONDS = 10 * 60
 const DUMMY_PASSWORD_HASH = '$2b$10$PSYytLzRuphaANMsomVtoeDEA6h2rM8oAmCeA8xKwnAbmbEE6OkXO'
 
 const base64UrlString = t.String({ minLength: 1 })
@@ -85,6 +79,10 @@ export interface AuthRoutesContext {
     principal?: Principal | null,
   ) => void
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
+  /** Cookies are marked secure when this address uses HTTPS. */
+  readonly publicOrigin: string
+  /** Where this OpenID provider sends browsers back to, or undefined for another kind. */
+  readonly oidcRedirectUri: (providerId: string) => string | undefined
 }
 
 export const createAuthRoutes = ({
@@ -93,27 +91,10 @@ export const createAuthRoutes = ({
   enforceAuthLimit,
   enforceCredentialLimit,
   publishAutomation,
+  publicOrigin,
+  oidcRedirectUri,
 }: AuthRoutesContext) => {
-  const signAuthToken = (jwt: JwtSigner, user: Pick<User, 'id' | 'role'>): Promise<string> => {
-    const now = Date.now()
-    return jwt.sign({
-      sub: user.id,
-      role: user.role,
-      iatMs: now,
-      exp: Math.floor(now / 1000) + authPolicy().tokenTtlSeconds,
-    })
-  }
-
-  const signMfaSetupToken = (jwt: JwtSigner, user: Pick<User, 'id' | 'role'>): Promise<string> => {
-    const now = Date.now()
-    return jwt.sign({
-      sub: user.id,
-      role: user.role,
-      mfaSetup: true,
-      iatMs: now,
-      exp: Math.floor(now / 1000) + MFA_SETUP_TOKEN_TTL_SECONDS,
-    })
-  }
+  const { signAuthToken, completePasswordSignIn } = createSessions(authPolicy, logger)
 
   const userForMfaSetupToken = async (
     jwt: JwtSigner,
@@ -158,8 +139,18 @@ export const createAuthRoutes = ({
     params: AuthProviderCallbackParams,
     services: Services,
     jwt: JwtSigner,
+    request: Request,
   ): Promise<Response> => {
-    const result = unwrap(await services.authProviders.callback(providerId, params))
+    const redirectUri = oidcRedirectUri(providerId)
+    const secure = secureOrigin(redirectUri ?? publicOrigin)
+    // Only the browser that began may finish. Otherwise somebody could begin,
+    // and have another person open the way back to be signed in to their account.
+    if (redirectUri && params.state && !startedState(request, secure, params.state)) {
+      audit(logger, 'auth.oidc.failed', { userId: null, provider: providerId, reason: 'other-browser' })
+      return redirectResponse('/_login?ssoError=failed', 302)
+    }
+    // These callbacks carry a code in the address; the other protocols have their own.
+    const result = unwrap(await services.authProviders.callback(providerId, params, 'oidc'))
     const token = await signAuthToken(jwt, result.user)
     audit(logger, `auth.${result.identity.providerKind}.login`, {
       userId: result.user.id,
@@ -173,7 +164,7 @@ export const createAuthRoutes = ({
         data: { user: publicUser(result.user) },
       })
     }
-    return Response.redirect(`/_login#token=${encodeURIComponent(token)}`, 302)
+    return redirectResponse(`/_login#token=${encodeURIComponent(token)}`, 302, handOverCookie(secure, token))
   }
 
   return (app: BaseApp) =>
@@ -224,39 +215,9 @@ export const createAuthRoutes = ({
 	          if (!user || !passwordMatches) {
 	            throw new HttpError(unauthorized('Invalid email or password'))
 	          }
-	          if (!isUserActive(user)) throw new HttpError(unauthorized('Account is deactivated'))
-	          const policy = authPolicy()
-	          if (policy.requireEmailVerification && user.emailVerifiedAt === null) {
-	            throw new HttpError(unauthorized('Email verification required'))
-	          }
-	          if (policy.requireTwoFactor && !user.totpEnabled) {
-	            audit(logger, 'auth.2fa.enforce', { userId: user.id })
-                if (await services.passkeys.hasForUser(user.id)) {
-                  throw new HttpError(unauthorized('Passkey authentication is required for this account'))
-                }
-	            set.status = 202
-	            return {
-	              twoFactorSetupRequired: true as const,
-	              setupToken: await signMfaSetupToken(jwt, user),
-	              user: publicUser(user),
-	            }
-	          }
-	          if (user.totpEnabled) {
-            let twoFactorOk = false
-            if (body.totpCode) {
-              twoFactorOk = Boolean(user.totpSecret && verifyTotpCode(user.totpSecret, body.totpCode))
-              if (!twoFactorOk) {
-                twoFactorOk = await services.totp.consumeRecoveryCode(user.id, body.totpCode)
-                if (twoFactorOk) audit(logger, 'auth.totp.recovery_code.use', { userId: user.id })
-              }
-            }
-            if (!twoFactorOk) {
-              throw new HttpError(unauthorized('Two-factor code required or invalid'))
-            }
-          }
-          const token = await signAuthToken(jwt, user)
-          audit(logger, 'auth.login', { userId: user.id, role: user.role })
-          return { token, user: publicUser(user) }
+          return completePasswordSignIn(user, body.totpCode, { services, jwt, set }, () => {
+            audit(logger, 'auth.login', { userId: user.id, role: user.role })
+          })
         },
         { body: t.Object({ email: t.String(), password: t.String(), totpCode: t.Optional(t.String()) }) },
       )
@@ -441,7 +402,7 @@ export const createAuthRoutes = ({
         async ({ params, query, services, request, server }) => {
           enforceCredentialLimit(request, server, `auth-provider-start:${params.provider}`)
           const started = unwrap(await services.authProviders.start(params.provider, query.redirect))
-          return Response.redirect(started.url, 302)
+          return providerRedirect(started, { request, publicOrigin, oidcRedirectUri: oidcRedirectUri(params.provider) })
         },
         { params: t.Object({ provider: t.String() }), query: t.Object({ redirect: t.Optional(t.String()) }) },
       )
@@ -449,7 +410,7 @@ export const createAuthRoutes = ({
         '/api/auth/:provider/callback',
         async ({ params, query, services, jwt, request, server }) => {
           enforceCredentialLimit(request, server, `auth-provider-callback:${params.provider}`)
-          return completeAuthProviderLogin(params.provider, authProviderCallbackParams(query), services, jwt)
+          return completeAuthProviderLogin(params.provider, authProviderCallbackParams(query), services, jwt, request)
         },
         { params: t.Object({ provider: t.String() }), query: providerCallbackQuery },
       )
@@ -458,7 +419,7 @@ export const createAuthRoutes = ({
         async ({ params, query, services, request, server }) => {
           enforceCredentialLimit(request, server, `oidc-start:${params.provider}`)
           const started = unwrap(await services.authProviders.start(params.provider, query.redirect))
-          return Response.redirect(started.url, 302)
+          return providerRedirect(started, { request, publicOrigin, oidcRedirectUri: oidcRedirectUri(params.provider) })
         },
         { params: t.Object({ provider: t.String() }), query: t.Object({ redirect: t.Optional(t.String()) }) },
       )
@@ -466,7 +427,7 @@ export const createAuthRoutes = ({
         '/api/auth/oidc/:provider/callback',
         async ({ params, query, services, jwt, request, server }) => {
           enforceCredentialLimit(request, server, `oidc-callback:${params.provider}`)
-          return completeAuthProviderLogin(params.provider, query, services, jwt)
+          return completeAuthProviderLogin(params.provider, query, services, jwt, request)
         },
         {
           params: t.Object({ provider: t.String() }),
