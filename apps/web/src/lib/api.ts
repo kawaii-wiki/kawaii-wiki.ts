@@ -62,6 +62,9 @@ import type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
+  IdentityLinkRequestView,
+  IdentityOverview,
+  LdapSyncReport,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
@@ -82,6 +85,9 @@ import { API_BASE_URL } from './url'
 import { friendlyErrorMessage } from './friendlyErrors'
 
 export type { OwnedPersonalApiKeyView, PersonalApiKeyView } from '@kawaii-wiki/server/contracts'
+export type {
+  IdentityLinkRequestView, IdentityOverview, IdentityProviderView, IdentityWarning, LdapSyncReport,
+} from '@kawaii-wiki/server/contracts'
 export type {
   ExternalReviewView,
   PageReviewView,
@@ -1151,6 +1157,11 @@ export const Api = {
     call<{ user: PublicUser }>(client().api.auth.password.put(body)).then((d) => d.user),
   authProviders: () =>
     call<{ providers: PublicAuthProvider[] }>(client().api.auth.providers.get()).then((d) => d.providers),
+  /** Providers that sign in addresses of this domain. */
+  authDiscovery: (email: string) =>
+    call<{ providers: string[] }>(client().api.auth.discovery.get({ query: { email } })).then((d) => d.providers),
+  ldapLogin: (provider: string, body: { username: string; password: string; totpCode?: string }) =>
+    call<AuthResult | TwoFactorSetupRequiredResult>(client().api.auth.ldap({ provider }).login.post(body)),
   totpSetup: (setupToken?: string) =>
     call<{ secret: string; otpauthUrl: string }>(client().api.auth.totp.setup.post(setupToken ? { setupToken } : undefined)),
   totpEnable: (code: string, setupToken?: string) =>
@@ -1593,6 +1604,17 @@ export const Api = {
   adminAnalytics: () => call<AnalyticsSummary>(client().api.admin.analytics.get()),
   adminUsers: () =>
     call<{ users: AdminUserView[] }>(client().api.admin.users.get({ query: { limit: 1_000 } })).then((d) => d.users),
+  adminIdentity: () => call<IdentityOverview>(client().api.admin.identity.get()),
+  adminTestDirectory: (provider: string) =>
+    call<{ ok: true }>(client().api.admin.identity.ldap({ provider }).test.post()),
+  adminSyncDirectory: (provider: string) =>
+    call<LdapSyncReport>(client().api.admin.identity.ldap({ provider }).sync.post()),
+  adminApproveLinkRequest: (id: string) =>
+    call<{ request: IdentityLinkRequestView }>(client().api.admin.identity['link-requests']({ id }).approve.post()),
+  adminDismissLinkRequest: (id: string) =>
+    call<{ id: string }>(client().api.admin.identity['link-requests']({ id }).delete()),
+  adminEndProviderSessions: (provider: string) =>
+    call<{ users: number }>(client().api.admin.identity.providers({ provider })['end-sessions'].post()),
   adminGroups: () =>
     call<{ groups: AuthzGroupView[] }>(client().api.admin.groups.get()).then((d) => d.groups),
   adminCreateGroup: (body: { key: string; name: string; description?: string }) =>
