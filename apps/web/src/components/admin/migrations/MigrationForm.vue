@@ -39,10 +39,10 @@ const source = computed(() => props.sources.find(({ id }) => id === form.adapter
 /** Only for an archive. What is behind a connection is known by its address. */
 const earlier = computed(() => (source.value?.input === 'archive' ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
-/** Only what comes from Confluence says who may see it. */
-const hasRestrictions = computed(() => form.adapter.startsWith('confluence-'))
-/** An HTML export does not say whom it lets in, so there is nothing to set. */
-const carriesRestrictions = computed(() => hasRestrictions.value && form.adapter !== 'confluence-html')
+/** Where what only some people could see in the source can go: Confluence says which pages that is, Notion says nothing. */
+const hasRestrictions = computed(() => ['confluence-', 'notion-'].some((source) => form.adapter.startsWith(source)))
+/** Only Confluence says whom it lets in. An HTML export does not, so there is nothing to set. */
+const carriesRestrictions = computed(() => form.adapter.startsWith('confluence-') && form.adapter !== 'confluence-html')
 const hasOwnField = computed(() => ['pathPrefix', ...(hasRestrictions.value ? ['restrictedSpace'] : []), ...(earlier.value.length ? ['continues'] : []), ...(source.value?.fields.map(({ name }) => name) ?? [])].includes(failure.value?.field ?? ''))
 
 watch(source, (next) => {

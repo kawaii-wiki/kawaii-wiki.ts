@@ -1,7 +1,8 @@
 /**
  * The only way in which an adapter talks to another system: it reads and never
  * writes, waits between requests, repeats what failed for a passing reason, and
- * does not reach into the network of this server.
+ * does not reach into the network of this server. Some APIs ask for reads with
+ * POST; `query` is for those alone.
  */
 import type { WebhookFetcher, WebhookHostnameResolver } from '../services/webhooks.ts'
 import { defaultFetcher, defaultResolver, hostnameForValidation, isPrivateOrReservedAddress } from '../services/webhooks/shared.ts'
@@ -13,7 +14,8 @@ const TIMEOUT_MS = 60_000
 /** Longer waits give the job back, so that it does not hold a server process. */
 const MAX_WAIT_MS = 30_000
 const DEFAULT_MAX_BYTES = 32 * 1024 * 1024
-const BUSY = new Set([408, 425, 429, 500, 502, 503, 504])
+/** 529 is what Notion answers when it is overloaded. */
+const BUSY = new Set([408, 425, 429, 500, 502, 503, 504, 529])
 
 export interface MigrationRequest {
   readonly headers?: Readonly<Record<string, string>>
@@ -37,6 +39,11 @@ export interface MigrationHttp {
    * Headers are not sent on to another host after a redirect.
    */
   get(url: string, request?: MigrationRequest): Promise<MigrationResponse>
+  /**
+   * A read that the API of the source wants as a POST with a JSON body, such as a
+   * search. It is not redirected, and is repeated like a GET.
+   */
+  query(url: string, body: unknown, request?: MigrationRequest): Promise<MigrationResponse>
 }
 
 export interface SourceHttpOptions {
@@ -109,12 +116,12 @@ export const createSourceHttp = (options: SourceHttpOptions): MigrationHttp => {
     return addresses[0]
   }
 
-  const send = async (start: URL, headers: Readonly<Record<string, string>>): Promise<Response> => {
+  const send = async (start: URL, headers: Readonly<Record<string, string>>, body?: string): Promise<Response> => {
     let url = start
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       await takeTurn()
       const response = await fetcher(url.href, {
-        method: 'GET',
+        ...(body === undefined ? { method: 'GET' } : { method: 'POST', body }),
         redirect: 'manual',
         headers: url.origin === start.origin ? { ...headers } : {},
         signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
@@ -122,15 +129,17 @@ export const createSourceHttp = (options: SourceHttpOptions): MigrationHttp => {
       const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null
       if (!location) return response
       await response.body?.cancel().catch(() => undefined)
+      // A body is not sent on to wherever an answer points.
+      if (body !== undefined) break
       url = parseAddress(new URL(location, url).href)
     }
     throw new MigrationSourceError('source-redirects', 'The source redirects too often.')
   }
 
   /** The answer, or how long to wait before asking again. */
-  const attempt = async (url: URL, { headers = {}, maxBytes = DEFAULT_MAX_BYTES }: MigrationRequest, count: number) => {
+  const attempt = async (url: URL, { headers = {}, maxBytes = DEFAULT_MAX_BYTES }: MigrationRequest, count: number, body?: string) => {
     try {
-      const response = await send(url, headers)
+      const response = await send(url, headers, body)
       if (BUSY.has(response.status)) {
         await response.body?.cancel().catch(() => undefined)
         return { waitMs: retryAfterMs(response, count), message: `The source answered with status ${response.status}.` }
@@ -143,34 +152,38 @@ export const createSourceHttp = (options: SourceHttpOptions): MigrationHttp => {
     }
   }
 
-  return {
-    async get(address, request = {}) {
-      const url = parseAddress(address)
-      for (let count = 1; ; count += 1) {
-        signal.throwIfAborted()
-        const result = await attempt(url, request, count)
-        if (result.response) {
-          const { response, bytes } = result
-          const text = () => new TextDecoder().decode(bytes)
-          return {
-            status: response.status,
-            headers: response.headers,
-            bytes,
-            text,
-            json() {
-              try {
-                return JSON.parse(text()) as unknown
-              } catch {
-                throw new MigrationSourceError('source-answer', 'The answer of the source is not valid JSON.')
-              }
-            },
-          }
+  const request = async (address: string, sent: MigrationRequest, body?: string): Promise<MigrationResponse> => {
+    const url = parseAddress(address)
+    for (let count = 1; ; count += 1) {
+      signal.throwIfAborted()
+      const result = await attempt(url, sent, count, body)
+      if (result.response) {
+        const { response, bytes } = result
+        const text = () => new TextDecoder().decode(bytes)
+        return {
+          status: response.status,
+          headers: response.headers,
+          bytes,
+          text,
+          json() {
+            try {
+              return JSON.parse(text()) as unknown
+            } catch {
+              throw new MigrationSourceError('source-answer', 'The answer of the source is not valid JSON.')
+            }
+          },
         }
-        if (count === MAX_ATTEMPTS || result.waitMs > MAX_WAIT_MS) {
-          throw new MigrationSourceError('source-busy', result.message, { retryable: true, retryAfterMs: result.waitMs })
-        }
-        await wait(result.waitMs, signal)
       }
-    },
+      if (count === MAX_ATTEMPTS || result.waitMs > MAX_WAIT_MS) {
+        throw new MigrationSourceError('source-busy', result.message, { retryable: true, retryAfterMs: result.waitMs })
+      }
+      await wait(result.waitMs, signal)
+    }
+  }
+
+  return {
+    get: (address, sent = {}) => request(address, sent),
+    query: (address, body, sent = {}) =>
+      request(address, { ...sent, headers: { ...sent.headers, 'content-type': 'application/json' } }, JSON.stringify(body)),
   }
 }

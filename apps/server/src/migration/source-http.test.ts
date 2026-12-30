@@ -88,6 +88,20 @@ describe('requests to a source', () => {
     expect(() => response.json()).toThrow('not valid JSON')
   })
 
+  test('send a read that has to be a POST, repeat it when the source is overloaded, and follow no redirect with it', async () => {
+    const { http, calls, waits } = setup((_call, count) => (count === 1
+      ? new Response('', { status: 529, headers: { 'retry-after': '2' } }) : Response.json({ found: 1 })))
+    const response = await http.query('https://example.com/search', { page_size: 100 }, { headers: { authorization: 'Bearer x' } })
+    expect(response.json()).toEqual({ found: 1 })
+    expect(calls.map(({ method }) => method)).toEqual(['POST', 'POST'])
+    expect(calls[1]!.headers.get('content-type')).toBe('application/json')
+    expect(waits.filter((wait) => wait > 1)).toEqual([2_000])
+
+    const moved = setup(() => new Response('', { status: 307, headers: { location: 'https://files.example.net/x' } }))
+    expect((await errorOf(moved.http.query('https://example.com/search', {}))).code).toBe('source-redirects')
+    expect(moved.calls).toHaveLength(1)
+  })
+
   test('keep to the rate, and end with the job', async () => {
     const { http, waits } = setup(() => new Response(''), { requestsPerSecond: 2 })
     for (let count = 0; count < 3; count += 1) await http.get('https://example.com/')

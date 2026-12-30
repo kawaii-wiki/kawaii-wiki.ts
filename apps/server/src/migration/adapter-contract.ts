@@ -44,7 +44,23 @@ const open = async ({ adapter, options = {}, archive, fetcher, secrets = {}, lim
     const bytes = archive ?? new Uint8Array()
     const source = { size: bytes.byteLength, read: async (offset: number, length: number) => bytes.subarray(offset, offset + length) }
     const context = { ...base, archive: await openArchive(source, { files: 10_000, expandedBytes: 2 ** 30, expansionRatio: 1_000 }) }
-    return { preflight: () => adapter.preflight(context), read: (cursor: string | null) => adapter.read(context, cursor) }
+    // Closed after each use, as the platform does it.
+    return {
+      preflight: async () => {
+        try {
+          return await adapter.preflight(context)
+        } finally {
+          await context.archive.close()
+        }
+      },
+      read: async function* (cursor: string | null) {
+        try {
+          yield* adapter.read(context, cursor)
+        } finally {
+          await context.archive.close()
+        }
+      },
+    }
   }
   const http = createSourceHttp({ requestsPerSecond: 1_000, allowPrivate: false, signal, fetcher, resolver: async () => ['93.184.216.34'], sleep: async () => {} })
   const context = { ...base, http, secrets }
