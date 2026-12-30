@@ -135,7 +135,8 @@ export const createSsoRoutes = ({
         return redirectResponse(`/_login${after}#token=${encodeURIComponent(token)}`, 302, clear)
       }, { params: t.Object({ provider: t.String() }), query: t.Object({ ticket: t.Optional(t.String()) }) })
       .post('/api/auth/ldap/:provider/login', async ({ params, body, services, jwt, request, server, set }) => {
-        enforceAuthLimit(request, server, `ldap:${params.provider}`)
+        // One bucket, whatever name the request gives the directory: names are the caller's to make up.
+        enforceAuthLimit(request, server, 'ldap-login')
         const result = await services.authProviders.callback(
           params.provider,
           { username: body.username, password: body.password },

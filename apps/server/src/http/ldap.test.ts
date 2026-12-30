@@ -191,6 +191,8 @@ describe('LDAP sign-in', () => {
     const wiki = await start()
     for (let attempt = 0; attempt < 10; attempt += 1) await wiki.login('ann', 'wrong')
     expect((await wiki.login('ann')).status).toBe(429)
+    const otherName = await wiki.send('POST', '/api/auth/ldap/made-up/login', { body: { username: 'ann', password: 'x' } })
+    expect(otherName.status).toBe(429)
   }, TIMEOUT_MS)
 })
 
