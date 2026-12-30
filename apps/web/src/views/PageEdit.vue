@@ -28,7 +28,7 @@ import EditorComments from '@/components/EditorComments.vue'
 import { useDraftComments } from '@/composables/useDraftComments'
 import { usePageComments } from '@/composables/usePageComments'
 import { useAiStatus } from '@/composables/useAiStatus'
-import { applySuggestion, type AiSuggestionMode, type AiTarget } from '@/lib/aiSuggestion'
+import { applySuggestion, targetOf, type AiSuggestionMode, type AiTarget } from '@/lib/aiSuggestion'
 import type { CommentPlace } from '@/lib/api'
 import type { Thread } from '@/lib/commentThreads'
 import type { AssistableEditor, CommentableEditor } from '@/lib/editorComments'
@@ -302,24 +302,37 @@ const createPathPreview = computed(() => path.value || nextAvailablePath(suggest
 // Writing help is offered where the space of the page allows it; the server checks again.
 const assistPath = computed(() => (isEdit.value ? originalPath.value : createPathPreview.value))
 const ai = useAiStatus(() => (editorView.value === 'content' && !initializing.value ? assistPath.value : null), () => assistPath.value)
-/** What would be sent, while the dialog is open. */
+/** What the dialog was last opened for. It stays, so that closing the dialog loses nothing. */
 const assistTarget = ref<AiTarget | null>(null)
+const assistOpen = ref(false)
+const assistSelectionUnused = ref(false)
 const assistProblem = ref<string | null>(null)
+// Another page in the same editor starts afresh.
+watch(() => originalPath.value, () => {
+  assistOpen.value = false
+  assistTarget.value = null
+})
 
 function openAssist(): void {
-  const selected = editorElement.value?.selectedText?.() ?? null
+  const { target, selectionUnused } = targetOf(content.value, editorElement.value?.selectedText?.() ?? null)
   assistProblem.value = null
-  assistTarget.value = selected ? { whole: false, ...selected } : { whole: true, from: 0, text: content.value }
+  assistTarget.value = target
+  assistSelectionUnused.value = selectionUnused
+  assistOpen.value = true
 }
 
-function useSuggestion(suggestion: string, mode: AiSuggestionMode): void {
+async function useSuggestion(suggestion: string, mode: AiSuggestionMode): Promise<void> {
   if (!assistTarget.value) return
   const next = applySuggestion(content.value, assistTarget.value, suggestion, mode)
   if (next === null) {
     assistProblem.value = t('aiTargetChanged')
     return
   }
-  content.value = next
+  // The dialog gives the focus back first, so that the editor can then take it.
+  assistOpen.value = false
+  await nextTick()
+  if (editorElement.value?.apply) editorElement.value.apply(next)
+  else content.value = next
   assistTarget.value = null
 }
 const titlePathSegment = (): string => normalizePath(title.value || 'new-page') || 'new-page'
@@ -959,7 +972,8 @@ async function archive(): Promise<void> {
       </RouterLink>
       <Skeleton v-if="templatesLoading" class="w-40" :label="t('loadingTemplates')" :lines="1" />
       <SegmentedControl :model-value="editorMode" :options="editorModeOptions" :label="t('editorMode')" @update:model-value="onEditorModeInput" />
-      <button v-if="ai?.available && ai.allowedHere" class="btn-ghost" type="button" @click="openAssist">{{ t('aiAssist') }}</button>
+      <!-- Pressing it keeps what is selected in the editor. -->
+      <button v-if="ai?.available" class="btn-ghost" type="button" @mousedown.prevent @click="openAssist">{{ t('aiAssist') }}</button>
       <button v-if="isEdit && comments.policy.value.visible" class="btn-ghost" type="button" :aria-expanded="commentsShown" @click="toggleComments">
         <AppIcon name="comment" :size="16" />{{ t('editorComments', { count: openThreadCount }) }}
       </button>
@@ -1032,12 +1046,13 @@ async function archive(): Promise<void> {
     </div>
     <AiAssistDialog
       v-if="assistTarget && ai"
-      open
+      :open="assistOpen"
       :status="ai"
       :path="assistPath"
       :target="assistTarget"
+      :selection-unused="assistSelectionUnused"
       :problem="assistProblem"
-      @close="assistTarget = null"
+      @close="assistOpen = false"
       @apply="useSuggestion"
     />
     <BaseInsertDialog v-if="originalPath" :open="Boolean(insertBase)" :page="originalPath" @close="insertBase = null" @insert="onBaseChosen" />

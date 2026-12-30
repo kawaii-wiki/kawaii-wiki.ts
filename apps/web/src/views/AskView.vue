@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { AI_QUESTION_MAX_CHARS } from '@kawaii-wiki/core'
-import { Api, type AiCitation, type AiConversationSummary, type AiStatus, type SpaceView } from '@/lib/api'
+import { Api, type AiCitation, type AiConversationSummary, type AiStatus } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { useAuth } from '@/stores/auth'
@@ -19,31 +19,47 @@ interface Turn {
   readonly citations: readonly AiCitation[]
   readonly withheld?: boolean
   readonly truncated?: boolean
-  /** No page said anything, so no model was asked. */
-  readonly nothing?: boolean
+  /** No page said anything, so no model was asked. Holds the question, to look for it otherwise. */
+  readonly nothingAbout?: string
 }
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuth()
 const dialogs = useDialogs()
 const { t, formatDateTime } = useI18n()
+
+const text = (value: unknown): string => typeof value === 'string' ? value : ''
 
 const status = ref<AiStatus | null>(null)
 const loading = ref(true)
 const conversations = ref<AiConversationSummary[]>([])
 const conversationId = ref<string | null>(null)
 const turns = ref<Turn[]>([])
-const question = ref(typeof route.query.q === 'string' ? route.query.q.slice(0, AI_QUESTION_MAX_CHARS) : '')
-const spaces = ref<SpaceView[]>([])
+const question = ref(text(route.query.q).slice(0, AI_QUESTION_MAX_CHARS))
 const spaceKey = ref('')
-const pathPrefix = ref('')
 const busy = ref(false)
 const error = ref<string | null>(null)
+const field = ref<HTMLTextAreaElement | null>(null)
+const thread = ref<HTMLElement | null>(null)
 let request: AbortController | null = null
 let turnNumber = 0
+let gone = false
 
 const unavailable = computed(() => status.value?.reason === 'sign_in' ? 'aiSignIn'
   : status.value?.reason === 'disabled' ? 'aiDisabled' : 'aiNotConfigured')
+/** Nothing can be answered until a space lets its pages go to the provider. */
+const noSpaces = computed(() => Boolean(status.value?.available && !status.value.spaces.length))
+/** The search index may go elsewhere than the questions, and is then named too. */
+const embeddingElsewhere = computed(() => {
+  const { provider, embedding } = status.value ?? {}
+  return Boolean(embedding && (embedding.locality !== provider?.locality || embedding.host !== provider?.host))
+})
+
+/** The address names the chat that is open, so that coming back finds it again. */
+function keepInAddress(chat: string | null): void {
+  void router.replace({ query: chat ? { chat } : {} })
+}
 
 async function loadConversations(): Promise<void> {
   conversations.value = await Api.aiConversations()
@@ -54,15 +70,16 @@ async function load(): Promise<void> {
   error.value = null
   try {
     status.value = await Api.aiStatus()
-    if (status.value.available) {
-      await loadConversations()
-      spaces.value = await Api.spaces().catch(() => [])
-    }
+    if (status.value.available) await loadConversations()
   } catch (cause) {
     error.value = friendlyError(cause)
   } finally {
     loading.value = false
   }
+  const chat = text(route.query.chat)
+  if (status.value?.available && chat) await open(chat)
+  await nextTick()
+  if (question.value) field.value?.focus()
 }
 
 function stop(): void {
@@ -71,28 +88,42 @@ function stop(): void {
   busy.value = false
 }
 
-function newChat(): void {
+function reset(): void {
   stop()
   conversationId.value = null
   turns.value = []
+  question.value = ''
   error.value = null
 }
 
+async function newChat(): Promise<void> {
+  reset()
+  keepInAddress(null)
+  await nextTick()
+  field.value?.focus()
+}
+
 async function open(id: string): Promise<void> {
-  stop()
-  error.value = null
+  reset()
   try {
     const found = await Api.aiConversation(id)
+    if (gone) return
     conversationId.value = found.id
     turns.value = [...found.messages]
+    keepInAddress(found.id)
+    await nextTick()
+    // The list may be far below the chat, so the last exchange is brought into view.
+    const asked = thread.value?.querySelectorAll('[data-role="user"]')
+    asked?.[asked.length - 1]?.scrollIntoView?.({ block: 'start' })
   } catch (cause) {
     error.value = friendlyError(cause)
+    keepInAddress(null)
   }
 }
 
 async function ask(): Promise<void> {
   const asked = question.value.trim()
-  if (!asked || busy.value) return
+  if (!asked || busy.value || noSpaces.value) return
   const mine = new AbortController()
   request = mine
   busy.value = true
@@ -105,25 +136,26 @@ async function ask(): Promise<void> {
       question: asked,
       ...(conversationId.value ? { conversationId: conversationId.value } : {}),
       ...(spaceKey.value ? { spaceKey: spaceKey.value } : {}),
-      ...(pathPrefix.value.trim() ? { pathPrefix: pathPrefix.value.trim() } : {}),
     }, mine.signal)
-    if (request !== mine) return
+    if (gone || request !== mine) return
     turns.value.push({
       id: `answered-${turnNumber}`,
       role: 'assistant',
       content: answered.answer ?? '',
       citations: answered.citations,
       truncated: answered.truncated,
-      nothing: answered.answer === null,
+      ...(answered.answer === null ? { nothingAbout: asked } : {}),
     })
     if (answered.conversationId) {
       conversationId.value = answered.conversationId
+      keepInAddress(answered.conversationId)
       await loadConversations()
     }
   } catch (cause) {
-    if (request !== mine) return
+    if (gone || request !== mine) return
     error.value = friendlyError(cause)
-    turns.value = turns.value.filter((turn) => turn !== pending)
+    // By its id: what the list gives back is not the object that was put in.
+    turns.value = turns.value.filter((turn) => turn.id !== pending.id)
     question.value = asked
   } finally {
     if (request === mine) busy.value = false
@@ -140,10 +172,11 @@ function giveUp(): void {
 }
 
 async function remove(conversation: AiConversationSummary): Promise<void> {
-  if (!await dialogs.confirm({ message: t('aiDeleteChatConfirm'), confirmLabel: t('aiDeleteChatAction'), danger: true })) return
+  const message = t('aiDeleteChatConfirm', { title: conversation.title })
+  if (!await dialogs.confirm({ message, confirmLabel: t('aiDeleteChatAction'), danger: true })) return
   try {
     await Api.aiDeleteConversation(conversation.id)
-    if (conversationId.value === conversation.id) newChat()
+    if (conversationId.value === conversation.id) await newChat()
     await loadConversations()
   } catch (cause) {
     error.value = friendlyError(cause)
@@ -152,70 +185,109 @@ async function remove(conversation: AiConversationSummary): Promise<void> {
 
 // Somebody else who signs in here must not find the chats of the one before on the screen.
 watch(() => auth.user?.id, () => {
-  newChat()
+  reset()
   conversations.value = []
   void load()
 })
+// Asked for from elsewhere while this view is open already.
+watch(() => text(route.query.q), async (asked) => {
+  if (!asked) return
+  reset()
+  question.value = asked.slice(0, AI_QUESTION_MAX_CHARS)
+  await nextTick()
+  field.value?.focus()
+})
 onMounted(load)
-onBeforeUnmount(stop)
+onBeforeUnmount(() => {
+  // A chat that is kept gets its answer also when the view is left; otherwise nobody would see it.
+  if (!status.value?.retentionDays) stop()
+  gone = true
+})
 </script>
 
 <template>
   <div class="min-w-0 max-w-5xl">
     <h1 class="page-title mb-2">{{ t('aiAskWiki') }}</h1>
     <Skeleton v-if="loading" :label="t('loading')" :lines="4" />
-    <p v-else-if="status && !status.available" class="text-[var(--c-text-muted)]">
-      {{ t(unavailable) }}
+    <div v-else-if="status && !status.available" class="text-[var(--c-text-muted)]">
+      <p>{{ t(unavailable) }}</p>
       <RouterLink v-if="status.reason === 'sign_in'" class="quiet-link" :to="{ path: '/_login', query: { redirect: route.fullPath } }">{{ t('signIn') }}</RouterLink>
-    </p>
+      <RouterLink v-else-if="auth.isAdmin" class="quiet-link" :to="{ path: '/_admin', hash: '#ai' }">{{ t('aiTurnOnLink') }}</RouterLink>
+    </div>
     <template v-else-if="status">
       <div class="mb-5 max-w-3xl text-sm text-[var(--c-text-muted)]">
-        <p>{{ t('aiAskIntro') }}</p>
-        <p>{{ t('aiAskWhatIsSent') }}</p>
         <AiProviderNotice v-if="status.provider" :provider="status.provider" sentence="aiSendsTo" />
-        <AiProviderNotice v-if="status.embedding" :provider="status.embedding" sentence="aiMeaningSendsTo" />
-        <p>{{ status.retentionDays ? t('aiChatKept', { count: status.retentionDays }) : t('aiChatNotKept') }}</p>
+        <AiProviderNotice v-if="status.embedding && embeddingElsewhere" :provider="status.embedding" sentence="aiMeaningSendsTo" />
+        <details class="mt-1">
+          <summary class="cursor-pointer">{{ t('aiSentDetails') }}</summary>
+          <div class="mt-1 space-y-1">
+            <p>{{ t('aiAskWhatIsSent') }}</p>
+            <p v-if="status.embedding">{{ t('aiMeaningWhatIsSent') }}</p>
+            <p>{{ status.retentionDays ? t('aiChatKept', { count: status.retentionDays }) : t('aiChatNotKept') }}</p>
+            <p>{{ t('aiAskIntro') }}</p>
+          </div>
+        </details>
       </div>
+
+      <p v-if="noSpaces" class="mb-4 max-w-3xl" role="status">
+        {{ t('aiNoSpaces') }}
+        <RouterLink v-if="auth.isAdmin" class="quiet-link" :to="{ path: '/_admin', hash: '#ai' }">{{ t('aiAllowSpaces') }}</RouterLink>
+      </p>
 
       <!-- The list moves below the chat when they do not fit side by side, also because the text is enlarged. -->
       <div class="flex flex-wrap items-start gap-6">
-        <section class="min-w-0 grow-999 basis-[28rem]">
+        <section ref="thread" class="min-w-0 grow-999 basis-[28rem]">
           <div class="space-y-6">
-            <article v-for="turn in turns" :key="turn.id" :class="turn.role === 'user' ? 'border-t border-[var(--c-border)] pt-4' : ''">
+            <article
+              v-for="turn in turns"
+              :key="turn.id"
+              :data-role="turn.role"
+              :class="turn.role === 'user' ? 'scroll-mt-24 border-t border-[var(--c-border)] pt-4' : ''"
+            >
               <h2 class="text-sm font-semibold text-[var(--c-text-muted)]">{{ t(turn.role === 'user' ? 'aiYou' : 'aiAnswerBy') }}</h2>
               <p v-if="turn.role === 'user'" class="mt-1 whitespace-pre-wrap break-words font-medium">{{ turn.content }}</p>
               <p v-else-if="turn.withheld" class="mt-1 text-[var(--c-text-muted)]">{{ t('aiWithheld') }}</p>
-              <p v-else-if="turn.nothing" class="mt-1 text-[var(--c-text-muted)]">{{ t('aiNoAnswer') }}</p>
+              <div v-else-if="turn.nothingAbout" class="mt-1">
+                <p class="text-[var(--c-text-muted)]">{{ t('aiNoAnswer') }}</p>
+                <RouterLink class="quiet-link text-sm" :to="{ path: '/_search', query: { q: turn.nothingAbout } }">{{ t('aiSearchInstead') }}</RouterLink>
+              </div>
               <template v-else>
                 <AiAnswerBody class="mt-1" :text="turn.content" :citations="turn.citations" />
                 <p v-if="turn.truncated" class="mt-2 text-sm text-amber-700 dark:text-amber-400">{{ t('aiTruncated') }}</p>
                 <template v-if="turn.citations.length">
                   <h3 class="mt-3 text-sm font-semibold">{{ t('aiSources') }}</h3>
-                  <ul class="mt-1 space-y-1 text-sm">
-                    <li v-for="citation in turn.citations" :key="citation.n" class="flex flex-wrap gap-x-2 break-all">
-                      <span>[{{ citation.n }}]</span>
-                      <RouterLink class="quiet-link" :to="'/' + citation.path">{{ citation.title }}</RouterLink>
-                      <span class="font-mono text-[var(--c-text-muted)]">/{{ citation.path }}</span>
-                      <RouterLink
-                        v-if="citation.revisionId"
-                        class="quiet-link"
-                        :to="{ path: '/_history/' + citation.path, query: { revision: citation.revisionId } }"
-                      >
-                        {{ t('aiSourceVersion') }}
-                      </RouterLink>
+                  <ul class="mt-1 space-y-3 text-sm">
+                    <li v-for="citation in turn.citations" :key="citation.n">
+                      <div class="flex flex-wrap gap-x-2">
+                        <span>[{{ citation.n }}]</span>
+                        <RouterLink class="quiet-link min-w-0 break-words font-semibold" :to="'/' + citation.path">{{ citation.title }}</RouterLink>
+                        <span v-if="citation.draft" class="font-semibold text-amber-700 dark:text-amber-400">{{ t('aiDraft') }}</span>
+                        <span class="min-w-0 break-all font-mono text-[var(--c-text-muted)]">/{{ citation.path }}</span>
+                      </div>
+                      <p v-if="citation.excerpt" class="mt-1 break-words text-[var(--c-text-muted)]">{{ citation.excerpt }}</p>
+                      <p v-if="citation.changed && citation.revisionId" class="mt-1">
+                        {{ t('aiSourceChanged') }}
+                        <RouterLink class="quiet-link" :to="{ path: '/_history/' + citation.path, query: { revision: citation.revisionId } }">
+                          {{ t('aiSourceVersion') }}
+                        </RouterLink>
+                      </p>
                     </li>
                   </ul>
                 </template>
               </template>
             </article>
           </div>
-          <p v-if="busy" class="mt-4 text-sm text-[var(--c-text-muted)]" role="status">{{ t('aiWaiting') }}</p>
+          <div v-if="busy" class="mt-4 text-sm text-[var(--c-text-muted)]" role="status">
+            <p>{{ t('aiWaiting') }}</p>
+            <p v-if="status.retentionDays">{{ t('aiKeptInList') }}</p>
+          </div>
           <p v-if="error" class="mt-4 text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
 
-          <form class="mt-5 grid gap-3" @submit.prevent="ask">
-            <FormField :label="t('aiQuestion')" for-id="ai-question">
+          <form v-if="!noSpaces" class="mt-5 grid gap-3" @submit.prevent="ask">
+            <FormField :label="t('aiQuestion')" for-id="ai-question" :hint="t('aiSendHint')">
               <textarea
                 id="ai-question"
+                ref="field"
                 v-model="question"
                 class="input"
                 rows="3"
@@ -224,17 +296,12 @@ onBeforeUnmount(stop)
                 @keydown.meta.enter.prevent="ask"
               ></textarea>
             </FormField>
-            <div class="flex flex-wrap items-end gap-3">
-              <FormField class="min-w-0 grow basis-[14rem]" :label="t('aiScope')" for-id="ai-scope">
-                <select id="ai-scope" v-model="spaceKey" class="input">
-                  <option value="">{{ t('aiScopeAll') }}</option>
-                  <option v-for="space in spaces" :key="space.key" :value="space.key">{{ space.name }}</option>
-                </select>
-              </FormField>
-              <FormField class="min-w-0 grow basis-[14rem]" :label="t('aiScopePath')" for-id="ai-path">
-                <input id="ai-path" v-model="pathPrefix" class="input font-mono text-sm" maxlength="1000" />
-              </FormField>
-            </div>
+            <FormField :label="t('aiScope')" for-id="ai-scope">
+              <select id="ai-scope" v-model="spaceKey" class="input">
+                <option value="">{{ t('aiScopeAll') }}</option>
+                <option v-for="space in status.spaces" :key="space.key" :value="space.key">{{ space.name }}</option>
+              </select>
+            </FormField>
             <div class="flex flex-wrap gap-2">
               <button class="btn-primary" type="submit" :disabled="busy || !question.trim()">{{ t('aiAskAction') }}</button>
               <button v-if="busy" class="btn-ghost" type="button" @click="giveUp">{{ t('aiStop') }}</button>
@@ -255,7 +322,7 @@ onBeforeUnmount(stop)
                 :aria-current="conversation.id === conversationId ? 'true' : undefined"
                 @click="open(conversation.id)"
               >
-                {{ conversation.title }}
+                <span class="line-clamp-2">{{ conversation.title }}</span>
                 <span class="block text-xs text-[var(--c-text-muted)]">{{ formatDateTime(conversation.updatedAt) }}</span>
               </button>
               <button class="btn-ghost text-xs" type="button" :aria-label="t('aiDeleteChat', { title: conversation.title })" @click="remove(conversation)">

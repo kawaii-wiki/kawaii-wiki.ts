@@ -27,8 +27,10 @@ export interface CommentableEditor {
   showMark(mark: CommentMark): void
 }
 
-/** A source editor also says what is selected, for writing help. */
+/** What an editor offers to writing help. */
 export interface AssistableEditor extends CommentableEditor {
-  /** Null when nothing is selected. */
+  /** Null when nothing is selected. `from` is -1 where the editor does not know the place in the Markdown. */
   selectedText(): { from: number; text: string } | null
+  /** Takes in a change made beside the editor as a step that can be undone, where the editor needs telling. */
+  apply?(markdown: string): void
 }

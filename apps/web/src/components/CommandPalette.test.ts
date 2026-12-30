@@ -10,11 +10,12 @@ const api = vi.hoisted(() => ({
   search: vi.fn(),
   listPages: vi.fn(),
   publicSettings: vi.fn(),
+  aiStatus: vi.fn(),
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
-  return { ...actual, Api: { ...actual.Api, ...api } }
+  return { ...actual, getToken: () => 'token', Api: { ...actual.Api, ...api } }
 })
 
 const page = (path: string, title = path): PageSummary => ({
@@ -92,6 +93,8 @@ describe('CommandPalette', () => {
     api.listPages.mockResolvedValue([page('docs/local', 'Local page')])
     api.publicSettings.mockReset()
     api.publicSettings.mockResolvedValue({ dailyNotesPath: 'journal', timezone: 'UTC' })
+    api.aiStatus.mockReset()
+    api.aiStatus.mockResolvedValue({ available: false })
   })
 
   afterEach(() => {
@@ -163,6 +166,37 @@ describe('CommandPalette', () => {
     await settle()
 
     expect(router.currentRoute.value.path).toBe('/docs/banana')
+  })
+
+  test('asks the wiki what was typed, where AI can be used', async () => {
+    api.aiStatus.mockResolvedValue({ available: true })
+    api.search.mockResolvedValue({ query: 'days off', hits: [], total: 0, limit: 8, offset: 0, hasMore: false })
+    const router = await makeRouter()
+    const pinia = createPinia()
+    mountPalette(router, pinia)
+    useAuth(pinia).user = {
+      id: 'editor-1',
+      email: 'editor@example.com',
+      name: 'Editor',
+      role: 'editor',
+      totpEnabled: false,
+      profileBio: '',
+      profileCoverUrl: '',
+      profileLinks: [],
+      profileFavoritePages: [],
+    }
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await settle()
+    await paletteInput().setValue('days off')
+    await vi.advanceTimersByTimeAsync(140)
+    await settle()
+
+    const ask = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+      .find((item) => item.textContent?.includes('Ask the wiki: days off'))
+    expect(ask).not.toBeUndefined()
+    await new DOMWrapper(ask!).trigger('click')
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/_ask?q=days+off')
   })
 
   test('offers a daily note command that creates the configured journal page', async () => {

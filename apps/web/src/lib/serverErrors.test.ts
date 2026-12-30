@@ -37,7 +37,7 @@ const indirect = [
   'The AI provider could not be reached or gave no usable answer',
   'Too many AI requests are running; try again in a moment',
   'The daily limit of AI requests is used up; try again tomorrow',
-  'Too many AI requests; try again later',
+  'Too many AI requests; try again in a minute',
 ]
 
 afterEach(() => setLocale('en'))

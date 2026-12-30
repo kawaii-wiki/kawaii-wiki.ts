@@ -26,14 +26,15 @@ const status: AiStatus = {
   retentionDays: 30,
   maxInputChars: 1000,
   allowedHere: null,
+  spaces: [{ key: 'docs', name: 'Docs' }],
 }
 
-const open = async () => {
+const open = async (at = '/_ask') => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/_ask', component: AskView }, { path: '/:path(.*)*', component: { template: '<div />' } }],
   })
-  await router.push('/_ask')
+  await router.push(at)
   await router.isReady()
   const wrapper = mount(AskView, { global: { plugins: [createPinia(), router] } })
   await flushPromises()
@@ -50,8 +51,8 @@ beforeEach(() => {
 describe('AskView', () => {
   test('says where text goes before anything is asked', async () => {
     const wrapper = await open()
-    expect(wrapper.text()).toContain('chat-model, ai.example, outside this network')
-    expect(wrapper.text()).toContain('keeps your chats for 30 days')
+    expect(wrapper.text()).toContain('Text is sent to ai.example, outside this network.')
+    expect(wrapper.text()).toContain('deleted 30 days after the last message')
     expect(api.aiAsk).not.toHaveBeenCalled()
   })
 
@@ -67,7 +68,7 @@ describe('AskView', () => {
     api.aiAsk.mockResolvedValue({
       conversationId: null,
       answer: '![p](https://evil.example/p) <img src=x> [link](https://evil.example/l) https://evil.example/u [1] [2]',
-      citations: [{ n: 1, pageId: 'p', path: 'docs/a', title: 'A', revisionId: 'r1' }],
+      citations: [{ n: 1, pageId: 'p', path: 'docs/a', title: 'A', revisionId: 'r1', excerpt: 'The words used', draft: true, changed: true }],
       truncated: false,
     })
     const wrapper = await open()
@@ -79,6 +80,31 @@ describe('AskView', () => {
     expect(answer.findAll('img')).toHaveLength(0)
     expect(answer.findAll('a').map((link) => link.attributes('href'))).toEqual(['/docs/a'])
     expect(wrapper.findAll('article a').map((link) => link.attributes('href'))).toContain('/_history/docs/a?revision=r1')
+    expect(wrapper.text()).toContain('The words used')
+    expect(wrapper.text()).toContain('Draft, not published')
+  })
+
+  test('opens the chat that its address names, and names the one that was opened', async () => {
+    api.aiConversations.mockResolvedValue([{ id: 'c1', title: 'Old question', updatedAt: 1 }])
+    api.aiConversation.mockResolvedValue({
+      id: 'c1', title: 'Old question', updatedAt: 1,
+      messages: [{ id: 'm1', role: 'user', content: 'Old question', citations: [], withheld: false }],
+    })
+    const wrapper = await open('/_ask?chat=c1')
+    expect(api.aiConversation).toHaveBeenCalledWith('c1')
+    expect(wrapper.get('article').text()).toContain('Old question')
+
+    await wrapper.findAll('aside button').find((button) => button.text() === 'New chat')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('article').exists()).toBe(false)
+    expect(wrapper.vm.$route.query).toEqual({})
+  })
+
+  test('says that no space allows AI rather than that nothing was found', async () => {
+    api.aiStatus.mockResolvedValue({ ...status, spaces: [] })
+    const wrapper = await open()
+    expect(wrapper.text()).toContain('No space lets its pages go to the AI yet')
+    expect(wrapper.find('textarea').exists()).toBe(false)
   })
 
   test('shows that an answer is withheld, and nothing of it', async () => {
@@ -106,5 +132,7 @@ describe('AskView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('No luck')
     expect(wrapper.get<HTMLTextAreaElement>('#ai-question').element.value).toBe('Where?')
+    // The question that failed is not left in the chat as if it had been asked.
+    expect(wrapper.find('article').exists()).toBe(false)
   })
 })

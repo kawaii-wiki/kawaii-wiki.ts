@@ -24,6 +24,7 @@ Three people decide, and all three have to say yes:
 1. The **operator** sets a provider in the server's environment and restarts the server.
 2. An **administrator** turns AI on in Admin → AI. That page lists the models, their addresses, whether
    each is on your network, what is sent, the limits, the search index and the use of the last 30 days.
+   It also shows which spaces allow AI, and changes them.
 3. For each space, someone with full access to it chooses in the space's settings which providers may
    receive its text: **None** (the default), **Only providers on this network**, or **Any provider**.
    A space that nobody has set up counts as None. Personal spaces are never used.
@@ -99,6 +100,16 @@ counts are kept in the database.
 Comments, attached files, the contents of Base views and personal spaces are not sent. What a provider
 keeps of what it receives is governed by its own terms. For api.openai.com the server asks not to store
 the request (`store: false`); that does not replace the provider's terms.
+
+## What people see
+
+- **Writing help** shows what will be sent, and the suggestion beside it; a rewrite can be compared
+  with the old text. Nothing changes until a button that puts it into the page is pressed, and the
+  editor can undo it. Where the selected words cannot be told apart in the Markdown (the visual
+  editor, a selection across formatting), the dialog says that the whole page is the target.
+- **Ask the wiki** is reached from search and from the command palette (Ctrl+K). Each answer lists
+  its pages with the words that were used, marks drafts, and links the older version when a page has
+  changed since. A kept chat is still there after you leave the page.
 
 ## Who may use it, and permissions
 

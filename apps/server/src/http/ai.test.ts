@@ -128,6 +128,35 @@ describe('access rules', () => {
     expect(JSON.stringify([found, wiki.provider.generations().map(({ body: sent }) => sent)])).not.toContain('PLANWORD')
   })
 
+  test('status names only the spaces whose text may go to the provider', async () => {
+    const wiki = await createAiWiki()
+    await wiki.page('docs/a', 'Text')
+    await wiki.page('other/b', 'Text')
+    await wiki.allow('docs')
+    const { spaces } = await wiki.must('GET', '/api/ai/status', wiki.author.token) as { spaces: Json[] }
+    expect(spaces.map(({ key }) => key)).toEqual(['docs'])
+  })
+
+  test('citations are numbered as they are named, show the words used, and mark drafts and later changes', async () => {
+    const wiki = await createAiWiki()
+    await wiki.page('docs/a', 'An old note. The router password is kept in the blue cabinet.')
+    await wiki.page('docs/b', 'The router password changes monthly.', wiki.admin, { status: 'draft' })
+    await wiki.allow('docs')
+    await wiki.index()
+    wiki.provider.reply = 'See [2], then [1]. Error [404] is not a source.'
+    const { body } = await wiki.ask(wiki.admin, 'Where is the router password?')
+    expect(body.answer).toBe('See [1], then [2]. Error [404] is not a source.')
+    const citations = body.citations as Json[]
+    expect(citations.map(({ n }) => n)).toEqual([1, 2])
+    expect(citations.every(({ excerpt, changed }) => String(excerpt).includes('router password') && changed === false)).toBe(true)
+    expect(citations.map(({ path, draft }) => [path, draft]).sort()).toEqual([['docs/a', false], ['docs/b', true]])
+
+    await wiki.must('PUT', '/api/page?path=docs/a', wiki.admin.token, { content: 'The router password moved to the desk.' })
+    const kept = answerOf(await conversation(wiki, wiki.admin.token, body.conversationId)).citations as Json[]
+    expect(kept.find(({ path }) => path === 'docs/a')).toMatchObject({ changed: true })
+    expect(kept.find(({ path }) => path === 'docs/b')).toMatchObject({ changed: false })
+  })
+
   test('only somebody who may write at a path learns what its space allows', async () => {
     const wiki = await createAiWiki()
     await wiki.page('docs/a', 'Text')

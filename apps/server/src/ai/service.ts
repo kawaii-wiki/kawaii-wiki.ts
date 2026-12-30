@@ -34,7 +34,7 @@ import type { AiMessageRecord, AiRepository } from '../repositories/ai.ts'
 import type { PageListingRecord, PageReadRepository, PageRecord } from '../repositories/pages.ts'
 import type { SettingsRepository } from '../repositories/settings.ts'
 import type { AuthzService } from '../services/authz.ts'
-import type { PageAccessService } from '../services/page-access.ts'
+import { isPublished, type PageAccessService } from '../services/page-access.ts'
 import type { PageService } from '../services/pages.ts'
 import type { SearchService } from '../services/search.ts'
 import type { SpaceService } from '../services/spaces.ts'
@@ -73,6 +73,8 @@ const HISTORY_PAIRS = 4
 /** More than this is cut off, whatever the provider was told about tokens. */
 const MAX_ANSWER_CHARS = 64_000
 const CONVERSATIONS = 50
+const EXCERPT_CHARS = 160
+const EXCERPT_LEAD = 60
 
 export interface AiScope {
   readonly spaceKey?: string
@@ -120,7 +122,7 @@ export interface AiServiceOptions {
   readonly pageReads: Pick<PageReadRepository, 'listActiveSummaries' | 'listRevisions'>
   readonly pages: Pick<PageService, 'findById' | 'findAny'>
   readonly access: PageAccessService
-  readonly spaces: Pick<SpaceService, 'settingsAt'>
+  readonly spaces: Pick<SpaceService, 'settingsAt' | 'list'>
   readonly search: Pick<SearchService, 'search'>
   readonly settings: SettingsRepository
   readonly authz: Pick<AuthzService, 'renewed'>
@@ -176,6 +178,36 @@ const inScope = (path: string, { spaceKey, pathPrefix }: AiScope): boolean => {
 }
 
 const plain = createRenderer()
+
+/** The words around the first of the terms, from where its sentence begins if that is near. */
+const excerptOf = (passage: string, question: string): string => {
+  const text = plain.toPlainText(passage).replace(/\s+/g, ' ').trim()
+  const lower = text.toLocaleLowerCase()
+  const found = termsOf(question).map((term) => lower.indexOf(term)).filter((at) => at >= 0)
+  const at = found.length ? Math.min(...found) : 0
+  let start = Math.max(0, at - EXCERPT_LEAD)
+  for (let i = at - 1; i >= start; i--) {
+    if ('。.!?！？'.includes(text[i]!)) {
+      start = i + 1
+      break
+    }
+  }
+  const excerpt = text.slice(start, start + EXCERPT_CHARS).trim()
+  return `${start > 0 ? '…' : ''}${excerpt}${start + EXCERPT_CHARS < text.length ? '…' : ''}`
+}
+
+/** Numbers the cited documents from 1 in the order in which the answer names them. */
+const renumbered = (answer: string, documents: number): { readonly text: string; readonly from: readonly number[] } => {
+  const from: number[] = []
+  const text = answer.replace(/\[(\d{1,3})\]/g, (marker, digits: string) => {
+    const n = Number(digits)
+    // A number that names no document is not a citation; it stays as it was written.
+    if (n < 1 || n > documents) return marker
+    if (!from.includes(n)) from.push(n)
+    return `[${from.indexOf(n) + 1}]`
+  })
+  return { text, from }
+}
 
 export const createAiService = ({
   env, repository, pageReads, pages, access, spaces, search, settings, authz, users, resolver, logger, now = Date.now,
@@ -430,7 +462,7 @@ export const createAiService = ({
   return {
     async status(principal, path) {
       const unavailable = (reason: AiStatus['reason']): AiStatus => ({
-        available: false, reason, provider: null, embedding: null, retentionDays: 0, maxInputChars: 0, allowedHere: null,
+        available: false, reason, provider: null, embedding: null, retentionDays: 0, maxInputChars: 0, allowedHere: null, spaces: [],
       })
       if (!env) return unavailable('not_configured')
       if (!signedIn(principal).ok) return unavailable('sign_in')
@@ -439,9 +471,16 @@ export const createAiService = ({
       // Only somebody who may write there learns what its space allows.
       const here = path === undefined ? null : normalizePath(path)
       const writes = Boolean(here) && (can(principal!, 'page:update', { path: here! }) || can(principal!, 'page:create', { path: here! }))
+      const allowed = []
+      for (const space of await spaces.list(principal)) {
+        if (space.type !== 'personal' && spaceAllowsAi(space.aiPolicy, provider.locality)) {
+          allowed.push({ key: space.key, name: space.name })
+        }
+      }
       return {
         available: true,
         reason: null,
+        spaces: allowed,
         provider,
         embedding: env.embedding ? await described(env.embedding) : null,
         retentionDays: env.retentionDays,
@@ -555,12 +594,21 @@ export const createAiService = ({
           return err(conflict('Access to a page changed while the answer was written, so it was discarded. Ask again.'))
         }
 
-        const answer = confineAiMarkdown(result.text.trim(), [asked, ...documents.map(({ text }) => text)].join('\n\n')).markdown
-        const numbers = [...new Set([...answer.matchAll(/\[(\d{1,3})\]/g)].map((match) => Number(match[1])))]
+        const confined = confineAiMarkdown(result.text.trim(), [asked, ...documents.map(({ text }) => text)].join('\n\n')).markdown
+        const { text: answer, from } = renumbered(confined, documents.length)
         const citations: AiCitation[] = []
-        for (const n of numbers.sort((a, b) => a - b)) {
-          const page = documents[n - 1]?.page
-          if (page) citations.push({ n, pageId: page.id, path: page.path, title: page.title, revisionId: await revisionOf(page) })
+        for (const [index, number] of from.entries()) {
+          const { page, text } = documents[number - 1]!
+          citations.push({
+            n: index + 1,
+            pageId: page.id,
+            path: page.path,
+            title: page.title,
+            revisionId: await revisionOf(page),
+            excerpt: excerptOf(text, asked),
+            draft: !isPublished(page),
+            changed: false,
+          })
         }
 
         let keptAs: string | null = null
@@ -611,7 +659,8 @@ export const createAiService = ({
         hits.push({
           path: page.path,
           title: page.title,
-          snippet: plain.toPlainText(passage).slice(0, 240),
+          snippet: excerptOf(passage, asked),
+          draft: !isPublished(page),
           match: words.includes(pageId) ? near.includes(pageId) ? 'both' as const : 'words' as const : 'meaning' as const,
         })
       }
@@ -637,8 +686,10 @@ export const createAiService = ({
         if (page === undefined) seen.set(pageId, page = await readable(who.value, pageId))
         return page
       }
+      let question = ''
       for (const record of await repository.listMessages(id)) {
         if (record.role === 'user') {
+          question = record.content
           messages.push({ id: record.id, role: 'user', content: record.content, citations: [], withheld: false })
           continue
         }
@@ -648,7 +699,17 @@ export const createAiService = ({
         const citations: AiCitation[] = []
         for (const { n, pageId, revisionId } of withheld ? [] : sources!.cited ?? []) {
           const page = (await look(pageId))!
-          citations.push({ n, pageId, path: page.path, title: page.title, revisionId })
+          const cited = (await pageReads.listRevisions(page.id)).find((revision) => revision.id === revisionId)
+          citations.push({
+            n,
+            pageId,
+            path: page.path,
+            title: page.title,
+            revisionId,
+            excerpt: excerptOf(passageOf(page, question, undefined, DOCUMENT_CHARS), question),
+            draft: !isPublished(page),
+            changed: Boolean(cited) && cited!.content !== page.content,
+          })
         }
         messages.push({ id: record.id, role: 'assistant', content: withheld ? '' : record.content, citations, withheld })
       }
@@ -683,6 +744,7 @@ export const createAiService = ({
           timeoutSeconds: env.timeoutMs / 1000,
         } : null,
         index: indexer ? await indexer.status() : null,
+        requestsToday: await repository.countUsage(now() - DAY_MS, 'requests'),
         usage: await repository.usageTotals(now() - 30 * DAY_MS),
       }
     },

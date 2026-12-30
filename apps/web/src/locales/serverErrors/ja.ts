@@ -435,7 +435,7 @@ export const ja: LocaleServerErrors = {
   'The AI provider could not be reached or gave no usable answer': 'AIプロバイダーに接続できないか、使える応答が返りませんでした。',
   'Too many AI requests are running; try again in a moment': '実行中のAIリクエストが多すぎます。少し待ってから試してください。',
   'The daily limit of AI requests is used up; try again tomorrow': '1日に使えるAIリクエストの上限に達しました。明日もう一度試してください。',
-  'Too many AI requests; try again later': 'AIリクエストが多すぎます。しばらくしてから試してください。',
+  'Too many AI requests; try again in a minute': 'AIリクエストが多すぎます。1分ほど待ってからもう一度試してください。',
   'A page path is required': 'ページのパスが必要です。',
   'Say which language to translate into': '翻訳先の言語を入力してください。',
   'You cannot edit this page': 'このページは編集できません。',

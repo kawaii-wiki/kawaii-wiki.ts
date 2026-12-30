@@ -867,7 +867,7 @@ export const createApp = ({
       logger,
       requireSearchRead,
       enforceAiLimit: (request, server, principal) =>
-        enforceRateLimit(aiLimiter, request, server, 'ai:request', principal, 'Too many AI requests; try again later'),
+        enforceRateLimit(aiLimiter, request, server, 'ai:request', principal, 'Too many AI requests; try again in a minute'),
       indexSoon: aiSchedule.indexSoon,
     }))
     .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))

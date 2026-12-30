@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Api, type AiAdminView } from '@/lib/api'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Api, type AiAdminView, type SpaceView } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
-import { useI18n, type MessageKey } from '@/lib/i18n'
+import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
 import { useAsyncData } from '@/composables/useAsyncData'
+import { useDialogs } from '@/composables/useDialogs'
 import AdminAsyncState from './AdminAsyncState.vue'
 
 type Usage = AiAdminView['usage'][number]
 
 const { t } = useI18n()
+const dialogs = useDialogs()
 const view = ref<AiAdminView | null>(null)
+const spaces = ref<SpaceView[]>([])
+/** While the index is being built, the numbers are asked for again. */
+const REFRESH_MS = 3_000
 const busy = ref(false)
 
 const kinds = {
@@ -20,9 +25,21 @@ const statuses = {
 } as const satisfies Record<Usage['status'], MessageKey>
 
 const endpoints = computed(() => [
-  ...(view.value?.provider ? [{ use: 'aiUseText' as const, ...view.value.provider }] : []),
-  ...(view.value?.embedding ? [{ use: 'aiUseMeaning' as const, ...view.value.embedding }] : []),
+  ...(view.value?.provider ? [{ use: 'aiUseText' as const, sends: 'aiSendsText' as const, ...view.value.provider }] : []),
+  ...(view.value?.embedding ? [{ use: 'aiUseMeaning' as const, sends: 'aiSendsMeaning' as const, ...view.value.embedding }] : []),
 ])
+const providerName = (kind: string): string =>
+  kind === 'openai' ? t('aiProviderOpenAi') : kind === 'gemini' ? 'Gemini' : kind === 'ollama' ? 'Ollama' : kind
+const allowedSpaces = computed(() => spaces.value.filter((space) => space.aiPolicy !== 'off').length)
+const outside = computed(() => endpoints.value.some((endpoint) => endpoint.locality === 'cloud'))
+const building = computed(() => {
+  const index = view.value?.enabled ? view.value.index : null
+  return Boolean(index && index.indexed + index.failed < index.pages)
+})
+const totals = computed(() => (view.value?.usage ?? []).reduce((sum, usage) => ({
+  requests: sum.requests + usage.requests,
+  failed: sum.failed + (usage.status === 'error' ? usage.requests : 0),
+}), { requests: 0, failed: 0 }))
 const limits = computed(() => {
   const value = view.value?.limits
   if (!value) return []
@@ -38,9 +55,50 @@ const limits = computed(() => {
   ] as const
 })
 
+const loadSpaces = async (): Promise<void> => {
+  spaces.value = (await Api.spaces()).filter((space) => space.type !== 'personal')
+}
+
 const { loading, error, reload } = useAsyncData(async () => {
   view.value = await Api.adminAi()
+  await loadSpaces()
 })
+
+let refresh: ReturnType<typeof setTimeout> | null = null
+watch(view, () => {
+  if (refresh) clearTimeout(refresh)
+  refresh = building.value
+    ? setTimeout(() => void Api.adminAi().then((next) => { view.value = next }).catch(() => {}), REFRESH_MS)
+    : null
+})
+onBeforeUnmount(() => {
+  if (refresh) clearTimeout(refresh)
+})
+
+async function toggle(): Promise<void> {
+  const enabled = view.value!.enabled
+  if (enabled && !await dialogs.confirm({ message: t('aiConfirmTurnOff'), confirmLabel: t('aiTurnOff'), danger: true })) return
+  await change(() => Api.adminSetAiEnabled(!enabled))
+}
+
+async function rebuild(): Promise<void> {
+  if (!await dialogs.confirm({ message: t('aiConfirmRebuild'), confirmLabel: t('aiRebuild') })) return
+  await change(Api.adminRebuildAiIndex)
+}
+
+async function allow(space: SpaceView, event: Event): Promise<void> {
+  const select = event.target as HTMLSelectElement
+  await change(async () => {
+    try {
+      await Api.updateSpace(space.key, { aiPolicy: select.value as SpaceView['aiPolicy'] })
+    } finally {
+      await loadSpaces()
+      // Refused or not, the list shows what is stored.
+      select.value = spaces.value.find(({ key }) => key === space.key)?.aiPolicy ?? 'off'
+    }
+    return Api.adminAi()
+  })
+}
 
 async function change(work: () => Promise<AiAdminView>): Promise<void> {
   busy.value = true
@@ -76,72 +134,100 @@ const averageSeconds = (usage: Usage): string =>
       <template v-else>
         <div class="flex flex-wrap items-center gap-3">
           <p class="font-medium" role="status">{{ t(view.enabled ? 'aiOn' : 'aiOff') }}</p>
-          <button
-            :class="view.enabled ? 'btn-ghost' : 'btn-primary'"
-            type="button"
-            :disabled="busy"
-            @click="change(() => Api.adminSetAiEnabled(!view!.enabled))"
-          >
+          <button :class="view.enabled ? 'btn-ghost' : 'btn-primary'" type="button" :disabled="busy" @click="toggle">
             {{ t(view.enabled ? 'aiTurnOff' : 'aiTurnOn') }}
           </button>
         </div>
         <p v-if="view.enabled" class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('aiTurnOffHint') }}</p>
-        <RouterLink class="quiet-link mt-2 inline-block text-sm" to="/_spaces">{{ t('aiSpacesLink') }}</RouterLink>
+        <p v-if="view.enabled && spaces.length && !allowedSpaces" class="mt-2 max-w-3xl font-medium text-amber-700 dark:text-amber-400" role="status">
+          {{ t('aiNoSpaceYet') }}
+        </p>
+
+        <h3 class="mt-6 font-semibold">{{ t('aiAdminSpaces') }}</h3>
+        <p class="mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">
+          {{ t('aiSpacesAllowed', { allowed: allowedSpaces, total: spaces.length }) }} {{ t('aiSpacePolicyHint') }}
+        </p>
+        <table class="compact-table mt-2 max-w-2xl text-sm">
+          <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
+            <tr>
+              <th class="py-2 pr-3 font-medium">{{ t('aiSpaceColumn') }}</th>
+              <th class="py-2 font-medium">{{ t('aiSpacePolicy') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="space in spaces" :key="space.key" class="border-b border-[var(--c-border)]">
+              <th class="break-words py-2 pr-3 text-left font-normal">{{ space.name }}</th>
+              <td class="py-2">
+                <select class="input text-sm" :value="space.aiPolicy" :disabled="busy" :aria-label="t('aiPolicyOf', { name: space.name })" @change="allow(space, $event)">
+                  <option value="off">{{ t('aiSpacePolicyOff') }}</option>
+                  <option value="local">{{ t('aiSpacePolicyLocal') }}</option>
+                  <option value="any">{{ t('aiSpacePolicyAny') }}</option>
+                </select>
+              </td>
+            </tr>
+          </tbody>
+        </table>
 
         <h3 class="mt-6 font-semibold">{{ t('aiWhatIsSent') }}</h3>
-        <div class="mt-2 max-w-3xl space-y-1 text-sm">
-          <p>{{ t('aiSentText') }}</p>
-          <p>{{ t('aiNotSent') }}</p>
-          <p v-if="view.localOnly">{{ t('aiLocalOnlyOn') }}</p>
-          <p>{{ t('aiProviderTerms') }}</p>
-        </div>
-        <div class="mt-3 overflow-x-auto">
-          <table class="w-full min-w-[36rem] text-sm">
+        <div class="mt-2 overflow-x-auto">
+          <table class="w-full min-w-[44rem] text-sm">
             <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
               <tr>
                 <th class="py-2 pr-3 font-medium">{{ t('aiUse') }}</th>
+                <th class="py-2 pr-3 font-medium">{{ t('aiSends') }}</th>
+                <th class="py-2 pr-3 font-medium">{{ t('aiWhere') }}</th>
                 <th class="py-2 pr-3 font-medium">{{ t('aiModel') }}</th>
-                <th class="py-2 pr-3 font-medium">{{ t('aiAddress') }}</th>
-                <th class="py-2 font-medium">{{ t('aiWhere') }}</th>
+                <th class="py-2 font-medium">{{ t('aiAddress') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="endpoint in endpoints" :key="endpoint.use" class="border-b border-[var(--c-border)] align-top">
                 <td class="py-2 pr-3">{{ t(endpoint.use) }}</td>
-                <td class="break-all py-2 pr-3">{{ endpoint.kind }} / {{ endpoint.model }}</td>
-                <td class="break-all py-2 pr-3 font-mono">{{ endpoint.baseUrl }}</td>
-                <td class="py-2">{{ where(endpoint) }}</td>
+                <td class="py-2 pr-3">{{ t(endpoint.sends) }}</td>
+                <td class="py-2 pr-3">{{ where(endpoint) }}</td>
+                <td class="break-all py-2 pr-3">{{ providerName(endpoint.kind) }} / {{ endpoint.model }}</td>
+                <td class="break-all py-2 font-mono">{{ endpoint.baseUrl }}</td>
               </tr>
             </tbody>
           </table>
         </div>
+        <div class="mt-2 max-w-3xl space-y-1 text-sm">
+          <p>{{ t('aiNotSent') }}</p>
+          <p v-if="view.localOnly">{{ t('aiLocalOnlyOn') }}</p>
+          <p v-if="outside">{{ t('aiProviderTerms') }}</p>
+        </div>
 
-        <h3 class="mt-6 font-semibold">{{ t('aiRetention') }}</h3>
-        <p class="mt-1 text-sm">{{ view.retentionDays ? t('aiRetentionDays', { count: view.retentionDays }) : t('aiRetentionNone') }}</p>
+        <template v-if="view.enabled && view.index">
+          <h3 class="mt-6 font-semibold">{{ t('aiIndex') }}</h3>
+          <p class="mt-1 text-sm" role="status">
+            {{ building
+              ? t('aiIndexBuilding', { indexed: view.index.indexed, pages: view.index.pages })
+              : t('aiIndexStatus', { indexed: view.index.indexed, pages: view.index.pages, failed: view.index.failed }) }}
+          </p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button class="btn-ghost" type="button" :disabled="busy" @click="rebuild">{{ t('aiRebuild') }}</button>
+            <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>
+          </div>
+        </template>
 
         <h3 class="mt-6 font-semibold">{{ t('aiLimits') }}</h3>
+        <p class="mt-1 text-sm">{{ t('aiRequestsToday', { count: view.requestsToday, limit: view.limits?.dailyRequests ?? 0 }) }}</p>
+        <p class="mt-1 text-sm">{{ view.retentionDays ? t('aiRetentionDays', { count: view.retentionDays }) : t('aiRetentionNone') }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('aiLimitsHint') }}</p>
         <table class="compact-table mt-2 max-w-xl text-sm">
           <tbody>
             <tr v-for="[label, value] in limits" :key="label" class="border-b border-[var(--c-border)]">
               <th class="py-1.5 pr-3 text-left font-normal">{{ t(label) }}</th>
-              <td class="py-1.5 text-right tabular-nums">{{ value }}</td>
+              <td class="py-1.5 text-right tabular-nums">{{ value.toLocaleString(activeLocale()) }}</td>
             </tr>
           </tbody>
         </table>
-
-        <template v-if="view.index">
-          <h3 class="mt-6 font-semibold">{{ t('aiIndex') }}</h3>
-          <p class="mt-1 text-sm">{{ t('aiIndexStatus', { indexed: view.index.indexed, pages: view.index.pages, failed: view.index.failed }) }}</p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <button class="btn-ghost" type="button" :disabled="busy || !view.enabled" @click="change(Api.adminRebuildAiIndex)">{{ t('aiRebuild') }}</button>
-            <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>
-          </div>
-        </template>
       </template>
 
       <h3 class="mt-6 font-semibold">{{ t('aiUsage') }}</h3>
       <p v-if="!view.usage.length" class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('aiUsageNone') }}</p>
       <div v-else class="mt-2 overflow-x-auto">
+        <p class="mb-2 text-sm">{{ t('aiUsageSummary', totals) }}</p>
         <table class="w-full min-w-[44rem] text-sm">
           <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
             <tr>
@@ -157,7 +243,7 @@ const averageSeconds = (usage: Usage): string =>
           <tbody class="tabular-nums">
             <tr v-for="usage in view.usage" :key="`${usage.kind}:${usage.provider}:${usage.model}:${usage.status}`" class="border-b border-[var(--c-border)]">
               <td class="py-2 pr-3">{{ t(kinds[usage.kind]) }}</td>
-              <td class="break-all py-2 pr-3">{{ usage.provider }} / {{ usage.model }}</td>
+              <td class="break-all py-2 pr-3">{{ providerName(usage.provider) }} / {{ usage.model }}</td>
               <td class="py-2 pr-3">{{ t(statuses[usage.status]) }}</td>
               <td class="py-2 pr-3 text-right">{{ usage.requests }}</td>
               <td class="py-2 pr-3 text-right">{{ usage.inputTokens }}</td>

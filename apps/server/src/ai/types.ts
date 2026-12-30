@@ -22,6 +22,8 @@ export interface AiStatus {
   readonly maxInputChars: number
   /** Whether the space of the path that was asked about allows the provider. */
   readonly allowedHere: boolean | null
+  /** The spaces that the person sees and whose text the provider may receive. */
+  readonly spaces: ReadonlyArray<{ readonly key: string; readonly name: string }>
 }
 
 export interface AiAssistResult {
@@ -38,6 +40,12 @@ export interface AiCitation {
   readonly title: string
   /** The version of the page that the answer was made from. */
   readonly revisionId: string | null
+  /** A few words of the page around what was asked for, as the page reads now. */
+  readonly excerpt: string
+  /** The page is not published yet. */
+  readonly draft: boolean
+  /** The page was changed after the answer was written. */
+  readonly changed: boolean
 }
 
 export interface AiAnswer {
@@ -54,6 +62,8 @@ export interface AiSearchHit {
   readonly title: string
   readonly snippet: string
   readonly match: 'words' | 'meaning' | 'both'
+  /** The page is not published yet. */
+  readonly draft: boolean
 }
 
 export interface AiSearchResult {
@@ -105,6 +115,8 @@ export interface AiAdminView {
     readonly timeoutSeconds: number
   } | null
   readonly index: AiIndexStatus | null
+  /** Requests of people in the last 24 hours that count against the limit of the site. */
+  readonly requestsToday: number
   /** The last 30 days. */
   readonly usage: readonly AiUsageTotal[]
 }

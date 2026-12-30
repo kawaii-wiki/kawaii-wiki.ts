@@ -10,6 +10,8 @@ import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
+import { useAiStatus } from '@/composables/useAiStatus'
+import AiProviderNotice from '@/components/ai/AiProviderNotice.vue'
 import FileInput from '@/components/FileInput.vue'
 import FormField from '@/components/FormField.vue'
 import SpaceAccessField from '@/components/SpaceAccessField.vue'
@@ -22,6 +24,8 @@ const pagesStore = usePages()
 const dialogs = useDialogs()
 const toast = useToast()
 const { t } = useI18n()
+// Says where the text would go, so that the choice below can be made knowing it.
+const ai = useAiStatus(() => auth.user?.id)
 
 const name = ref('')
 const icon = ref('')
@@ -179,6 +183,11 @@ async function importPages(files: FileList | null): Promise<void> {
             <option value="any">{{ t('aiSpacePolicyAny') }}</option>
           </select>
         </FormField>
+        <div v-if="ai?.provider || ai?.reason === 'disabled'" class="text-sm text-[var(--c-text-muted)]">
+          <AiProviderNotice v-if="ai.provider" :provider="ai.provider" sentence="aiProviderNow" />
+          <p v-if="ai.embedding">{{ t('aiDraftsSent') }}</p>
+          <p v-if="ai.reason === 'disabled'">{{ t('aiDisabled') }}</p>
+        </div>
       </template>
       <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('personalSpaceHint') }}</p>
       <button class="btn-primary justify-self-start" type="submit" :disabled="busy || !name.trim()">{{ t('saveSpace') }}</button>

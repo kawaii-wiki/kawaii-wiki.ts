@@ -33,7 +33,7 @@ import MentionList from '@/components/MentionList.vue'
 import { useMentionSuggestions, type MentionOption } from '@/composables/useMentionSuggestions'
 import { useQuoteHighlight } from '@/composables/useQuoteHighlight'
 import { columnsSnippet, dateRequest, statusRequest, useRichBlocks, cardRequest } from '@/composables/useRichBlocks'
-import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
+import { NO_MARKS, type AssistableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { mentionQueryAt } from '@/lib/mentionDraft'
 import { markRanges, placeInEditor } from '@/lib/visualComments'
 import { DIAGRAM_KINDS, isRichColor, RICH_COLORS, userMention, type DiagramKind, type RichColor } from '@kawaii-wiki/core'
@@ -859,7 +859,21 @@ const paintComments = (): void => {
   if (editor.value) paintQuotes(markRanges(editor.value, marks, blocks, features()))
 }
 watch(() => props.comments, () => void nextTick(paintComments), { flush: 'post' })
-defineExpose<CommentableEditor>({
+defineExpose<AssistableEditor>({
+  selectedText: () => {
+    const range = selectionRangeInEditor()
+    const text = range && !range.collapsed ? window.getSelection()!.toString() : ''
+    return text.trim() ? { from: -1, text } : null
+  },
+  apply: (markdown) => {
+    if (!editor.value || !ready.value) return
+    history.record(snapshot(), false)
+    editor.value.innerHTML = markdownToEditableHtml(markdown, features())
+    context.value = NO_CONTEXT
+    syncFromDom()
+    editor.value.focus()
+    paintComments()
+  },
   currentPlace: () => (editor.value ? placeInEditor(editor.value, props.comments ?? NO_MARKS, features()) : null),
   showMark: (mark) => {
     const [range] = editor.value ? markRanges(editor.value, [mark], (props.comments ?? NO_MARKS).blocks, features()) : []
