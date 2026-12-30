@@ -18,6 +18,8 @@ The first half of this document is for people who import. The second half, from
 | [Confluence Data Center or Server (REST API)](CONFLUENCE.md#confluence-data-center-and-server) | Nothing: the address of the server, the spaces and a token |
 | [Confluence XML export](CONFLUENCE.md#exports) | The ZIP file of a space export or site backup |
 | [Confluence HTML export](CONFLUENCE.md#exports) | The ZIP file of a space export |
+| [Notion (API)](NOTION.md#notion-api) | Nothing: a token of a connection, and the pages if not all |
+| [Notion export](NOTION.md#notion-export) | The ZIP file of a Markdown & CSV or HTML export |
 
 This does not bring Bases, comments, accounts or the history of pages. The report
 names the Bases and the pages with comments that an archive from a wiki contains.
@@ -70,11 +72,13 @@ not for everybody.
   belongs to the space that its own folder in the archive names, and otherwise to
   the space of the page that uses it, once that page is written.
 - **Archived and deleted spaces:** nothing is written there. The preview says so.
-- **A space for restricted content** (`target.restrictedSpace`, for sources that
-  say who may see what): a team space for members only, where every member is an
+- **A space for restricted content** (`target.restrictedSpace`, for Confluence
+  and Notion sources): a team space for members only, where every member is an
   administrator. What only some people may see in the source is imported there,
   with the folder of the import below it, instead of being held back. See
-  [Confluence](CONFLUENCE.md#restricted-content).
+  [Confluence](CONFLUENCE.md#restricted-content) and
+  [Notion](NOTION.md#who-may-read-the-imported-pages), which says nothing about
+  who may see a page.
 - **Carry page restrictions over** (`target.mapRestrictions`, for Confluence):
   what only some people may view or edit in the source gets a
   [page restriction](PAGE_ACCESS.md) here that names the accounts and groups that

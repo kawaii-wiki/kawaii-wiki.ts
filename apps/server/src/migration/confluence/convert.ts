@@ -38,6 +38,7 @@ const SIMPLIFIED: Readonly<Record<Simplification, string>> = {
   'table-cell-flattened': 'Lists, code and line breaks inside table cells were put on one line.',
   'layout-flattened': 'Columns follow one another.',
   'too-deep': 'Content that is nested very deeply was flattened.',
+  'tabs-flattened': 'Tabs follow one another.',
 }
 
 const read = (body: PageBody, context: Context): Node[] => {

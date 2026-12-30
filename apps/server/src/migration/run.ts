@@ -36,6 +36,8 @@ export interface JobRun {
   advance(changes: MigrationJobChanges): Promise<void>
   /** The same, together with items that were read. */
   addItems(items: readonly MigrationItemRecord[], changes: MigrationJobChanges): Promise<void>
+  /** Items that an earlier attempt had noted already. The job is no further, so its attempts stand. */
+  addItemsAgain(items: readonly MigrationItemRecord[]): Promise<void>
   changeItem(id: string, changes: MigrationItemChanges): Promise<void>
   log(level: MigrationLogLevel, code: string, message: string): Promise<void>
 }
@@ -71,6 +73,10 @@ export const createJobRun = (
       check()
       held(await jobs.addItems(job.id, claimId, items, progress(changes)))
       attempts = 0
+    },
+    async addItemsAgain(items) {
+      check()
+      held(await jobs.addItems(job.id, claimId, items, { updatedAt: Date.now() }))
     },
     async changeItem(id, changes) {
       held(await jobs.changeItem(job.id, claimId, id, { ...changes, updatedAt: Date.now() }))

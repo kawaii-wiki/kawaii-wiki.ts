@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
+import { randomBytes } from 'node:crypto'
 import { crc32, deflateRawSync } from 'node:zlib'
+import { existsSync, readdirSync } from 'node:fs'
+import { zipSync } from 'fflate'
 import { openArchive, type ArchiveLimits, type ByteSource } from './archive.ts'
 import { MigrationSourceError } from './errors.ts'
 import { zipOf } from './test-support.ts'
@@ -19,6 +22,65 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
   }
   return 'fine'
 }
+
+describe('an archive inside an archive', () => {
+  const open = (bytes: Uint8Array, limits: Partial<ArchiveLimits> = {}) => openArchive(sourceOf(bytes), { ...LIMITS, ...limits })
+
+  test('is read like any other, and can hold no further one to open', async () => {
+    const part = zipOf({ 'a.md': 'A', 'b.zip': zipOf({ 'c.md': 'C' }) })
+    const outer = await open(zipOf({ 'part.zip': part }))
+    const inner = await outer.nested('part.zip')
+    expect(inner.entries.map(({ name }) => name).sort()).toEqual(['a.md', 'b.zip'])
+    expect(await inner.text('a.md', 100)).toBe('A')
+    expect(await codeOf(inner.nested('b.zip'))).toBe('archive-nested')
+  })
+
+  test('counts against the limits of the whole', async () => {
+    const part = zipOf({ 'a.md': 'A', 'b.md': 'B' })
+    const outer = await open(zipOf({ 'one.zip': part, 'two.zip': part }), { files: 5 })
+    await outer.nested('one.zip')
+    expect(await codeOf(outer.nested('two.zip'))).not.toBe('fine')
+  })
+
+  test('takes one open file for however many packed parts there are', async () => {
+    const names = Array.from({ length: 40 }, (_, index) => `${index}.zip`)
+    const outer = await open(zipOf(Object.fromEntries(names.map((name, index) => [name, zipOf({ 'a.md': `page ${index} `.repeat(50) })]))))
+    const openFiles = (): number => (existsSync('/proc/self/fd') ? readdirSync('/proc/self/fd').length : 0)
+    const before = openFiles()
+
+    const parts = []
+    for (const name of names) parts.push(await outer.nested(name))
+    expect(openFiles() - before).toBeLessThan(5)
+    // And again, after the file was given back.
+    for (const _round of [1, 2]) {
+      for (const [index, part] of parts.entries()) expect(await part.text('a.md', 1_000)).toStartWith(`page ${index} `)
+      await outer.close()
+    }
+  })
+
+  test('is read from a file when it was packed, not held in memory, and again after it was closed', async () => {
+    const size = 64 * MIB
+    // A part of a large file that is only stored, packed into the archive: small to upload, large once unpacked.
+    const upload = (): Uint8Array => {
+      const piece = randomBytes(16 * 1024)
+      const large = new Uint8Array(size)
+      for (let at = 0; at < size; at += piece.length) large.set(piece, at)
+      return zipOf({ 'part.zip': zipSync({ 'a.md': new TextEncoder().encode('A'), 'large.bin': large }, { level: 0 }) })
+    }
+    const outer = await open(upload(), { expansionRatio: 1_000 })
+    Bun.gc(true)
+    const before = process.memoryUsage().arrayBuffers
+
+    const inner = await outer.nested('part.zip')
+    expect(await inner.text('a.md', 100)).toBe('A')
+    Bun.gc(true)
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(size / 2)
+
+    await outer.close()
+    expect(await inner.text('a.md', 100)).toBe('A')
+    await outer.close()
+  })
+})
 
 interface Entry {
   readonly name: string | Uint8Array
