@@ -170,6 +170,8 @@ export interface MigrationItemFilter {
   /** Only items with a remark. */
   readonly withIssues?: boolean
   readonly reason?: string
+  /** Any of these reasons. */
+  readonly reasons?: readonly string[]
   readonly targetPath?: string
 }
 

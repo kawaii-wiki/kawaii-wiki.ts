@@ -8,6 +8,9 @@ shows what would change before it writes anything, goes on where it stopped when
 the server restarts, and can be rolled back. Only administrators can use it:
 **Admin → Import jobs**, or the [HTTP API](#http-api).
 
+To move a Confluence that people are using, follow the
+[cut-over runbook](MIGRATION_CUTOVER.md).
+
 The first half of this document is for people who import. The second half, from
 [Write an adapter](#write-an-adapter), is for people who add a kind of source.
 
@@ -43,7 +46,8 @@ instead.
    are written the same way as by people, so links, search, webhooks, automation
    rules and the Git mirror work for them.
    Nobody is notified because an imported text mentions them.
-5. **Read the report.** Download it as a web page, as CSV or as JSON.
+5. **Read the report.** Download it as a web page, as CSV or as JSON, and run
+   the [checks](#check-before-a-release).
 
 ### Pages that exist already
 
@@ -55,11 +59,28 @@ instead.
 | Came from the same source, and people changed it | Leave it alone | Update, if the source changed too |
 | Came from somewhere else: people wrote it, or another import brought it | Leave it alone | Update |
 | Is in the trash or archived | Leave it alone | Leave it alone |
+| Was imported before and has been deleted here | Do not bring it back | Do not bring it back |
 
 An archive counts as the same source only when you choose the earlier import, as
 described in the next section. An updated page keeps its history. The decision is
 made again right before each page is written, because someone may have edited it
 since the preview.
+
+A third choice, **Keep it, and hold the release until each conflict is decided**
+(`review`), writes what "Keep" writes. The [checks](#check-before-a-release) then
+stop the release until every conflict has been decided.
+
+**Deciding a conflict.** In the preview, **Change** on a page that was changed
+here, or whose path is taken, asks what it should be: **Keep what is here** or
+**Take what the source has**. This works with all three choices above. The
+decision is about the page as it is then; when somebody changes it again before
+the job writes, it is a conflict again. A page that was kept by decision is not
+asked about again until the source changes it once more.
+
+What was imported and then deleted here, in the trash or for good, is never
+brought back, whatever the choice: not the page, not the file, and no new file of
+a deleted page. To bring it again, roll back the import that brought it, then
+import.
 
 ### Spaces
 
@@ -86,8 +107,9 @@ not for everybody.
   [Confluence](CONFLUENCE.md#carry-restrictions-over).
 - **Personal spaces:** no import goes there, not even into your own, because every
   administrator can read a job with the text of its pages. A page that somebody
-  moved into their personal space after an import counts as gone: a newer version
-  brings a new page, a rollback leaves the moved one alone, and no job says where it is.
+  moved into their personal space after an import counts as deleted here: a newer
+  version does not bring a new one, a rollback leaves the moved one alone, and no
+  job says where it is.
 
 ### Import the same source again
 
@@ -98,7 +120,15 @@ renamed or moved here, and puts new pages into the folder that you set. In an
 archive of Markdown files, the id is the name of the file with its folders.
 
 Items that did not change are not written, so they get no new revision and nobody
-is notified. A page that is missing in the newer version stays in the wiki.
+is notified. A page that is missing in the newer version stays in the wiki, and
+the job's log and checks name it.
+
+A newer version is read in full, files included, and asks a connected source as
+much as the first import did. Only what changed is written. It never takes away a
+restriction, and a page that somebody restricted here stays restricted: a new
+file of such a page comes only where the text of the page shows it, so that the
+same people can open it. A job that stops in the middle goes on where it stopped,
+also this one.
 
 Without that choice, the archive counts as another source, even if its files have
 the same names: many folders of notes contain a `README.md`. A page at the same
@@ -109,7 +139,7 @@ imported before with the same settings, the job says so.
 
 | Result | Meaning |
 | --- | --- |
-| Imported in full | Everything in the source is in the wiki |
+| Everything that was read is imported | Every page and file that the job read is in the wiki. What the account cannot see, or the source does not give, is not counted |
 | Imported, some content simplified | Every page and file came, but some details did not, such as an unknown value at the top of a file, or the wiki has no place for something in the source |
 | Imported in part | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
 
@@ -117,6 +147,36 @@ The report names each item with its result and the reason. An item that failed f
 a passing reason can be tried again with **Continue**. Pages that should link to
 it get the link then, unless people have changed them since the import; their
 report keeps the remark that a link leads nowhere. Everything else is not touched.
+
+### Check before a release
+
+**Checks before a cut-over** on the job compares what the source has with what is
+in the wiki, or will be once the plan is applied, and lists what to see to. It
+writes nothing, so run it as often as you like: on the preview, after the import,
+and in the weeks after a [cut-over](MIGRATION_CUTOVER.md).
+
+The counts are of pages, files and their size, comments, earlier versions,
+restricted pages, and the people and groups that the source names. Each says
+**Matched**, **Fewer**, **Unknown** or **Not imported**. There is no overall
+percentage: what the account that read the source cannot see is not counted, and
+a source that does not tell a number gets **Unknown**, never **Matched**.
+
+| Severity | What it says |
+| --- | --- |
+| Stops the release | `page-failed`, `file-missing` (not imported, or not in the wiki as it came), `not-written`, `broken-link`, `readable-by-more` (restricted in the source and readable by more people here), `space-readers-wider` (only some could view the space, and nothing says who may read it here), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
+| Warning | `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, `details-removed`, and warnings of the check of the source, as `source-…` |
+| Note | `kept-by-decision`, `changed-after-import`, `people-unconnected`, `groups-unconnected` |
+
+The checks look at the wiki as it is when they run: a restriction that somebody
+takes off later shows as `readable-by-more` the next time, and a broken link that
+somebody takes out of its page is gone. With **Also read every imported file back
+and compare it**, each file is read from the storage and compared with the
+SHA-256 of what came from the source; without it, only its size is.
+
+The reports hold the same. JSON has `checks` after `items`, and each item its
+`severity`, the codes in `checks`, the `links` of a page and the `sha256` of a
+file. CSV has the columns `severity`, `checks` and `sha256`; the checks alone,
+with `section=checks`, are a table of their own. The web page ends with them.
 
 ### Cancel, resume and restart
 
@@ -229,7 +289,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | --- | --- |
 | `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues` |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
-| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`), `continues`, `options`, `secrets` |
+| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep`, `replace` or `review`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
 | `DELETE /api/admin/migrations/{id}` | Delete the job and its files; the pages stay |
 | `PUT /api/admin/migrations/{id}/source?offset=` | One part of the archive as the raw body. All parts except the last have `partSize` bytes; continue at `sourceSize` |
@@ -239,10 +299,10 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `POST /api/admin/migrations/{id}/cancel` | Stop at the next item |
 | `POST /api/admin/migrations/{id}/resume` | Go on after a stop, or try failed items again |
 | `POST /api/admin/migrations/{id}/roll-back` | Take back what the job brought |
-| `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues` |
-| `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, or `path` of a page; only before the job is applied |
+| `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues`, `conflicts` (those that can be decided) |
+| `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, `path` of a page, or `resolution` of a conflict (`source`, `target` or `null`); only before the job is applied |
 | `GET /api/admin/migrations/{id}/log` | Log; `after`, `limit`, `format` (`json` or `text`) |
-| `GET /api/admin/migrations/{id}/report` | Report; `format` (`json`, `csv` or `html`), `lang` (`en` or `ja`). Items name their id in the source and here, the id of their parent in the source and their order, while the job keeps its content |
+| `GET /api/admin/migrations/{id}/report` | Report; `format` (`json`, `csv` or `html`), `lang` (`en` or `ja`), `section` (`all`, `items` or `checks`; CSV is `items` without it), `files=hash` to read every file back. Items name their id in the source and here, the id of their parent in the source and their order, while the job keeps its content |
 | `GET /api/admin/migration-identities` | People that imports know by name; `limit`, `offset` |
 | `PUT /api/admin/migration-identities/{id}` | `{"userId": …}` connects a person to an account, `{"userId": null}` takes that back |
 | `GET /api/admin/migration-groups` | Groups that imports know; `limit`, `offset` |

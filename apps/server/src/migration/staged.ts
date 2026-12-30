@@ -5,8 +5,17 @@ import type { RestrictionChange } from './access.ts'
 import type { MigrationIssue, SourceAsset, SourceItem, SourcePage } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 
-/** What to do when the wiki already has something else where a page would go. */
-export type ConflictPolicy = 'keep' | 'replace'
+/**
+ * What to do when the wiki already has something else where a page would go. `keep` leaves the wiki's,
+ * `replace` takes the source's. `review` leaves it as well, and counts as open until somebody has decided.
+ */
+export type ConflictPolicy = 'keep' | 'replace' | 'review'
+
+/** What an administrator said about a conflict. It holds for the version of the page that they decided about. */
+export interface ConflictResolution {
+  readonly take: 'source' | 'target'
+  readonly version: number
+}
 
 /** Choices that every job has, whatever its source is. */
 export interface TargetOptions {
@@ -53,6 +62,8 @@ export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url
   readonly revisions?: number
   /** Where an administrator put it in the preview. */
   readonly chosenPath?: string
+  /** What an administrator said about the conflict of this page. */
+  readonly resolution?: ConflictResolution
   /** Its comments and versions were added to a page that was there already. */
   readonly brought?: boolean
   /** An administrator said in the preview that it is to be imported. */

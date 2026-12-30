@@ -337,6 +337,7 @@ export const ja: LocaleServerErrors = {
   'The value is not valid': '値が正しくありません。',
   'There are too many open import jobs. Finish or delete some first.': '終わっていないインポートジョブが多すぎます。先にどれかを終えるか、削除してください。',
   'This value contains a credential. Enter it in the field for credentials.': '認証情報が含まれています。認証情報の欄に入力してください。',
+  'This item has no conflict to decide': 'この項目には判断が必要な競合がありません。',
   'This wiki does not know that earlier import any more': '選んだインポートの記録がこのWikiにありません。再読み込みしてから、選び直してください。',
   'Unknown kind of source': 'インポート元の種類が正しくありません。',
   'Enter the address of Confluence, such as https://example.atlassian.net': 'Confluence のアドレスを入力してください（例: https://example.atlassian.net）',

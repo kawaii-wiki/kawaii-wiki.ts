@@ -13,7 +13,7 @@ import { isCovered, narrowed } from './access.ts'
 import { sha256Hex } from './files.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
-import type { PageContent, PageDecision, Planner } from './plan.ts'
+import { KEPT_BY_REVIEW, type PageContent, type PageDecision, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
 import { fidelityOf, historyFileOf, parseJson, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
@@ -219,9 +219,12 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     return planner.mapsRestrictions && Boolean(restricted) && !includedByAdmin && !restrictedSpace
   }
 
-  /** Files of restricted pages are decided before the pages, which link to them, and stored after them. */
+  /**
+   * Files of restricted pages are decided before the pages, which link to them, and stored after them. So are
+   * the new files of pages that somebody here has restricted: they go in only if their page shows them.
+   */
   const applyOpenAsset = async (item: MigrationItemRecord): Promise<void> => {
-    if (!await planner.restrictedHolderOf(item)) return await applyAsset(item)
+    if (!await planner.restrictedHolderOf(item) && !await planner.restrictedHereOf(item)) return await applyAsset(item)
     if (item.state !== 'staged') return
     const changes = await planner.decideAsset(item)
     await work.change(item, changes.action === 'none' ? leaveOut(changes) : changes)
@@ -240,9 +243,11 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     }
     let asset = await target.assetById(item.targetId)
     const holder = await planner.restrictedHolderOf(item)
-    const restricted = holder && await restrictedPageOf(item, holder)
+    const here = holder ? null : await planner.restrictedHereOf(item)
+    let restricted = holder && await restrictedPageOf(item, holder)
+    if (here && item.targetPath && here.content.includes(item.targetPath)) restricted = here
     if (item.state === 'writing' && !asset) {
-      if (holder ? !restricted : isUnguarded(item)) {
+      if (holder || here ? !restricted : isUnguarded(item)) {
         return void await work.change(item, {
           state: 'skipped', action: 'none', reason: 'restricted',
           message: 'The page of this file is not restricted here with the file in it, so the file is held back.',
@@ -273,6 +278,16 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (asset) await target.announceAsset('uploaded', asset, run.job.id, work.eventId(item, 'apply'), principal)
     await work.change(item, { state: 'applied' })
     await deps.files.removeFile(run.job.sourceKey, item.id)
+  }
+
+  /**
+   * An administrator chose to keep the page as it is here. That is noted for this version of the source,
+   * so that the next run does not ask again; what the job can roll back stays as it was.
+   */
+  const acknowledge = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.reason !== KEPT_BY_REVIEW) return
+    const origin = await work.originOf(item)
+    if (origin && origin.sourceHash !== item.sourceHash) await deps.origins.save({ ...origin, sourceHash: item.sourceHash })
   }
 
   /** Another attempt may have brought what a page could not link to when it was written. */
@@ -308,7 +323,11 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   await work.each({ kind: 'asset', states: UNFINISHED }, applyOpenAsset, giveUp)
   await work.each({ kind: 'page', states: UNFINISHED }, applyPage, giveUp)
-  if (planner.mapsRestrictions) await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
+  // What waited for its page.
+  await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
   await work.each({ kind: 'page', states: ['applied'], withIssues: true }, mendLinks, () => LINKS_PENDING)
-  await work.each({ kind: 'page', states: ['skipped'] }, addToUnchanged, () => ({ message: 'Its comments or earlier versions could not be added.' }))
+  await work.each({ kind: 'page', states: ['skipped'] }, async (item) => {
+    await acknowledge(item)
+    await addToUnchanged(item)
+  }, () => ({ message: 'Its comments or earlier versions could not be added.' }))
 }

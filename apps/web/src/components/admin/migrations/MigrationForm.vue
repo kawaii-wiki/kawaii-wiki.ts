@@ -17,7 +17,7 @@ const form = reactive({
   continues: '',
   name: '',
   pathPrefix: '',
-  conflicts: 'keep' as 'keep' | 'replace',
+  conflicts: 'keep' as 'keep' | 'replace' | 'review',
   defaultStatus: 'draft' as Page['status'],
   restrictedSpace: '',
   mapRestrictions: false,
@@ -160,6 +160,7 @@ async function create(): Promise<void> {
           <select id="migration-conflicts" v-model="form.conflicts" class="input">
             <option value="keep">{{ t('migrationConflictsKeep') }}</option>
             <option value="replace">{{ t('migrationConflictsReplace') }}</option>
+            <option value="review">{{ t('migrationConflictsReview') }}</option>
           </select>
         </FormField>
         <FormField :label="t('migrationDefaultStatus')" for-id="migration-status" :hint="t('migrationDefaultStatusHint')">

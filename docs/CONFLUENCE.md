@@ -9,7 +9,9 @@ Confluence is only read: the REST sources send nothing but `GET` requests.
 None of this was tried against a real Confluence site. The importers follow the
 descriptions that Atlassian publishes and public examples of exports, and are
 tested with data made for the tests. Read [what is not verified](#not-verified),
-and check the preview and the report before you rely on an import.
+and check the preview and the report before you rely on an import. See the
+[supported versions and known limits](#supported-versions-and-known-limits), and
+the [cut-over runbook](MIGRATION_CUTOVER.md) for moving a site that is in use.
 
 ## Choose a source
 
@@ -103,8 +105,10 @@ readable on the way.
 
 The same table applies to XML exports of Data Center and Server. It follows
 [Atlassian's end of life policy](https://confluence.atlassian.com/support/atlassian-support-end-of-life-policy-201851003.html)
-as of December 2026. Servers that have no list of content by cursor (before
-7.18) are read by position.
+as of December 2026: 9.1 reached its end of support in October 2026, the long
+term support release 9.2 reaches it on 31 March 2027, and 10.2 on 31 March 2028.
+Servers that have no list of content by cursor (before 7.18) are read by
+position.
 
 ## Exports
 
@@ -450,6 +454,46 @@ of inline comment marks, and the number of comments by kind.
   an administrator connects them and asks for restrictions to be carried over.
 - **Credentials** are stored encrypted and removed from logs and reports, as for
   [every import job](MIGRATION.md#security).
+
+## Supported versions and known limits
+
+| Source | Read |
+| --- | --- |
+| Confluence Cloud | REST API v2 as Atlassian described it in December 2026 |
+| Data Center and Server, REST or XML export | 9.2 to 11.x; 7.19 to 9.1 with a warning; others only when you allow it |
+| XML export of Cloud | With a warning; Atlassian no longer maintains it |
+| HTML export | Any, with the limits in [what comes along](#what-comes-along) |
+
+"Read" means that the importer accepts the version, not that it was tried against
+one: see [not verified](#not-verified).
+
+What an import does not bring, or only in part:
+
+- **Files** come in their latest version only.
+- **Not imported:** page templates, drafts, pages in the trash, likes and
+  watchers. Content of apps and whiteboards, databases and smart links in the
+  tree become a page that links to the original.
+- **Macros** and elements become what the [conversion](#conversion) says. What
+  lists or computes something shows what it showed, or a note, and does not stay
+  up to date.
+- **Comments:** 2,000 of one page are read, with at most 10 MiB of text. The time
+  a comment was resolved is the time it was last changed. Mentions are text.
+- **History:** 200 versions of one page, without their messages.
+- **Permissions of spaces** are not copied. Page restrictions are held back or
+  [carried over](#carry-restrictions-over); an HTML export does not name them.
+- **Counts** in the [checks](MIGRATION.md#check-before-a-release) are what the
+  account can see, or what the export holds. Nothing can tell what it does not
+  see.
+
+A later run reads the whole source again and writes only what changed. It does
+not delete what was removed in Confluence, does not change comments that are here
+already, and does not bring back what was deleted here. See
+[importing the same source again](MIGRATION.md#import-the-same-source-again).
+
+The tests import one made-up space from each kind of source and compare the
+result with files in `apps/server/src/migration/confluence/fixtures/golden/`,
+including the number of requests; a space of 500 pages has a budget of six
+requests a page. A rate limit is simulated.
 
 ## Not verified
 

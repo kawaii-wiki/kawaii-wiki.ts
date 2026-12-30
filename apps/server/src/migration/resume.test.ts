@@ -222,6 +222,85 @@ describe('items that came only with another attempt', () => {
   }, TIMEOUT_MS)
 })
 
+/**
+ * The last run before a cut-over: an import is there already, people have edited one of its pages and deleted
+ * another, and the source has changed all of them, has a new page and has a new version of the file.
+ */
+const DELTA = zipOf({
+  'home.md': '# Home 2\n\n[Guide](guide.md) ![Logo](logo.png) [Old](old.md) [New](new.md)\n',
+  'guide.md': '# Guide 2\n\nBack [home](home.md).\n',
+  'old.md': '# Old, changed\n',
+  'new.md': '# New\n',
+  'logo.png': new Uint8Array([...PNG, 0]),
+})
+
+const importedAndTouched = async (wiki: Wiki): Promise<TestProcess> => {
+  const process = createTestProcess(wiki)
+  await run(process, (await stageArchive(process, NOTES)).id, 'apply')
+  valueOf(await wiki.services.pages.update('guide', { content: 'Edited here' }, wiki.admin))
+  valueOf(await wiki.services.pages.remove('old', wiki.admin))
+  valueOf(await wiki.services.pages.purge('old', wiki.admin))
+  wiki.announcements.length = 0
+  return process
+}
+
+const stateOf = (wiki: Wiki): unknown => ({
+  pages: pagesOf(wiki).map((page) => JSON.stringify(page).replaceAll(/\/assets\/[\w-]+/g, '/assets/x')),
+  revisions: rows(wiki, 'SELECT p.path, count(*) AS n FROM page_revisions r JOIN pages p ON p.id = r.page_id GROUP BY p.path ORDER BY p.path'),
+  files: rows(wiki, 'SELECT filename, size, deleted_at IS NULL AS live FROM assets ORDER BY size'),
+  origins: rows(wiki, 'SELECT count(*) AS n FROM content_origins'),
+})
+
+const DELTA_SUMMARY = { pages: { created: 1, updated: 1, conflicts: 2 }, assets: { created: 1 } }
+
+describe.each(['before', 'after'] as const)('a process that dies %s any of its calls during the last run before a cut-over', (when) => {
+  test('while it applies the changes leaves them as an uninterrupted run would, and tells once', async () => {
+    let expected: unknown = null
+    for (let call = 1; ; call += 1) {
+      const wiki = await createWiki()
+      const process = await importedAndTouched(wiki)
+      const { id } = await stageArchive(process, DELTA, { target: { conflicts: 'review' }, continues: await lastImport(process) })
+      valueOf(await process.service.apply(id, true, wiki.admin))
+      const wasKilled = await workUntilKilled(wiki, id, call, when)
+
+      expect(valueOf(await process.service.get(id))).toMatchObject({ status: 'done', outcome: 'partial', summary: DELTA_SUMMARY })
+      expected ??= stateOf(wiki)
+      expect(stateOf(wiki)).toEqual(expected)
+      // The new file, the new page and the changed one.
+      expectOneEventEach(wiki, 3)
+      expect(rows(wiki, "SELECT content FROM pages WHERE path = 'guide'")).toEqual([{ content: 'Edited here' }])
+      expect(rows(wiki, "SELECT path FROM pages WHERE path = 'old'")).toEqual([])
+
+      // Another run of the same version finds nothing to write.
+      wiki.announcements.length = 0
+      const again = await stageArchive(process, DELTA, { target: { conflicts: 'review' }, continues: await lastImport(process) })
+      await run(process, again.id, 'apply')
+      expect(wiki.announcements).toEqual([])
+      expect(stateOf(wiki)).toEqual(expected)
+      if (!wasKilled) return
+    }
+  }, TIMEOUT_MS)
+
+  test('while it reads the newer version plans the same changes', async () => {
+    for (let call = 1; ; call += 1) {
+      const wiki = await createWiki()
+      const process = await importedAndTouched(wiki)
+      const before = stateOf(wiki)
+      const { id } = valueOf(await process.service.create(
+        { adapter: 'markdown-zip', target: { conflicts: 'review' }, continues: await lastImport(process) }, wiki.admin,
+      ))
+      valueOf(await process.service.upload(id, 0, DELTA))
+      await run(process, id, 'check')
+      valueOf(await process.service.prepare(id, wiki.admin))
+      const wasKilled = await workUntilKilled(wiki, id, call, when)
+      expect(valueOf(await process.service.get(id))).toMatchObject({ phase: 'stage', status: 'waiting', summary: DELTA_SUMMARY })
+      expect(stateOf(wiki)).toEqual(before)
+      expect(wiki.announcements).toEqual([])
+      if (!wasKilled) return
+    }
+  }, TIMEOUT_MS)
+})
+
 test('a page that people move while its import is interrupted is theirs', async () => {
   const wiki = await createWiki()
   const wrap = withTarget((target) => ({

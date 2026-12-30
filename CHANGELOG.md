@@ -5,6 +5,24 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Checks before a cut-over for import jobs: how many pages, files, comments,
+  versions, restrictions, people and groups the source has against what is here,
+  and what should stop a release, such as broken links, missing files and pages
+  that more people can read than in the source. In the admin screen, and in the
+  JSON, CSV and HTML reports. See `docs/MIGRATION_CUTOVER.md` for the runbook.
+- Conflicts of a newer import can be held for a decision, and decided page by
+  page: keep what is here, or take what the source has.
+
+### Changed
+
+- A newer import never brings back a page or a file that was deleted here,
+  also not one that was moved into a personal space, whatever the job does with
+  conflicts.
+- A finished import says that everything that was read is imported, not that it
+  was imported in full.
+
 ## [1.14.0] - 2026-12-30
 
 ### Added

@@ -492,6 +492,10 @@ const pageItem = (node: ContentNode, data: PageData, restricted: boolean, settin
   if (total > comments.length) {
     issues.push({ severity: 'lossy', code: 'comments-dropped', message: `Comments on the page are not imported: ${total - comments.length}` })
   }
+  // Reading stops there, so there may be more, and nobody can say how many.
+  if ((data.comments?.length ?? 0) >= MAX_COMMENTS) {
+    issues.push({ severity: 'lossy', code: 'comments-capped', message: `Only the first ${MAX_COMMENTS} comments of a page are read.` })
+  }
   // Only when earlier versions were asked for.
   if (data.history && (data.version ?? 1) - 1 > history.length) {
     issues.push({

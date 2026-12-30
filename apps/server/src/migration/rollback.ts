@@ -36,6 +36,19 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     return origin.jobId === run.job.id ? null : keep('imported-again')
   }
 
+  /**
+   * What is not in the wiki any more is forgotten as well, so that importing the source again can bring it.
+   * While this job's note of it stands, later runs take it for deleted here and leave it so.
+   */
+  const withdrawGone = async (item: MigrationItemRecord, previous: PreviousPage | null = null): Promise<void> => {
+    const origin = await work.originOf(item)
+    if (origin?.jobId === run.job.id && origin.targetId === item.targetId) {
+      if (previous?.origin) await origins.save(previous.origin)
+      else await work.removeOrigin(item)
+    }
+    await work.change(item, { ...WITHDRAWN, reason: 'already-gone' })
+  }
+
   const announce = (action: 'updated' | 'deleted', item: MigrationItemRecord, page: PageRecord | null, repeated: boolean): Promise<void> =>
     target.announcePage({
       action, page, path: page?.path ?? item.targetPath ?? '', jobId: run.job.id, eventId: work.eventId(item, 'rollback'), repeated,
@@ -45,7 +58,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     const repeated = start.state === 'withdrawing'
     const page = await target.pageById(start.targetId)
     // Someone else has deleted it for good, unless this job was just about to.
-    if (!page && !repeated) return void await work.change(start, { ...WITHDRAWN, reason: 'already-gone' })
+    if (!page && !repeated) return await withdrawGone(start)
     if (page) {
       const found = await jobs.usesOfPage(page.id, page.path)
       // Comments that came with the import go with their page. One that somebody wrote or changed keeps it.
@@ -70,7 +83,8 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   const restorePage = async (start: MigrationItemRecord): Promise<void> => {
     const previous = parseJson<PreviousPage>(start.previous ?? 'null') as PreviousPage | null
     const page = await target.pageById(start.targetId)
-    if (!page || !previous) return void await work.change(start, page ? keep('changed-here') : { ...WITHDRAWN, reason: 'already-gone' })
+    if (!page) return await withdrawGone(start, previous)
+    if (!previous) return void await work.change(start, keep('changed-here'))
     const kept = await whyKept(start, page)
     const isRestored = kept !== null && start.state === 'withdrawing' && hasText(page, previous)
     if (kept && !isRestored) return void await work.change(start, kept)
@@ -114,7 +128,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     const repeated = start.state === 'withdrawing'
     const asset = await target.assetById(start.targetId)
     if (!asset && !repeated) {
-      return void await work.change(start, start.state === 'writing' ? NEVER_WRITTEN : { ...WITHDRAWN, reason: 'already-gone' })
+      return start.state === 'writing' ? void await work.change(start, NEVER_WRITTEN) : await withdrawGone(start)
     }
     if (asset) {
       const { filename, folder, heldByPage } = parseJson<StagedAsset>(start.data)

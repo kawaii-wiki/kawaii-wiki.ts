@@ -18,6 +18,7 @@ import type { AssetStorage } from '../storage/assets.ts'
 import type { CommentState } from '../services/comments.ts'
 import type { TransferredComment } from '../services/comment-transfer.ts'
 import { generateImageThumbnail } from '../storage/thumbnails.ts'
+import { sha256Hex } from './files.ts'
 
 export interface PageAnnouncement {
   readonly action: 'created' | 'updated' | 'deleted'
@@ -103,6 +104,14 @@ export interface MigrationTarget {
   /** Moves the file to the trash. */
   trashAsset(id: string, principal: Principal): Promise<Result<AssetView | null, AppError>>
   announceAsset(action: 'uploaded' | 'deleted', asset: AssetView, jobId: string, eventId: string, principal: Principal): Promise<void>
+  /** The pages that show a file, and so decide who may open it. */
+  accessPaths(storageName: string): Promise<string[]>
+  /** Whether somebody who is signed in, and nothing more, can read the page at this path. For the checks. */
+  isReadableByViewers(path: string): Promise<boolean>
+  /** Whether nobody has said who may read a space: it is not for members only, and no restriction holds all of it. */
+  isOpenSpace(key: string): Promise<boolean>
+  /** The SHA-256 of a file as the storage has it now, or null when it is not there. */
+  assetSha256(asset: AssetView): Promise<string | null>
 }
 
 export interface MigrationTargetDeps {
@@ -213,6 +222,19 @@ export const createMigrationTarget = ({
       }, principal)
     },
     attachAsset: (assetId, pageId) => services.assets.attach(assetId, pageId),
+    accessPaths: (storageName) => services.assets.accessPaths(storageName),
+    async isReadableByViewers(path) {
+      const [viewer] = await services.authz.principalsForUsers([{ id: READER.id, role: 'viewer' }], [])
+      return can(viewer!, 'page:read', { path })
+    },
+    async isOpenSpace(key) {
+      if ((await services.authz.policy()).spaces?.get(key)?.access === 'members') return false
+      return !(await services.restrictions.holdingAt(key)).some(({ scope }) => scope === 'subtree')
+    },
+    async assetSha256({ storageName }) {
+      const stored = await assetStorage.get(storageName)
+      return stored ? sha256Hex(new Uint8Array(await new Response(stored.body).arrayBuffer())) : null
+    },
     async isGroup(key) {
       // Anonymous readers get into no restriction.
       if (key === 'guests') return false

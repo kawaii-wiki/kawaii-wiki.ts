@@ -1,0 +1,77 @@
+{
+  "source": {
+    "version": "Confluence 9.2.4, XML export",
+    "pages": 6,
+    "files": 1,
+    "bytes": 70,
+    "findings": [
+      "info drafts-skipped",
+      "info restricted-pages",
+      "info space-readers",
+      "warning space-permissions"
+    ]
+  },
+  "items": {
+    "attachment:101/diagram.png": "created attachment-versions",
+    "page:100": "created",
+    "page:101": "created link-restricted-source",
+    "page:102": "leftOut restricted",
+    "page:103": "leftOut restricted",
+    "page:104": "created",
+    "page:107": "created"
+  },
+  "pages": [
+    {
+      "path": "docs",
+      "title": "Home",
+      "content": "Welcome. See [Guide](/docs/guide).",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/blog/2026/12/01/launch",
+      "title": "Launch",
+      "content": "We launched.",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/folder/boxed",
+      "title": "Boxed",
+      "content": "In a folder.",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/guide",
+      "title": "Guide",
+      "content": "Back [Home](/docs), ask @Aoi.\n\n![diagram.png](/assets/<id>-diagram.png)",
+      "versions": 3,
+      "comments": 3
+    }
+  ],
+  "files": [
+    "confluence/docs/diagram.png 70"
+  ],
+  "checks": {
+    "verdict": "blocked",
+    "expectations": [
+      "pages 6 6 4 short",
+      "files 1 1 1 matched",
+      "bytes 70 70 70 matched",
+      "comments 3 3 3 matched",
+      "versions 2 2 2 matched",
+      "restrictions 2 2 0 short",
+      "people 2 null 0 short",
+      "groups 2 null 0 short"
+    ],
+    "findings": [
+      "blocker space-readers-wider 1",
+      "warning left-out 2",
+      "warning simplified 1",
+      "warning source-space-permissions 1",
+      "info groups-unconnected 2",
+      "info people-unconnected 2"
+    ]
+  }
+}

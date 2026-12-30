@@ -41,6 +41,7 @@ const matching = (jobId: string, filter: MigrationItemFilter): SQL | undefined =
     filter.kind ? eq(migrationItems.kind, filter.kind) : undefined,
     filter.action ? eq(migrationItems.action, filter.action) : undefined,
     filter.reason ? eq(migrationItems.reason, filter.reason) : undefined,
+    filter.reasons ? inArray(migrationItems.reason, [...filter.reasons]) : undefined,
     filter.targetPath ? eq(migrationItems.targetPath, filter.targetPath) : undefined,
     filter.sourceHash ? eq(migrationItems.sourceHash, filter.sourceHash) : undefined,
     filter.withIssues ? gt(migrationItems.issueCount, 0) : undefined,

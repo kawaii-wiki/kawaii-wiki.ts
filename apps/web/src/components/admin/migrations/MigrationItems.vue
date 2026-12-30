@@ -28,6 +28,7 @@ const filters = {
   unsupported: { label: 'migrationUnsupported', query: { kind: 'other' } },
   idle: { label: 'migrationShowIdle', query: { action: 'none' } },
   issues: { label: 'migrationShowIssues', query: { withIssues: true } },
+  conflicts: { label: 'migrationShowConflicts', query: { conflicts: true } },
   failed: { label: 'migrationFailed', query: { state: 'failed' } },
   kept: { label: 'migrationKept', query: { state: 'kept' } },
 } as const satisfies Record<string, { label: string; query: MigrationItemQuery }>
@@ -70,9 +71,19 @@ const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /
 const isInWiki = ({ kind, state }: MigrationItemView): boolean => kind === 'page' && (state === 'applied' || state === 'kept')
 const canDecide = (item: MigrationItemView): boolean => props.editable && item.state === 'staged'
 
+type Choice = '' | 'source' | 'target'
+/** What can be decided about a page that was changed on both sides. Null when there is nothing to decide. */
+const choiceOf = ({ kind, reason, issues }: MigrationItemView): Choice | null => {
+  if (kind !== 'page') return null
+  if (issues.some(({ code }) => code === 'replaced-by-review')) return 'source'
+  if (reason === 'kept-by-review') return 'target'
+  return reason === 'changed-here' || reason === 'path-taken' ? '' : null
+}
+
 const editing = ref<MigrationItemView | null>(null)
 const path = ref('')
 const included = ref(true)
+const choice = ref<Choice>('')
 const saving = ref(false)
 const decideError = ref<string | null>(null)
 const title = computed(() => (editing.value ? t('migrationDecideItem', { name: editing.value.title }) : ''))
@@ -81,6 +92,7 @@ function edit(item: MigrationItemView): void {
   editing.value = item
   path.value = item.path ?? ''
   included.value = item.included
+  choice.value = choiceOf(item) ?? ''
   decideError.value = null
 }
 
@@ -91,7 +103,9 @@ async function decide(): Promise<void> {
   decideError.value = null
   try {
     await Api.adminDecideMigrationItem(props.jobId, item.id, {
-      included: included.value, ...(item.kind === 'page' && path.value !== item.path ? { path: path.value } : {}),
+      included: included.value,
+      ...(item.kind === 'page' && path.value !== item.path ? { path: path.value } : {}),
+      ...(choice.value && choice.value !== choiceOf(item) ? { resolution: choice.value } : {}),
     })
     editing.value = null
     emit('decided')
@@ -165,6 +179,18 @@ async function decide(): Promise<void> {
           <input v-model="included" class="mt-1" type="checkbox" />
           <span>{{ t('migrationInclude') }}</span>
         </label>
+        <fieldset v-if="choiceOf(editing) !== null" class="grid gap-2 text-sm" aria-describedby="migration-conflict-hint">
+          <legend class="mb-1 font-medium">{{ t('migrationConflictChoice') }}</legend>
+          <label class="flex items-start gap-2">
+            <input v-model="choice" class="mt-1" type="radio" name="migration-conflict" value="target" />
+            <span>{{ t('migrationConflictKeep') }}</span>
+          </label>
+          <label class="flex items-start gap-2">
+            <input v-model="choice" class="mt-1" type="radio" name="migration-conflict" value="source" />
+            <span>{{ t('migrationConflictTake') }}</span>
+          </label>
+          <p id="migration-conflict-hint" class="text-[var(--c-text-muted)]">{{ t('migrationConflictChoiceHint') }}</p>
+        </fieldset>
         <p v-if="editing.reason === 'restricted'" class="text-sm">{{ t('migrationRestrictedHint') }}</p>
         <p v-if="decideError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ decideError }}</p>
         <div class="flex flex-wrap justify-end gap-2">

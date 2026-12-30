@@ -1,0 +1,286 @@
+/** Running an import again: only what changed is written, and nothing that people did here is undone. */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDb, type DB } from '../db/client.ts'
+import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
+import { restrictionRecord } from '../repositories/page-restrictions.ts'
+import { migrationAdapters } from './adapters/index.ts'
+import { CLOUD, cloudSite, EMAIL, entitiesXml, TOKEN, xmlExport } from './confluence/test-space.ts'
+import type { MigrationJobInput } from './service.ts'
+import {
+  createTestProcess, createTestWiki, lastImport, PNG, run, stageArchive, valueOf, zipOf, type ProcessOptions, type TestProcess,
+} from './test-support.ts'
+import type { MigrationItemView } from './views.ts'
+
+const TIMEOUT_MS = 60_000
+const open: Array<{ db: DB; dir: string }> = []
+
+type Setup = TestProcess & { readonly db: DB }
+
+const setup = async (options: ProcessOptions = {}): Promise<Setup> => {
+  const dir = mkdtempSync(join(tmpdir(), 'migration-delta-'))
+  const db = createDb(':memory:')
+  open.push({ db, dir })
+  const wiki = await createTestWiki(createSqliteDatabaseAdapter(db), dir)
+  return { ...createTestProcess(wiki, options), db }
+}
+
+afterEach(() => {
+  for (const { db, dir } of open.splice(0)) {
+    db.$client.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+type Files = Readonly<Record<string, string | Uint8Array>>
+
+const importArchive = async (server: Setup, files: Files, target: MigrationJobInput['target'] = {}, continues?: string) =>
+  await run(server, (await stageArchive(server, zipOf(files), { target, continues })).id, 'apply')
+const planNewer = async (server: Setup, files: Files, target: MigrationJobInput['target'] = {}) =>
+  await stageArchive(server, zipOf(files), { target, continues: await lastImport(server) })
+const importNewer = async (server: Setup, files: Files, target: MigrationJobInput['target'] = {}) =>
+  await run(server, (await planNewer(server, files, target)).id, 'apply')
+
+const itemsOf = async ({ service }: TestProcess, id: string): Promise<MigrationItemView[]> =>
+  valueOf(await service.items(id, {}, { limit: 200, offset: 0 }))
+const outcomeOf = async (server: TestProcess, id: string): Promise<Record<string, string>> =>
+  Object.fromEntries((await itemsOf(server, id)).map(({ title, result, reason, issues }) =>
+    [title, [result, reason, ...issues.map(({ code }) => code)].filter(Boolean).join(' ')]))
+const itemNamed = async (server: TestProcess, id: string, title: string): Promise<MigrationItemView> =>
+  (await itemsOf(server, id)).find((item) => item.title === title)!
+
+const pageOf = async ({ wiki }: Setup, path: string) => {
+  const page = await wiki.services.pages.getByPath(path)
+  return page.ok ? page.value : null
+}
+const contentOf = async (server: Setup, path: string): Promise<string | null> => (await pageOf(server, path))?.content ?? null
+const edit = async ({ wiki }: Setup, path: string, content: string) => valueOf(await wiki.services.pages.update(path, { content }, wiki.admin))
+const rows = ({ db }: Setup, sql: string): Array<Record<string, unknown>> => db.$client.prepare(sql).all() as Array<Record<string, unknown>>
+const filesOf = (server: Setup): unknown[] => rows(server, 'SELECT filename, deleted_at IS NULL AS live FROM assets ORDER BY filename, live')
+
+/** Everything that an import could add to: pages, their versions, comments, files, restrictions and who is told. */
+const tracesOf = (server: Setup): Record<string, unknown> => Object.fromEntries([
+  'pages', 'page_revisions', 'page_comments', 'assets', 'page_restrictions', 'content_attributions', 'content_origins', 'notifications',
+  'page_redirects', 'page_reviews',
+].map((table) => [table, rows(server, `SELECT * FROM ${table} ORDER BY 1, 2`).map((row) => ({ ...row, imported_at: 0, job_id: '' }))]))
+
+/** The XML export with one more attachment, on the home page (100) or on the guide (101). */
+const withAttachment = (pageId: string, name: string, xml = entitiesXml(), bytes: Uint8Array = PNG): Uint8Array => xmlExport({
+  'entities.xml': xml.replace('</hibernate-generic>', [
+    `<object class="Attachment" package="x"><id name="id">320</id><property name="title"><![CDATA[${name}]]></property>`,
+    `<property name="version"><![CDATA[1]]></property><property name="containerContent" class="Page" package="x"><id name="id">${pageId}</id></property>`,
+    '<property name="contentStatus"><![CDATA[current]]></property></object></hibernate-generic>',
+  ].join('')),
+  [`attachments/${pageId}/320/1`]: bytes,
+})
+
+describe('an unchanged re-run', () => {
+  test.each([false, true])('of a Confluence site writes no version and tells nobody (restrictions carried over: %p)', async (mapRestrictions) => {
+    const server = await setup({ adapters: migrationAdapters, fetcher: cloudSite().fetcher })
+    const job = async () => {
+      const { id } = valueOf(await server.service.create({
+        adapter: 'confluence-cloud',
+        options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL, history: true },
+        secrets: { token: TOKEN },
+        target: { mapRestrictions },
+      }, server.wiki.admin))
+      await run(server, id, 'check')
+      await run(server, id, 'prepare')
+      return await run(server, id, 'apply')
+    }
+    await job()
+    const before = tracesOf(server)
+    expect((before.page_comments as unknown[]).length).toBe(3)
+    expect(server.wiki.announcements.length).toBeGreaterThan(0)
+    server.wiki.announcements.length = 0
+
+    const again = await job()
+    expect(again.summary).toMatchObject({ pages: { created: 0, updated: 0 }, assets: { created: 0, updated: 0 } })
+    expect(server.wiki.announcements).toEqual([])
+    expect(tracesOf(server)).toEqual(before)
+  }, TIMEOUT_MS)
+})
+
+describe('what was deleted here', () => {
+  const FIRST = { 'a.md': 'See [b](b.md) and [c](c.md). ![x](x.png)', 'b.md': 'B', 'c.md': 'C', 'x.png': PNG }
+  const NEWER = { ...FIRST, 'b.md': 'B, changed', 'c.md': 'C, changed', 'x.png': new Uint8Array([...PNG, 0]), 'd.md': 'New' }
+
+  test.each(['keep', 'replace', 'review'] as const)('is not brought back, whatever the source changes (%s)', async (conflicts) => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    await importArchive(server, FIRST)
+    // One in the trash, one gone for good, and a file that was thrown away.
+    valueOf(await services.pages.remove('b', admin))
+    valueOf(await services.pages.remove('c', admin))
+    valueOf(await services.pages.purge('c', admin))
+    valueOf(await services.assets.remove(String(rows(server, 'SELECT id FROM assets')[0]!.id), admin))
+    const before = await contentOf(server, 'a')
+
+    const staged = await planNewer(server, NEWER, { conflicts })
+    const expected = {
+      a: 'unchanged unchanged link-removed link-removed link-removed', b: 'conflicts target-deleted', c: 'conflicts target-deleted', d: 'created',
+      'x.png': 'conflicts target-deleted',
+    }
+    // The preview says so already, also about the links of the page that comes first.
+    expect(await outcomeOf(server, staged.id)).toMatchObject({ b: expected.b, c: expected.c, 'x.png': expected['x.png'] })
+    const done = await run(server, staged.id, 'apply')
+    expect(await outcomeOf(server, done.id)).toEqual(expected)
+    expect(done.outcome).toBe('partial')
+    expect(await contentOf(server, 'a')).toBe(before)
+    expect(await pageOf(server, 'b')).toBeNull()
+    expect(await pageOf(server, 'c')).toBeNull()
+    expect(filesOf(server)).toEqual([{ filename: 'x.png', live: 0 }])
+  }, TIMEOUT_MS)
+
+  test('is not brought back as a new file of a deleted page, or as a copy of a deleted file', async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    const { services, admin } = server.wiki
+    const stage = async (archive: Uint8Array, continues?: string) => await stageArchive(server, archive, { adapter: 'confluence-xml', continues })
+    const filesIn = async (id: string) =>
+      (await itemsOf(server, id)).filter(({ kind }) => kind === 'asset').map(({ title, reason }) => `${title} ${reason}`).sort()
+    // The home page and the guide have the same file, and one copy does for both.
+    const twice = withAttachment('100', 'diagram.png')
+    await run(server, (await stage(twice)).id, 'apply')
+    expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 1 }])
+
+    // It is thrown away here: the copy does not stand in for it.
+    valueOf(await services.assets.remove(String(rows(server, 'SELECT id FROM assets')[0]!.id), admin))
+    const copy = await run(server, (await stage(twice, await lastImport(server))).id, 'apply')
+    expect(await filesIn(copy.id)).toEqual(['diagram.png target-deleted', 'diagram.png target-deleted'])
+
+    // The page is deleted here, and the source has a new file on it.
+    valueOf(await services.pages.remove('docs/guide', admin))
+    const added = await run(server, (await stage(withAttachment('101', 'other.png'), await lastImport(server))).id, 'apply')
+    expect(await filesIn(added.id)).toEqual(['diagram.png target-deleted', 'other.png target-deleted'])
+    expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 0 }])
+  }, TIMEOUT_MS)
+
+  test('can be imported anew once the import that brought it is rolled back', async () => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    const first = await importArchive(server, { 'a.md': 'A' })
+    valueOf(await services.pages.remove('a', admin))
+    valueOf(await services.pages.purge('a', admin))
+    expect((await importNewer(server, { 'a.md': 'A' })).summary?.pages).toMatchObject({ conflicts: 1 })
+    expect(await outcomeOf(server, (await run(server, first.id, 'rollBack')).id)).toEqual({ a: 'withdrawn already-gone' })
+    expect((await importArchive(server, { 'a.md': 'A' })).summary?.pages).toMatchObject({ created: 1 })
+    expect(await contentOf(server, 'a')).toBe('A')
+  }, TIMEOUT_MS)
+})
+
+describe('a conflict', () => {
+  const FIRST = { 'a.md': 'A', 'b.md': 'B', 'c.md': 'C' }
+  const NEWER = { 'a.md': 'A of the source', 'b.md': 'B of the source', 'c.md': 'C of the source' }
+  const conflicting = async (conflicts: 'keep' | 'review') => {
+    const server = await setup()
+    await importArchive(server, FIRST)
+    for (const path of ['a', 'b', 'c']) await edit(server, path, `${path.toUpperCase()} of this wiki`)
+    return { server, staged: await planNewer(server, NEWER, { conflicts }) }
+  }
+  const decide = async (server: Setup, id: string, title: string, resolution: 'source' | 'target' | null) =>
+    await server.service.decide(id, (await itemNamed(server, id, title)).id, { resolution }, server.wiki.admin)
+  const texts = async (server: Setup) => await Promise.all(['a', 'b', 'c'].map((path) => contentOf(server, path)))
+
+  test.each(['keep', 'review'] as const)('is not overwritten and waits to be decided (%s)', async (conflicts) => {
+    const { server, staged } = await conflicting(conflicts)
+    expect(await outcomeOf(server, staged.id)).toEqual({ a: 'conflicts changed-here', b: 'conflicts changed-here', c: 'conflicts changed-here' })
+    const queue = valueOf(await server.service.items(staged.id, { reasons: ['changed-here'] }, { limit: 10, offset: 0 }))
+    expect(queue).toHaveLength(3)
+    await run(server, staged.id, 'apply')
+    expect(await texts(server)).toEqual(['A of this wiki', 'B of this wiki', 'C of this wiki'])
+    // And asks again the next time.
+    expect((await planNewer(server, NEWER, { conflicts })).summary?.pages).toMatchObject({ conflicts: 3 })
+  }, TIMEOUT_MS)
+
+  test('takes what an administrator chose, page by page, and remembers a page that was kept', async () => {
+    const { server, staged } = await conflicting('review')
+    expect(valueOf(await decide(server, staged.id, 'a', 'source'))).toMatchObject({ result: 'updated' })
+    expect(valueOf(await decide(server, staged.id, 'b', 'target'))).toMatchObject({ result: 'conflicts', reason: 'kept-by-review' })
+    // Taken back, and decided again.
+    valueOf(await decide(server, staged.id, 'c', 'source'))
+    expect(valueOf(await decide(server, staged.id, 'c', null))).toMatchObject({ result: 'conflicts', reason: 'changed-here' })
+
+    const done = await run(server, staged.id, 'apply')
+    expect(await texts(server)).toEqual(['A of the source', 'B of this wiki', 'C of this wiki'])
+    expect(await outcomeOf(server, done.id)).toEqual({ a: 'updated replaced-by-review', b: 'conflicts kept-by-review', c: 'conflicts changed-here' })
+
+    // The next run asks about what is still open, not about what was kept.
+    const next = await planNewer(server, NEWER, { conflicts: 'review' })
+    expect(await outcomeOf(server, next.id)).toEqual({ a: 'unchanged unchanged', b: 'unchanged unchanged', c: 'conflicts changed-here' })
+    // A newer source is a new question.
+    const later = await planNewer(server, { ...NEWER, 'b.md': 'B, later' }, { conflicts: 'review' })
+    expect(await outcomeOf(server, later.id)).toMatchObject({ b: 'conflicts changed-here' })
+
+    // Rolling the run back gives the page back that the source replaced.
+    expect((await run(server, done.id, 'rollBack')).status).toBe('done')
+    expect(await contentOf(server, 'a')).toBe('A of this wiki')
+  }, TIMEOUT_MS)
+
+  test('that changed again after it was decided is not overwritten', async () => {
+    const { server, staged } = await conflicting('review')
+    valueOf(await decide(server, staged.id, 'a', 'source'))
+    await edit(server, 'a', 'A, edited after the decision')
+    const done = await run(server, staged.id, 'apply')
+    expect(await contentOf(server, 'a')).toBe('A, edited after the decision')
+    expect(await outcomeOf(server, done.id)).toMatchObject({ a: 'conflicts changed-here' })
+  }, TIMEOUT_MS)
+
+  test('is the only thing that can be decided that way', async () => {
+    const server = await setup()
+    await importArchive(server, FIRST)
+    valueOf(await server.wiki.services.pages.remove('b', server.wiki.admin))
+    const staged = await planNewer(server, NEWER, { conflicts: 'review' })
+    for (const title of ['a', 'b']) {
+      expect(await decide(server, staged.id, title, 'source')).toMatchObject({ ok: false, error: { kind: 'validation', field: 'resolution' } })
+    }
+    // A page that is not from an import, at the path of one that is new.
+    valueOf(await server.wiki.services.pages.create({ path: 'd', title: 'Mine', content: 'Mine' }, server.wiki.admin))
+    const taken = await planNewer(server, { ...NEWER, 'd.md': 'Theirs' }, { conflicts: 'review' })
+    valueOf(await decide(server, taken.id, 'd', 'source'))
+    await run(server, taken.id, 'apply')
+    expect(await contentOf(server, 'd')).toBe('Theirs')
+  }, TIMEOUT_MS)
+})
+
+describe('a page that somebody restricted here', () => {
+  const restrict = async ({ wiki }: Setup, path: string) => wiki.services.restrictions.place(path, [restrictionRecord(
+    { path, scope: 'page', members: [{ subjectType: 'group', subjectId: 'admins', role: 'editor' }] }, wiki.admin.id, Date.now(),
+  )])
+  const openable = async ({ wiki }: Setup, filename: string): Promise<boolean> => {
+    const [viewer] = await wiki.services.authz.principalsForUsers([{ id: 'viewer', role: 'viewer' }], [])
+    const file = valueOf(await wiki.services.assets.list(wiki.admin)).find((asset) => asset.filename === filename)!
+    return await wiki.services.assets.canOpen(viewer!, file.storageName)
+  }
+  /** The export once more, in which the guide may also show a new picture. */
+  const newer = (isShown: boolean): Uint8Array => {
+    const xml = entitiesXml()
+    const changed = isShown ? xml.replace('</ac:image></p>', '</ac:image><ac:image><ri:attachment ri:filename="other.png" /></ac:image></p>') : xml
+    return withAttachment('101', 'other.png', changed, new Uint8Array([...PNG, 0]))
+  }
+  const restricted = async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    await run(server, (await stageArchive(server, xmlExport(), { adapter: 'confluence-xml' })).id, 'apply')
+    return server
+  }
+  const importAgain = async (server: Setup, archive: Uint8Array) =>
+    await run(server, (await stageArchive(server, archive, { adapter: 'confluence-xml', continues: await lastImport(server) })).id, 'apply')
+
+  test('gets a new file with its new text, which only those who may read the page can open', async () => {
+    const server = await restricted()
+    await restrict(server, 'docs/guide')
+    const done = await importAgain(server, newer(true))
+    expect(done.summary).toMatchObject({ pages: { updated: 1 }, assets: { created: 1 } })
+    expect(await openable(server, 'other.png')).toBe(false)
+  }, TIMEOUT_MS)
+
+  test('gets no new file when its text stays as it was made here, where the file would be open', async () => {
+    const server = await restricted()
+    await edit(server, 'docs/guide', 'Rewritten here')
+    await restrict(server, 'docs/guide')
+    const done = await importAgain(server, newer(true))
+    expect(await outcomeOf(server, done.id)).toMatchObject({ Guide: 'conflicts changed-here link-restricted-source', 'other.png': 'leftOut restricted' })
+    expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 1 }])
+  }, TIMEOUT_MS)
+})

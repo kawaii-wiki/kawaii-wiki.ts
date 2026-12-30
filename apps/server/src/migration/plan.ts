@@ -49,6 +49,14 @@ export const STAGED_RESTRICTED = 'restricted-staging'
 const SPACE_OPEN = 'restricted-space-open'
 /** More than administrators may read where it would go: an earlier import put it there, or a public link opens it. */
 const TARGET_OPEN = 'restricted-target-open'
+/** An earlier import brought it, and somebody here has deleted it or taken it away since. It is not brought again. */
+const TARGET_DELETED = 'target-deleted'
+/** An administrator has chosen to keep what is in the wiki. */
+export const KEPT_BY_REVIEW = 'kept-by-review'
+/** The conflicts that an administrator can decide either way. */
+export const RESOLVABLE: ReadonlySet<string> = new Set(['changed-here', 'path-taken', KEPT_BY_REVIEW])
+/** Says that the source's version replaces changes made here because somebody chose it. */
+export const REPLACED_BY_REVIEW = 'replaced-by-review'
 
 /** Why a link to something of the source leads nowhere in the wiki. */
 const UNRESOLVED = {
@@ -102,6 +110,13 @@ export interface Planner {
    * its page, so that it is never there without the readers of the page.
    */
   restrictedHolderOf(item: MigrationItemRecord): Promise<MigrationItemRecord | null>
+  /**
+   * The imported page of a file that the source shows to everybody and that somebody here has restricted
+   * since. A new file of such a page is stored only when the page shows it, so that it has its readers.
+   */
+  restrictedHereOf(item: MigrationItemRecord): Promise<PageRecord | null>
+  /** The page that the item of a page meets in the wiki: its own from an earlier import, or another at its path. */
+  pageMetBy(item: MigrationItemRecord): Promise<PageRecord | null>
 }
 
 export interface PlannerDeps {
@@ -125,6 +140,10 @@ const shortened = (path: string, externalId: string): string =>
 const SINCE_IMPORT: MigrationIssue = {
   severity: 'lossy', code: 'restricted-since-import',
   message: 'The source now shows this to some people only, but an earlier import made it readable here. Check who can open it.',
+}
+
+const REPLACEMENT: MigrationIssue = {
+  severity: 'info', code: REPLACED_BY_REVIEW, message: 'Somebody chose to replace the changes made here with the source\u2019s version.',
 }
 
 /** What planning says about restrictions; said anew each time, because connections change. */
@@ -347,9 +366,16 @@ export const createPlanner = (
 
   const unresolvedBecause = (item: MigrationItemSummary | undefined, origin: ContentOriginRecord | undefined): Unresolved => {
     if (item?.state === 'failed') return 'link-failed'
+    if (item?.reason === TARGET_DELETED) return 'link-removed'
     if (item?.reason?.startsWith('restricted')) return 'link-restricted'
     if (item) return 'link-excluded'
     return origin ? 'link-removed' : 'broken-link'
+  }
+
+  /** Whether what an earlier import brought is gone from the wiki, or out of use. */
+  const isDeletedHere = async (origin: ContentOriginRecord): Promise<boolean> => {
+    if (origin.kind === 'asset') return !await target.assetById(origin.targetId)
+    return (await target.pageById(origin.targetId))?.lifecycle !== 'active'
   }
 
   const addressOf = async (
@@ -358,6 +384,8 @@ export const createPlanner = (
     origin: ContentOriginRecord | undefined,
     isComing: boolean,
   ): Promise<Address> => {
+    // It will not be written again, whatever the plan said before it was deleted.
+    if (origin?.kind === reference.kind && await isDeletedHere(origin)) return { why: 'link-removed' }
     if (item?.kind === reference.kind && item.targetPath && (isComing || comesFromThisJob(item))) {
       return { address: reference.kind === 'page' ? `/${item.targetPath}` : target.assetUrl(item.targetPath) }
     }
@@ -434,7 +462,7 @@ export const createPlanner = (
       metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
       provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
       chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders,
-      includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, ...page
+      includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, ...page
     } = staged
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references))
@@ -461,21 +489,42 @@ export const createPlanner = (
     return { input: { ...input, path: item.targetPath ?? '' }, hash: sha256Hex(stableJson(defined(input))), issues }
   }
 
+  const resolutionOf = (item: MigrationItemRecord, page: PageRecord): 'source' | 'target' | null => {
+    const { resolution } = parseJson<StagedPage>(item.data)
+    return resolution?.version === page.updatedAt ? resolution.take : null
+  }
+
+  /** A conflict: the policy, or what an administrator said about this version of the page, decides. */
+  const contested = (item: MigrationItemRecord, page: PageRecord, reason: string): PageRecord | MigrationItemChanges => {
+    const take = resolutionOf(item, page)
+    if (take === 'source' || (conflicts === 'replace' && take !== 'target')) return page
+    return leave(take === 'target' ? KEPT_BY_REVIEW : reason)
+  }
+
   /** The page this item goes to, or why it goes nowhere. Pages in a personal space are not found, so their owners keep them. */
   const findPlace = async (item: MigrationItemRecord, content: PageContent): Promise<PageRecord | null | MigrationItemChanges> => {
     const origin = await originOf(item.externalId)
-    const imported = origin && await target.pageById(origin.targetId)
-    if (origin && imported) {
-      const stay = (reason: string): MigrationItemChanges => ({ ...leave(reason), targetId: imported.id, targetPath: imported.path })
-      if (imported.lifecycle !== 'active') return stay('target-deleted')
-      if (imported.updatedAt === origin.targetVersion) return origin.appliedHash === content.hash ? stay('unchanged') : imported
-      if (origin.sourceHash === item.sourceHash) return stay('unchanged')
-      return conflicts === 'replace' ? imported : stay('changed-here')
+    if (origin) {
+      const imported = await target.pageById(origin.targetId)
+      // What was deleted here stays deleted, however the source has changed it since.
+      if (!imported) return leave(TARGET_DELETED)
+      const at = { targetId: imported.id, targetPath: imported.path }
+      const stay = (reason: string): MigrationItemChanges => ({ ...leave(reason), ...at })
+      if (imported.lifecycle !== 'active') return stay(TARGET_DELETED)
+      const isSameSource = origin.sourceHash === item.sourceHash
+      if (imported.updatedAt === origin.targetVersion) {
+        // Writing the page again would not bring back what it links to and was deleted here.
+        const isAsBefore = origin.appliedHash === content.hash || (isSameSource && content.issues.some(({ code }) => code === 'link-removed'))
+        return isAsBefore ? stay('unchanged') : imported
+      }
+      if (isSameSource) return stay('unchanged')
+      const place = contested(item, imported, 'changed-here')
+      return isPage(place) ? place : { ...place, ...at }
     }
     const existing = await target.pageByPath(item.targetPath ?? '')
     if (!existing) return null
     if (existing.lifecycle !== 'active') return leave('path-in-trash')
-    return conflicts === 'replace' ? existing : leave('path-taken')
+    return contested(item, existing, 'path-taken')
   }
 
   const isPage = (place: PageRecord | null | MigrationItemChanges): place is PageRecord | null => place === null || 'path' in place
@@ -508,10 +557,17 @@ export const createPlanner = (
   const folderPathFor = async (staged: StagedAsset): Promise<string> =>
     (await holderOf(staged))?.targetPath ?? ((restrictedSpace && staged.restricted ? restrictedSpace : pathPrefix) || '')
 
+  /** Whether the page of a file is one that an earlier import brought and that was deleted here. */
+  const isHolderDeleted = async (holder: MigrationItemRecord | null): Promise<boolean> => {
+    const origin = holder && await originOf(holder.externalId)
+    return origin?.kind === 'page' && await isDeletedHere(origin)
+  }
+
   /** The first file of this job with the same name and content, when one copy does for both. */
   const sameFile = async (item: MigrationItemRecord, staged: StagedAsset, holder: string): Promise<MigrationItemSummary | null> => {
     const [first] = await jobs.listItems(job.id, { kind: 'asset', sourceHash: item.sourceHash }, { limit: 1 })
-    if (!first || first.id === item.id || !first.included || !comesFromThisJob(first)) return null
+    // A copy of a file that was deleted here is not to bring it back.
+    if (!first || first.id === item.id || !first.included || (!comesFromThisJob(first) && first.reason !== TARGET_DELETED)) return null
     const other = await jobs.findItem(first.id)
     if (!other) return null
     const others = parseJson<StagedAsset>(other.data)
@@ -524,6 +580,17 @@ export const createPlanner = (
     mapsRestrictions: mapRestrictions,
     accessOf,
     restrictedHolderOf: (item) => restrictedHolderOf(item),
+    async restrictedHereOf(item) {
+      const staged = parseJson<StagedAsset>(item.data)
+      if (staged.restricted || !staged.pageExternalId) return null
+      const origin = await originOf(staged.pageExternalId)
+      const page = origin?.kind === 'page' ? await target.pageById(origin.targetId) : null
+      return page?.lifecycle === 'active' && (await target.restrictionsHolding(page.path)).length ? page : null
+    },
+    async pageMetBy(item) {
+      const origin = await originOf(item.externalId)
+      return (origin ? await target.pageById(origin.targetId) : await target.pageByPath(item.targetPath ?? '')) ?? null
+    },
     folderPathOf: async (item) => await folderPathFor(parseJson<StagedAsset>(item.data)),
     async resolve(texts) {
       const addresses = await addressesOf(texts.flatMap(referencesIn))
@@ -545,7 +612,7 @@ export const createPlanner = (
       const about = await accessIssues(staged, access)
       // An earlier import may have left it where more than administrators read. Whatever happens to it now, say so.
       const warned = async (issues: readonly MigrationIssue[]): Promise<MigrationIssue[]> => {
-        const others = issues.filter(({ code }) => code !== SINCE_IMPORT.code && !ACCESS_CODES.has(code))
+        const others = issues.filter(({ code }) => code !== SINCE_IMPORT.code && code !== REPLACED_BY_REVIEW && !ACCESS_CODES.has(code))
         const isOpen = restricted && !(isMapped && item.reason !== 'excluded') && (restrictedSpace || mapRestrictions || !item.included)
         return [...others, ...about, ...(isOpen && await isImportedInTheOpen(item) ? [SINCE_IMPORT] : [])]
       }
@@ -584,8 +651,11 @@ export const createPlanner = (
       const goal: MigrationItemChanges = place
         ? { action: 'update', targetId: place.id, targetPath: place.path }
         : { action: 'create', targetId: await newPageId(item) }
+      const written = place && resolutionOf(item, place) === 'source'
+        ? { issues: JSON.stringify([...issues, REPLACEMENT]), issueCount: issues.length + 1 }
+        : {}
       return {
-        changes: { ...remarks, ...goal, reason: isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null, message: null },
+        changes: { ...remarks, ...written, ...goal, reason: isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null, message: null },
         write: {
           existing: place,
           restrictions: there?.kind === 'restrict' ? there.steps : [],
@@ -609,6 +679,10 @@ export const createPlanner = (
       if (!item.included && !toStaging && !toMapping) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
       const included: MigrationItemChanges = toStaging || toMapping ? { included: true } : {}
       const origin = await originOf(item.externalId)
+      // A file that was deleted here stays deleted, also in a newer version, and a deleted page gets no new files.
+      if ((origin?.kind === 'asset' && await isDeletedHere(origin)) || await isHolderDeleted(holderItem)) {
+        return { ...included, ...leave(TARGET_DELETED) }
+      }
       if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
       if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
       // Its page is where an earlier import put it, which more than administrators may read.
@@ -618,6 +692,7 @@ export const createPlanner = (
       const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
       if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
       const first = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
+      if (first?.reason === TARGET_DELETED) return leave(TARGET_DELETED)
       if (first) return { ...leave('duplicate'), targetId: first.targetId, targetPath: first.targetPath }
       const reason = isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null
       return { ...included, action: 'create', reason, message: null, ...await newAsset(item, origin) }

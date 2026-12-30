@@ -1,0 +1,89 @@
+{
+  "source": {
+    "version": "Confluence Cloud, REST API v2",
+    "pages": 7,
+    "files": 1,
+    "bytes": 70,
+    "findings": [
+      "info api-capability",
+      "info history-capped",
+      "info restricted-pages",
+      "info space-readers",
+      "info stand-in-pages",
+      "warning space-permissions"
+    ]
+  },
+  "items": {
+    "attachment:101/diagram.png": "created attachment-versions",
+    "page:100": "created",
+    "page:101": "created link-restricted-source",
+    "page:102": "leftOut restricted",
+    "page:103": "leftOut restricted",
+    "page:104": "created",
+    "page:107": "created",
+    "whiteboard:105": "created confluence-whiteboard"
+  },
+  "pages": [
+    {
+      "path": "docs",
+      "title": "Home",
+      "content": "Welcome. See [Guide](/docs/guide).",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/blog/2026/12/01/launch",
+      "title": "Launch",
+      "content": "We launched.",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/board",
+      "title": "Board",
+      "content": "This was a whiteboard in Confluence. Whiteboards have no place in this wiki, so what it showed was not imported.\n\n- Type: whiteboard\n- Confluence ID: 105\n- Space: DOCS\n- Parent ID: 100",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/folder/boxed",
+      "title": "Boxed",
+      "content": "In a folder.",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/guide",
+      "title": "Guide",
+      "content": "Back [Home](/docs), ask @Aoi.\n\n![diagram.png](/assets/<id>-diagram.png)",
+      "versions": 3,
+      "comments": 3
+    }
+  ],
+  "files": [
+    "confluence/docs/diagram.png 70"
+  ],
+  "checks": {
+    "verdict": "blocked",
+    "expectations": [
+      "pages 7 7 5 short",
+      "files 1 1 1 matched",
+      "bytes 70 70 70 matched",
+      "comments 3 3 3 matched",
+      "versions 2 2 2 matched",
+      "restrictions 2 2 0 short",
+      "people 2 null 0 short",
+      "groups 2 null 0 short"
+    ],
+    "findings": [
+      "blocker space-readers-wider 1",
+      "warning left-out 2",
+      "warning simplified 1",
+      "warning source-space-permissions 1",
+      "warning unsupported 1",
+      "info groups-unconnected 2",
+      "info people-unconnected 2"
+    ]
+  },
+  "requests": 88
+}

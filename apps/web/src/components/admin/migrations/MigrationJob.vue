@@ -12,6 +12,7 @@ import ModalDialog from '@/components/ModalDialog.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from '../AdminAsyncState.vue'
 import MigrationCapabilities from './MigrationCapabilities.vue'
+import MigrationChecks from './MigrationChecks.vue'
 import MigrationItems from './MigrationItems.vue'
 import MigrationNumbers from './MigrationNumbers.vue'
 import MigrationUpload from './MigrationUpload.vue'
@@ -217,6 +218,8 @@ onBeforeUnmount(() => {
           <MigrationCapabilities v-if="job.phase === 'preflight' || isPlan" :capabilities="capabilities" />
         </div>
       </section>
+
+      <MigrationChecks v-if="job.summary && !isActive" :job-id="job.id" :version="itemsVersion" :written="job.phase === 'apply' || job.phase === 'rollback'" />
 
       <MigrationItems v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" @decided="load" />
 
