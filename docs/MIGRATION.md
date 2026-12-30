@@ -502,6 +502,9 @@ sent at most once.
 which of them wrote which page, version or comment, with the time the source
 gave and the job that brought it. This is how a mapping reaches what was imported
 before, and how a rollback tells imported comments from those people wrote.
+`external_groups` holds the groups that permissions of sources name. What a job
+set as a restriction is noted on its item first, so that a rollback can take back
+that and no more.
 
 `content_origins` connects a page or file with its source, its id there, the hash
 of its content there, and the version that the import wrote. This is how a second
