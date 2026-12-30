@@ -17,7 +17,9 @@ Versioning; API compatibility details are in `docs/API.md`.
   each database how many rows it has and what kind each column becomes. An
   export does not say what kind a property is: numbers, checkboxes, days,
   addresses and relations are recognized, and, where everyone may see every
-  page, a few repeating values become a selection. See `docs/NOTION.md`.
+  page, a few repeating values become a selection. A page that holds the table
+  of a database from one import gets no second one from an import that does not
+  continue it. See `docs/NOTION.md`.
 - API: import jobs can have items of kind `base`, and their summaries and
   inventories count them as `bases`.
 

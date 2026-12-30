@@ -803,7 +803,19 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     // A new row that somebody has changed stays as it is, with its links.
     if (change.added && !ids.every(isAsWritten)) return
     const values = Object.fromEntries(Object.keys(change.after).filter((id) => relations.has(id) && isAsWritten(id)).map((id) => [id, change.before[id] ?? null]))
-    if (Object.keys(values).length) await bases.writeRow({ actorId: principal.id, baseId: change.baseId, pageId: item.targetId, values })
+    if (!Object.keys(values).length) return
+    // A new row that stays is still the row of the source: what is taken back here was not taken out by
+    // anyone, so a later import writes it again. Noted first, in case the server stops in between.
+    if (change.added) await forgetCells(item, Object.keys(values))
+    await bases.writeRow({ actorId: principal.id, baseId: change.baseId, pageId: item.targetId, values })
+  }
+
+  const forgetCells = async (item: MigrationItemRecord, ids: readonly string[]): Promise<void> => {
+    const origin = await originOf(rowExternalId(item.externalId))
+    if (origin?.kind !== 'row' || origin.targetId !== item.targetId) return
+    const note = parseJson<RowNote>(origin.metadata)
+    const cells = Object.fromEntries(Object.entries(note.cells).filter(([id]) => !ids.includes(id)))
+    await origins.save({ ...origin, metadata: JSON.stringify({ ...note, cells }) })
   }
 
   const revertRow = async (item: MigrationItemRecord): Promise<void> => {

@@ -34,7 +34,7 @@ export interface MigrationSummary {
 }
 
 const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted'])
-const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open', 'base-page-missing'])
+const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open', 'base-page-missing', 'base-already-here'])
 const PLACED = new Set(['applied', 'written', 'staged', 'writing'])
 
 /** What happened to an item, or would happen to it. */

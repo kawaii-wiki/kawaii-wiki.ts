@@ -317,6 +317,7 @@ const remarks: Texts = {
   'notion-files-missing': 'migrationWhyNotionFilesMissing',
   // Databases
   'base-page-missing': 'migrationWhyBasePageMissing',
+  'base-already-here': 'migrationWhyBaseAlreadyHere',
   'base-locked': 'migrationWhyBaseLocked',
   'base-options-cut': 'migrationWhyBaseOptions',
   'base-property-left-out': 'migrationWhyBaseProperty',

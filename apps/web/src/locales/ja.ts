@@ -1770,6 +1770,7 @@ export const ja = {
   migrationWhyNotionFileMissing: 'ページがリンクしているファイルがエクスポートにありません（ファイル · ページ）: {name}',
   migrationWhyNotionFilesMissing: 'ページがリンクしているのに ZIP にないファイルがあります。',
   migrationWhyBasePageMissing: 'データベースのあるページをインポートしないため、データベースもインポートしません。',
+  migrationWhyBaseAlreadyHere: 'このページには、別のインポートで作ったこのデータベースの表があるため、2 つ目は作りません。その表を更新するには「更新するインポート」でそのインポートを選びます。',
   migrationWhyBaseLocked: 'このWikiでロックされているため、インポート元で追加されたものは反映しません。',
   migrationWhyBaseOptions: '「{name}」の選択肢の一部はインポートしません。',
   migrationWhyBaseProperty: 'プロパティ「{name}」はこのWikiで作れませんでした。',

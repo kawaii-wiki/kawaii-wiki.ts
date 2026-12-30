@@ -231,6 +231,11 @@ A rollback keeps what was changed here. Changing the kind of a column rewrites
 its cells, so every row then counts as changed: the database, its rows and their
 pages stay.
 
+To import again after a rollback, continue that import too. An import that does
+not continue it is another source: where a page still holds the table of the same
+database, no second table is made on it, and the rows that such a job brings are
+pages without values. The preview says so before anything is written.
+
 An export and the API are different sources: importing the same pages both ways
 does not update them, and the pages of the first import are in the way.
 

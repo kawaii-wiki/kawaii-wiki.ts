@@ -108,7 +108,7 @@ export interface Planner {
 
 export interface PlannerDeps {
   readonly jobs: Pick<MigrationRepository, 'findItem' | 'findItems' | 'isPathTaken' | 'listItems'>
-  readonly origins: Pick<ContentOriginRepository, 'find'>
+  readonly origins: Pick<ContentOriginRepository, 'find' | 'listByTargets'>
   readonly content: Pick<ImportedContentRepository, 'findIdentities' | 'findGroups'>
   readonly target: Pick<
     MigrationTarget,
@@ -523,6 +523,20 @@ export const createPlanner = (
   }
 
   /** A database follows its page: it is made only on a page that this source brings. */
+  /**
+   * Whether another import has made a table of this database on the page: a new
+   * import that does not continue it would add a second one and split the rows.
+   */
+  const holdsTableOfAnotherImport = async (pageId: string, externalId: string): Promise<boolean> => {
+    const ids = (await origins.listByTargets([pageId]))
+      .filter((origin) => origin.kind === 'page' && origin.source !== source)
+      .map((origin) => originIdOf(origin.source, externalId))
+    for (const origin of await origins.find(ids)) {
+      if (origin.kind === 'base' && (await target.bases.schema(origin.targetId))?.pageId === pageId) return true
+    }
+    return false
+  }
+
   const decideBase = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
     if (!item.included) return leave('excluded')
     const { pageExternalId } = parseJson<StagedBase>(item.data)
@@ -537,6 +551,8 @@ export const createPlanner = (
       return { action: 'update', reason: null, message: null, ...known }
     }
     const holder = await jobs.findItem(itemIdOf(job.id, pageExternalId))
+    const there = holder?.kind === 'page' && holder.targetPath ? await target.pageByPath(holder.targetPath) : null
+    if (there && await holdsTableOfAnotherImport(there.id, item.externalId)) return leave('base-already-here')
     const isComing = holder?.kind === 'page' && holder.state !== 'failed' && (holder.state === 'applied'
       || (holder.included && (holder.action !== 'none' || holder.reason === 'unchanged' || holder.reason === 'changed-here')))
     if (!isComing) return leave(holder?.reason?.startsWith('restricted') ? 'restricted' : 'base-page-missing')

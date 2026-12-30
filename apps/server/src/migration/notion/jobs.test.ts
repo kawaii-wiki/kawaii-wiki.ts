@@ -101,6 +101,49 @@ describe('a database of an export that reads a column as another kind the next t
     expect(second.base.properties.map(({ name, type }) => [name, type])).toEqual([['State', 'select'], ['Next', 'relation']])
     expect(second.rows.map(({ values }) => values)).toEqual(first.rows.map(({ values }) => values))
   }, TIMEOUT_MS)
+
+  /** An import whose first row was then edited here, and which was rolled back: the table and two rows stay. */
+  const rolledBack = async (): Promise<{ server: TestProcess; first: Awaited<ReturnType<typeof baseIn>>; source: string }> => {
+    const server = await setup()
+    const { id } = await exportImport(server, archive())
+    const { admin } = server.wiki
+    const first = await baseIn(server, admin)
+    const state = propertyOf(first.base, 'State')
+    const done = state.config.options!.find(({ name }) => name === 'Done')!
+    valueOf(await server.wiki.services.bases.updateRow(admin, first.base.id, first.rows[0]!.id, { values: { [state.id]: done.id } }))
+    const source = await lastImport(server)
+    expect(await run(server, id, 'rollBack')).toMatchObject({ status: 'done', summary: { bases: { kept: 1 } } })
+    return { server, first, source }
+  }
+
+  test('sets the links again that its rollback took from a row that stayed', async () => {
+    const { server, first, source } = await rolledBack()
+    expect((await baseIn(server, server.wiki.admin)).rows.map(({ values }) => values.Next)).toEqual([['row 2'], undefined])
+
+    await exportImport(server, archive(), source)
+
+    const again = await baseIn(server, server.wiki.admin)
+    expect(again.base.id).toBe(first.base.id)
+    expect(again.rows.map(({ values }) => values.Next)).toEqual(first.rows.map(({ values }) => values.Next))
+    expect(again.rows.map(({ values }) => values.State)).toEqual(['Done', 'Done', 'Open', 'Done', 'Open', 'Done'])
+  }, TIMEOUT_MS)
+
+  test('makes no second table on a page that holds one of this database from another import', async () => {
+    const { server, first } = await rolledBack()
+    const { admin } = server.wiki
+    const kept = await baseIn(server, admin)
+
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-export', options: { allPagesOpen: true }, target: { conflicts: 'replace' } }, admin))
+    valueOf(await server.service.upload(id, 0, archive()))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    const planned = (await itemsOf(server, id)).find(({ kind }) => kind === 'base')
+    expect(planned).toMatchObject({ action: 'none', reason: 'base-already-here' })
+    expect(await run(server, id, 'apply')).toMatchObject({ status: 'done', summary: { bases: { created: 0, leftOut: 1 } } })
+
+    const after = await baseIn(server, admin)
+    expect([after.base.id, after.rows.map(({ values }) => values)]).toEqual([first.base.id, kept.rows.map(({ values }) => values)])
+  }, TIMEOUT_MS)
 })
 
 describe('a job from the Notion API', () => {

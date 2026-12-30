@@ -1771,6 +1771,7 @@ export const en = {
   migrationWhyNotionFileMissing: 'The export has no file that a page links to (file · page): {name}',
   migrationWhyNotionFilesMissing: 'Some files that pages link to are not in the archive.',
   migrationWhyBasePageMissing: 'The page of the database is not imported, so the database is not either.',
+  migrationWhyBaseAlreadyHere: 'This page already holds the table of this database from another import, so no second one is made. To update it, choose that import under “Newer version of”.',
   migrationWhyBaseLocked: 'The database is locked here, so what the source added to it does not come.',
   migrationWhyBaseOptions: 'Some options of “{name}” do not come.',
   migrationWhyBaseProperty: 'The property “{name}” could not be made here.',
