@@ -37,7 +37,8 @@ const inline = (part: Inline, keep: Keep | null): string => {
   switch (part.t) {
     case 'text': return plain(part.v)
     case 'status':
-    case 'date': return plain(part.v)
+    case 'date':
+    case 'math': return plain(part.v)
     case 'mark': return part.c.map((inner) => inline(inner, keep)).join('')
     case 'break': return '\n'
     case 'image': return `[image: ${label(plain(part.alt)) || 'without a description'}]`
@@ -69,6 +70,9 @@ const block = (part: Block, keep: Keep): string => {
       }).join('\n')
     case 'table': return part.rows.map((row) => row.map((cell) => textOf(cell.blocks, keep).replace(/\n+/g, ' ')).join(' | ')).join('\n')
     case 'code': return plain(part.text)
+    case 'formula':
+    case 'diagram': return plain(part.v)
+    case 'tabs': return part.tabs.map((tab) => [label(plain(tab.title)), textOf(tab.c, keep)].filter(Boolean).join('\n')).join('\n\n')
     case 'quote': return `> ${indent(textOf(part.c, keep), '> ')}`
     case 'callout': return [label(plain(part.title ?? '')), textOf(part.c, keep)].filter(Boolean).join('\n')
     case 'columns': return part.columns.map((column) => textOf(column, keep)).filter(Boolean).join('\n\n')

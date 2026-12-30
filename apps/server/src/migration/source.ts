@@ -61,6 +61,8 @@ export const openSource = async (
       read: (cursor) => adapter.read(context, cursor),
     }
   }
-  const context = { ...base, secrets, http: createSourceHttp({ ...deps.http, signal, fetcher: deps.fetcher, resolver: deps.resolver }) }
+  const requestsPerSecond = Math.min(deps.http.requestsPerSecond, adapter.requestsPerSecond ?? Number.POSITIVE_INFINITY)
+  const http = createSourceHttp({ ...deps.http, requestsPerSecond, signal, fetcher: deps.fetcher, resolver: deps.resolver })
+  const context = { ...base, secrets, http }
   return { secrets, preflight: () => adapter.preflight(context), read: (cursor) => adapter.read(context, cursor) }
 }

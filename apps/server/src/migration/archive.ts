@@ -60,7 +60,16 @@ export interface MigrationArchive {
   bytes(name: string, maxBytes: number): Promise<Uint8Array>
   /** UTF-8 text. Bytes that are not UTF-8 become replacement characters. */
   text(name: string, maxBytes: number): Promise<string>
+  /**
+   * An archive that stands inside this one, such as a part of a large export.
+   * What it holds counts against the same limits, and it cannot hold archives to
+   * open in turn.
+   */
+  nested(name: string): Promise<MigrationArchive>
 }
+
+/** A packed archive inside an archive is unpacked into memory. One that is only stored is read where it is. */
+const MAX_PACKED_INNER = 256 * 1024 * 1024
 
 interface StoredEntry extends ArchiveEntry {
   readonly packedSize: number
@@ -271,12 +280,11 @@ async function* verified(entry: StoredEntry, content: AsyncIterable<Uint8Array>)
   if (size !== entry.size || checksum !== entry.crc) throw damaged('a file does not match its checksum')
 }
 
-export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Promise<MigrationArchive> => {
+const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolean): Promise<MigrationArchive> => {
   const { files, findings, directoryOffset } = await listEntries(source, limits)
 
-  async function* stream(name: string): AsyncGenerator<Uint8Array> {
-    const entry = files.get(name)
-    if (!entry) throw new MigrationSourceError('missing-file', 'The archive has no such file.')
+  /** Where the packed bytes of a file begin. */
+  const startOf = async (entry: StoredEntry): Promise<number> => {
     const header = viewOf(await readExactly(source, entry.offset, LOCAL_FILE_SIZE))
     if (header.getUint32(0, true) !== LOCAL_FILE) throw damaged('a file cannot be found')
     const start = entry.offset + LOCAL_FILE_SIZE + header.getUint16(26, true) + header.getUint16(28, true)
@@ -284,7 +292,18 @@ export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Pr
     if (entry.method !== STORED && entry.method !== DEFLATED) {
       throw new MigrationSourceError('compression', 'A file in the archive is packed in a way that is not supported.')
     }
-    const packed = packedPieces(source, start, entry.packedSize)
+    return start
+  }
+
+  const entryOf = (name: string): StoredEntry => {
+    const entry = files.get(name)
+    if (!entry) throw new MigrationSourceError('missing-file', 'The archive has no such file.')
+    return entry
+  }
+
+  async function* stream(name: string): AsyncGenerator<Uint8Array> {
+    const entry = entryOf(name)
+    const packed = packedPieces(source, await startOf(entry), entry.packedSize)
     yield* verified(entry, entry.method === DEFLATED ? inflate(packed) : packed)
   }
 
@@ -295,6 +314,35 @@ export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Pr
     return Buffer.concat(pieces)
   }
 
+  const innerSource = async (entry: StoredEntry): Promise<ByteSource> => {
+    if (entry.method === STORED && entry.size === entry.packedSize) {
+      const start = await startOf(entry)
+      return { size: entry.size, read: (offset, length) => readExactly(source, start + offset, Math.min(length, entry.size - offset)) }
+    }
+    if (entry.size > MAX_PACKED_INNER) {
+      throw new MigrationSourceError(
+        'archive-part-too-large',
+        'A part inside the archive is too large to be unpacked here. Unpack the download, put the files of all parts into one ZIP, and upload that.',
+      )
+    }
+    const content = await bytes(entry.name, MAX_PACKED_INNER)
+    return { size: content.byteLength, read: async (offset, length) => content.subarray(offset, offset + length) }
+  }
+
+  // What is left of the limits for the archives inside this one.
+  const left = { files: limits.files - files.size, expandedBytes: limits.expandedBytes - [...files.values()].reduce((sum, { size }) => sum + size, 0) }
+  const inside = new Map<string, MigrationArchive>()
+  const nested = async (name: string): Promise<MigrationArchive> => {
+    if (isInner) throw new MigrationSourceError('archive-nested', 'The archive holds archives inside archives inside it.')
+    const known = inside.get(name)
+    if (known) return known
+    const opened = await openAt(await innerSource(entryOf(name)), { ...limits, ...left }, true)
+    left.files -= opened.entries.length
+    left.expandedBytes -= opened.entries.reduce((sum, { size }) => sum + size, 0)
+    inside.set(name, opened)
+    return opened
+  }
+
   return {
     entries: [...files.values()].map(({ name, size }) => ({ name, size })),
     findings,
@@ -302,5 +350,8 @@ export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Pr
     stream,
     bytes,
     text: async (name, maxBytes) => new TextDecoder().decode(await bytes(name, maxBytes)),
+    nested,
   }
 }
+
+export const openArchive = (source: ByteSource, limits: ArchiveLimits): Promise<MigrationArchive> => openAt(source, limits, false)

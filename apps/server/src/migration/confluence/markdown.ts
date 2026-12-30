@@ -7,7 +7,8 @@ import { MigrationSourceError } from '../errors.ts'
 import type { Block, Cell, Inline, ListItem } from './ir.ts'
 
 /** What could only be written more simply than it was. */
-export type Simplification = 'table-cells-merged' | 'table-header-cells' | 'table-cell-flattened' | 'layout-flattened' | 'too-deep'
+export type Simplification =
+  'table-cells-merged' | 'table-header-cells' | 'table-cell-flattened' | 'layout-flattened' | 'too-deep' | 'tabs-flattened'
 
 type Note = (simplification: Simplification) => void
 
@@ -72,9 +73,36 @@ const literal = (value: string): string => withoutZeros(value).replace(PLACEHOLD
 /** A line break with the space around it becomes one space. Looks at each run of space once. */
 const oneSpaceForBreaks = (value: string): string => value.replace(/\s+/g, (space) => (space.includes('\n') ? ' ' : space))
 
+/**
+ * TeX cannot be escaped, and whatever draws no formulas, such as the search for
+ * mentions, reads it as Markdown. A space keeps a link, a mention, an address in
+ * angle brackets or a label from forming; TeX ignores it in a formula.
+ */
+const tex = (value: string): string =>
+  literal(value)
+    // A dollar sign of the formula itself would end it early.
+    .replace(/(\\*)\$/g, (dollar: string, slashes: string) => (slashes.length % 2 ? dollar : `${slashes}\\$`))
+    .replace(/\](?=[([:])/g, '] ')
+    .replace(/\[(?=\[)/g, '[ ')
+    .replace(/<(?=[A-Za-z!/?])/g, '< ')
+    .replace(/:(?=(?:status|date)\[)/g, ': ')
+
+const inlineTex = (value: string): string => {
+  const content = tex(value.replace(/\s+/g, ' ').trim())
+  if (!content) return ''
+  // A backslash at the end would escape the mark that closes the formula.
+  const trailing = content.length - content.replace(/\\+$/, '').length
+  return `$${content}${trailing % 2 ? '{}' : ''}$`
+}
+
+const blockTex = (value: string): string => {
+  const content = tex(value.replaceAll('$$', ' ')).replace(/\n(?:[ \t]*\n)+/g, '\n').trim()
+  return content ? `$$\n${content}\n$$` : ''
+}
+
 const plainOf = (inlines: readonly Inline[]): string =>
   inlines.map((inline) => {
-    if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date') return inline.v
+    if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date' || inline.t === 'math') return inline.v
     return inline.t === 'break' ? ' ' : inline.t === 'image' ? inline.alt : plainOf(inline.c)
   }).join('')
 
@@ -107,6 +135,11 @@ const inlinesOf = (inlines: readonly Inline[], isInLink = false): string => {
     else if (inline.t === 'break') add('\\\n')
     else if (inline.t === 'status') add(statusMarkdown({ text: literal(inline.v), color: inline.color }))
     else if (inline.t === 'date') add(dateMarkdown(inline.v) || escapeText(inline.v))
+    else if (inline.t === 'math') {
+      // Two formulas side by side would read as one.
+      const written = inlineTex(inline.v)
+      add(written && (parts.at(-1) ?? '').endsWith('$') ? ` ${written}` : written)
+    }
     else if (inline.t === 'image') add(`![${escapeText(inline.alt).replace(/\s+/g, ' ')}](${own(inline.src)})`)
     else if (inline.t === 'link') {
       // A link cannot contain another one.
@@ -223,6 +256,12 @@ const cellOf = (cell: Cell | null | undefined, note: Note): string => {
       return title + cellOf({ header: false, colspan: 1, rowspan: 1, blocks: block.c }, note)
     }
     if (block.t === 'embed') return `[${escapeText(block.title || block.url)}](${block.url})`
+    // A pipe inside a formula would end the cell.
+    if (block.t === 'formula') return inlineTex(block.v.replaceAll('|', '\\vert '))
+    if (block.t === 'diagram') return codeSpan(block.v.trim())
+    if (block.t === 'tabs') {
+      return block.tabs.map((tab) => `${escapeText(tab.title)}: ${cellOf({ header: false, colspan: 1, rowspan: 1, blocks: tab.c }, note)}`).join(' / ')
+    }
     return ''
   })
   return parts.filter(Boolean).join(' ')
@@ -260,6 +299,21 @@ const tableOf = (rows: ReadonlyArray<readonly Cell[]>, writing: Writing): string
   return [line(header), line(header.map(() => '---')), ...grid.map((row) => line(cellsOf(row)))].join('\n')
 }
 
+/**
+ * The tabs of the wiki divide their text at every line that reads as a heading,
+ * also inside code. Tabs that hold such a line follow one another instead.
+ */
+const tabsOf = (tabs: ReadonlyArray<{ readonly title: string; readonly c: readonly Block[] }>, writing: Writing): string => {
+  // The wiki reads a tab title as Markdown.
+  const written = tabs.map(({ title, c }, index) => ({ title: escapeText(oneLine(title)) || `${index + 1}`, body: nested(c, writing) }))
+  if (!written.length) return ''
+  if (writing.depth < MAX_NESTING && !written.some(({ body }) => /^#{1,6}\s/m.test(body))) {
+    return fenced('tabs', written.map(({ title, body }) => `## ${title}${body ? `\n\n${body}` : ''}`).join('\n\n'))
+  }
+  writing.note('tabs-flattened')
+  return written.map(({ title, body }) => [`**${title}**`, body].filter(Boolean).join('\n\n')).join('\n\n')
+}
+
 const blockOf = (block: Block, bullet: string, writing: Writing): string => {
   const isDeep = writing.depth >= MAX_NESTING
   if (isDeep && (block.t === 'list' || block.t === 'quote' || block.t === 'callout')) writing.note('too-deep')
@@ -295,9 +349,15 @@ const blockOf = (block: Block, bullet: string, writing: Writing): string => {
         return block.columns.map((column) => blocksOf(column, writing)).filter(Boolean).join('\n\n')
       }
       if (block.columns.length > MAX_COLUMNS) writing.note('layout-flattened')
-      return columnsMarkdown(block.columns.map((column) => ({ markdown: nested(column, writing) })))
+      return columnsMarkdown(block.columns.map((column, index) => ({ markdown: nested(column, writing), width: block.widths?.[index] })))
     }
-    case 'embed': return fenced('embed', [`url: ${block.url}`, ...(block.title ? [`title: ${oneLine(block.title)}`] : [])].join('\n'))
+    case 'embed':
+      return fenced('embed', [
+        `url: ${block.url}`, ...(block.title ? [`title: ${oneLine(block.title)}`] : []), ...(block.frame ? ['display: frame'] : []),
+      ].join('\n'))
+    case 'formula': return blockTex(block.v)
+    case 'diagram': return block.v.trim() ? fenced('mermaid', literal(block.v)) : ''
+    case 'tabs': return tabsOf(block.tabs, writing)
     case 'recent': return fenced('recent', `limit: ${block.limit}`)
     case 'rule': return '***'
   }

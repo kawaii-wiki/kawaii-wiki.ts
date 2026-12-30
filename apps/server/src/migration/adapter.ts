@@ -267,6 +267,8 @@ export interface ArchiveAdapter<Options = unknown> extends AdapterBase<Options, 
 /** Reads from another system over HTTP. */
 export interface ConnectionAdapter<Options = unknown> extends AdapterBase<Options, ConnectionContext<Options>> {
   readonly input: 'connection'
+  /** The most that the other system takes. The operator's limit holds where it is lower. */
+  readonly requestsPerSecond?: number
 }
 
 export type MigrationAdapter = ArchiveAdapter | ConnectionAdapter

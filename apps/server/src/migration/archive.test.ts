@@ -20,6 +20,26 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
   return 'fine'
 }
 
+describe('an archive inside an archive', () => {
+  const open = (bytes: Uint8Array, limits: Partial<ArchiveLimits> = {}) => openArchive(sourceOf(bytes), { ...LIMITS, ...limits })
+
+  test('is read like any other, and can hold no further one to open', async () => {
+    const part = zipOf({ 'a.md': 'A', 'b.zip': zipOf({ 'c.md': 'C' }) })
+    const outer = await open(zipOf({ 'part.zip': part }))
+    const inner = await outer.nested('part.zip')
+    expect(inner.entries.map(({ name }) => name).sort()).toEqual(['a.md', 'b.zip'])
+    expect(await inner.text('a.md', 100)).toBe('A')
+    expect(await codeOf(inner.nested('b.zip'))).toBe('archive-nested')
+  })
+
+  test('counts against the limits of the whole', async () => {
+    const part = zipOf({ 'a.md': 'A', 'b.md': 'B' })
+    const outer = await open(zipOf({ 'one.zip': part, 'two.zip': part }), { files: 5 })
+    await outer.nested('one.zip')
+    expect(await codeOf(outer.nested('two.zip'))).not.toBe('fine')
+  })
+})
+
 interface Entry {
   readonly name: string | Uint8Array
   readonly content?: Uint8Array
