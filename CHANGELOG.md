@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-30
+
 ### Added
 
 - Synced blocks: a part of a page can be shown in other pages. Those pages hold
