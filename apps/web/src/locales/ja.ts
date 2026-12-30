@@ -2200,7 +2200,7 @@ export const ja = {
   diagramDiscardConfirm: '保存せずに閉じる',
   drawioNotConfigured: 'Draw.io が設定されていません。管理者が「管理」の「外観」でアドレスを設定できます。',
   drawioSaving: '図を保存しています...',
-  visualNoSettings: 'このwikiの設定を読み込めませんでした。保存すると数式が書き換わるおそれがあるため、ここではページを変更できません。もう一度試すか、Markdownエディターを使ってください。',
+  visualNoSettings: 'このwikiの設定を読み込めませんでした。保存すると本文のKaTeX数式が書き換わるおそれがあるため、ここではページを変更できません。もう一度試すか、Markdownエディターを使ってください。',
   visualSourceParts: { other: '{count} か所は、内容が変わらないように Markdown のまま表示しています。' },
   visualBlockKeys: '表の中では Tab でセルを移動し、Escape のあとの Tab でエディターを出ます。Alt+F10 で表・カラム・図の操作に移ります。',
   slashMenuLabel: '挿入するブロック',

@@ -37,9 +37,9 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - In shared editing, undo takes back your own changes only, not what others
   typed.
-- With formulas turned on, saving a page from the visual editor no longer
-  rewrites them. When the site's settings cannot be loaded, the visual editor
-  does not let the page be changed, and says why.
+- With KaTeX math turned on, saving a page from the visual editor no longer
+  rewrites the math. When the site's settings cannot be loaded, the visual
+  editor does not let the page be changed, and says why.
 
 ## [1.7.0] - 2026-12-30
 

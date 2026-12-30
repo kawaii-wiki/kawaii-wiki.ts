@@ -2201,7 +2201,7 @@ export const en = {
   diagramDiscardConfirm: 'Close without saving',
   drawioNotConfigured: 'Draw.io is not set up. An administrator can set its address under Admin, Appearance.',
   drawioSaving: 'Saving the diagram...',
-  visualNoSettings: 'The settings of this wiki could not be loaded. The page cannot be changed here, because saving could rewrite its formulas. Retry, or use the Markdown editor.',
+  visualNoSettings: 'The settings of this wiki could not be loaded. The page cannot be changed here, because saving could rewrite its math. Retry, or use the Markdown editor.',
   visualSourceParts: { one: '{count} part is shown as Markdown source, so that it stays as it is.', other: '{count} parts are shown as Markdown source, so that they stay as they are.' },
   visualBlockKeys: 'In a table, Tab moves between cells, and Escape before Tab leaves the editor. Alt+F10 goes to the tools of a table, columns or diagram.',
   slashMenuLabel: 'Blocks to insert',
