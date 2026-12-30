@@ -50,6 +50,8 @@ export interface AssetRepository {
   /** Also a file in the trash. */
   findByStorageName(storageName: string): Promise<AssetRecord | undefined>
   listActivePages(): Promise<AssetPageRecord[]>
+  /** The text of the older versions of pages that show a diagram, so that their diagrams are kept. */
+  listDiagramRevisions(): Promise<string[]>
   /** What these pages use: in their text, or as a row or the page of a Base. */
   listReferences(pageIds: readonly string[]): Promise<PageAssetReferenceRecord[]>
   /** The published or draft pages that use these assets, leaving out deleted and archived ones. */

@@ -10,6 +10,7 @@ import {
   type Result,
   can,
   err,
+  isDiagramAssetName,
   normalizePath,
   ok,
   requirePermission,
@@ -361,8 +362,11 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
       // Counts every page, also hidden ones: a page the caller cannot read still needs its assets.
       const pageIds = (await repository.listActivePages()).map((page) => page.id)
       const used = new Set((await repository.listReferences(pageIds)).map((reference) => reference.assetId))
-      return ok((await activeRecords())
-        .filter((asset) => !used.has(asset.id))
+      const unused = (await activeRecords()).filter((asset) => !used.has(asset.id))
+      // Editing a diagram uploads a new picture. The older one stays for the versions in the history that show it.
+      const history = unused.some((asset) => isDiagramAssetName(asset.storageName)) ? await repository.listDiagramRevisions() : []
+      return ok(unused
+        .filter((asset) => !isDiagramAssetName(asset.storageName) || !history.some((content) => content.includes(asset.storageName)))
         .map((asset) => toView(asset, urlForStorageName)))
     },
     async findById(id, principal) {

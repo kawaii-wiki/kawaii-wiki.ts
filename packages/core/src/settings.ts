@@ -63,6 +63,10 @@ export interface SiteSettings {
   readonly enableMath: boolean
   readonly enableEmoji: boolean
   readonly enableMermaid: boolean
+  /** The Draw.io editor that diagrams are drawn with, or '' when there is none. */
+  readonly drawioUrl: string
+  /** The hosts whose pages a reader may load into a frame. */
+  readonly embedFrameHosts: string[]
 }
 
 export interface PublicSettings extends SiteSettings {
@@ -99,6 +103,8 @@ export interface SettingsPatch {
   readonly enableMath?: boolean
   readonly enableEmoji?: boolean
   readonly enableMermaid?: boolean
+  readonly drawioUrl?: string
+  readonly embedFrameHosts?: string[]
 }
 
 export const BUILT_IN_NAV_KEYS: readonly BuiltInNavKey[] = [
@@ -140,6 +146,8 @@ export const SITE_SETTING_KEYS = [
   'enableMath',
   'enableEmoji',
   'enableMermaid',
+  'drawioUrl',
+  'embedFrameHosts',
 ] as const satisfies readonly (keyof SiteSettings)[]
 
 export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number]
@@ -179,6 +187,8 @@ export const defaultSiteSettings = (): SiteSettings => ({
   enableMath: false,
   enableEmoji: true,
   enableMermaid: false,
+  drawioUrl: '',
+  embedFrameHosts: [],
 })
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = defaultSiteSettings()

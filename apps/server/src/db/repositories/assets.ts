@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, like } from 'drizzle-orm'
+import { DIAGRAM_KINDS } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { assets, baseCells, baseProperties, bases, pageAssetRefs, pages } from '../schema.ts'
+import { assets, baseCells, baseProperties, bases, pageAssetRefs, pageRevisions, pages } from '../schema.ts'
 import { type AssetRepository, fileReferences } from '../../repositories/assets.ts'
 
 const CHUNK = 500
@@ -39,6 +40,10 @@ export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
   async listActivePages() {
     return db.select({ id: pages.id, path: pages.path, title: pages.title, content: pages.content, status: pages.status, publishAt: pages.publishAt })
       .from(pages).where(eq(pages.lifecycle, 'active')).orderBy(asc(pages.path)).all()
+  },
+  async listDiagramRevisions() {
+    return db.select({ content: pageRevisions.content }).from(pageRevisions)
+      .where(or(...DIAGRAM_KINDS.map((kind) => like(pageRevisions.content, `%.${kind}.png%`)))).all().map((row) => row.content)
   },
   async listReferences(pageIds) {
     if (!pageIds.length) return []

@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, like } from 'drizzle-orm'
+import { DIAGRAM_KINDS } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { assets, baseCells, baseProperties, bases, pageAssetRefs, pages } from '../schema.ts'
+import { assets, baseCells, baseProperties, bases, pageAssetRefs, pageRevisions, pages } from '../schema.ts'
 import { type AssetRepository, fileReferences } from '../../../repositories/assets.ts'
 
 const CHUNK = 500
@@ -46,6 +47,10 @@ export const createPostgresAssetRepository = (db: PostgresDb): AssetRepository =
       .from(pages)
       .where(eq(pages.lifecycle, 'active'))
       .orderBy(asc(pages.path))
+  },
+  async listDiagramRevisions() {
+    return (await db.select({ content: pageRevisions.content }).from(pageRevisions)
+      .where(or(...DIAGRAM_KINDS.map((kind) => like(pageRevisions.content, `%.${kind}.png%`))))).map((row) => row.content)
   },
   async listReferences(pageIds) {
     if (!pageIds.length) return []
