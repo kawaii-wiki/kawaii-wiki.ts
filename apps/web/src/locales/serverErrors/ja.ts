@@ -348,6 +348,7 @@ export const ja: LocaleServerErrors = {
   'Enter the keys of the spaces, such as DOCS, separated by commas': 'スペースキーをコンマ区切りで入力してください（例: DOCS）',
   'Enter the key of at least one space': 'スペースキーを 1 つ以上入力してください',
   'The address of Jira must start with http:// or https://': 'Jira のアドレスは http:// か https:// で始めてください',
+  'Enter the address or ID of each Notion page or database, separated by commas': 'Notion のページやデータベースのアドレスまたは ID を、カンマ区切りで入力してください。',
 
   'A path is required': 'パスを指定してください。',
   'A personal space has no restrictions': '個人スペースのページは制限できません。入れるのは持ち主だけです。',

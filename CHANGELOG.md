@@ -5,6 +5,23 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-30
+
+### Added
+
+- Imports from Notion, from a Markdown & CSV or HTML export or through the Notion
+  API: the tree of pages, text and blocks, links between pages, pictures and
+  files, and, through the API, comments, authors and times. Databases become
+  pages with a table of their rows. A block that the wiki cannot show keeps its
+  text, its source and a link to it. Since Notion does not say who may see a
+  page, everything counts as restricted unless the job says that it was open to
+  everyone who can read where it goes. See `docs/NOTION.md`.
+
+### Fixed
+
+- An import job now fails after its attempts when a file of its source never
+  arrives, instead of trying forever because other files beside it had arrived.
+
 ## [1.13.0] - 2026-12-30
 
 ### Added

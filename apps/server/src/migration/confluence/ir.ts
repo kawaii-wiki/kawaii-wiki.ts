@@ -18,6 +18,8 @@ export type Inline =
   | { readonly t: 'status'; readonly v: string; readonly color: RichColor }
   /** A day as `2026-12-30`, or whatever the source wrote where a day belongs. */
   | { readonly t: 'date'; readonly v: string }
+  /** A formula in TeX, within a line. */
+  | { readonly t: 'math'; readonly v: string }
 
 export interface ListItem {
   /** Left out: not a task. */
@@ -42,15 +44,21 @@ export type Block =
   | { readonly t: 'code'; readonly language: string; readonly text: string }
   | { readonly t: 'quote'; readonly c: readonly Block[] }
   | { readonly t: 'callout'; readonly type: string; readonly title?: string; readonly c: readonly Block[] }
-  | { readonly t: 'columns'; readonly columns: ReadonlyArray<readonly Block[]> }
-  | { readonly t: 'embed'; readonly url: string; readonly title?: string }
+  | { readonly t: 'columns'; readonly columns: ReadonlyArray<readonly Block[]>; readonly widths?: ReadonlyArray<number | undefined> }
+  /** `frame`: the source showed the page inside its own, which the wiki does where it is allowed to. */
+  | { readonly t: 'embed'; readonly url: string; readonly title?: string; readonly frame?: boolean }
+  /** A formula in TeX on lines of its own. */
+  | { readonly t: 'formula'; readonly v: string }
+  /** The text of a Mermaid diagram that the source drew. */
+  | { readonly t: 'diagram'; readonly v: string }
+  | { readonly t: 'tabs'; readonly tabs: ReadonlyArray<{ readonly title: string; readonly c: readonly Block[] }> }
   | { readonly t: 'recent'; readonly limit: number }
   | { readonly t: 'rule' }
 
 /** What a reader makes of an element: part of a line, or blocks of their own. */
 export type Node = Inline | Block
 
-const INLINE = new Set(['text', 'mark', 'link', 'image', 'break', 'status', 'date'])
+const INLINE = new Set(['text', 'mark', 'link', 'image', 'break', 'status', 'date', 'math'])
 
 const COLOURS = new Map<string, RichColor>([
   ['grey', 'gray'], ['gray', 'gray'], ['neutral', 'gray'], ['blue', 'blue'], ['green', 'green'],
@@ -77,7 +85,7 @@ export const paragraph = (c: readonly Inline[]): Block => ({ t: 'paragraph', c }
 const hasWords = (inlines: readonly Inline[]): boolean =>
   inlines.some((inline) => {
     if (inline.t === 'image') return true
-    if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date') return inline.v.trim() !== ''
+    if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date' || inline.t === 'math') return inline.v.trim() !== ''
     return inline.t !== 'break' && hasWords(inline.c)
   })
 
@@ -117,6 +125,9 @@ export const toInlines = (nodes: readonly Node[]): Inline[] => {
     else if (node.t === 'quote' || node.t === 'callout') add(toInlines(node.c))
     else if (node.t === 'columns') add(node.columns.flatMap(toInlines))
     else if (node.t === 'embed') add([link(node.url, [text(node.title || node.url)])])
+    else if (node.t === 'formula') add([{ t: 'math', v: node.v }])
+    else if (node.t === 'diagram') add([code(node.v.replace(/\s+/g, ' ').trim())])
+    else if (node.t === 'tabs') add(node.tabs.flatMap((tab) => [text(tab.title), text(' '), ...toInlines(tab.c)]))
   }
   return line
 }

@@ -354,6 +354,7 @@ export const en = [
   'Enter the keys of the spaces, such as DOCS, separated by commas',
   'Enter the key of at least one space',
   'The address of Jira must start with http:// or https://',
+  'Enter the address or ID of each Notion page or database, separated by commas',
 
   'A path is required',
   'A personal space has no restrictions',

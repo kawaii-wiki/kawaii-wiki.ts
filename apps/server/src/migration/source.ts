@@ -55,12 +55,24 @@ export const openSource = async (
     return {
       secrets,
       async preflight() {
-        const inventory = await adapter.preflight(context)
-        return { ...inventory, findings: [...archive.findings, ...inventory.findings] }
+        try {
+          const inventory = await adapter.preflight(context)
+          return { ...inventory, findings: [...archive.findings, ...inventory.findings] }
+        } finally {
+          await archive.close()
+        }
       },
-      read: (cursor) => adapter.read(context, cursor),
+      async *read(cursor) {
+        try {
+          yield* adapter.read(context, cursor)
+        } finally {
+          await archive.close()
+        }
+      },
     }
   }
-  const context = { ...base, secrets, http: createSourceHttp({ ...deps.http, signal, fetcher: deps.fetcher, resolver: deps.resolver }) }
+  const requestsPerSecond = Math.min(deps.http.requestsPerSecond, adapter.requestsPerSecond ?? Number.POSITIVE_INFINITY)
+  const http = createSourceHttp({ ...deps.http, requestsPerSecond, signal, fetcher: deps.fetcher, resolver: deps.resolver })
+  const context = { ...base, secrets, http }
   return { secrets, preflight: () => adapter.preflight(context), read: (cursor) => adapter.read(context, cursor) }
 }

@@ -4,8 +4,14 @@
  * the sizes that the archive claims are checked while it is unpacked.
  */
 import { crc32, createInflateRaw } from 'node:zlib'
+import { randomUUID } from 'node:crypto'
+import { close, open, read, write } from 'node:fs'
+import { unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
 import type { MigrationFinding } from './adapter.ts'
 import { MigrationSourceError } from './errors.ts'
 
@@ -60,7 +66,18 @@ export interface MigrationArchive {
   bytes(name: string, maxBytes: number): Promise<Uint8Array>
   /** UTF-8 text. Bytes that are not UTF-8 become replacement characters. */
   text(name: string, maxBytes: number): Promise<string>
+  /**
+   * An archive that stands inside this one, such as a part of a large export.
+   * What it holds counts against the same limits, and it cannot hold archives to
+   * open in turn.
+   */
+  nested(name: string): Promise<MigrationArchive>
+  /** Gives back the disk that archives inside this one take. Reading them again unpacks them again. */
+  close(): Promise<void>
 }
+
+/** A packed archive inside an archive is unpacked into a temporary file. One that is only stored is read where it is. */
+const MAX_PACKED_INNER = 256 * 1024 * 1024
 
 interface StoredEntry extends ArchiveEntry {
   readonly packedSize: number
@@ -271,12 +288,86 @@ async function* verified(entry: StoredEntry, content: AsyncIterable<Uint8Array>)
   if (size !== entry.size || checksum !== entry.crc) throw damaged('a file does not match its checksum')
 }
 
-export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Promise<MigrationArchive> => {
+/** By number: a `FileHandle` that is dropped without being closed is an error when it is collected. */
+const openFile = promisify(open)
+const readFrom = promisify(read)
+const writeTo = promisify(write)
+const closeFile = promisify(close)
+
+const temporaryFile = async (): Promise<number> => {
+  const path = join(tmpdir(), `kawaii-wiki-part-${randomUUID()}`)
+  const file = await openFile(path, 'wx+', 0o600)
+  try {
+    await unlink(path)
+  } catch (error) {
+    await closeFile(file)
+    throw error
+  }
+  return file
+}
+
+/**
+ * Where the packed archives inside an archive are unpacked: one temporary file,
+ * read a piece at a time, so that neither the memory nor the open files grow
+ * with their number. It loses its name as soon as it is open, so nothing stays
+ * behind.
+ */
+const createSpool = () => {
+  let file: Promise<number> | null = null
+  let end = 0
+  return {
+    /** Room for a part of this size, which is filled with `content` when it is first read. */
+    add(size: number, content: () => AsyncIterable<Uint8Array>): ByteSource {
+      const start = end
+      end += size
+      let unpacked: { readonly into: Promise<number>; readonly ready: Promise<number> } | null = null
+      const unpack = async (into: Promise<number>): Promise<number> => {
+        const opened = await into
+        let at = start
+        for await (const piece of content()) {
+          for (let done = 0; done < piece.byteLength;) {
+            const { bytesWritten } = await writeTo(opened, piece, done, piece.byteLength - done, at)
+            done += bytesWritten
+            at += bytesWritten
+          }
+        }
+        return opened
+      }
+      return {
+        size,
+        async read(offset, length) {
+          const into = (file ??= temporaryFile().catch((error: unknown) => {
+            file = null
+            throw error
+          }))
+          if (unpacked?.into !== into) unpacked = { into, ready: unpack(into) }
+          const opened = await unpacked.ready.catch((error: unknown) => {
+            unpacked = null
+            throw error
+          })
+          const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - offset)))
+          for (let done = 0; done < buffer.length;) {
+            const { bytesRead } = await readFrom(opened, buffer, done, buffer.length - done, start + offset + done)
+            if (!bytesRead) throw damaged('it ends too early')
+            done += bytesRead
+          }
+          return buffer
+        },
+      }
+    },
+    async close(): Promise<void> {
+      const opened = await file?.catch(() => null)
+      file = null
+      if (typeof opened === 'number') await closeFile(opened)
+    },
+  }
+}
+
+const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolean): Promise<MigrationArchive> => {
   const { files, findings, directoryOffset } = await listEntries(source, limits)
 
-  async function* stream(name: string): AsyncGenerator<Uint8Array> {
-    const entry = files.get(name)
-    if (!entry) throw new MigrationSourceError('missing-file', 'The archive has no such file.')
+  /** Where the packed bytes of a file begin. */
+  const startOf = async (entry: StoredEntry): Promise<number> => {
     const header = viewOf(await readExactly(source, entry.offset, LOCAL_FILE_SIZE))
     if (header.getUint32(0, true) !== LOCAL_FILE) throw damaged('a file cannot be found')
     const start = entry.offset + LOCAL_FILE_SIZE + header.getUint16(26, true) + header.getUint16(28, true)
@@ -284,7 +375,18 @@ export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Pr
     if (entry.method !== STORED && entry.method !== DEFLATED) {
       throw new MigrationSourceError('compression', 'A file in the archive is packed in a way that is not supported.')
     }
-    const packed = packedPieces(source, start, entry.packedSize)
+    return start
+  }
+
+  const entryOf = (name: string): StoredEntry => {
+    const entry = files.get(name)
+    if (!entry) throw new MigrationSourceError('missing-file', 'The archive has no such file.')
+    return entry
+  }
+
+  async function* stream(name: string): AsyncGenerator<Uint8Array> {
+    const entry = entryOf(name)
+    const packed = packedPieces(source, await startOf(entry), entry.packedSize)
     yield* verified(entry, entry.method === DEFLATED ? inflate(packed) : packed)
   }
 
@@ -295,6 +397,35 @@ export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Pr
     return Buffer.concat(pieces)
   }
 
+  const innerSource = async (entry: StoredEntry): Promise<ByteSource> => {
+    if (entry.method === STORED && entry.size === entry.packedSize) {
+      const start = await startOf(entry)
+      return { size: entry.size, read: (offset, length) => readExactly(source, start + offset, Math.min(length, entry.size - offset)) }
+    }
+    if (entry.size > MAX_PACKED_INNER) {
+      throw new MigrationSourceError(
+        'archive-part-too-large',
+        'A part inside the archive is too large to be unpacked here. Unpack the download, put the files of all parts into one ZIP, and upload that.',
+      )
+    }
+    return spool.add(entry.size, () => stream(entry.name))
+  }
+  const spool = createSpool()
+
+  // What is left of the limits for the archives inside this one.
+  const left = { files: limits.files - files.size, expandedBytes: limits.expandedBytes - [...files.values()].reduce((sum, { size }) => sum + size, 0) }
+  const inside = new Map<string, MigrationArchive>()
+  const nested = async (name: string): Promise<MigrationArchive> => {
+    if (isInner) throw new MigrationSourceError('archive-nested', 'The archive holds archives inside archives inside it.')
+    const known = inside.get(name)
+    if (known) return known
+    const opened = await openAt(await innerSource(entryOf(name)), { ...limits, ...left }, true)
+    left.files -= opened.entries.length
+    left.expandedBytes -= opened.entries.reduce((sum, { size }) => sum + size, 0)
+    inside.set(name, opened)
+    return opened
+  }
+
   return {
     entries: [...files.values()].map(({ name, size }) => ({ name, size })),
     findings,
@@ -302,5 +433,9 @@ export const openArchive = async (source: ByteSource, limits: ArchiveLimits): Pr
     stream,
     bytes,
     text: async (name, maxBytes) => new TextDecoder().decode(await bytes(name, maxBytes)),
+    nested,
+    close: () => spool.close(),
   }
 }
+
+export const openArchive = (source: ByteSource, limits: ArchiveLimits): Promise<MigrationArchive> => openAt(source, limits, false)
