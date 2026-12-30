@@ -150,11 +150,13 @@ const tableOf = async (
   })
   const listed = new Set(rows.flatMap(({ pageId }) => pageId ?? []))
   const unlisted = (settings.rows.get(node.id) ?? []).filter((entry) => !listed.has(entry.node.id))
-  if (!settings.allPagesOpen && columns.length && rows.length) {
+  // The first column of a view need not hold the names: it is shown only as the name of a row's own page.
+  const listedRows = settings.allPagesOpen ? rows : rows.filter(({ pageId }) => pageId)
+  if (!settings.allPagesOpen && rows.length && (columns.length || listedRows.length < rows.length)) {
     note('lossy', 'notion-database-values-omitted',
       'Who may see the rows is not known, so their values are on the rows only, not in the table of the database.')
   }
-  return { titleColumn, columns, rows: [...rows, ...unlisted.map((entry) => ({ pageId: entry.node.id, title: entry.node.title }))] }
+  return { titleColumn, columns, rows: [...listedRows, ...unlisted.map((entry) => ({ pageId: entry.node.id, title: entry.node.title }))] }
 }
 
 export const exportPage = async (plan: ExportPlan, entry: Entry, settings: ExportSettings): Promise<NotionPage> => {

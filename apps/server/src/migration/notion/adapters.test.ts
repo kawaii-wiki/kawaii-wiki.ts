@@ -417,6 +417,28 @@ describe('a Notion export', () => {
     }
   })
 
+  test('takes no value of a view for the name of a row, when its names do not stand first', async () => {
+    const home = `Home ${'a'.repeat(32)}`
+    const people = `People ${'b'.repeat(32)}`
+    const alice = `Alice ${'c'.repeat(32)}`
+    const archive = zipOf({
+      [`${home}.md`]: '# Home\n',
+      // A view in the order of its columns, without the table of everything beside it.
+      [`${home}/${people}.csv`]: 'Salary,Name\r\nsalary-900,Alice\r\n',
+      [`${home}/${people}/${alice}.md`]: '# Alice\n',
+    })
+    const row = `[Alice](<notion:${'c'.repeat(32)}>)`
+
+    const closed = await readExport(archive)
+    const content = contentOf(closed.items, 'b'.repeat(32))
+    expect(content).not.toContain('salary-900')
+    expect(content).toContain(row)
+    expect(codesOf(closed.items, 'b'.repeat(32))).toContain('notion-database-values-omitted')
+
+    const opened = await readExport(archive, { allPagesOpen: true })
+    expect(contentOf(opened.items, 'b'.repeat(32))).toContain('salary-900')
+  })
+
   test('in HTML, takes the values out of a database wherever it stands, and keeps indented blocks as blocks', async () => {
     const home = `Home ${'a'.repeat(32)}`
     const table = '<table class="collection-content"><thead><tr><th>Name</th><th>Salary</th></tr></thead>'
