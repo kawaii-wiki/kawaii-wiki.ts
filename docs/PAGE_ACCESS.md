@@ -171,6 +171,9 @@ the address of the link, so they also work on a private wiki, and only there.
   good: removing the restriction does not bring it back.
 - Public links are turned off for the space or for the site. Turning them on
   again opens the old links.
+- [SCIM or an LDAP sync](ENTERPRISE_AUTH.md#what-deactivation-does) deactivates
+  the account of the person who made it. This ends the link for good. When an
+  administrator deactivates the account, the link keeps opening its page.
 
 Each of these takes effect with the next request. Somebody who has the page open
 in a browser keeps what they have already received.

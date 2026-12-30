@@ -87,6 +87,8 @@ Elasticsearch は派生インデックスであり、正本ではありません
 
 OIDCは `OIDC_ENABLED`、`OIDC_PROVIDER_ID`、`OIDC_PROVIDER_LABEL`、`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET`、`OIDC_REDIRECT_URI`、`OIDC_SCOPES`、`OIDC_ALLOW_REGISTRATION`、`OIDC_EMAIL_DOMAINS`、`OIDC_DEFAULT_ROLE` をサポートします。これらは `OIDC_1_*`、`OIDC_2_*` のように繰り返すか、JSON配列 `KAWAII_WIKI_OIDC_PROVIDERS` を使用してください。
 
+SAML、LDAP、SCIMは `SAML_*`、`LDAP_*`、`SCIM_*` の環境変数で設定します。[SAML、LDAP、SCIM](ENTERPRISE_AUTH.ja.md)を参照してください。
+
 スペースのページを読める人と編集できる人、個人スペースを作れるかどうかは、環境変数ではなく画面で設定します。[スペース](SPACES.ja.md)を参照してください。
 
 ## メール

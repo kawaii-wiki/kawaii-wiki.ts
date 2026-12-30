@@ -5,6 +5,28 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Sign-in with SAML 2.0 and with LDAP or LDAPS, beside OIDC and local passwords,
+  with group and role maps and lookup of the provider by email domain. The LDAP
+  directory can be synced by hand or on a schedule.
+- SCIM 2.0 at `/scim/v2` for users and groups.
+- **Single sign-on** in the administration: provider addresses and warnings,
+  directory test and sync, requests to link accounts, and ending the sessions of
+  a provider.
+- `docs/ENTERPRISE_AUTH.md`, the runbook for all three.
+- Schema: tables for provisioned accounts, SCIM records, memberships given by a
+  provider, link requests and one-time sign-in values. They are added at start.
+
+### Security
+
+- Group memberships given by hand are never removed by a directory or SCIM, and
+  the last active administrator cannot be deactivated or demoted by either.
+  The check of the last administrator is now one step, so that two requests at
+  the same time cannot both pass it.
+- On MySQL and MariaDB, an OIDC sign-in is no longer linked to an account whose
+  address only resembles the verified one (for example `é` for `e`).
+
 ## [1.9.0] - 2026-12-30
 
 ### Added
