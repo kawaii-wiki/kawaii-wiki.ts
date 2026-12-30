@@ -148,11 +148,11 @@ export const createPageShareService = (
   { siteAllowsSharing, spaceAllowsSharing, policy, principalOf }: PageShareOptions,
 ): PageShareService => {
   const allowsSharing = async (path: string): Promise<boolean> => siteAllowsSharing() && await spaceAllowsSharing(path)
-  const canManageShare = (path: string, principal: Principal | null): principal is Principal =>
-    Boolean(principal && requirePermission(principal, 'page:update', { path }).ok)
-
-  const ensureManageShare = (path: string, principal: Principal | null): Result<Principal, AppError> =>
-    canManageShare(path, principal) ? ok(principal) : err(forbidden())
+  const ensureManageShare = (path: string, principal: Principal | null): Result<Principal, AppError> => {
+    const allowed = requirePermission(principal, 'page:update', { path })
+    if (!allowed.ok) return allowed
+    return principal ? ok(principal) : err(forbidden())
+  }
 
   const uniqueToken = async (): Promise<string> => {
     for (let attempt = 0; attempt < 5; attempt += 1) {

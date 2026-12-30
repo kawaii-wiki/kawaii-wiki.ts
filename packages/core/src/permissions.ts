@@ -5,7 +5,7 @@
  * models. Here every decision flows through `can()`, so the policy is one
  * readable, testable table.
  */
-import { forbidden, type AppError } from './errors.ts'
+import { forbidden, notFound, type AppError } from './errors.ts'
 import { lowestSpaceRole, restrictionsAt, type RestrictionMap, type RestrictionScope } from './restrictions.ts'
 import { err, ok, type Result } from './result.ts'
 import {
@@ -483,5 +483,10 @@ export const requirePermission = (
   principal: Principal | null,
   action: Action,
   resource: PermissionResource = {},
-): Result<true, AppError> =>
-  can(principal, action, resource) ? ok(true) : err(forbidden())
+): Result<true, AppError> => {
+  if (can(principal, action, resource)) return ok(true)
+  // A restricted page answers like one that is not there: a refusal would say that it is.
+  return resource.path !== undefined && principal && isHiddenByRestriction(principal, resource.path)
+    ? err(notFound(`No page at "${resource.path}"`))
+    : err(forbidden())
+}

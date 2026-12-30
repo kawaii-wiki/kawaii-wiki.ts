@@ -63,7 +63,17 @@ describe('a restriction', () => {
       expect([method, path, hidden.status]).toEqual([method, path, missing.status])
       expect([method, path, hidden.status >= 400]).toEqual([method, path, true])
     }
-    expect((await wiki.request('POST', '/api/pages', other.token, { path: 'docs/plan/new', title: 'N', content: '' })).status).toBe(404)
+    // Nor is it refused in another way, which would say that there is something.
+    for (const [method, path, body] of [
+      ['POST', '/api/pages', { path: 'docs/plan/new', title: 'N', content: '' }],
+      ['POST', '/api/page/watch', { path: 'docs/plan', watching: true }],
+      ['GET', '/api/page/watch?path=docs/plan', undefined],
+      ['GET', '/api/page/share?path=docs/plan', undefined],
+      ['POST', '/api/page/share', { path: 'docs/plan' }],
+      ['POST', '/api/import/markdown', { path: 'docs/plan', content: 'x' }],
+    ] as const) {
+      expect([method, path, (await wiki.request(method, path, other.token, body)).status]).toEqual([method, path, 404])
+    }
 
     // A role in the restriction is the most that somebody may do.
     expect((await wiki.request('PUT', '/api/page?path=docs/plan', viewer.token, { content: 'x' })).status).toBe(403)
