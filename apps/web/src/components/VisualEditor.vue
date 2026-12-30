@@ -16,15 +16,14 @@ import { localizeBlocks } from '@/lib/blockText'
 import { enhanceSyncedBlocks } from '@/lib/syncedBlocks'
 import { isReferenceText } from '@/lib/syncedEdit'
 import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
+import { keepAtBlockEdges, reachesOverBlockEdge } from '@/lib/visualBlockEdges'
 import {
   cellBelow,
   changeColumns,
   changeTable,
   closestIn,
   elementOf,
-  endAtFrame,
   enterBlock,
-  framesTakenBy,
   insertBlocks,
   neighbourCell,
   placeCaret,
@@ -187,7 +186,6 @@ function insertHtml(html: string): void {
     selection.removeAllRanges()
     selection.addRange(range)
   }
-  removeTakenFrames()
   syncFromDom()
 }
 
@@ -202,7 +200,7 @@ function insertInline(markdown: string, range: Range | null = null): void {
 const wrapSelection = (tag: 'strong' | 'em' | 'a', attributes: Record<string, string> = {}): void => {
   ensureSelection()
   const selection = window.getSelection()
-  if (!selection?.rangeCount) return
+  if (!selection?.rangeCount || refusesAtBlockEdge()) return
   const range = selection.getRangeAt(0)
   const element = document.createElement(tag)
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
@@ -293,6 +291,8 @@ async function createLink(): Promise<void> {
     insertHtml(`<a href="https://">${escapeHtml(t('snippetLink'))}</a>`)
     return
   }
+  // Said before the address is asked for.
+  if (refusesAtBlockEdge()) return
   const href = await dialogs.prompt({ message: t('linkDestinationPrompt'), inputLabel: t('linkUrl'), defaultValue: 'https://', confirmLabel: t('insertLink') })
   if (!href) return
   wrapSelection('a', { href })
@@ -300,6 +300,7 @@ async function createLink(): Promise<void> {
 
 function inlineCode(): void {
   ensureSelection()
+  if (refusesAtBlockEdge()) return
   const selection = window.getSelection()
   const selected = selection?.toString() || t('snippetCode')
   insertHtml(`<code>${escapeHtml(selected)}</code>`)
@@ -417,56 +418,60 @@ function onSlashKey(event: KeyboardEvent): boolean {
 
 /** What puts something else, or nothing, where a selection was. */
 const REPLACES = /^(?:delete|insert(?:Text|CompositionText|FromPaste|Paragraph|LineBreak))/
-/** The frames that the change under way takes all of, to be taken away after it. */
-let takenFrames: HTMLElement[] = []
 
-/** Before a selection is replaced: the change must not move text into an offered block. */
-function keepBlocksApart(inputType: string): void {
+/** Before a selection is replaced: no text may move into an offered block, or out of one. */
+function keepBlocksApart(inputType: string): boolean {
   const selection = window.getSelection()
-  takenFrames = []
-  if (!REPLACES.test(inputType) || !selection?.rangeCount || selection.isCollapsed || !editor.value!.contains(selection.anchorNode)) return
-  // A deletion takes what was selected, marks and all, so that it can be put back elsewhere.
-  // What is typed over the whole of one block, up to the start of the next line, stays in it.
-  const deletes = inputType.startsWith('delete')
-  if (deletes) takenFrames = framesTakenBy(editor.value!, selection.getRangeAt(0))
-  endAtFrame(editor.value!, selection)
-  if (!deletes) takenFrames = framesTakenBy(editor.value!, selection.getRangeAt(0))
+  if (!REPLACES.test(inputType) || !selection?.rangeCount || selection.isCollapsed || !editor.value!.contains(selection.anchorNode)) return false
+  return keepAtBlockEdges(editor.value!, selection, inputType.startsWith('delete'))
 }
 
-function removeTakenFrames(): void {
+/** For what moves the selected text into something new, which must not take it over the edge of a block. */
+function refusesAtBlockEdge(): boolean {
   const selection = window.getSelection()
-  const [node, offset] = [selection?.anchorNode, selection?.anchorOffset ?? 0]
-  const frames = takenFrames.filter((frame) => frame.isConnected)
-  takenFrames = []
-  if (!frames.length) return
-  for (const frame of frames) frame.replaceWith(...frame.childNodes)
-  // Moving what holds the cursor would leave it behind.
-  if (node?.isConnected && editor.value!.contains(node)) selection!.collapse(node, Math.min(offset, node instanceof Text ? node.length : node.childNodes.length))
+  if (!selection?.rangeCount || selection.isCollapsed || !reachesOverBlockEdge(editor.value!, selection)) return false
+  notice.value = t('syncedCannotFormat')
+  return true
 }
 
-/** Moving what is being composed would end the composition. */
-function onCompositionEnd(): void {
-  if (!takenFrames.length) return
-  removeTakenFrames()
-  syncFromDom(true)
+/** The frames that were there before something dragged is dropped. */
+let framesBeforeDrop: HTMLElement[] = []
+const offeredFrames = (): HTMLElement[] => [...editor.value!.querySelectorAll<HTMLElement>('[data-md-synced]')]
+
+/**
+ * A browser drops a dragged part of a block with a frame of its own around it. The
+ * block stays where it was: the part is ordinary text wherever it lands, also in
+ * front of the block, where its frame would otherwise count as the block.
+ */
+function unwrapDroppedParts(): void {
+  const held = new Set(framesBeforeDrop.filter((frame) => frame.isConnected).map((frame) => frame.dataset.mdSynced))
+  for (const frame of offeredFrames()) {
+    if (!framesBeforeDrop.includes(frame) && held.has(frame.dataset.mdSynced)) frame.replaceWith(...frame.childNodes)
+  }
 }
 
 function onEditorInput(event: Event): void {
   notice.value = ''
-  if (!(event as InputEvent).isComposing) removeTakenFrames()
+  if ((event as InputEvent).inputType === 'insertFromDrop') unwrapDroppedParts()
   syncFromDom(/^(?:insertText|insertCompositionText|delete)/.test((event as InputEvent).inputType ?? ''))
   updateMenus()
 }
 
 function onBeforeInput(event: Event): void {
   const { inputType } = event as InputEvent
+  if (inputType === 'insertFromDrop') framesBeforeDrop = offeredFrames()
   if (inputType === 'historyUndo' || inputType === 'historyRedo') {
     event.preventDefault()
     step(inputType === 'historyUndo')
   } else if ((inputType === 'insertParagraph' || inputType === 'insertLineBreak') && closestIn(editor.value!, window.getSelection()?.anchorNode, 'td, th')) {
     // A cell of a Markdown table is one line.
     event.preventDefault()
-  } else if (!(event as InputEvent).isComposing) keepBlocksApart(inputType)
+  } else if (!(event as InputEvent).isComposing && keepBlocksApart(inputType) && inputType.startsWith('delete')) {
+    // It is done with already.
+    event.preventDefault()
+    syncFromDom()
+    updateMenus()
+  }
 }
 
 // ----- mentions -----
@@ -512,6 +517,7 @@ function insertMentionTrigger(): void {
   ensureSelection()
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
+  keepBlocksApart('insertText')
   const range = selection.getRangeAt(0)
   range.deleteContents()
   const before = range.startContainer instanceof Text ? range.startContainer.data.slice(0, range.startOffset) : ''
@@ -1164,7 +1170,6 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         @dblclick="onDoubleClick"
         @blur="closeMentions"
         @compositionstart="keepBlocksApart('insertCompositionText')"
-        @compositionend="onCompositionEnd"
         @paste="onPaste"
         @drop="onDrop"
         @dragstart="draggingOwn = true"

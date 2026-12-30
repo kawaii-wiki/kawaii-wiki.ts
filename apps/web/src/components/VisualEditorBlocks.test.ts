@@ -144,85 +144,192 @@ describe('blocks of the visual editor', () => {
     wrapper.unmount()
   })
 
-  const BLOCK = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
-  /** The block and a line after it, with a selection from the first words of the block to a place in that line. */
-  const selectPastBlock = async (into = 0) => {
-    const opened = await untouched(`${BLOCK}\n\nPrivate line\n\nThe end\n`)
-    const frame = opened.editor.element.querySelector<HTMLElement>('.kw-synced-source')!
-    const words = frame.querySelector('p')!.firstChild!
-    document.getSelection()!.setBaseAndExtent(words, 0, frame.nextElementSibling!.firstChild!, into)
-    const edit = async (inputType: string, leaves: () => void): Promise<void> => {
-      opened.editor.element.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true }))
-      leaves()
-      opened.editor.element.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }))
+  /** A line, an offered block of two lines, and a line. A place is the name of a line and an offset in it. */
+  const AROUND = `Above\n\n<!-- kw:synced v=1 id=abcd1234 -->\n\nOne two\n\nThree four\n\n<!-- /kw:synced -->\n\nBelow\n`
+  const around = (above: string, block: string | null, below = 'Below'): string =>
+    `${[above, block === null ? '' : `<!-- kw:synced v=1 id=abcd1234 -->\n\n${block}\n\n<!-- /kw:synced -->`, below].filter(Boolean).join('\n\n')}\n`
+  const UNCHANGED = 'One two\n\nThree four'
+  type Spot = readonly [line: 'Above' | 'One two' | 'Three four' | 'Below', offset: number]
+  const select = async (from: Spot, to: Spot) => {
+    const opened = await untouched(AROUND)
+    const text = (line: string): Node => [...opened.editor.element.querySelectorAll('p')].find((paragraph) => paragraph.textContent === line)!.firstChild!
+    document.getSelection()!.setBaseAndExtent(text(from[0]), from[1], text(to[0]), to[1])
+    /** What a browser does when nobody stops it: it takes the selection out and puts the text there. */
+    const edit = async (inputType: string, typed = ''): Promise<boolean> => {
+      const before = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+      opened.editor.element.dispatchEvent(before)
+      if (!before.defaultPrevented) {
+        const range = document.getSelection()!.getRangeAt(0)
+        range.deleteContents()
+        if (typed) range.insertNode(document.createTextNode(typed))
+        opened.editor.element.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }))
+      }
       await flushPromises()
+      return before.defaultPrevented
     }
-    return { ...opened, frame, words, edit }
+    return { ...opened, edit }
   }
 
-  test('never takes the next line into an offered block that is deleted or typed over', async () => {
-    for (const inputType of ['deleteByCut', 'deleteContentForward']) {
-      const { markdown, frame, words, edit, wrapper } = await selectPastBlock()
-      const clipboard = frame.outerHTML
-      // The selection ends with the block, so the browser leaves the next line where it is.
-      await edit(inputType, () => {
-        expect(document.getSelection()!.focusNode).toBe(words)
-        frame.innerHTML = '<p><br></p>'
-      })
-      expect([inputType, markdown()]).toEqual([inputType, 'Private line\n\nThe end\n'])
-      // Pasted back, it is the same block again.
-      const end = document.createRange()
-      end.selectNodeContents(document.querySelector('.visual-editor')!.lastElementChild!)
-      end.collapse(false)
-      document.getSelection()!.removeAllRanges()
-      document.getSelection()!.addRange(end)
-      await transfer(wrapper.get('.visual-editor').element, 'paste', clipboard, 'Shared words')
-      expect(markdown()).toBe(`Private line\n\nThe end\n\n${BLOCK}\n`)
+  test('types nothing into an offered block of which nothing is selected', async () => {
+    // A triple click on the line above ends at the start of the block.
+    const above = await select(['Above', 0], ['One two', 0])
+    await above.edit('insertText', 'New')
+    expect(above.markdown()).toBe(around('New', UNCHANGED))
+    above.wrapper.unmount()
+
+    // Only the edge of the block is selected, from either side of it.
+    const before = await select(['Above', 5], ['One two', 0])
+    await before.edit('insertText', 'New')
+    expect(before.markdown()).toBe(around('AboveNew', UNCHANGED))
+    before.wrapper.unmount()
+
+    const after = await select(['Three four', 10], ['Below', 0])
+    await after.edit('insertText', 'New')
+    expect(after.markdown()).toBe(around('Above', UNCHANGED, 'NewBelow'))
+    after.wrapper.unmount()
+
+    const further = await select(['Three four', 10], ['Below', 3])
+    await further.edit('insertText', 'New')
+    expect(further.markdown()).toBe(around('Above', UNCHANGED, 'Newow'))
+  })
+
+  test('moves no text over the edge of an offered block when a selection is deleted', async () => {
+    const cases: ReadonlyArray<readonly [Spot, Spot, string]> = [
+      // Nothing of the block: it stays as it was, and no line joins it.
+      [['Above', 0], ['One two', 0], around('', UNCHANGED)],
+      [['Above', 5], ['One two', 0], AROUND],
+      [['Three four', 10], ['Below', 0], AROUND],
+      [['Three four', 10], ['Below', 3], around('Above', UNCHANGED, 'ow')],
+      // A part of it: each side loses what was selected of it.
+      [['Above', 2], ['One two', 3], around('Ab', 'two\n\nThree four')],
+      [['Three four', 5], ['Below', 3], around('Above', 'One two\n\nThree', 'ow')],
+      [['One two', 4], ['Below', 3], around('Above', 'One', 'ow')],
+      // All of it and more: it goes, with its marks.
+      [['One two', 0], ['Below', 0], around('Above', null)],
+      // The stand-in browser does not join the two lines that are left.
+      [['Above', 2], ['Below', 3], 'Ab\n\now\n'],
+    ]
+    for (const [from, to, left] of cases) {
+      const { edit, markdown, wrapper } = await select(from, to)
+      await edit('deleteContentForward')
+      expect([from, to, markdown()]).toEqual([from, to, left])
       wrapper.unmount()
     }
-
-    const { markdown, frame, edit } = await selectPastBlock()
-    await edit('insertText', () => { frame.querySelector('p')!.textContent = 'New words' })
-    expect(markdown()).toBe(`${BLOCK.replace('Shared words', 'New words')}\n\nPrivate line\n\nThe end\n`)
   })
 
-  test('takes away the frame of an offered block that a deletion took all of, around what is left', async () => {
-    const { markdown, frame, edit } = await selectPastBlock('Private '.length)
-    await edit('deleteContentBackward', () => { frame.innerHTML = '<p>line</p>'; frame.nextElementSibling!.remove() })
-    expect(markdown()).toBe('line\n\nThe end\n')
+  test('keeps what is typed over the whole of an offered block, up to the next line, in it', async () => {
+    const { edit, markdown } = await select(['One two', 0], ['Below', 0])
+    await edit('insertText', 'New')
+    expect(markdown()).toBe(around('Above', 'New'))
   })
 
-  test('takes the frame away from text that is typed or composed over a whole block and more', async () => {
-    const typed = await selectPastBlock('Private '.length)
-    await typed.edit('insertText', () => { typed.frame.innerHTML = '<p>Myline</p>'; typed.frame.nextElementSibling!.remove() })
-    expect(typed.markdown()).toBe('Myline\n\nThe end\n')
-    typed.wrapper.unmount()
+  test('takes a selection out itself where a browser would join its two sides', async () => {
+    const { edit, markdown, editor } = await select(['Above', 2], ['One two', 3])
+    expect(await edit('deleteContentBackward')).toBe(true)
+    expect(editor.element.querySelector('.kw-synced-source')!.textContent).toContain('two')
+    expect(document.getSelection()!.anchorNode!.textContent).toBe('Ab')
+    expect(markdown()).not.toContain('Abtwo')
+  })
 
-    // What is being composed stays where it is until it is done.
-    const { editor, markdown, frame } = await selectPastBlock('Private '.length)
-    const compose = async (event: Event): Promise<void> => {
-      editor.element.dispatchEvent(event)
+  test('readies the selection before anything is composed over it', async () => {
+    const { editor, markdown } = await select(['Above', 0], ['One two', 0])
+    editor.element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    const range = document.getSelection()!.getRangeAt(0)
+    expect(range.endContainer.textContent).toBe('Above')
+    range.deleteContents()
+    range.insertNode(document.createTextNode('日本'))
+    editor.element.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true, bubbles: true }))
+    await flushPromises()
+    expect(markdown()).toBe(around('日本', UNCHANGED))
+  })
+
+  test('pastes over the line above an offered block without taking it into the block', async () => {
+    const { editor, markdown } = await select(['Above', 0], ['One two', 0])
+    await transfer(editor.element, 'paste', '<b>New</b>', 'New')
+    expect(markdown()).toBe(around('**New**', UNCHANGED))
+  })
+
+  test('moves a block that is cut with the line after it, and puts its marks back when it is pasted', async () => {
+    const { editor, markdown, edit } = await select(['One two', 0], ['Below', 0])
+    const clipboard = editor.element.querySelector('.kw-synced-source')!.outerHTML
+    await edit('deleteByCut')
+    expect(markdown()).toBe(around('Above', null))
+    const end = document.createRange()
+    end.selectNodeContents(editor.element.lastElementChild!)
+    end.collapse(false)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(end)
+    await transfer(editor.element, 'paste', clipboard, 'One two')
+    expect(markdown()).toBe(`Above\n\nBelow\n\n<!-- kw:synced v=1 id=abcd1234 -->\n\n${UNCHANGED}\n\n<!-- /kw:synced -->\n`)
+  })
+
+  test('takes out a card between a line and an offered block without leaving the choice of place to the browser', async () => {
+    const reference = '```synced\npage: p1\nblock: bbbb2222\n```'
+    const offered = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
+    const from = async (selection: (above: Node, words: Node) => [Node, number, Node, number], inputType: string) => {
+      const opened = await untouched(`Above\n\n${reference}\n\n${offered}\n\nBelow\n`)
+      const [first, words] = [...opened.editor.element.querySelectorAll('p')].filter((paragraph) => /^(Above|Shared words)$/.test(paragraph.textContent!)).map((paragraph) => paragraph.firstChild!)
+      document.getSelection()!.setBaseAndExtent(...selection(first!, words!))
+      const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+      opened.editor.element.dispatchEvent(event)
       await flushPromises()
+      return { ...opened, prevented: event.defaultPrevented }
     }
-    const input = (type: string): InputEvent => new InputEvent(type, { inputType: 'insertCompositionText', isComposing: true, bubbles: true })
-    await compose(new CompositionEvent('compositionstart', { bubbles: true }))
-    await compose(input('beforeinput'))
-    frame.innerHTML = '<p>日本line</p>'
-    frame.nextElementSibling!.remove()
-    await compose(input('input'))
-    expect(frame.isConnected).toBe(true)
-    await compose(new CompositionEvent('compositionend', { data: '日本', bubbles: true }))
-    expect(frame.isConnected).toBe(false)
-    expect(markdown()).toBe('日本line\n\nThe end\n')
+
+    const deleted = await from((above, words) => [above, 5, words, 0], 'deleteContentForward')
+    expect(deleted.prevented).toBe(true)
+    expect(deleted.markdown()).toBe(`Above\n\n${offered}\n\nBelow\n`)
+    deleted.wrapper.unmount()
+
+    const typed = await from((above, words) => [above, 0, words, 0], 'insertText')
+    // The browser types at the cursor that it is left with, which is in the line above.
+    const range = document.getSelection()!.getRangeAt(0)
+    expect(range.collapsed).toBe(true)
+    range.insertNode(document.createTextNode('New'))
+    typed.editor.element.dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }))
+    await flushPromises()
+    expect(typed.markdown()).toBe(`New\n\n${offered}\n\nBelow\n`)
+  })
+
+  test('leaves an offered block where it is when a dragged part of it lands with a frame of its own', async () => {
+    const { editor, markdown } = await untouched(AROUND)
+    const element = editor.element
+    element.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromDrop', bubbles: true, cancelable: true }))
+    // A browser puts the frame around what was dragged, here in front of the block.
+    const part = element.querySelector('.kw-synced-source')!.cloneNode(false) as HTMLElement
+    part.innerHTML = '<p>Dragged</p>'
+    element.prepend(part)
+    element.dispatchEvent(new InputEvent('input', { inputType: 'insertFromDrop', bubbles: true }))
+    await flushPromises()
+
+    expect(element.querySelectorAll('.kw-synced-source')).toHaveLength(1)
+    expect(markdown()).toBe(`Dragged\n\n${AROUND}`)
   })
 
   test('keeps the frame of an offered block whose own text is deleted', async () => {
-    const { editor, markdown, frame, words, edit } = await selectPastBlock()
-    document.getSelection()!.setBaseAndExtent(words, 0, words, 'Shared words'.length)
-    await edit('deleteContentForward', () => { frame.innerHTML = '<p><br></p>' })
+    const { editor, markdown, edit } = await select(['One two', 0], ['Three four', 10])
+    await edit('deleteContentForward')
     expect(editor.element.querySelector('.kw-synced-source')).not.toBeNull()
     expect(markdown()).toContain('<!-- kw:synced v=1 id=abcd1234 -->')
   })
+
+  test('does not format a selection that crosses the edge of an offered block', async () => {
+    const { wrapper, editor, markdown } = await select(['Above', 2], ['One two', 3])
+    const before = editor.element.innerHTML
+    await wrapper.get('.editor-toolbar button[aria-label="Bold"]').trigger('click')
+    expect(editor.element.innerHTML).toBe(before)
+    expect(wrapper.text()).toContain('crosses the edge of a synced block')
+    wrapper.unmount()
+
+    // A selection that only reaches the edge lets go of it.
+    const line = await select(['Above', 0], ['One two', 0])
+    await line.wrapper.get('.editor-toolbar button[aria-label="Bold"]').trigger('click')
+    await flushPromises()
+    expect(line.markdown()).toBe(around('**Above**', UNCHANGED))
+    expect(markdown()).toBe(AROUND)
+  })
+
+  const BLOCK = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
 
   test('pastes an offered block that the text has already as what it holds', async () => {
     const { editor, markdown } = await untouched(`${BLOCK}\n\nThe end\n`)
