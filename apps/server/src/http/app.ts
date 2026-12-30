@@ -451,7 +451,8 @@ export const createApp = ({
 
   const enforceFormLimit: BaseFlowRoutesContext['enforceFormLimit'] = (kind, token, request, server, principal) => {
     const message = 'Too many requests to this form; try again later'
-    enforceRateLimit(formLimiters[kind], request, server, `form:${kind}:${token}`, principal, message)
+    // One budget for all addresses: a made-up one must not open a new one, and push out those of others.
+    enforceRateLimit(formLimiters[kind], request, server, `form:${kind}`, principal, message)
     // Counted after the visitor's own limit, so that one visitor cannot use up what the form takes.
     if (kind === 'submit' && !formLimiters.total.check(`form:total:${token}`)) throw new HttpError(rateLimitError(message))
   }

@@ -194,6 +194,11 @@ describe('a public form', () => {
     expect((await publish('public', undefined, view.id, { maxAnswers: 8 })).body.form).toMatchObject({ answers: 7, maxAnswers: 8 })
     later(61)
     expect((await load(token)).status).toBe(200)
+
+    // Addresses that lead nowhere come out of the same budget, so making them up gains nothing.
+    later(61)
+    for (let number = 0; number < 60; number += 1) expect((await load(`made-up-address-${number}`)).status).toBe(404)
+    expect((await load(token)).status).toBe(429)
   }, TIMEOUT_MS)
 
   test('stops when its owner may no longer change the Base, when the page is restricted, and when it is closed', async () => {

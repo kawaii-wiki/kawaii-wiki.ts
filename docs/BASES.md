@@ -222,7 +222,7 @@ one who answers are accepted.
   taken no sooner than 2 seconds and no later than 24 hours after that, and one
   ticket makes one row.
 - A field that people do not see catches scripts that fill in everything.
-- A visitor can load a form 60 times and send 5 answers a minute, and one form
+- A visitor can load forms 60 times and send 5 answers a minute, and one form
   takes 30 answers a minute from everyone together.
 - A form closes after 500 answers, or after another number up to 10,000 that is
   given when it is opened.
