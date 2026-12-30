@@ -53,6 +53,8 @@ const MAX_DEPTH = 32
  * costs memory and time out of all proportion to its length. Real ones are short.
  */
 const MAX_REPEATED_CHARS = 256
+/** The library joins the lists of one signature, so they are counted together as well. */
+const MAX_PREFIX_LIST_CHARS = 1024
 const MAX_GROUPS = 500
 
 const PROTOCOL = 'urn:oasis:names:tc:SAML:2.0:protocol'
@@ -109,6 +111,7 @@ const hasTooManyMarks = (xml: string, maxNodes: number): boolean => {
 const refuseShape = (document: Node, maxNodes: number): string | null => {
   const pending = [{ node: document, depth: 0 }]
   let count = 0
+  let prefixListChars = 0
   while (pending.length) {
     const { node, depth } = pending.pop()!
     const attributes = (node as Element).attributes
@@ -120,6 +123,8 @@ const refuseShape = (document: Node, maxNodes: number): string | null => {
       const { name, value } = attributes.item(index)!
       const repeated = name === 'xmlns' || name.startsWith('xmlns:') || name === 'PrefixList'
       if (repeated && value.length > MAX_REPEATED_CHARS) return 'long-namespace'
+      if (name === 'PrefixList') prefixListChars += value.length
+      if (prefixListChars > MAX_PREFIX_LIST_CHARS) return 'long-namespace'
     }
     for (let child = node.firstChild; child; child = child.nextSibling) pending.push({ node: child, depth: depth + 1 })
   }

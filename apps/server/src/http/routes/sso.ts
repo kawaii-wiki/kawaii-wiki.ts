@@ -124,8 +124,10 @@ export const createSsoRoutes = ({
     try {
       const consumed = await provider.consumeResponse(samlResponse, slow ? HELD_BACK_NODES : undefined)
       if (consumed.ok) return consumed
+      // Not held against the address when only the holding back refused it, or it might never end.
+      if (slow && consumed.reason === 'too-many-nodes') return { ...consumed, reason: 'too-many-failures' }
       countFailure(address)
-      return slow && consumed.reason === 'too-many-nodes' ? { ...consumed, reason: 'too-many-failures' } : consumed
+      return consumed
     } finally {
       const others = checking.get(address)! - 1
       if (others) checking.set(address, others)

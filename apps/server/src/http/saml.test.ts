@@ -1,5 +1,5 @@
 /** SAML sign-in through the app: what gets in, and everything that must not. */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { inflateRawSync } from 'node:zlib'
 import {
   type AssertionValues,
@@ -270,6 +270,8 @@ describe('SAML sign-in', () => {
       ['long-namespace', inside(`<x:a xmlns:x=${long} ></x:a>`)],
       // A list of prefixes is read once for every element.
       ['long-namespace', inside(`<InclusiveNamespaces PrefixList="${' '.repeat(10_000)}"/>`)],
+      // The library joins the lists, so short ones add up.
+      ['long-namespace', inside(`<InclusiveNamespaces PrefixList="${'q '.repeat(100)}"/>`.repeat(6))],
       // Text is copied again at every level above it.
       ['too-deep', inside(`${'<a>'.repeat(40)}${'</a>'.repeat(40)}`)],
     ] as const
@@ -298,6 +300,24 @@ describe('SAML sign-in', () => {
     expect(await refused(wiki, (values) => signedResponse({ ...values, ...big }, idp.privateKey))).toBe('too-many-failures')
     // Whoever else shares the address, such as everybody behind one proxy, still gets in.
     expect(tokenOf(await signIn(wiki))).not.toBeNull()
+  }, TIMEOUT_MS)
+
+  test('does not go on holding an address back for what only the holding back refused', async () => {
+    const wiki = await startWiki(settings())
+    const groups = [...Array.from({ length: 600 }, (_, index) => `Team ${index}`), 'Finance']
+    const big = { attributes: { email: ['ann@example.com'], groups } }
+    const start = Date.now()
+    try {
+      for (let attempt = 0; attempt < 11; attempt += 1) await post(wiki, '<x/>')
+      setSystemTime(start + 50_000)
+      expect(await signIn(wiki, big)).toBe('/_login?ssoError=failed')
+      expect(wiki.audits('auth.saml.failed').at(-1)!.reason).toBe('too-many-failures')
+      // A minute after the bad ones, although a large one was refused since.
+      setSystemTime(start + 70_000)
+      expect(tokenOf(await signIn(wiki, big))).not.toBeNull()
+    } finally {
+      setSystemTime()
+    }
   }, TIMEOUT_MS)
 
   test('holds an address back for requests that were opened before it had failed', async () => {
