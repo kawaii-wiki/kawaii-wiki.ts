@@ -17,6 +17,10 @@ Versioning; API compatibility details are in `docs/API.md`.
   undo and redo its own changes.
 - Settings for the Draw.io editor (off by default) and for the sites that pages
   may show in a frame (none by default).
+- The licences of the fonts of the Excalidraw editor, served with them as
+  `excalidraw/fonts/LICENSE.txt`. Liberation Sans is left out, since the version
+  that Excalidraw ships is not under the SIL Open Font License; Assistant takes
+  its place.
 
 ### Changed
 

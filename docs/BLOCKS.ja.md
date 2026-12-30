@@ -89,7 +89,7 @@ Vimeo、Loom、Figma、Googleドキュメント、Miro、Airtable、YouTubeの�
 
 図は、Draw.ioやExcalidrawが書き出す、元データを持ったPNG画像です。どこでも画像として表示でき、同じエディターで編集し直せます。保存すると新しいファイルをアップロードするので、過去の版は当時の画像のままです。未使用ファイルの整理でも、ページの履歴が表示する図は残します。
 
-- **Excalidraw**はブラウザー内で動きます。プログラムは初めてスケッチを開くときに読み込み、フォントはwikiから配信します。ほかのサービスには何も問い合わせません。
+- **Excalidraw**はブラウザー内で動きます。プログラムは初めてスケッチを開くときに読み込み、フォントはwikiから配信します。ほかのサービスには何も問い合わせません。フォントのライセンスも`/ui/`の下の`excalidraw/fonts/LICENSE.txt`で一緒に配信します(原本は`apps/web/plugins/excalidraw-fonts.LICENSE.txt`)。Excalidraw付属のLiberation SansはSIL Open Font Licenseではない版なので配信せず、このフォントを指定した文字はAssistantで表示します。
 - **Draw.io**は、管理者が**管理 → 外観 → Draw.ioのアドレス**を設定するまで使えません。編集する図はそのエディターに渡されるので、自分で立てたDraw.ioや`https://embed.diagrams.net/`など、信頼できるものを指定してください。外部サービスを呼ぶ機能を止める`stealth=1`を付けて開きます。
 
 図のデータを持つPNGをエディターにアップロードや貼り付けした場合は、切り抜きや圧縮をせず、そのまま保存します。

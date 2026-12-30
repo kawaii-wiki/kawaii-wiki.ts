@@ -117,6 +117,10 @@ history of a page shows.
 
 - **Excalidraw** runs in the browser. Its code is loaded when a sketch is first
   opened, and its fonts are served by the wiki. It asks no other service.
+  Their licences are served with them, as `excalidraw/fonts/LICENSE.txt` under
+  `/ui/` (source: `apps/web/plugins/excalidraw-fonts.LICENSE.txt`). Liberation
+  Sans is not among them, because the version that Excalidraw ships is not under
+  the SIL Open Font License; text set in it shows in Assistant.
 - **Draw.io** is off until an administrator sets **Admin → Appearance → Draw.io
   address**. The diagram that is edited is sent to that editor, so use one you
   trust, such as your own copy of Draw.io or `https://embed.diagrams.net/`. The

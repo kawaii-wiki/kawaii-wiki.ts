@@ -42,8 +42,11 @@ COPY packages/core/package.json packages/core/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 # pdfjs-dist brings a canvas to draw pages. The server only reads their text.
+# The web app is built already, and Excalidraw's package holds a font that may
+# not be passed on (Liberation Sans 1.05): neither it nor bun's copy of it stays.
 RUN bun install --frozen-lockfile --production \
-  && rm -rf node_modules/@napi-rs
+  && rm -rf node_modules/@napi-rs node_modules/@excalidraw \
+  && bun pm cache rm
 
 COPY --from=build /app/packages/core ./packages/core
 COPY --from=build /app/apps/server ./apps/server
