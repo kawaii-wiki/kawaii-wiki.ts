@@ -17,7 +17,6 @@ import {
 } from '../../repositories/identity.ts'
 import type { UserRecord, UserRepository } from '../../repositories/users.ts'
 import type { AuthzService } from '../authz.ts'
-import { isUserActive } from '../users.ts'
 import {
   type AccountService,
   emailDomainAllowed,
@@ -347,11 +346,11 @@ export const createScimService = (
   }
 
   const setActive = async (user: UserRecord, active: boolean): Promise<void> => {
-    if (!active && isUserActive(user)) {
+    if (!active && user.disabledAt === null) {
       if (await accounts.deactivate(user.id, SCIM_SOURCE) === 'last-admin') {
         throw new ScimError(409, 'The last active administrator cannot be deactivated', 'mutability')
       }
-    } else if (active && !isUserActive(user) && !await accounts.reactivate(user.id, SCIM_SOURCE)) {
+    } else if (active && user.disabledAt !== null && !await accounts.reactivate(user.id, SCIM_SOURCE)) {
       throw new ScimError(409, 'The account was deactivated in the wiki and stays so', 'mutability')
     }
   }
@@ -545,7 +544,7 @@ export const createScimService = (
             throw uniqueness('An account has this email address already, and SCIM may not take it over')
           }
           const provisioned = await identity.findProvisioned(existing.id)
-          if (state.active && !isUserActive(existing) && provisioned?.deactivatedBy !== SCIM_SOURCE) {
+          if (state.active && existing.disabledAt !== null && provisioned?.deactivatedBy !== SCIM_SOURCE) {
             throw new ScimError(409, 'The account was deactivated in the wiki and stays so', 'mutability')
           }
           // Switching off comes first: when it is refused, nothing has changed yet.

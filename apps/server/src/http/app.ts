@@ -14,6 +14,7 @@ import {
   unauthorized,
 } from '@kawaii-wiki/core'
 import type { Env } from '../env.ts'
+import type { LdapConnector } from '../services/identity/ldap-client.ts'
 import type { MailSender } from '../services/index.ts'
 import { createCollabRuntime, createPresenceRuntime } from '../realtime/runtime.ts'
 import { createAssetStorage, type AssetStorage } from '../storage/assets.ts'
@@ -87,6 +88,8 @@ export interface AppDeps {
   readonly searchIndexer?: SearchIndexer
   readonly elasticsearchHealth?: () => Promise<ElasticsearchHealth>
   readonly mailSender?: MailSender
+  /** How LDAP directories are reached, in place of the network. */
+  readonly ldapConnector?: LdapConnector
   readonly webhookFetcher?: WebhookFetcher
   readonly webhookResolver?: WebhookHostnameResolver
   /**
@@ -155,6 +158,7 @@ export const createApp = ({
   searchIndexer,
   elasticsearchHealth,
   mailSender,
+  ldapConnector,
   webhookFetcher,
   webhookResolver,
   rateLimiterFactory: suppliedRateLimiterFactory,
@@ -174,6 +178,7 @@ export const createApp = ({
     localization: env.localization,
     mail: env.mail,
     mailSender,
+    ldapConnector,
     logger,
     webhookFetcher,
     webhookResolver,

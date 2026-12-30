@@ -319,7 +319,7 @@ export const createAccountService = ({
       } else {
         const existing = await findByExactEmail(users, email)
         if (existing) {
-          if (!isUserActive(existing) && (await identity.findProvisioned(existing.id))?.deactivatedBy !== account.source) {
+          if (existing.disabledAt !== null && (await identity.findProvisioned(existing.id))?.deactivatedBy !== account.source) {
             return err(deactivated())
           }
           const reason = await linkRefusal(existing, account.source, policy)
