@@ -782,7 +782,7 @@ document.querySelector('button').onclick = () => reply({ event: 'save', xml: '<m
 reply({ event: 'init' })
 </script>`
 
-test('tables, columns, labels, cards and diagrams are read, printed and changed by keyboard', async ({ page, context }) => {
+test('tables, columns, labels, cards and diagrams are read, printed and changed by keyboard', async ({ page, context, request }) => {
   test.setTimeout(180_000)
   // Nothing outside the wiki is asked for anything, except the two services an administrator names below.
   const outside: string[] = []
@@ -798,11 +798,15 @@ test('tables, columns, labels, cards and diagrams are read, printed and changed 
     if (message.text().includes('Content Security Policy')) refused.push(message.text())
   })
 
+  // The tests before this one can use up the sign-ins that a minute allows.
+  let token = ''
+  await expect.poll(async () => {
+    const response = await request.post('/api/auth/login', { data: { email: 'owner@example.com', password: 'correct horse battery staple' } })
+    if (response.ok()) ({ token } = await response.json() as { token: string })
+    return response.status()
+  }, { timeout: 75_000, intervals: [5_000] }).toBe(200)
   await page.goto('/_login')
-  await page.getByLabel('Email').fill('owner@example.com')
-  await page.getByLabel('Password').fill('correct horse battery staple')
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page).not.toHaveURL(/_login/)
+  await page.evaluate((value) => localStorage.setItem('token', value), token)
 
   const picture = await page.evaluate(async () => {
     const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 160 })
