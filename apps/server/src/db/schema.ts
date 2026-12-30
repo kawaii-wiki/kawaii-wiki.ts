@@ -798,6 +798,24 @@ export const baseCells = sqliteTable(
   (t) => [primaryKey({ columns: [t.rowId, t.propertyId] }), index('base_cells_property_idx').on(t.propertyId)],
 )
 
+/**
+ * The rows that a relation property of a row links to. Only the side that was
+ * made first stores them; the other side reads them the other way round.
+ */
+export const baseLinks = sqliteTable(
+  'base_links',
+  {
+    propertyId: text('property_id').notNull(),
+    rowId: text('row_id').notNull(),
+    targetId: text('target_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.propertyId, t.rowId, t.targetId] }),
+    index('base_links_row_idx').on(t.rowId),
+    index('base_links_target_idx').on(t.targetId),
+  ],
+)
+
 export const searchOutbox = sqliteTable(
   'search_outbox',
   {

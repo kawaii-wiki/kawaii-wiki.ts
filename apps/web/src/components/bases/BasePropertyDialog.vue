@@ -3,6 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import {
   type BaseProperty,
+  type FormulaProperty,
   type OptionColor,
   type PropertyConfig,
   type SelectOption,
@@ -11,9 +12,12 @@ import {
   OPTION_COLORS,
   PROPERTY_TYPES,
   STATUS_GROUPS,
+  TITLE_PROPERTY,
   VALUE_LIMITS,
+  formulaTypeOf,
   isEditableType,
   isPropertyType,
+  showFormula,
 } from '@kawaii-wiki/core'
 import { Api, type BaseDetail, type PropertyChange } from '@/lib/api'
 import { newId, statusConfig, typeLabel } from '@/lib/bases'
@@ -21,6 +25,8 @@ import { friendlyError, isConflict } from '@/lib/friendlyErrors'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
+import BaseFormulaEditor from './BaseFormulaEditor.vue'
+import BaseLinkSettings from './BaseLinkSettings.vue'
 
 const props = defineProps<{
   open: boolean
@@ -52,11 +58,21 @@ const currency = ref('JPY')
 const precision = ref('')
 const withTime = ref(false)
 const multiple = ref(true)
+const expression = ref('')
+/** The settings of a relation or a rollup, as their own fields have them. */
+const link = ref<Record<string, unknown>>({})
 const saving = ref(false)
 const error = ref<string | null>(null)
 const preview = ref<PropertyChange | null>(null)
 
 const hasOptions = computed(() => ['select', 'status', 'multi_select'].includes(type.value))
+/** Relations, formulas and rollups have settings of their own, and no values to convert. */
+const isLinked = computed(() => type.value === 'relation' || type.value === 'rollup')
+const hasOwnSettings = computed(() => isLinked.value || type.value === 'formula')
+
+/** What a formula reads, in the order in which the server looks up a name. The property itself is not offered. */
+const readable = computed<FormulaProperty[]>(() => [...props.base.properties.filter(({ id }) => id !== props.property?.id), TITLE_PROPERTY]
+  .map((property) => ({ id: property.id, name: property.name, type: property.id === 'title' ? 'text' : formulaTypeOf(property) })))
 /** A type this version does not know can only be renamed. */
 const fixedType = computed(() => props.property !== null && !isEditableType(props.property.type))
 const types = computed(() => fixedType.value ? [props.property!.type] : props.property ? PROPERTY_TYPES.filter(isEditableType) : PROPERTY_TYPES)
@@ -69,6 +85,7 @@ const useConfig = (config: PropertyConfig): void => {
   precision.value = config.precision === undefined ? '' : String(config.precision)
   withTime.value = config.withTime === true
   multiple.value = config.multiple !== false
+  expression.value = config.formula ? showFormula(config.formula, [...props.base.properties, TITLE_PROPERTY]) : ''
 }
 
 /** The version of the properties that the dialog was filled from. A change to a newer one is refused. */
@@ -92,7 +109,9 @@ watch(type, (next, before) => {
 })
 watch([options, name], () => { preview.value = null }, { deep: true })
 
-const config = computed<PropertyConfig>(() => {
+const config = computed<PropertyConfig | Record<string, unknown>>(() => {
+  if (isLinked.value) return link.value
+  if (type.value === 'formula') return { formula: { expression: expression.value } }
   if (hasOptions.value) return { options: options.value, ...(defaultOption.value && type.value !== 'multi_select' ? { default: defaultOption.value } : {}) }
   if (type.value === 'number') {
     return { numberFormat: numberFormat.value, ...(numberFormat.value === 'currency' ? { currency: currency.value.trim().toUpperCase() } : {}), ...(precision.value === '' ? {} : { precision: Number(precision.value) }) }
@@ -124,7 +143,7 @@ const save = async (): Promise<void> => {
     const madeOfTexts = hasOptions.value && type.value !== props.property.type && !options.value.length
     const patch = {
       name: name.value,
-      ...(fixedType.value ? {} : { type: type.value, ...(madeOfTexts ? {} : { config: config.value }) }),
+      ...(fixedType.value ? hasOwnSettings.value ? { config: config.value } : {} : { type: type.value, ...(madeOfTexts ? {} : { config: config.value }) }),
       expectedVersion: openedVersion,
     }
     if (!preview.value) {
@@ -202,6 +221,8 @@ const save = async (): Promise<void> => {
       </template>
       <label v-if="type === 'date'" class="flex items-center gap-2 text-sm"><input v-model="withTime" type="checkbox" />{{ t('baseWithTime') }}</label>
       <label v-if="['person', 'page', 'file'].includes(type)" class="flex items-center gap-2 text-sm"><input v-model="multiple" type="checkbox" />{{ t('baseAllowSeveral') }}</label>
+      <BaseFormulaEditor v-if="type === 'formula'" v-model="expression" :properties="readable" />
+      <BaseLinkSettings v-if="isLinked" :key="type" :base="base" :property="property" :type="type === 'relation' ? 'relation' : 'rollup'" @update:model-value="link = $event" />
 
       <section v-if="preview" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" role="alert">
         <h3 class="font-semibold">{{ t('baseLossTitle', { count: preview.lost }) }}</h3>

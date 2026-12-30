@@ -184,7 +184,10 @@ export const useBase = (source: () => BaseSource) => {
     // A title, a status or the trash belongs to the page of a row.
     onWikiEvent((event) => {
       const home = base.value?.page.path
-      if (home && (event.path.startsWith(`${home}/`) || rows.value.some(({ path }) => path === event.path || path === event.from))) scheduleReload()
+      // The rows of a related Base can be anywhere. Their coming, going and renaming changes what is shown here.
+      const linked = base.value?.properties.some(({ type }) => type === 'relation')
+        && (event.action !== 'updated' || Object.values(references.value.pages).some(({ path }) => path === event.path))
+      if (home && (linked || event.path.startsWith(`${home}/`) || rows.value.some(({ path }) => path === event.path || path === event.from))) scheduleReload()
     }),
   ]
   onUnmounted(() => {

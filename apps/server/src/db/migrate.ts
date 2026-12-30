@@ -758,6 +758,15 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     );
     CREATE INDEX IF NOT EXISTS base_cells_property_idx ON base_cells(property_id);
 
+    CREATE TABLE IF NOT EXISTS base_links (
+      property_id TEXT NOT NULL,
+      row_id      TEXT NOT NULL,
+      target_id   TEXT NOT NULL,
+      PRIMARY KEY (property_id, row_id, target_id)
+    );
+    CREATE INDEX IF NOT EXISTS base_links_row_idx ON base_links(row_id);
+    CREATE INDEX IF NOT EXISTS base_links_target_idx ON base_links(target_id);
+
     CREATE TABLE IF NOT EXISTS search_outbox (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
       page_id         TEXT NOT NULL,

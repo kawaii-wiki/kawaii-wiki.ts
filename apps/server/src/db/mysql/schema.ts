@@ -822,6 +822,20 @@ export const baseCells = mysqlTable(
   (t) => [primaryKey({ columns: [t.rowId, t.propertyId] }), index('base_cells_property_idx').on(t.propertyId)],
 )
 
+export const baseLinks = mysqlTable(
+  'base_links',
+  {
+    propertyId: varchar('property_id', { length: 255 }).notNull(),
+    rowId: varchar('row_id', { length: 255 }).notNull(),
+    targetId: varchar('target_id', { length: 255 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.propertyId, t.rowId, t.targetId] }),
+    index('base_links_row_idx').on(t.rowId),
+    index('base_links_target_idx').on(t.targetId),
+  ],
+)
+
 export const searchOutbox = mysqlTable(
   'search_outbox',
   {

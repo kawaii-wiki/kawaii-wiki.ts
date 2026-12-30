@@ -277,6 +277,7 @@ export const createServiceLayer = (
     baseBackup: createBaseBackupService({
       repository: repositories.bases,
       pages: pageService,
+      access: pageAccess,
       assets,
       users: () => repositories.admin.listUsers(),
       onChange: options.onBaseChange,

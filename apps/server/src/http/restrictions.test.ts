@@ -397,3 +397,84 @@ describe('a restriction', () => {
     expect([await readStatus('open/plan', other), await readStatus('open/plan', editor), await readStatus('open/plan', admin)]).toEqual([404, 200, 200])
   }, TIMEOUT_MS)
 })
+
+describe('a restriction on a row of a Base', () => {
+  test('is kept by relations, rollups and formulas, the picker, CSV files and live updates', async () => {
+    const { wiki, admin, other, addPage, restrict } = await setUp()
+    for (const path of ['projects', 'tasks']) await addPage(path)
+    const create = async (page: string, properties: Json[]): Promise<Json> =>
+      (await wiki.must('POST', '/api/bases', admin.token, { page, properties })).base as Json
+    const tasks = await create('tasks', [{ name: 'Hours', type: 'number' }])
+    const projects = await create('projects', [])
+    const detail = async (base: Json, account = admin): Promise<Json> => (await wiki.must('GET', `/api/bases/${base.id}`, account.token)).base as Json
+    const idOf = async (base: Json, name: string): Promise<string> =>
+      ((await detail(base)).properties as Json[]).find((property) => property.name === name)!.id as string
+    const addProperty = async (base: Json, name: string, type: string, config: Json): Promise<void> => {
+      await wiki.must('POST', `/api/bases/${base.id}/properties`, admin.token, { name, type, config, expectedVersion: (await detail(base)).schemaVersion })
+    }
+    const addRow = async (base: Json, title: string, values: Json): Promise<Json> =>
+      (await wiki.must('POST', `/api/bases/${base.id}/rows`, admin.token, { title, values })).row as Json
+
+    await addProperty(projects, 'Tasks', 'relation', { relation: { base: tasks.id, twoWay: true, inverseName: 'Project' } })
+    const link = await idOf(projects, 'Tasks')
+    const hours = await idOf(tasks, 'Hours')
+    await addProperty(projects, 'Hours', 'rollup', { rollup: { relation: link, target: hours, function: 'sum' } })
+    await addProperty(projects, 'Count', 'rollup', { rollup: { relation: link, target: 'title', function: 'count' } })
+    await addProperty(projects, 'Names', 'formula', { formula: { expression: 'join(prop("Tasks"), ", ")' } })
+    const build = await addRow(tasks, 'Build', { [hours]: 10 })
+    const takeover = await addRow(tasks, 'Takeover', { [hours]: 100 })
+    const alpha = await addRow(projects, 'Alpha', { [link]: [build.id, takeover.id] })
+    expect((await restrict(takeover.path as string, [user(admin, 'full')])).status).toBe(200)
+
+    const seen = async (account: Account): Promise<Json> => {
+      const [row] = (await wiki.must('POST', `/api/bases/${projects.id}/query`, account.token, {})).rows as Json[]
+      const values = row!.values as Json
+      const of = async (name: string): Promise<unknown> => values[await idOf(projects, name)]
+      return { tasks: await of('Tasks'), hours: await of('Hours'), count: await of('Count'), names: await of('Names') }
+    }
+    expect(await seen(admin)).toEqual({ tasks: [build.id, takeover.id], hours: 110, count: 2, names: 'Build, Takeover' })
+    expect(await seen(other)).toEqual({ tasks: [build.id], hours: 10, count: 1, names: 'Build' })
+
+    // Neither the answers that name things nor the file of the Base name the row.
+    for (const [method, path, body] of [
+      ['POST', `/api/bases/${projects.id}/query`, { count: true }],
+      ['GET', `/api/bases/${projects.id}/rows/${alpha.id}`, undefined],
+      ['POST', `/api/bases/${tasks.id}/query`, { count: true }],
+      ['GET', `/api/bases/${projects.id}/pages?q=Takeover`, undefined],
+    ] as const) {
+      const answer = await wiki.must(method, path, other.token, body)
+      expect([path, JSON.stringify(answer).includes('Takeover'), JSON.stringify(answer).includes(takeover.id as string)]).toEqual([path, false, false])
+    }
+    const file = await wiki.app.handle(new Request(`http://localhost/api/bases/${projects.id}/export`, {
+      method: 'POST', headers: { authorization: `Bearer ${other.token}`, 'content-type': 'application/json' }, body: '{}',
+    }))
+    const csv = await file.text()
+    expect(csv).toContain('Build')
+    expect(csv).not.toContain('Takeover')
+    expect(csv).not.toContain(takeover.path as string)
+
+    // It answers like a row that does not exist, also to whoever puts it into a relation.
+    expect((await wiki.request('GET', `/api/bases/${tasks.id}/rows/${takeover.id}`, other.token)).status).toBe(404)
+    const versionOf = async (base: Json, row: Json): Promise<unknown> =>
+      ((await wiki.must('GET', `/api/bases/${base.id}/rows/${row.id}`, admin.token)).row as Json).version
+    const current = await versionOf(projects, alpha)
+    const putting = async (id: unknown) => messageOf(await wiki.request('PATCH', `/api/bases/${projects.id}/rows/${alpha.id}`, other.token, {
+      values: { [link]: [build.id, id] }, expectedVersion: current,
+    }))
+    expect(await putting(takeover.id)).toEqual(await putting('nothing'))
+
+    // A change of the row is not heard of.
+    const updates = await liveUpdates(wiki, other)
+    await wiki.must('PATCH', `/api/bases/${tasks.id}/rows/${takeover.id}`, admin.token, { values: { [hours]: 200 }, expectedVersion: await versionOf(tasks, takeover) })
+    await wiki.must('PATCH', `/api/bases/${tasks.id}/rows/${build.id}`, admin.token, { values: { [hours]: 20 }, expectedVersion: await versionOf(tasks, build) })
+    await addPage('docs/after')
+    const heard = JSON.stringify(await updates('docs/after'))
+    expect([heard.includes(build.id as string), heard.includes(takeover.id as string)]).toEqual([true, false])
+
+    // Where the other Base cannot be seen, the relation that leads to it is not there.
+    expect((await restrict('tasks', [user(admin, 'full')])).status).toBe(200)
+    const closed = await wiki.must('POST', `/api/bases/${projects.id}/query`, other.token, {})
+    expect(((await detail(projects, other)).properties as Json[]).map(({ name }) => name)).not.toContain('Tasks')
+    expect(JSON.stringify(closed)).not.toContain('Build')
+  }, TIMEOUT_MS)
+})

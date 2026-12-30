@@ -89,8 +89,9 @@ the page tree, lists, search and its snippets, counts, the graph, backlinks,
 calendar, recent changes, notifications, mentions, live updates, shared editing,
 exports, the sitemap or the feed. Asking for it answers `404`, as for a page that
 does not exist, and a link to it looks like a link to a page that nobody has
-written. The same holds for the API, [MCP](MCP.md) and [Bases](BASES.md): a row
-that is restricted is not listed or counted.
+written. The same holds for the API, [MCP](MCP.md) and [Bases](BASES.md): a
+restricted row is not listed or counted, and relations, rollups, formulas and CSV
+files are worked out without it.
 
 A file that restricted pages use is opened only by somebody who can see a page
 that uses it. A page elsewhere that uses the same file opens it to its readers.

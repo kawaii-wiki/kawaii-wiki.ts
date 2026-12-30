@@ -2,6 +2,9 @@
  * The vocabulary of a Base, a table whose rows are pages. Server and web app
  * share it, so a value means the same in the editor, the API and the database.
  */
+import type { StoredFormula } from './formula/formula.ts'
+import type { FormulaErrorCode, FormulaType } from './formula/types.ts'
+import type { RollupFunction } from './rollup.ts'
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
@@ -14,17 +17,26 @@ export const EDITABLE_PROPERTY_TYPES = [
 /** Types whose value follows from the row itself. */
 export const DERIVED_PROPERTY_TYPES = ['created_at', 'created_by', 'updated_at', 'updated_by'] as const
 
-export const PROPERTY_TYPES = [...EDITABLE_PROPERTY_TYPES, ...DERIVED_PROPERTY_TYPES] as const
+/** Links rows of one Base to rows of another. It is edited, but its value is not kept in a cell. */
+export const LINK_PROPERTY_TYPES = ['relation'] as const
+
+/** Types whose value is worked out when it is read, from what the reader may see. */
+export const COMPUTED_PROPERTY_TYPES = ['formula', 'rollup'] as const
+
+export const PROPERTY_TYPES = [...EDITABLE_PROPERTY_TYPES, ...LINK_PROPERTY_TYPES, ...COMPUTED_PROPERTY_TYPES, ...DERIVED_PROPERTY_TYPES] as const
 
 export type EditablePropertyType = (typeof EDITABLE_PROPERTY_TYPES)[number]
 export type DerivedPropertyType = (typeof DERIVED_PROPERTY_TYPES)[number]
+export type ComputedPropertyType = (typeof COMPUTED_PROPERTY_TYPES)[number]
 export type PropertyType = (typeof PROPERTY_TYPES)[number]
 
 export const isEditableType = (type: string): type is EditablePropertyType =>
   (EDITABLE_PROPERTY_TYPES as readonly string[]).includes(type)
 export const isDerivedType = (type: string): type is DerivedPropertyType =>
   (DERIVED_PROPERTY_TYPES as readonly string[]).includes(type)
-export const isPropertyType = (type: string): type is PropertyType => isEditableType(type) || isDerivedType(type)
+export const isComputedType = (type: string): type is ComputedPropertyType =>
+  (COMPUTED_PROPERTY_TYPES as readonly string[]).includes(type)
+export const isPropertyType = (type: string): type is PropertyType => (PROPERTY_TYPES as readonly string[]).includes(type)
 
 export const OPTION_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'] as const
 export type OptionColor = (typeof OPTION_COLORS)[number]
@@ -55,7 +67,32 @@ export interface PropertyConfig {
   readonly multiple?: boolean
   /** The value of a new row. */
   readonly default?: Json
+  readonly relation?: RelationConfig
+  readonly formula?: StoredFormula
+  readonly rollup?: RollupConfig
 }
+
+export interface RelationConfig {
+  /** The Base whose rows are linked. */
+  readonly base: string
+  /** The property of that Base which shows the same links from the other side. */
+  readonly inverse?: string
+  /** Set on the side that only shows the links: the property that stores them. */
+  readonly inverseOf?: string
+}
+
+export interface RollupConfig {
+  /** A relation of the same Base. */
+  readonly relation: string
+  /** The property of the related Base, or `title`. */
+  readonly target: string
+  readonly function: RollupFunction
+  /** What the rollup came to when it was saved. */
+  readonly result: FormulaType
+}
+
+/** Why a cell of a computed property has no value, by property id. */
+export type CellErrors = Readonly<Record<string, FormulaErrorCode>>
 
 export interface BaseProperty {
   readonly id: string

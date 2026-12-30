@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** On the page of a row: which Base it belongs to, and its properties. */
 import { onUnmounted, shallowRef, watch } from 'vue'
-import type { BaseProperty, Json } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, isComputedType } from '@kawaii-wiki/core'
 import { Api, type BaseReferences, type PageBases } from '@/lib/api'
 import { useToast } from '@/composables/useToast'
 import { friendlyError } from '@/lib/friendlyErrors'
@@ -25,7 +25,9 @@ const refresh = async (): Promise<void> => {
     // The row was taken out, or the Base deleted. The next visit of the page shows that.
   }
 }
-onUnmounted(onBaseEvent((event) => { if (event.base === entry.value.base.id && (!event.row || event.row === entry.value.row.id)) void refresh() }))
+/** A relation, a formula or a rollup can change with another row, of this Base or of a related one. */
+const dependsOnOthers = (): boolean => entry.value.base.properties.some(({ type }) => type === 'relation' || isComputedType(type))
+onUnmounted(onBaseEvent((event) => { if (event.base === entry.value.base.id && (!event.row || event.row === entry.value.row.id || dependsOnOthers())) void refresh() }))
 
 const save = async (property: BaseProperty, value: Json, expected: Json, names?: BaseReferences): Promise<string | null> => {
   const before = entry.value

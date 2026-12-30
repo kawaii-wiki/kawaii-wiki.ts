@@ -5,8 +5,10 @@
 import { type AppError, validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
 import { addDays, addMonths, dayOf, daysOf, isDay, startOf, weekdayOf } from './dates.ts'
-import { type BaseProperty, type BaseRow, type DateValue, type Json, TITLE_PROPERTY } from './model.ts'
-import { optionsOf } from './values.ts'
+import { type BaseProperty, type BaseRow, type DateValue, type Json, TITLE_PROPERTY, isComputedType } from './model.ts'
+import type { FormulaType } from './formula/types.ts'
+import { addDecimals } from './formula/values.ts'
+import { computedText, optionsOf } from './values.ts'
 
 /** `nodes` counts conditions and the groups around them: an empty group costs time for every row too. */
 export const QUERY_LIMITS = { depth: 4, conditions: 50, nodes: 100, sorts: 10, valueLength: 2_000, values: 100 } as const
@@ -31,11 +33,44 @@ export const kindOf = (type: string): Kind | undefined => {
     case 'title': case 'text': case 'long_text': case 'url': case 'email': case 'phone': return 'text'
     case 'number': return 'number'
     case 'select': case 'status': return 'option'
-    case 'multi_select': case 'person': case 'file': case 'page': case 'created_by': case 'updated_by': return 'list'
+    case 'multi_select': case 'person': case 'file': case 'page': case 'relation': case 'created_by': case 'updated_by': return 'list'
     case 'checkbox': return 'checkbox'
     case 'date': case 'created_at': case 'updated_at': return 'date'
     default: return undefined
   }
+}
+
+/** What a formula or a rollup comes to. */
+export const resultTypeOf = (property: Pick<BaseProperty, 'type' | 'config'>): FormulaType =>
+  (property.type === 'rollup' ? property.config.rollup?.result : property.config.formula?.result) ?? 'any'
+
+/** What a formula reads from a property, or null when it cannot. */
+export const formulaTypeOf = (property: Pick<BaseProperty, 'type' | 'config'>): FormulaType | null => {
+  if (isComputedType(property.type)) return resultTypeOf(property)
+  switch (kindOf(property.type)) {
+    case 'text': case 'option': return 'text'
+    case 'number': return 'number'
+    case 'checkbox': return 'checkbox'
+    case 'date': return 'date'
+    case 'list': return 'list:text'
+    default: return null
+  }
+}
+
+/** A property as filters, sorting, grouping and totals see it: a computed one is what it comes to, and a list of it is text. */
+export const queryable = (property: BaseProperty): BaseProperty => {
+  if (!isComputedType(property.type)) return property
+  const result = resultTypeOf(property)
+  return { ...property, type: result === 'number' || result === 'checkbox' || result === 'date' ? result : 'text' }
+}
+
+/** The value of a computed cell, as a property of the type `queryable` gives it holds one. */
+export const queryValue = (type: string, value: Json): Json => {
+  if (value === null) return null
+  if (type === 'number') return typeof value === 'number' ? value : null
+  if (type === 'checkbox') return value === true ? true : null
+  if (type === 'date') return typeof value === 'object' && !Array.isArray(value) && typeof (value as { start?: unknown }).start === 'string' ? value : null
+  return computedText(value) || null
 }
 
 export const OPERATORS = {
@@ -93,7 +128,7 @@ export const valueOf = (row: BaseRow, property: BaseProperty): Json => {
 }
 
 const propertyFinder = (properties: readonly BaseProperty[]): ((id: string) => BaseProperty | undefined) => {
-  const byId = new Map([TITLE_PROPERTY, ...properties].map((property) => [property.id, property]))
+  const byId = new Map([TITLE_PROPERTY, ...properties].map((property) => [property.id, queryable(property)]))
   return (id) => byId.get(id)
 }
 
@@ -369,12 +404,6 @@ export const parseAggregates = (input: unknown, properties: readonly BasePropert
   return ok(aggregates)
 }
 
-/** Adds decimals without the noise of binary fractions: 0.1 + 0.2 is 0.3. */
-const sumOf = (numbers: readonly number[]): number => {
-  const places = Math.min(12, numbers.reduce((most, value) => Math.max(most, (/\.(\d+)$/.exec(String(value))?.[1] ?? '').length), 0))
-  return Number(numbers.reduce((sum, value) => sum + value, 0).toFixed(places))
-}
-
 /** A total over rows. Without a value to compute it from it is `null`. Dates come back as a day. */
 export const aggregate = (
   { function: name, property: id }: Aggregate,
@@ -405,12 +434,12 @@ export const aggregate = (
   const numbers = (values as number[]).toSorted((a, b) => a - b)
   const middle = Math.floor(numbers.length / 2)
   switch (name) {
-    case 'sum': return sumOf(numbers)
-    case 'average': return sumOf(numbers) / numbers.length
-    case 'median': return numbers.length % 2 ? numbers[middle]! : sumOf([numbers[middle - 1]!, numbers[middle]!]) / 2
+    case 'sum': return addDecimals(numbers)
+    case 'average': return addDecimals(numbers) / numbers.length
+    case 'median': return numbers.length % 2 ? numbers[middle]! : addDecimals([numbers[middle - 1]!, numbers[middle]!]) / 2
     case 'min': return numbers[0]!
     case 'max': return numbers.at(-1)!
-    case 'range': return sumOf([numbers.at(-1)!, -numbers[0]!])
+    case 'range': return addDecimals([numbers.at(-1)!, -numbers[0]!])
   }
 }
 

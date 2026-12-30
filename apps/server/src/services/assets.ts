@@ -569,7 +569,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     async canOpen(principal, storageName) {
       const asset = await repository.findByStorageName(storageName)
       // A thumbnail lies beside its file without a record. It is only reached through the file.
-      if (!asset) return !/(?:^|\/|\.)thumb\.webp$/.test(storageName)
+      if (!asset) return !/(?:^|\/|\.)thumb\.webp$/i.test(storageName)
       if (asset.deletedAt !== null && !mayManageDeleted(principal, asset)) return false
       const uses = await repository.listPagesOfAssets([asset.id])
       if (uses.length) return (await Promise.all(uses.map(({ page }) => canSeePage(principal, page)))).some(Boolean)
