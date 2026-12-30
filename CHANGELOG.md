@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-30
+
 ### Added
 
 - Restrictions: a page, or a page and the pages below it, can be limited to named
