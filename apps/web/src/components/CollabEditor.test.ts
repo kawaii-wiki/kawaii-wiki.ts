@@ -33,8 +33,10 @@ vi.mock('@codemirror/view', () => ({
 }))
 
 vi.mock('@codemirror/state', () => ({
-  EditorState: { create: vi.fn(() => ({})) },
+  EditorState: { create: vi.fn(() => ({})), transactionExtender: { of: vi.fn(() => []) } },
   Prec: { high: vi.fn((extension: unknown) => extension) },
+  StateEffect: { define: vi.fn(() => ({})) },
+  StateField: { define: vi.fn(() => ({})) },
 }))
 
 vi.mock('@codemirror/lang-markdown', () => ({ markdown: vi.fn(() => []) }))
