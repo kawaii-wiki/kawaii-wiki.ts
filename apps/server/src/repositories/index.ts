@@ -9,6 +9,7 @@ import type { AttachmentSearchRepository } from './attachment-search.ts'
 import type { AuthAccountRepository } from './auth-accounts.ts'
 import type { AuthRecoveryRepository } from './auth-recovery.ts'
 import type { AuthzRepository } from './authz.ts'
+import type { BaseFlowRepository } from './base-flows.ts'
 import type { BaseRepository } from './bases.ts'
 import type { CommentRepository } from './comments.ts'
 import type { LinkPreviewRepository } from './link-previews.ts'
@@ -53,6 +54,7 @@ export interface ServiceRepositories {
   readonly admin: AdminRepository
   readonly webhookSubscriptions: WebhookSubscriptionRepository
   readonly webhookDeliveries: WebhookDeliveryRepository
+  readonly baseFlows: BaseFlowRepository
   readonly webhookAutomation: WebhookAutomationRepository
   readonly assets: AssetRepository
   readonly assetTexts: AssetTextRepository
