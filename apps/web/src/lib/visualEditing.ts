@@ -22,6 +22,8 @@ import { cellElementAt, cellPositions, readTableGrid, tableHtml } from './visual
 
 /** Elements that hold blocks. */
 const CONTAINERS = '.kw-column, [data-callout-body]'
+/** Blocks that are written as a fence. The fence of a callout would end where theirs begins. */
+const FENCED = '[data-md-block="synced"], [data-md-block="embed"], [data-md-block="callout"], pre'
 
 export const elementOf = (node: Node | null | undefined): Element | null =>
   node instanceof Element ? node : node?.parentElement ?? null
@@ -66,14 +68,20 @@ const blockAt = (root: HTMLElement, range: Range | null): { container: Element; 
 
 /**
  * Puts blocks after the one with the cursor, never inside it, and returns the
- * first. A line to go on writing in follows them.
+ * first. A line to go on writing in follows them. What a callout cannot hold
+ * goes after the callout.
  */
 export const insertBlocks = (root: HTMLElement, range: Range | null, html: string): Element | null => {
   const template = document.createElement('template')
   template.innerHTML = html
   const added = [...template.content.children]
   if (!added.length) return null
-  const { container, block } = blockAt(root, range)
+  let { container, block } = blockAt(root, range)
+  const callout = closestIn(root, container, '[data-md-block="callout"]')
+  if (callout && added.some((element) => element.matches(FENCED) || element.querySelector(FENCED))) {
+    container = callout.parentElement!
+    block = callout
+  }
   if (block instanceof Element && isEmptyParagraph(block)) block.replaceWith(...added)
   else if (block) block.after(...added)
   else container.append(...added)

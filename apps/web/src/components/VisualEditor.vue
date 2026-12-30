@@ -952,6 +952,25 @@ function insertPlainText(text: string): void {
  * Puts in what pasted or dropped HTML stands for. None of the HTML itself enters
  * the editor, so the caller has to keep the browser from doing it on its own.
  */
+/** The offered blocks that were cut with all that they held. Pasting one back moves it. */
+let cutBlocks: string[] = []
+
+function onCut(): void {
+  const selection = window.getSelection()
+  const selected = selection?.rangeCount ? selection.getRangeAt(0).toString() : ''
+  cutBlocks = [...editor.value!.querySelectorAll<HTMLElement>('[data-md-synced]')]
+    .filter((block) => Boolean(block.textContent?.trim()) && selected.includes(block.textContent!))
+    .map((block) => block.dataset.mdSynced!)
+}
+
+/**
+ * A browser can leave the frame of a block behind when the block is cut, around
+ * what followed it. It is not the block any more once the block is back.
+ */
+const leftBehind = (markdown: string): HTMLElement[] => cutBlocks
+  .filter((id) => markdown.includes(` id=${id} -->`))
+  .flatMap((id) => [...editor.value!.querySelectorAll<HTMLElement>(`[data-md-synced="${id}"]`)])
+
 function insertForeignHtml(html: string, text: string): void {
   if (takesTextOnly()) {
     insertPlainText(text)
@@ -959,7 +978,13 @@ function insertForeignHtml(html: string, text: string): void {
   }
   const { markdown, lost } = htmlToMarkdown(html)
   if (markdown) {
+    const frames = leftBehind(markdown)
     insertPasted(markdown, lost)
+    if (frames.length) {
+      for (const frame of frames) frame.replaceWith(...frame.childNodes)
+      cutBlocks = []
+      syncFromDom()
+    }
     return
   }
   insertPlainText(text)
@@ -1114,6 +1139,8 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         @click="onClick"
         @dblclick="onDoubleClick"
         @blur="closeMentions"
+        @cut="onCut"
+        @copy="cutBlocks = []"
         @paste="onPaste"
         @drop="onDrop"
         @dragstart="draggingOwn = true"

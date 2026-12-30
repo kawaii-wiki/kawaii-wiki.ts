@@ -1,5 +1,7 @@
 import { syncedReferenceMarkdown, syncedSourceMarkdown } from '@kawaii-wiki/core'
 import { describe, expect, test } from 'vitest'
+import { htmlToMarkdown } from './htmlPaste'
+import { insertBlocks } from './visualEditing'
 import { editableDomToMarkdown, markdownToEditableHtml, sourceFallbacks } from './visualMarkdown'
 
 const PAGE_ID = '0b1f3c1a-2f3e-4f7b-9d1a-5a3f9c2b7e11'
@@ -45,5 +47,28 @@ describe('synced blocks in the visual editor', () => {
     expect(editableDomToMarkdown(edit(broken))).toBe(broken)
     const unclosed = '<!-- kw:synced v=1 id=abcd1234 -->\n\ntext\n'
     expect(editableDomToMarkdown(edit(unclosed))).toBe(unclosed)
+  })
+
+  test('keeps an offered block and a reference when they are cut and pasted', () => {
+    // What a browser puts on the clipboard for the blocks of the editor.
+    const pasted = htmlToMarkdown([...edit(page).children].map((child) => child.outerHTML).join(''))
+    expect(pasted).toEqual({ markdown: page.trimEnd(), lost: [] })
+  })
+
+  test('puts a reference that is pasted in a callout after the callout', () => {
+    const callout = '```callout\ntype: info\ntitle: Note\n\nInside the note.\n```'
+    const reference = syncedReferenceMarkdown({ page: PAGE_ID, block: 'efgh5678' })
+    const root = edit(`${callout}\n\nAfter the note.\n`)
+    document.body.append(root)
+    const range = document.createRange()
+    range.selectNodeContents(root.querySelector('[data-callout-body] p')!)
+    range.collapse(false)
+    insertBlocks(root, range, markdownToEditableHtml(reference))
+    expect(editableDomToMarkdown(root)).toBe(`${callout}\n\n${reference}\n\nAfter the note.\n`)
+
+    // Plain text still goes where the cursor is.
+    insertBlocks(root, range, markdownToEditableHtml('More.'))
+    expect(editableDomToMarkdown(root)).toContain('Inside the note.\n\nMore.\n```')
+    root.remove()
   })
 })

@@ -144,6 +144,29 @@ describe('blocks of the visual editor', () => {
     wrapper.unmount()
   })
 
+  test('moves an offered block that is cut and pasted, though the browser left its frame behind', async () => {
+    const block = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
+    const { editor, markdown } = await untouched(`${block}\n\nAfter\n\nThe end\n`)
+    const frame = editor.element.querySelector('.kw-synced-source')!
+    const clipboard = frame.outerHTML
+    const range = document.createRange()
+    range.selectNodeContents(frame)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    editor.element.dispatchEvent(new Event('cut', { bubbles: true }))
+    // What Chrome leaves when the selection runs to the start of the next line: the frame, around that line.
+    frame.replaceChildren(frame.nextElementSibling!)
+
+    const end = document.createRange()
+    end.selectNodeContents(editor.element.lastElementChild!)
+    end.collapse(false)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(end)
+    await transfer(editor.element, 'paste', clipboard, 'Shared words')
+
+    expect(markdown()).toBe(`After\n\nThe end\n\n${block}\n`)
+  })
+
   test('pastes a table from another program and says what was left behind', async () => {
     const { wrapper, editor, markdown, caretIn } = open('Start\n')
     await caretIn('p', 5)
