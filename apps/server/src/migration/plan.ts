@@ -327,26 +327,31 @@ export const createPlanner = (
     place: (item) => (item.kind === 'page' ? placePage(item) : placeAsset(item)),
 
     async decidePage(item) {
-      const toStaging = goesToStaging(item, parseJson<StagedPage>(item.data).restricted)
+      const { restricted } = parseJson<StagedPage>(item.data)
+      const toStaging = goesToStaging(item, restricted)
+      // An earlier import may have left it where more than administrators read. Whatever happens to it now, say so.
+      const warned = async (issues: readonly MigrationIssue[]): Promise<MigrationIssue[]> => {
+        const others = issues.filter(({ code }) => code !== SINCE_IMPORT.code)
+        return restricted && (restrictedSpace || !item.included) && await isImportedInTheOpen(item) ? [...others, SINCE_IMPORT] : others
+      }
       if (!item.included && !toStaging) {
         const reason = item.reason === 'restricted' ? 'restricted' : 'excluded'
-        const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => code !== SINCE_IMPORT.code)
-        if (reason === 'restricted' && await isImportedInTheOpen(item)) issues.push(SINCE_IMPORT)
+        const issues = await warned(parseJson<MigrationIssue[]>(item.issues))
         return { changes: { ...leave(reason), issues: JSON.stringify(issues), issueCount: issues.length }, write: null }
       }
       const content = await contentOf(item)
+      const issues = await warned(content.issues)
       const remarks: MigrationItemChanges = {
-        issues: JSON.stringify(content.issues), issueCount: content.issues.length, fidelity: fidelityOf(content.issues),
+        issues: JSON.stringify(issues), issueCount: issues.length, fidelity: fidelityOf(issues),
         // Nobody had to say so: the restricted space is for this.
         ...(toStaging ? { included: true } : {}),
       }
       const stay = (changes: MigrationItemChanges) => ({ changes: { ...remarks, ...changes }, write: null })
       const valid = validatePageInput(content.input)
       if (!valid.ok) return stay(leave('invalid', valid.error.message))
-      const { restricted } = parseJson<StagedPage>(item.data)
       if (restricted && isStaging(item.targetPath ?? '') && !await target.isPrivateSpace(restrictedSpace!)) return stay(leave(SPACE_OPEN))
-      const found = await findPlace(item, content)
-      const place = !isPage(found) || await target.accepts(found?.path ?? item.targetPath ?? '') ? found : leave(SPACE_CLOSED)
+      const known = await findPlace(item, content)
+      const place = !isPage(known) || await target.accepts(known?.path ?? item.targetPath ?? '') ? known : leave(SPACE_CLOSED)
       if (!isPage(place)) return stay(place)
       if (toStaging && place && !await target.isPrivateSpace(spaceKeyOf(place.path))) return stay(leave(TARGET_OPEN))
       const goal: MigrationItemChanges = place

@@ -361,6 +361,37 @@ describe('what is private', () => {
     expect(JSON.parse(metadata)).toMatchObject({ restrictedUsers: 'Ren', restrictedGroups: 'hr', restrictedBy: '102' })
   }, TIMEOUT_MS)
 
+  test('a page that was imported in the open and is restricted since gets nothing new there, and the report says it', async () => {
+    /** The guide is restricted now, and somebody has said something on it since. */
+    const restrictGuide = (body?: string) => xmlExport({
+      'entities.xml': entitiesXml(body).replace(
+        '<object class="Attachment" package="x"><id name="id">300</id>',
+        `<object class="ContentPermissionSet" package="x"><id name="id">610</id><property name="type"><![CDATA[View]]></property>
+<property name="owningContent" class="Page" package="x"><id name="id">101</id></property></object>
+<object class="Comment" package="x"><id name="id">499</id><property name="containerContent" class="Page" package="x"><id name="id">101</id></property>
+<property name="creationDate">2026-12-20 09:00:00.000</property>
+<collection name="bodyContents" class="java.util.Collection"><element class="BodyContent" package="x"><id name="id">9499</id></element></collection></object>
+<object class="BodyContent" package="x"><id name="id">9499</id><property name="body"><![CDATA[<p>Said after it was closed.</p>]]></property>
+<property name="content" class="Comment" package="x"><id name="id">499</id></property><property name="bodyType">2</property></object>
+<object class="Attachment" package="x"><id name="id">300</id>`,
+      ),
+    })
+    // With its words as they were, and with other words.
+    for (const [body, reason] of [[undefined, 'unchanged'], ['<p>Now secret.</p>', 'restricted-target-open']] as const) {
+      const server = await setup()
+      await imported(server)
+      const open = (await page(server, 'docs/guide')).content
+      const said = await comments(server, 'docs/guide')
+      const vault = await privateSpace(server)
+      const job = await imported(server, { continues: await lastImport(server), target: { restrictedSpace: vault } }, restrictGuide(body))
+      expect((await page(server, 'docs/guide')).content).toBe(open)
+      expect((await comments(server, 'docs/guide')).map(({ body: text }) => text)).toEqual(said.map(({ body: text }) => text))
+      const item = await itemOf(server, job.id, 'page:101')
+      expect([item.reason, item.issues.map(({ code }) => code)])
+        .toEqual([reason, expect.arrayContaining(['restricted-since-import'])])
+    }
+  }, TIMEOUT_MS)
+
   test('only administrators may be in the space for restricted content', async () => {
     const server = await setup()
     server.db.$client.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('a1', 'admin@example.com', 'Admin', 'x', 'admin', 1)")
