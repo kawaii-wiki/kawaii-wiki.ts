@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-30
+
 ### Added
 
 - Imports from Notion, from a Markdown & CSV or HTML export or through the Notion
