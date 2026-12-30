@@ -469,6 +469,31 @@ Use winget.
   })
 })
 
+describe('text that is slow to take apart', () => {
+  const within = (milliseconds: number, work: () => unknown): void => {
+    const started = performance.now()
+    work()
+    expect(performance.now() - started).toBeLessThan(milliseconds)
+  }
+
+  test('lists and redirects links among very many brackets that open nothing', () => {
+    const brackets = '['.repeat(200_000)
+    within(5_000, () => expect(extractPageLinks(`[[a]] ${brackets}`).map(({ path }) => path)).toEqual(['a']))
+    within(5_000, () => rewritePageLinks(`[[a]] ${brackets} ${'[x]('.repeat(20_000)}`, 'a', 'b'))
+  })
+
+  test('reads a tab heading with a very long run of spaces', () => {
+    const fence = `\`\`\`tabs\n# one${' '.repeat(200_000)}two\n\nbody\n\`\`\``
+    within(5_000, () => expect(renderMarkdown(fence).html).toContain('wiki-tab-panel'))
+  })
+
+  test('takes the inner of two wiki links that open before one closes', () => {
+    expect(extractPageLinks('[[a [[b]]').map(({ path }) => path)).toEqual(['b'])
+    expect(renderMarkdown('[[a [[b]]').html).toContain('data-wiki-link="b"')
+    expect(extractPageLinks('[[a|see [1 of 2]]').map(({ path, label }) => [path, label])).toEqual([['a', 'see [1 of 2']])
+  })
+})
+
 describe('permissions', () => {
   test('anonymous can only read', () => {
     expect(can(null, 'page:read')).toBe(true)

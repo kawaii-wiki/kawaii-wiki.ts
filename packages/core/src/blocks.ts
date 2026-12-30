@@ -445,7 +445,8 @@ interface TabItem extends FenceBody {
   readonly title: string
 }
 
-const TABS_HEADING = /^(#{1,6})\s+(.+?)\s*$/
+// The title is trimmed afterwards: asking the pattern to do it takes quadratic time.
+const TABS_HEADING = /^(#{1,6})\s(.+)$/
 
 const parseTabsBlock = (content: string): TabItem[] => {
   const tabs: Array<{ title: string; start: number; lines: string[] }> = []
