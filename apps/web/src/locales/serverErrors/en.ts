@@ -299,6 +299,15 @@ export const en = [
   'This value contains a credential. Enter it in the field for credentials.',
   'This wiki does not know that earlier import any more',
   'Unknown kind of source',
+  'Enter the address of Confluence, such as https://example.atlassian.net',
+  'Enter the user name',
+  'The address of Confluence Cloud must start with https://',
+  'Enter the email address that the API token belongs to',
+  'Enter the cloud ID of the site',
+  'Enter at most 20 types of app content',
+  'Enter the keys of the spaces, such as DOCS, separated by commas',
+  'Enter the key of at least one space',
+  'The address of Jira must start with http:// or https://',
 
   'Request body could not be read',
 ] as const

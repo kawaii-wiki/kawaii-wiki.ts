@@ -9,7 +9,7 @@ export {
 } from './blocks.ts'
 export { confluenceCommentAnchors, readInlineCommentMarkers, type InlineCommentMarker } from './confluence.ts'
 export { followAnchors, sameAnchor } from './follow.ts'
-export { isInterfaceText, plainTextOf, separatesWords, type PlainText } from './markup.ts'
+export { decodeEntities, isInterfaceText, plainTextOf, separatesWords, type PlainText } from './markup.ts'
 export {
   ANCHOR_STATES,
   anchorAt,

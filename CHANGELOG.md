@@ -5,6 +5,21 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
+### Added
+
+- Import jobs can bring Confluence spaces in from four sources: the REST API of
+  Confluence Cloud, the REST API of Data Center and Server, XML exports and HTML
+  exports. Confluence is only read. The source screen shows what each way can and
+  cannot bring; see `docs/CONFLUENCE.md`. Tested with made-up data only, not
+  against a real Confluence.
+- Pages in the Confluence storage format or ADF are converted to Markdown:
+  headings, lists and tasks, tables, panels, code, links, attachments, mentions
+  and the common macros. A macro that cannot be converted stays on the page with
+  its settings and source, and is named in the report. Comments and earlier
+  versions of pages are not imported.
+
 ## [1.5.0] - 2026-12-30
 
 ### Added
