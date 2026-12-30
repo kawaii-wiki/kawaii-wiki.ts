@@ -339,8 +339,9 @@ with `limit`.
 The documented core of Docmost formulas runs as written there. The package
 `@kawaii-wiki/core` also maps Notion property types, rollup calculations and
 formulas (`fromNotionPropertyType`, `fromNotionRollup`, `fromNotionFormula`),
-naming what has no counterpart. There is no import of Notion databases yet that
-would use it.
+naming what has no counterpart. No import uses it yet: the
+[import from Notion](NOTION.md#databases) makes a page with a table of each
+database.
 
 ## What happens when something is deleted
 

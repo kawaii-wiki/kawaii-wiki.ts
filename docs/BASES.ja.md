@@ -208,7 +208,7 @@ CSVには、リレーションはページのパス、計算した値はテキ�
 
 ### DocmostとNotionから
 
-Docmostのドキュメントにある数式の基本は、そのまま動きます。`@kawaii-wiki/core`には、Notionのプロパティの種類、ロールアップの計算方法、数式を対応付ける処理(`fromNotionPropertyType`、`fromNotionRollup`、`fromNotionFormula`)もあり、対応するものがない項目は名前を返します。これを使うNotionデータベースの取り込みは、まだありません。
+Docmostのドキュメントにある数式の基本は、そのまま動きます。`@kawaii-wiki/core`には、Notionのプロパティの種類、ロールアップの計算方法、数式を対応付ける処理(`fromNotionPropertyType`、`fromNotionRollup`、`fromNotionFormula`)もあり、対応するものがない項目は名前を返します。これを使う取り込みはまだありません。[Notionからの移行](NOTION.ja.md#データベース)では、データベースは表を持つページになります。
 
 ## 削除したときの扱い
 

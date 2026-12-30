@@ -23,6 +23,8 @@ const sources: Texts = {
   'confluence-datacenter': 'migrationSourceConfluenceDataCenter',
   'confluence-xml': 'migrationSourceConfluenceXml',
   'confluence-html': 'migrationSourceConfluenceHtml',
+  'notion-export': 'migrationSourceNotionExport',
+  'notion-api': 'migrationSourceNotionApi',
 }
 const sourceHints: Texts = {
   'markdown-zip': 'migrationSourceMarkdownZipHint',
@@ -30,6 +32,8 @@ const sourceHints: Texts = {
   'confluence-datacenter': 'migrationSourceConfluenceDataCenterHint',
   'confluence-xml': 'migrationSourceConfluenceXmlHint',
   'confluence-html': 'migrationSourceConfluenceHtmlHint',
+  'notion-export': 'migrationSourceNotionExportHint',
+  'notion-api': 'migrationSourceNotionApiHint',
 }
 /** What an administrator enters or chooses, as `adapter.field` and `adapter.field.choice`. */
 const fields: Texts = {
@@ -63,6 +67,10 @@ const fields: Texts = {
   'confluence-cloud.history': 'migrationFieldHistory',
   'confluence-datacenter.history': 'migrationFieldHistory',
   'confluence-xml.history': 'migrationFieldHistory',
+  'notion-export.allPagesOpen': 'migrationFieldNotionAllPagesOpen',
+  'notion-api.token': 'migrationFieldNotionToken',
+  'notion-api.pages': 'migrationFieldNotionPages',
+  'notion-api.allPagesOpen': 'migrationFieldNotionAllPagesOpen',
 }
 
 const features: Texts = {
@@ -82,6 +90,8 @@ const features: Texts = {
   details: 'migrationFeatureDetails',
   'comment-count': 'migrationFeatureCommentCount',
   whiteboards: 'migrationFeatureWhiteboards',
+  icons: 'migrationFeatureIcons',
+  databases: 'migrationFeatureDatabases',
 }
 
 const remarks: Texts = {
@@ -230,6 +240,44 @@ const remarks: Texts = {
   'table-cell-flattened': 'migrationWhyCellFlattened',
   'layout-flattened': 'migrationWhyLayoutFlattened',
   'too-deep': 'migrationWhyTooDeep',
+  // Notion
+  'date-time-dropped': 'migrationWhyDateTime',
+  'tabs-flattened': 'migrationWhyTabsFlattened',
+  'notion-block-link': 'migrationWhyNotionBlockLink',
+  'notion-synced-linked': 'migrationWhyNotionSyncedLinked',
+  'notion-synced-unavailable': 'migrationWhyNotionSyncedUnavailable',
+  'notion-navigation': 'migrationWhyNotionNavigation',
+  'notion-template': 'migrationWhyNotionTemplate',
+  'notion-meeting': 'migrationWhyNotionMeeting',
+  'notion-computed-omitted': 'migrationWhyNotionComputed',
+  'notion-property-unknown': 'migrationWhyNotionProperty',
+  'notion-icon-dropped': 'migrationWhyNotionIcon',
+  'notion-database': 'migrationWhyNotionDatabase',
+  'notion-database-values-omitted': 'migrationWhyNotionValues',
+  'notion-query-cut': 'migrationWhyNotionQueryCut',
+  'notion-source-unreadable': 'migrationWhyNotionSourceUnreadable',
+  'notion-table-cut': 'migrationWhyNotionTableCut',
+  'notion-columns-cut': 'migrationWhyNotionColumnsCut',
+  'notion-csv-cut': 'migrationWhyNotionCsvCut',
+  'notion-export-limits': 'migrationWhyNotionExportLimits',
+  'notion-api-limits': 'migrationWhyNotionApiLimits',
+  'notion-restrictions-assumed-open': 'migrationWhyNotionAssumedOpen',
+  'notion-restrictions-unavailable': 'migrationWhyNotionRestrictions',
+  'not-notion-export': 'migrationWhyNotNotion',
+  'notion-flat-export': 'migrationWhyNotionFlat',
+  'notion-ambiguous-folder': 'migrationWhyNotionAmbiguous',
+  'notion-pages-unreadable': 'migrationWhyNotionPagesUnreadable',
+  'notion-page-unreadable': 'migrationWhyNotionPageUnreadable',
+  'notion-pages-not-reached': 'migrationWhyNotionNotReached',
+  'notion-comments-not-allowed': 'migrationWhyNotionComments',
+  'notion-users-not-allowed': 'migrationWhyNotionUsers',
+  'notion-workspace': 'migrationWhyNotionWorkspace',
+  'notion-not-found': 'migrationWhyNotionNotFound',
+  'notion-file-unavailable': 'migrationWhyNotionFileUnavailable',
+  'notion-file-missing': 'migrationWhyNotionFileMissing',
+  'notion-files-missing': 'migrationWhyNotionFilesMissing',
+  'archive-nested': 'migrationWhyArchiveNested',
+  'archive-part-too-large': 'migrationWhyArchivePartLarge',
   // Why a job stopped
   'archive-damaged': 'migrationWhyDamaged',
   'not-an-archive': 'migrationWhyNotAnArchive',
