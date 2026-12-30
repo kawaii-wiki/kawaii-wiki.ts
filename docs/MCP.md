@@ -89,6 +89,10 @@ that the key allows, with a description of their arguments.
 - `list_comments` returns threads with the words they are about (`anchor.quote`)
   and whether that text is still on the page. `add_comment` answers a thread with
   `threadId`, or comments on words of the page with `quote`.
+- `get_page` returns the text as it is stored, with references to
+  [synced blocks](SYNCED_BLOCKS.md). `syncedBlocks` holds the `markdown`, `title`
+  and `path` of each block that the key can read, and only a `state` for the
+  others.
 - `list_attachments` lists files that are used in pages the key can read.
 - `list_members` lists the authors and owners of those pages by name, without
   e-mail addresses.

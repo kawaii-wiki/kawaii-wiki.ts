@@ -5,6 +5,23 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Synced blocks: a part of a page can be shown in other pages. Those pages hold
+  a reference, never a copy, and each reader gets the block with their own rights
+  to its source; a reader without them is told only that the block is not
+  available. Public links show a block only when the link opens its source too.
+  `docs/SYNCED_BLOCKS.md` describes them.
+- The editors can make a synced block, copy its reference and end it again, and a
+  page says where its blocks are shown, as far as the reader may know.
+- Blocks cannot be saved showing each other, and at most three stand on each
+  other.
+- HTML export and print write synced blocks in and say so. Markdown keeps
+  references unless the download with the blocks written out is chosen, and the
+  file says which it holds.
+- API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`, `synced` on
+  the Markdown export of a page, and `syncedBlocks` in the MCP tool `get_page`.
+
 ## [1.10.0] - 2026-12-30
 
 ### Added

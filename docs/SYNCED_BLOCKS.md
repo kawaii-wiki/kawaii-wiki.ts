@@ -1,0 +1,148 @@
+<!-- i18n: language-switcher -->
+[English](SYNCED_BLOCKS.md) | [日本語](SYNCED_BLOCKS.ja.md)
+
+# Synced blocks
+
+A synced block is a part of one page that other pages show. It is written in one
+place, the **source**. Every other place holds a **reference**, not a copy, so a
+change at the source shows everywhere once, and nobody gets more of the source
+than they may read there.
+
+## Using them
+
+1. In the Markdown editor, put the cursor in a paragraph, or select lines, and
+   choose **Make synced block** in the toolbar or with `/`.
+2. Save the page and open it. People who can edit it see the block marked with
+   **Copy reference**, and on how many pages it is shown.
+3. Paste the reference into another page, in either editor.
+
+A page that shows a block names its source, and people who can edit the source
+get **Edit at source**. A reference cannot be typed into: the visual editor shows
+it as one thing, which can be moved past or deleted. The text of an offered block
+is changed in its own page like any other text.
+
+**Stop syncing**, also in the Markdown editor, works on both sides. In a reference it writes the text of the
+block into the page, after asking: from then on everybody who can read that page
+reads the text, and later changes do not reach it. In the source it removes the
+two comments, keeps the text, and the references stop showing it.
+
+## What is stored
+
+The source is a region between two comments, which other readers of Markdown
+hide:
+
+```markdown
+<!-- kw:synced v=1 id=7f3a9c0d2b14a6e1 -->
+
+The rollback takes about ten minutes.
+
+<!-- /kw:synced -->
+```
+
+A reference is a fence that names the source page by its ID and the block:
+
+````markdown
+```synced
+page: 0b6f4c1e-2a4d-4c1b-9f0e-6d2a7c5b8e31
+block: 7f3a9c0d2b14a6e1
+```
+````
+
+Both are ordinary page text, so they are in the history, the Git mirror, exports
+and shared editing. A block keeps its ID when its page is moved or renamed. A
+region cannot stand inside another region. The database has no new tables or
+columns.
+
+## Who sees what
+
+What a reference shows is read when somebody asks for it, with that person's
+rights. The stored HTML, the search index, snippets, revisions, notifications,
+webhooks and live events of the referring page only know the reference.
+
+| The reader | What the place shows |
+| --- | --- |
+| Can read the source | The block, and the title and address of the source |
+| Cannot read the source, or it is a draft, in the trash, archived, or gone | "This synced block is not available." |
+
+The second answer is the same in every case, so it says nothing about the source:
+not its title, not that it exists, not that it changed. This follows
+[spaces and page restrictions](PAGE_ACCESS.md) as they are at the time of the
+request.
+
+- **Public links** show a block only when the same link opens the source page
+  too. Otherwise the place says that the block is not available, also when the
+  visitor could read the source in another way.
+- **Search** finds the words of a block on its source page only, not on the pages
+  that show it.
+- **Backlinks and link checks** count a link in a block for its source page only.
+- **Comments and reviews** belong to the page that they are on. A comment can be
+  made on the source; an approval of a page does not cover what the page shows
+  from other pages.
+- **History** of the referring page shows its references as written. Restoring a
+  version brings back its references, and they show the block as it is now.
+
+## When the source changes
+
+| What happens to the source | Its references |
+| --- | --- |
+| Edited | Show the new text |
+| Page moved or renamed | Unchanged |
+| Page archived, moved to the trash, or back to draft | Not available until it is back |
+| Block no longer offered, or page deleted for good | Not available |
+| An older version without the block is restored | Not available until the block is back |
+| Block cut and pasted into another page | Not available: a reference names the page |
+
+A page that shows a block notices changes while it is open. The text of a block
+is the one that was saved last.
+
+## Blocks in blocks
+
+A block can contain references. They are bounded:
+
+- blocks cannot show each other in a circle;
+- at most 3 blocks stand on each other;
+- one request fills at most 100 different references and 200 places.
+
+Saving a page through the editor or the API is refused if a new reference inside
+a block would make a circle or nest too deeply. Only pages that you can read are
+looked at, so the answer says nothing about other pages. Text that arrives in
+another way, such as an import, a restored version or a shared editing session,
+is not refused: the place where a circle or the limit is reached says so instead.
+
+## Copies, export and import
+
+| Way | What a reference becomes |
+| --- | --- |
+| Duplicate a page or a tree | Stays; references to blocks of copied pages lead to the copies |
+| Download Markdown | Stays a reference. The file says `syncedBlocks: references` |
+| Download Markdown with synced blocks written out | The text, as far as you may read it. The file says `syncedBlocks: expanded`, or `partly-expanded` when a reference remains |
+| Download HTML, print | The text, as far as you may read it, with a note that it was written in at export |
+| Markdown ZIP, site and space backup | Stays a reference. Files say `syncedBlocks: references` |
+| Site and space import | Stays, and leads to the imported pages |
+| Git mirror | Stays a reference |
+
+Writing blocks out gives the file text of other pages, which its own readers then
+read. That is why it is a separate choice.
+
+A reference leads to a page by its ID. Pages that get new IDs in another way, such
+as uploading single Markdown files or building a wiki from its Git mirror, leave
+references to them unavailable.
+
+## Shared editing
+
+References and regions are text, so two people, also one who was offline, edit a
+block like any other text, and both changes arrive once. There is no presence
+inside a place that shows a block: the source page shows who is editing it.
+
+## API
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/synced-blocks/resolve` | `blocks`: up to 100 of `page`, `block`. Answers each with `state` (`shown`, `unavailable`, `cycle`, `deep`, `limit`), and if shown with `html`, `markdown`, `revision` and `source` (`path`, `title`, `canEdit`) |
+| `GET /api/synced-blocks?path=` | The blocks that a page offers, with the pages that show them, as far as you may read those |
+| `GET /api/export/page?path=&format=markdown&synced=expand` | Markdown with the blocks written out |
+
+Both `synced-blocks` routes need the permission `page:read`. `revision` changes
+when the block does, and only then. `GET /api/page` returns references as stored.
+The MCP tool `get_page` also returns `syncedBlocks` with the text of each block
+that the caller may read.

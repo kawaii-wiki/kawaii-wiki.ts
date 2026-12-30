@@ -108,6 +108,15 @@ Webhookと自動化ルールには、`space.created`、`space.updated`、`space.
 付けます。サイトとスペースのエクスポートは `restrictions` を含み、インポートで
 受け取ります。
 
+## 同期ブロック
+
+`/api/synced-blocks` のルートと応答は[同期ブロック](SYNCED_BLOCKS.ja.md#api)にまとめて
+います。`GET /api/page` とページ一覧は、ブロックへの参照を保存されたまま返します。
+`renderedHtml` にはブロックの本文ではなく、表示する場所だけが入ります。
+`GET /api/export/page?format=markdown` は `synced=references`(既定)か
+`synced=expand` を受け取り、ページがブロックを参照する場合は `x-synced-blocks`
+ヘッダーを付けます。
+
 ## インポートジョブ
 
 変更内容の確認と取り消しができ、バックグラウンドで動くインポートのルートは `/api/admin/migrations` 以下にあります。詳しくは [MIGRATION.ja.md](MIGRATION.ja.md#http-api) を参照してください。上の安定性方針に従います。`code`、`reason`、アイテムの `metadata` には、新しい値が加わることがあります。
