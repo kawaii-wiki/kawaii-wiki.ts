@@ -9,8 +9,10 @@ link** lets somebody without an account read a page.
 
 ## Restrictions
 
-Open a page and choose **Access** to restrict it. A restriction names the only
-people who get in, and what each of them may do at most:
+To restrict a page, open it and choose **More actions**, then **Who can open
+this page**. A restricted page says so below its title and carries a lock in the
+page tree. A restriction names the only people who get in, and what each of them
+may do at most:
 
 | Role in the restriction | What it leaves them |
 | --- | --- |
@@ -122,10 +124,10 @@ link.
 
 | Choice | Meaning |
 | --- | --- |
-| Expiry | The link stops working at this time. |
-| Include subpages | The link also opens the pages below, with their own navigation. Off by default. |
+| Include the pages below | The link also opens the pages below, with their own navigation. Off by default. |
 | Let search engines list it | Off by default: the pages of the link say `noindex`. |
-| New address | The old address stops working at once, and the new one has the same settings. |
+| Stops working after | The link works until the end of that day. The API takes an exact time (`expiresAt`). |
+| Change the link address | The old address stops working at once, and the new one has the same settings. |
 | Stop sharing | The link stops working at once. |
 
 A page has one link at a time. Creating one again returns the one that there is.
@@ -140,8 +142,8 @@ is asked again for every request.
 - No page rule keeps it from visitors who are not signed in.
 - The person who made the link can read it, and can still sign in.
 - It has not moved since the link was made. A page that moves in, out, or within
-  the tree is left out. Turn **Include subpages** off and on again, or make a new
-  link, to take it in.
+  the tree is left out. To take it in, save the link once without the pages
+  below and then include them again, or stop sharing and make a new link.
 
 A page that is written below the shared one later is part of the link, as long
 as these hold.
@@ -175,8 +177,9 @@ to links to 30 a minute for each person.
 
 ## Checking access
 
-The **Access** dialog shows people with full access to the space why somebody
-gets what at a page: their role on the site and in the space, matching page rules
+**Check what somebody can do**, at the end of **Who can open this page**, shows
+administrators and people with full access to the space why somebody gets what at
+a page: their role on the site and in the space, matching page rules
 and grants, each restriction that holds with the role it gives them, and the
 public links that open the page. The same is available from
 `GET /api/page/access/explain`.

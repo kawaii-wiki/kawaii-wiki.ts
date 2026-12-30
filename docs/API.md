@@ -179,6 +179,14 @@ Webhooks and automation rules get `space.created`, `space.updated`,
 `space.archived`, `space.unarchived`, `space.deleted`, `space.restored`, and
 `space.purged`. They get nothing about personal spaces or the pages in them.
 
+## Page restrictions and public links
+
+[Page restrictions and public links](PAGE_ACCESS.md#api) lists the routes under
+`/api/page/access`, `/api/page/share` and `/api/shared/{token}`, and what a
+restricted page answers to people who are left out. `GET /api/pages` adds
+`restricted: true` to the pages that a restriction holds on. Site and space
+exports carry `restrictions`, and the imports take them.
+
 ## Import jobs
 
 Imports that run in the background, with a preview and a rollback, have routes

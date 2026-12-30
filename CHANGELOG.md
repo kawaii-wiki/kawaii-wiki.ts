@@ -5,6 +5,41 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Restrictions: a page, or a page and the pages below it, can be limited to named
+  people and groups, each at most as viewer, editor or with full access. A
+  restriction only takes access away, and people with full access to the space
+  are never held by one. A preview shows what a change does before it is saved,
+  and a change that takes away your own access asks first.
+  `docs/PAGE_ACCESS.md` has the tables.
+- Administrators and people with full access to a space can check why a person,
+  or a visitor, may or may not do something with a page.
+- Public links can include the pages below their page. Only published pages
+  without restrictions that visitors and the maker of the link may read are
+  opened, and pages that move after the link was made are left out.
+- Public links have an expiry date, a setting for search engines, and a new
+  address on request.
+- Public links can be turned off for the whole site, under Spaces in the
+  administration.
+- API: `/api/page/access` with `preview`, `candidates` and `explain`;
+  `PATCH /api/page/share/:token` and `/rotate`; `/api/shared/:token/pages/:id`
+  and `/assets/*`; `restrictions` in the site and space exports and imports; and
+  `restricted` in the page list.
+
+### Changed
+
+- The pages behind public links ask search engines not to list them, unless the
+  link says otherwise. This includes links that exist already.
+- Requests through public links, and changes to them, are limited in number.
+
+### Security
+
+- Files of a shared page are served through the link, so a private wiki does not
+  have to open them to everybody, and a link opens no other files.
+- The small preview of an uploaded image is no longer served from an address that
+  nothing in the wiki points to, which gave it out without the check of the image.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added

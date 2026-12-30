@@ -100,6 +100,14 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 Webhookと自動化ルールには、`space.created`、`space.updated`、`space.archived`、`space.unarchived`、`space.deleted`、`space.restored`、`space.purged` が届きます。個人スペースとそのページについては、何も届きません。
 
+## ページの制限と公開リンク
+
+`/api/page/access`、`/api/page/share`、`/api/shared/{token}` の各ルートと、制限した
+ページが対象外の人にどう応答するかは、[ページの制限と公開リンク](PAGE_ACCESS.ja.md#api)
+にまとめています。`GET /api/pages` は、制限が効いているページに `restricted: true` を
+付けます。サイトとスペースのエクスポートは `restrictions` を含み、インポートで
+受け取ります。
+
 ## インポートジョブ
 
 変更内容の確認と取り消しができ、バックグラウンドで動くインポートのルートは `/api/admin/migrations` 以下にあります。詳しくは [MIGRATION.ja.md](MIGRATION.ja.md#http-api) を参照してください。上の安定性方針に従います。`code`、`reason`、アイテムの `metadata` には、新しい値が加わることがあります。
