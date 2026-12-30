@@ -41,7 +41,8 @@ export interface PlacedDiagram {
 
 /** The diagrams written in a line of Markdown. */
 export const diagramsIn = (line: string): PlacedDiagram[] =>
-  [...line.matchAll(/!\[((?:\\[\s\S]|[^\]\\])*)\]\(([^\s()]+) "([^"]*)"\)/g)].flatMap((match) => {
+  // A name holds no `[` that is not escaped, so that the search never reads past the next picture.
+  [...line.matchAll(/!\[((?:\\[\s\S]|[^[\]\\])*)\]\(([^\s()]+) "([^"]*)"\)/g)].flatMap((match) => {
     const kind = diagramKindOfTitle(match[3])
     const title = match[1]!.replace(/\\([!-/:-@[-`{-~])/g, '$1')
     return kind ? [{ from: match.index, to: match.index + match[0].length, kind, url: match[2]!, title }] : []

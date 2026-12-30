@@ -12,7 +12,9 @@ import type { MarkdownDateTimeOptions } from '../calendar.ts'
 
 export const MAX_STATUS_LENGTH = 80
 
-const STATUS = /^:status\[((?:\\[!-/:-@[-`{-~]|[^\\\]\n])+)\](\{[^}\n]*\})?/
+// Bounded, and neither part can run over the start of the next one: a long line of
+// `:status[` or `:status[a]{` is read once, not once for each of them.
+const STATUS = /^:status\[((?:\\[!-/:-@[-`{-~]|[^\\[\]\n]){1,200})\](\{[^{}\n]{0,100}\})?/
 const DATE = /^:date\[(\d{4}-\d{2}-\d{2})\](?!\{)/
 
 export interface Status {

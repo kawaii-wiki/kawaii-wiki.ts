@@ -32,6 +32,8 @@ export interface ColumnsSource {
   readonly end: number
   /** The first line and the line after the last of each column. */
   readonly parts: ReadonlyArray<readonly [number, number]>
+  /** Whether what was written for the widths is what `widths` says, so that writing them again loses nothing. */
+  readonly widthsFit: boolean
 }
 
 /** The widths as written, or all columns equal when they do not fit the columns. */
@@ -64,8 +66,10 @@ export const readColumns = (lineOf: (line: number) => string | null, start: numb
     else if (NEXT.test(text)) marks.push(line)
     else if (CLOSE.test(text)) {
       if (marks.length < MIN_COLUMNS || marks.length > MAX_COLUMNS) return null
+      const widths = columnWidths(open[1], marks.length)
       return {
-        widths: columnWidths(open[1], marks.length),
+        widths,
+        widthsFit: open[1] === undefined || widths.join(',') === open[1].split(',').map(Number).join(','),
         end: line + 1,
         parts: marks.map((mark, index) => [mark + 1, marks[index + 1] ?? line] as const),
       }

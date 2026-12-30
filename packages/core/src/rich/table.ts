@@ -59,6 +59,7 @@ export interface TableSettings {
 const DEFAULT_SETTINGS: TableSettings = { headerRow: true, headerColumn: false, widths: null, colors: new Map() }
 
 const DIRECTIVE = /^<!--\s*kw:table\s+v=1((?:\s+[a-z]+=[A-Za-z0-9,:]*)*)\s*-->$/
+const HEADERS = new Set(['row', 'column', 'row,column', 'column,row', 'none'])
 
 const columnName = (column: number): string => {
   let name = ''
@@ -71,25 +72,33 @@ const columnName = (column: number): string => {
 const columnNumber = (name: string): number =>
   [...name].reduce((number, letter) => number * 26 + letter.charCodeAt(0) - 64, 0) - 1
 
-/** What the comment above a table says, or null when the line is not such a comment. */
+/**
+ * What the comment above a table says, or null when the line is not such a
+ * comment, or holds a setting or a value that is not known: then it is text.
+ */
 export const parseTableDirective = (line: string): TableSettings | null => {
   const match = DIRECTIVE.exec(line.trim())
   if (!match) return null
-  const fields = new Map(match[1]!.trim().split(/\s+/).filter(Boolean).map((field) => {
-    const [key, value = ''] = field.split('=', 2)
-    return [key!, value]
-  }))
-  const header = fields.has('header') ? fields.get('header')!.split(',') : ['row']
+  const fields = new Map<string, string>()
+  for (const field of match[1]!.trim().split(/\s+/).filter(Boolean)) {
+    const [key, value = ''] = field.split('=', 2) as [string, string?]
+    if (!['widths', 'header', 'bg'].includes(key) || fields.has(key)) return null
+    fields.set(key, value)
+  }
+  const header = fields.get('header') ?? 'row'
+  if (!HEADERS.has(header)) return null
   const widths = fields.get('widths')?.split(',').map(Number) ?? null
+  if (widths && !widths.every((width) => Number.isInteger(width) && width >= 1 && width <= 100)) return null
   const colors = new Map<string, RichColor>()
-  for (const entry of (fields.get('bg') ?? '').split(',')) {
+  for (const entry of fields.get('bg')?.split(',') ?? []) {
     const found = /^([A-Z]{1,2})([1-9]\d{0,3}):([a-z]+)$/.exec(entry)
-    if (found && isRichColor(found[3])) colors.set(`${Number(found[2]) - 1},${columnNumber(found[1]!)}`, found[3])
+    if (!found || !isRichColor(found[3])) return null
+    colors.set(`${Number(found[2]) - 1},${columnNumber(found[1]!)}`, found[3])
   }
   return {
-    headerRow: header.includes('row'),
-    headerColumn: header.includes('column'),
-    widths: widths?.every((width) => Number.isInteger(width) && width >= 1 && width <= 100) ? widths : null,
+    headerRow: header.split(',').includes('row'),
+    headerColumn: header.split(',').includes('column'),
+    widths,
     colors,
   }
 }
@@ -101,12 +110,12 @@ export const splitTableRow = (line: string): string[] => {
   let current = ''
   for (let index = 0; index < trimmed.length; index += 1) {
     const character = trimmed[index]!
-    if (character === '|') {
-      if (trimmed[index - 1] === '\\') current = `${current.slice(0, -1)}|`
-      else {
-        cells.push(current)
-        current = ''
-      }
+    if (character === '\\' && trimmed[index + 1] === '|') {
+      current += '|'
+      index += 1
+    } else if (character === '|') {
+      cells.push(current)
+      current = ''
     } else current += character
   }
   cells.push(current)
@@ -142,12 +151,19 @@ const ownersOf = (rows: readonly (readonly string[])[], columns: number, headerR
     }
   })
   const regions = new Map<number, Array<[number, number]>>()
-  owners.forEach((row, r) => row.forEach((owner, c) => regions.set(owner, [...regions.get(owner) ?? [], [r, c]])))
+  owners.forEach((row, r) => row.forEach((owner, c) => {
+    const region = regions.get(owner)
+    if (region) region.push([r, c])
+    else regions.set(owner, [[r, c]])
+  }))
   for (const [owner, positions] of regions) {
     const [top, left] = [Math.floor(owner / columns), owner % columns]
-    const bottom = Math.max(...positions.map(([r]) => r))
-    const right = Math.max(...positions.map(([, c]) => c))
-    const inside = positions.every(([r, c]) => r >= top && c >= left)
+    let [bottom, right, inside] = [top, left, true]
+    for (const [r, c] of positions) {
+      bottom = Math.max(bottom, r)
+      right = Math.max(right, c)
+      inside &&= r >= top && c >= left
+    }
     if (inside && positions.length === (bottom - top + 1) * (right - left + 1)) continue
     for (const [r, c] of positions) owners[r]![c] = r * columns + c
   }
@@ -187,6 +203,13 @@ export const gridFromRows = (
     widths: applied.widths?.length === columns ? applied.widths : null,
     align,
   }
+}
+
+/** Whether the table can keep all that its comment says: a column for each width, and a cell where each colour stands. */
+export const tableSettingsFit = (grid: TableGrid, settings: TableSettings): boolean => {
+  if (settings.widths && settings.widths.length !== grid.columns) return false
+  const begins = new Set(grid.cells.map((cell) => `${cell.row},${cell.column}`))
+  return [...settings.colors.keys()].every((place) => begins.has(place))
 }
 
 export const isHeaderCell = (grid: Pick<TableGrid, 'headerRow' | 'headerColumn'>, cell: Pick<GridCell, 'row' | 'column'>): boolean =>
@@ -271,7 +294,7 @@ export interface TableInput {
 }
 
 /** What a pipe table with its comment cannot keep of the input. */
-export type TableLoss = 'header-cells' | 'header-rowspan' | 'column-align'
+export type TableLoss = 'header-cells' | 'header-rowspan' | 'column-align' | 'columns'
 
 export interface BuiltTable {
   readonly markdown: string
@@ -283,16 +306,22 @@ const span = (value: number | undefined): number => (Number.isInteger(value) && 
 const FILLER: TableCellInput = { markdown: '' }
 
 /** Places the cells as an HTML table places them. */
-const layOut = (rows: TableInput['rows']): { cells: Array<GridCell & { input: TableCellInput }>; columns: number } => {
+const layOut = (rows: TableInput['rows']): { cells: Array<GridCell & { input: TableCellInput }>; columns: number; cut: boolean } => {
   const taken = new Set<string>()
+  let cut = false
   const cells: Array<GridCell & { input: TableCellInput }> = []
   let columns = 0
   rows.forEach((row, r) => {
     let c = 0
     for (const input of row) {
       while (taken.has(`${r},${c}`)) c += 1
-      if (c >= MAX_TABLE_COLUMNS) break
+      // A column beyond the last has no letter.
+      if (c >= MAX_TABLE_COLUMNS) {
+        cut = true
+        break
+      }
       const colspan = Math.min(span(input.colspan), MAX_TABLE_COLUMNS - c)
+      if (colspan < span(input.colspan)) cut = true
       const rowspan = Math.min(span(input.rowspan), rows.length - r)
       for (let dr = 0; dr < rowspan; dr += 1) for (let dc = 0; dc < colspan; dc += 1) taken.add(`${r + dr},${c + dc}`)
       cells.push({ row: r, column: c, rowspan, colspan, markdown: input.markdown, color: input.color ?? null, input })
@@ -306,7 +335,7 @@ const layOut = (rows: TableInput['rows']): { cells: Array<GridCell & { input: Ta
       if (!taken.has(`${r},${c}`)) cells.push({ row: r, column: c, rowspan: 1, colspan: 1, markdown: '', color: null, input: FILLER })
     }
   }
-  return { cells: cells.sort((a, b) => a.row - b.row || a.column - b.column), columns }
+  return { cells: cells.sort((a, b) => a.row - b.row || a.column - b.column), columns, cut }
 }
 
 const withoutInput = ({ row, column, rowspan, colspan, markdown, color }: GridCell): GridCell =>
@@ -329,8 +358,8 @@ export const gridFromSpans = (rows: TableInput['rows'], options: GridOptions): T
 }
 
 export const tableMarkdown = ({ rows, widths }: TableInput): BuiltTable => {
-  const { cells, columns } = layOut(rows)
-  const lost = new Set<TableLoss>()
+  const { cells, columns, cut } = layOut(rows)
+  const lost = new Set<TableLoss>(cut ? ['columns'] : [])
   // The cells that fill up short rows say nothing about what is a heading.
   const firstRow = cells.filter((cell) => cell.row === 0 && cell.input !== FILLER)
   const headerRow = firstRow.length > 0 && firstRow.every((cell) => cell.input.header)
@@ -376,13 +405,21 @@ interface SourceCell {
 export const installTableSyntax = (md: MarkdownIt): void => {
   md.core.ruler.after('block', 'kw_table', (state) => {
     const tokens = state.tokens
-    for (let index = 0; index + 3 < tokens.length; index += 1) {
-      const [open, inline, close, table] = [tokens[index]!, tokens[index + 1]!, tokens[index + 2]!, tokens[index + 3]!]
-      if (open.type !== 'paragraph_open' || close.type !== 'paragraph_close' || table.type !== 'table_open' || inline.type !== 'inline') continue
-      const settings = parseTableDirective(inline.content)
-      if (!settings) continue
-      const end = tokens.findIndex((token, at) => at > index + 3 && token.type === 'table_close' && token.level === table.level)
-      if (end < 0) continue
+    // The tokens as they are after this, so that no table moves or searches those of the others.
+    const kept: Token[] = []
+    let changed = false
+    for (let index = 0; index < tokens.length; index += 1) {
+      const open = tokens[index]!
+      const [inline, close, table] = [tokens[index + 1], tokens[index + 2], tokens[index + 3]]
+      const settings = open.type === 'paragraph_open' && inline?.type === 'inline' && close?.type === 'paragraph_close' && table?.type === 'table_open'
+        ? parseTableDirective(inline.content)
+        : null
+      let end = index + 4
+      while (settings && end < tokens.length && !(tokens[end]!.type === 'table_close' && tokens[end]!.level === table!.level)) end += 1
+      if (!settings || end >= tokens.length) {
+        kept.push(open)
+        continue
+      }
       const rows: SourceCell[][] = []
       for (let at = index + 4; at < end; at += 1) {
         const token = tokens[at]!
@@ -392,7 +429,7 @@ export const installTableSyntax = (md: MarkdownIt): void => {
       const align = rows[0]!.map((cell) => (cell.align?.replace('text-align:', '') ?? '') as CellAlign)
       const grid = gridFromRows(rows.map((row) => row.map((cell) => cell.inline.content)), align, settings)
 
-      const level = table.level
+      const level = table!.level
       const make = (type: string, tag: string, nesting: -1 | 0 | 1, depth: number): Token => {
         const token = new state.Token(type, tag, nesting)
         token.level = level + depth
@@ -400,20 +437,22 @@ export const installTableSyntax = (md: MarkdownIt): void => {
         return token
       }
       // The comment belongs to the table, also for the line of the source that the block begins on.
-      if (open.map && table.map) table.map = [open.map[0], table.map[1]]
-      table.attrSet('class', 'kw-table')
-      const built: Token[] = [table]
+      if (open.map && table!.map) table!.map = [open.map[0], table!.map[1]]
+      table!.attrSet('class', 'kw-table')
+      kept.push(table!)
       if (grid.widths) {
         const columns = make('kw_colgroup', 'colgroup', 0, 1)
         columns.meta = { widths: grid.widths }
-        built.push(columns)
+        kept.push(columns)
       }
+      const inRow = Array.from({ length: grid.rows }, (): GridCell[] => [])
+      for (const cell of grid.cells) inRow[cell.row]!.push(cell)
       const section = (name: 'thead' | 'tbody', from: number, to: number): void => {
         if (from >= to) return
-        built.push(make(`${name}_open`, name, 1, 1))
+        kept.push(make(`${name}_open`, name, 1, 1))
         for (let r = from; r < to; r += 1) {
-          built.push(make('tr_open', 'tr', 1, 2))
-          for (const cell of grid.cells.filter((candidate) => candidate.row === r)) {
+          kept.push(make('tr_open', 'tr', 1, 2))
+          for (const cell of inRow[r]!) {
             const header = isHeaderCell(grid, cell)
             const tag = header ? 'th' : 'td'
             const cellOpen = make(`${tag}_open`, tag, 1, 3)
@@ -424,19 +463,20 @@ export const installTableSyntax = (md: MarkdownIt): void => {
             if (align[cell.column]) cellOpen.attrSet('style', `text-align:${align[cell.column]}`)
             const content = rows[r]![cell.column]!.inline
             content.level = level + 4
-            built.push(cellOpen, content, make(`${tag}_close`, tag, -1, 3))
+            kept.push(cellOpen, content, make(`${tag}_close`, tag, -1, 3))
           }
-          built.push(make('tr_close', 'tr', -1, 2))
+          kept.push(make('tr_close', 'tr', -1, 2))
         }
-        built.push(make(`${name}_close`, name, -1, 1))
+        kept.push(make(`${name}_close`, name, -1, 1))
       }
       const head = grid.headerRow ? 1 : 0
       section('thead', 0, head)
       section('tbody', head, grid.rows)
-      built.push(tokens[end]!)
-      tokens.splice(index, end - index + 1, ...built)
-      index += built.length - 1
+      kept.push(tokens[end]!)
+      index = end
+      changed = true
     }
+    if (changed) state.tokens = kept
   })
   md.renderer.rules.kw_colgroup = (tokens, index): string =>
     `<colgroup>${(tokens[index]!.meta!.widths as number[]).map((width) => `<col style="width:${Number(width)}%">`).join('')}</colgroup>\n`

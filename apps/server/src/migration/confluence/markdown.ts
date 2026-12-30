@@ -2,7 +2,7 @@
  * Writes the Markdown of a page. Text of the source can never become Markdown,
  * a link or HTML here, and the same input always gives the same output.
  */
-import { columnsMarkdown, dateMarkdown, MAX_COLUMNS, statusMarkdown, tableMarkdown } from '@kawaii-wiki/core'
+import { columnsMarkdown, dateMarkdown, MAX_COLUMNS, MAX_TABLE_COLUMNS, statusMarkdown, tableMarkdown } from '@kawaii-wiki/core'
 import { MigrationSourceError } from '../errors.ts'
 import type { Block, Cell, Inline, ListItem } from './ir.ts'
 
@@ -234,7 +234,7 @@ const tableOf = (rows: ReadonlyArray<readonly Cell[]>, writing: Writing): string
     assertFits(size, writing)
     return markdown
   }
-  if (width * grid.length <= MAX_CELLS) {
+  if (width * grid.length <= MAX_CELLS && width <= MAX_TABLE_COLUMNS) {
     const built = tableMarkdown({
       rows: placed.map((cells) => cells.map((cell) => ({
         markdown: written(cell), colspan: cell.colspan, rowspan: cell.rowspan, header: cell.header, color: cell.color ?? null,
@@ -245,7 +245,8 @@ const tableOf = (rows: ReadonlyArray<readonly Cell[]>, writing: Writing): string
     assertFits(built.markdown, writing)
     return built.markdown
   }
-  // Too large to fill up: rows keep the cells that they have, under an empty head, and nothing is merged.
+  // Too large to fill up, or wider than cells have names: rows keep the cells that they have, under an
+  // empty head, and nothing is merged.
   if (placed.some((cells) => cells.some(({ colspan, rowspan }) => colspan > 1 || rowspan > 1))) writing.note('table-cells-merged')
   const line = (cells: readonly string[]): string => `| ${cells.join(' | ')} |`
   // A pipe would end the cell, also inside code.

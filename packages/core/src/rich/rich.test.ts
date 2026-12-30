@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { annotateBlocks } from '../anchors/blocks.ts'
 import { createRenderer, renderMarkdown } from '../markdown.ts'
-import { columnsMarkdown } from './columns.ts'
+import { columnsMarkdown, readColumns } from './columns.ts'
 import { nearestRichColor } from './colors.ts'
 import { diagramKindOfPng, diagramMarkdown, diagramsIn, isDiagramAssetName } from './diagram.ts'
 import { cleanFrameHost, embedMarkdown, frameTargetOf, isFrameHostAllowed, readEmbedMarkdown, updateEmbedMarkdown } from './embed.ts'
 import { searchEmoji } from './emoji.ts'
 import { dateMarkdown, matchStatus, statusMarkdown } from './inline.ts'
-import { gridFromRows, parseTableDirective, serializeTableGrid, splitTableRow, tableMarkdown } from './table.ts'
+import { gridFromRows, MAX_TABLE_COLUMNS, parseTableDirective, serializeTableGrid, splitTableRow, tableMarkdown, tableSettingsFit } from './table.ts'
 import { deleteColumn, deleteRow, insertColumn, insertRow, mergeCells, resizeColumn, setHeaders, splitCell } from './tableEdit.ts'
 
 const html = (source: string): string => renderMarkdown(source).html
@@ -254,4 +254,57 @@ describe('editing a card', () => {
       .toBe('```embed\nurl: https://vimeo.com/76979871\ntitle: New\nid: talk\nimage: https://example.com/a.png\ndisplay: frame\n```')
     expect(updateEmbedMarkdown(source, { url: 'https://example.com/b' })).toBe('```embed\nurl: https://example.com/b\n```')
   })
+})
+
+describe('settings that are not fully understood', () => {
+  test('leave the comment of a table as text', () => {
+    for (const settings of ['sort=A', 'align=left', 'bg=A2:teal,A1:red', 'bg=2A:red', 'header=rows', 'header=none,row', 'widths=0,100', 'widths=a', 'widths=50,50 widths=40,60']) {
+      const comment = `<!-- kw:table v=1 ${settings} -->`
+      expect(parseTableDirective(comment)).toBeNull()
+      expect(html(`${comment}\n| a | b |\n| --- | --- |\n| c | d |`)).toContain('&lt;!-- kw:table')
+    }
+  })
+
+  test('are told apart from those that a table cannot keep', () => {
+    const fits = (settings: string): boolean => tableSettingsFit(gridOf(`<!-- kw:table v=1 ${settings} -->\n| a | b |\n| --- | --- |\n| c | < |`), parseTableDirective(`<!-- kw:table v=1 ${settings} -->`)!)
+    expect(fits('widths=40,60 bg=A2:red header=column,row')).toBe(true)
+    expect(fits('widths=50,25,25')).toBe(false)
+    // B2 is part of A2, and there is no third row.
+    expect(fits('bg=B2:red')).toBe(false)
+    expect(fits('bg=A3:red')).toBe(false)
+  })
+
+  test('are noticed for the widths of columns', () => {
+    const read = (widths: string) => {
+      const lines = [`<!-- kw:columns v=1${widths} -->`, 'a', '<!-- kw:column -->', 'b', '<!-- /kw:columns -->']
+      return readColumns((line) => lines[line]!, 0, lines.length)!.widthsFit
+    }
+    expect([read(''), read(' widths=2,1'), read(' widths=02,1'), read(' widths=10,1'), read(' widths=1,1,1')])
+      .toEqual([true, true, true, false, false])
+  })
+
+  test('cells beyond the last column are reported, not dropped in silence', () => {
+    const cells = (count: number) => Array.from({ length: count }, (_, index) => ({ markdown: `v${index}` }))
+    expect(tableMarkdown({ rows: [cells(MAX_TABLE_COLUMNS)] }).lost).toEqual([])
+    expect(tableMarkdown({ rows: [cells(MAX_TABLE_COLUMNS + 1)] }).lost).toEqual(['columns'])
+    expect(tableMarkdown({ rows: [[...cells(MAX_TABLE_COLUMNS - 1), { markdown: 'wide', colspan: 3 }]] }).lost).toEqual(['columns'])
+  })
+})
+
+describe('long and unfinished input', () => {
+  // Each of these took minutes while the work grew with the square of the length.
+  test('is read once, not once for every opening', () => {
+    const table = '<!-- kw:table v=1 -->\n|a|\n|-|\n'
+    const started = performance.now()
+    for (const source of [
+      ':status['.repeat(40_000),
+      ':status[a]{'.repeat(25_000),
+      `${table}|b|\n${'|^|\n'.repeat(60_000)}`,
+      `${table}${'|b|\n'.repeat(40_000)}`,
+      `${table}\n`.repeat(8_000),
+    ]) renderMarkdown(source)
+    expect(splitTableRow(`|${'\\|'.repeat(200_000)}|`)).toHaveLength(1)
+    expect(diagramsIn('!['.repeat(100_000))).toEqual([])
+    expect(performance.now() - started).toBeLessThan(20_000)
+  }, 30_000)
 })

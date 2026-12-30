@@ -66,7 +66,8 @@ const textMarkdown = (text: NotionRichText, issues: NotionIssue[]): string => {
   if (annotations.color && annotations.color !== 'default') issues.push(issue('lossy', 'text-color-dropped', 'Colours of text are not kept'))
   const raw = text.plain_text
   // Marks have to stand against the words, not against the spaces around them.
-  const [, before = '', words = '', after = ''] = /^(\s*)([\s\S]*?)(\s*)$/.exec(raw) ?? []
+  const words = raw.trim()
+  const [before, after] = [raw.slice(0, raw.length - raw.trimStart().length), raw.slice(raw.trimEnd().length)]
   if (!words) return raw
   let marked = annotations.code ? `\`${words.replace(/`/g, "'")}\`` : escapeMarkdown(words)
   if (annotations.strikethrough) marked = `~~${marked}~~`
