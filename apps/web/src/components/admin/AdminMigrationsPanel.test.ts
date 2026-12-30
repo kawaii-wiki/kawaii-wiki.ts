@@ -26,7 +26,7 @@ const remote: MigrationAdapterView = {
 }
 const handbook: MigrationImportedView = { id: 's1', adapter: 'markdown-zip', name: 'Handbook', pathPrefix: 'team/handbook', pages: 12, assets: 3, importedAt: 1 }
 const totals = { total: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, leftOut: 0, failed: 0, open: 0, withdrawn: 0, kept: 0, lossy: 0, bytes: 0 }
-const summary = { pages: { ...totals, total: 3, created: 2, conflicts: 1, lossy: 1 }, assets: totals, unsupported: 1 }
+const summary = { pages: { ...totals, total: 3, created: 2, conflicts: 1, lossy: 1 }, assets: totals, bases: totals, unsupported: 1 }
 
 const job = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails => ({
   id: 'j1', adapter: 'markdown-zip', adapterVersion: 1, name: 'Old notes', phase: 'source', status: 'waiting', outcome: null, actions: ['upload', 'delete'],
