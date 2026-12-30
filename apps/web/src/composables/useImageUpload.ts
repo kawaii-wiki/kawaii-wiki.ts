@@ -21,7 +21,7 @@ export const useImageUpload = (options: ImageUploadOptions) => {
     uploading.value = true
     try {
       const title = file.name.replace(/(?:\.(?:drawio|excalidraw))?\.png$/i, '') || kind
-      const asset = await Api.uploadAsset(new File([file], diagramFilename(kind, title), { type: 'image/png' }), options.folder?.())
+      const asset = await Api.uploadAsset(new File([file], diagramFilename(kind, title), { type: 'image/png' }), options.folder?.(), options.folder?.())
       await insert(diagramMarkdown({ kind, url: asset.url, title }))
     } catch (error) {
       uploadError.value = error instanceof Error ? error.message : String(error)
@@ -59,7 +59,7 @@ export const useImageUpload = (options: ImageUploadOptions) => {
     uploading.value = true
     try {
       for (const file of files) {
-        const asset = await Api.uploadAsset(file, options.folder?.())
+        const asset = await Api.uploadAsset(file, options.folder?.(), options.folder?.())
         const alt = asset.filename.replace(/\.[^.]+$/, '') || 'image'
         await options.insert(asset, alt)
       }

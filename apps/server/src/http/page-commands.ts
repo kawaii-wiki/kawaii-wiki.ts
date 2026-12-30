@@ -4,7 +4,7 @@
  * routes and the MCP tools both change pages through here.
  */
 import type { AppError, PageInput, Principal, Result } from '@kawaii-wiki/core'
-import { ok } from '@kawaii-wiki/core'
+import { isPersonalPath, normalizePath, ok, spaceKeyOf } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
 import type { createCollabRuntime } from '../realtime/runtime.ts'
@@ -35,113 +35,162 @@ export interface PageCommands {
   /** `collabSession` is the shared editing session whose current text the patch contains. */
   update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<{ page: Page }, AppError>>
   move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
+  /** Move a page and the pages below it. Without a page at `oldPath` itself there is no `page` in the answer. */
+  moveTree(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<MovedPages, AppError>>
+  copy(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<{ page: Page }, AppError>>
+  copyTree(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<MovedPages, AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
   addComment(path: string, input: NewCommentInput, principal: Principal | null): Promise<Result<{ comment: CommentView }, AppError>>
+}
+
+export interface MovedPages {
+  readonly page?: Page
+  readonly pages: Page[]
 }
 
 /** `auditData` is added to every audit entry, for example to name the API key behind a change. */
 export const createPageCommands = (
   { services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation }: PageCommandsContext,
   auditData: Record<string, unknown> = {},
-): PageCommands => ({
-  async create(input, principal) {
-    const page = await services.pages.create(input, principal)
-    if (!page.ok) return page
-    return ok(await runPageWrite(pageWriteEffects, {
-      action: 'created',
-      page: page.value,
-      principal,
-      auditAction: 'page.create',
-      auditData,
-      automationType: 'page.created',
-    }))
-  },
-
-  async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
-    const attempt = async () => {
-      const previous = valueIfOk(await services.pages.getByPath(path))
-      const base = previous
-        ? await collab.baseVersion(previous, expectedUpdatedAt, collabSession, patch.content)
-        : expectedUpdatedAt
-      return { previous, base, result: await services.pages.update(path, { ...patch, expectedUpdatedAt: base }, principal) }
-    }
-    let outcome = await attempt()
-    // An autosave of the room this person edits in can land between the read and the write.
-    if (!outcome.result.ok && outcome.result.error.kind === 'conflict' && outcome.base !== expectedUpdatedAt) {
-      outcome = await attempt()
-    }
-    const { previous, result } = outcome
-    if (!result.ok) return result
-    if (previous) collab.saved(result.value, previous, collabSession, principal)
-    return ok(await runPageWrite(pageWriteEffects, {
-      action: 'updated',
-      page: result.value,
-      principal,
-      auditAction: 'page.update',
-      auditData,
-      automationType: 'page.updated',
-      previous,
-    }))
-  },
-
-  async move(oldPath, newPath, principal) {
-    const previous = valueIfOk(await services.pages.getByPath(oldPath))
-    const page = await services.pages.move(oldPath, newPath, principal)
-    if (!page.ok) return page
-    return ok(await runPageWrite(pageWriteEffects, {
+): PageCommands => {
+  const announceMove = (page: Page, from: string, principal: Principal | null, previous: Page | null): Promise<{ page: Page }> =>
+    runPageWrite(pageWriteEffects, {
       action: 'moved',
-      page: page.value,
-      from: oldPath,
+      page,
+      from,
       principal,
       auditAction: 'page.move',
-      auditData: { ...auditData, from: oldPath },
+      auditData: { ...auditData, from },
       automationType: 'page.moved',
-      automationData: { previousPath: oldPath },
+      automationData: { previousPath: from },
       previous,
-    }))
-  },
+    })
 
-  async remove(path, principal) {
-    const previous = valueIfOk(await services.pages.getByPath(path))
-    const removed = await services.pages.remove(path, principal)
-    if (!removed.ok) return removed
-    await pageWriteEffects({
-      action: 'deleted',
-      path: removed.value.path,
+  const announceCopy = (page: Page, fromPath: string, principal: Principal | null): Promise<{ page: Page }> =>
+    runPageWrite(pageWriteEffects, {
+      action: 'created',
+      page,
       principal,
-      auditAction: 'page.delete',
-      auditData,
-      automation: {
-        type: 'page.deleted',
-        actorId: principal?.id ?? null,
-        data: { path: removed.value.path, ...removedPagePayload(previous) },
-      },
+      auditAction: 'page.copy',
+      // Whoever reads the log does not learn that a personal space was the source.
+      auditData: { ...auditData, ...(isPersonalPath(normalizePath(fromPath)) ? {} : { fromPath }) },
+      automationType: 'page.created',
     })
-    return removed
-  },
 
-  async addComment(path, input, principal) {
-    const page = await services.pageAccess.readExact(principal, path)
-    if (!page.ok) return page
-    const created = await services.comments.create(page.value.path, input, principal)
-    if (!created.ok) return created
-    const comment = created.value
-    const participants = comment.threadId ? await services.comments.participants(comment.threadId) : []
-    await services.notifications.notifyComment({ comment, actorId: principal?.id ?? null, participants })
-    emitPageChanged('updated', comment.path)
-    audit(logger, 'comment.create', {
-      userId: principal?.id ?? null,
-      path: comment.path,
-      commentId: comment.id,
-      ...(comment.threadId ? { threadId: comment.threadId } : {}),
-      mentions: comment.mentions,
-      ...auditData,
-    })
-    await publishAutomation({
-      type: 'comment.created',
-      actorId: principal?.id ?? null,
-      data: { comment: commentSnapshot(comment) },
-    })
-    return ok({ comment })
-  },
-})
+  return {
+    async create(input, principal) {
+      const page = await services.pages.create(input, principal)
+      if (!page.ok) return page
+      return ok(await runPageWrite(pageWriteEffects, {
+        action: 'created',
+        page: page.value,
+        principal,
+        auditAction: 'page.create',
+        auditData,
+        automationType: 'page.created',
+      }))
+    },
+
+    async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
+      const attempt = async () => {
+        const previous = valueIfOk(await services.pages.getByPath(path))
+        const base = previous
+          ? await collab.baseVersion(previous, expectedUpdatedAt, collabSession, patch.content)
+          : expectedUpdatedAt
+        return { previous, base, result: await services.pages.update(path, { ...patch, expectedUpdatedAt: base }, principal) }
+      }
+      let outcome = await attempt()
+      // An autosave of the room this person edits in can land between the read and the write.
+      if (!outcome.result.ok && outcome.result.error.kind === 'conflict' && outcome.base !== expectedUpdatedAt) {
+        outcome = await attempt()
+      }
+      const { previous, result } = outcome
+      if (!result.ok) return result
+      if (previous) collab.saved(result.value, previous, collabSession, principal)
+      return ok(await runPageWrite(pageWriteEffects, {
+        action: 'updated',
+        page: result.value,
+        principal,
+        auditAction: 'page.update',
+        auditData,
+        automationType: 'page.updated',
+        previous,
+      }))
+    },
+
+    async move(oldPath, newPath, principal) {
+      const from = normalizePath(oldPath)
+      const previous = valueIfOk(await services.pages.getByPath(from))
+      const page = await services.pages.move(oldPath, newPath, principal)
+      if (!page.ok) return page
+      return ok(await announceMove(page.value, from, principal, previous))
+    },
+
+    async moveTree(oldPath, newPath, principal) {
+      const moved = await services.pages.moveTree(oldPath, newPath, principal)
+      if (!moved.ok) return moved
+      for (const { page, from } of moved.value) {
+        await announceMove(page, from, principal, { ...page, path: from, spaceKey: spaceKeyOf(from) })
+      }
+      const root = moved.value.find(({ from }) => from === normalizePath(oldPath))
+      return ok({ ...(root ? { page: root.page } : {}), pages: moved.value.map(({ page }) => page) })
+    },
+
+    async copy(fromPath, newPath, principal, keepStatus) {
+      const page = await services.pages.copy(fromPath, newPath, principal, keepStatus)
+      return page.ok ? ok(await announceCopy(page.value, fromPath, principal)) : page
+    },
+
+    async copyTree(fromPath, newPath, principal, keepStatus) {
+      const copies = await services.pages.copyTree(fromPath, newPath, principal, keepStatus)
+      if (!copies.ok) return copies
+      for (const page of copies.value) await announceCopy(page, fromPath, principal)
+      const root = copies.value.find(({ path }) => path === normalizePath(newPath))
+      return ok({ ...(root ? { page: root } : {}), pages: copies.value })
+    },
+
+    async remove(path, principal) {
+      const previous = valueIfOk(await services.pages.getByPath(path))
+      const removed = await services.pages.remove(path, principal)
+      if (!removed.ok) return removed
+      await pageWriteEffects({
+        action: 'deleted',
+        path: removed.value.path,
+        principal,
+        auditAction: 'page.delete',
+        auditData,
+        automation: {
+          type: 'page.deleted',
+          actorId: principal?.id ?? null,
+          data: { path: removed.value.path, ...removedPagePayload(previous) },
+        },
+      })
+      return removed
+    },
+
+    async addComment(path, input, principal) {
+      const page = await services.pageAccess.readExact(principal, path)
+      if (!page.ok) return page
+      const created = await services.comments.create(page.value.path, input, principal)
+      if (!created.ok) return created
+      const comment = created.value
+      const participants = comment.threadId ? await services.comments.participants(comment.threadId) : []
+      await services.notifications.notifyComment({ comment, actorId: principal?.id ?? null, participants })
+      emitPageChanged('updated', comment.path)
+      audit(logger, 'comment.create', {
+        userId: principal?.id ?? null,
+        path: comment.path,
+        commentId: comment.id,
+        ...(comment.threadId ? { threadId: comment.threadId } : {}),
+        mentions: comment.mentions,
+        ...auditData,
+      })
+      await publishAutomation({
+        type: 'comment.created',
+        actorId: principal?.id ?? null,
+        data: { comment: commentSnapshot(comment) },
+      })
+      return ok({ comment })
+    },
+  }
+}

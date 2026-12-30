@@ -49,7 +49,7 @@ async function uploadFiles(files: FileList | null): Promise<void> {
   error.value = null
   try {
     for (const file of Array.from(files)) {
-      await Api.uploadAsset(file, folderFilter.value || undefined)
+      await Api.uploadAsset(file, folderFilter.value || undefined, props.folder)
     }
     await load()
   } catch (e) {

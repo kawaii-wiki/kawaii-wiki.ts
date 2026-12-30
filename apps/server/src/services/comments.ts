@@ -10,6 +10,7 @@ import {
   type AppError,
   err,
   forbidden,
+  isReadOnlySpace,
   listBlocks,
   MAX_MENTIONED_USERS,
   mentionedHandles,
@@ -23,6 +24,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { CommentDetails, CommentRecord, CommentRepository } from '../repositories/comments.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import type { AuthzService } from './authz.ts'
 import {
   anchorView,
   attachedAgain,
@@ -106,6 +108,7 @@ export interface CommentServiceOptions {
   readonly comments: CommentRepository
   readonly pages: Pick<PageService, 'findAny'>
   readonly access: Pick<PageAccessService, 'readExact' | 'canReadComments'>
+  readonly authz: Pick<AuthzService, 'policy'>
   readonly mentions: Pick<MentionService, 'directory'>
   readonly searchIndexer?: SearchIndexer
 }
@@ -136,23 +139,30 @@ const namesIn = (body: string, mentioned: readonly MentionedUserView[]): string[
   ])]
 }
 
-export const createCommentService = ({ comments, pages, access, mentions, searchIndexer }: CommentServiceOptions): CommentService => {
+export const createCommentService = ({ comments, pages, access, authz, mentions, searchIndexer }: CommentServiceOptions): CommentService => {
   const activePage = async (path: string): Promise<Result<PageRecord, AppError>> => {
     const page = await pages.findAny(normalizePath(path))
     return page?.lifecycle === 'active' ? ok(page) : err(notFound(`No page at "${path}"`))
   }
 
-  const policyOf = async (page: PageRecord, principal: Principal | null): Promise<CommentPolicyView> =>
-    commentPolicyFor(page, principal, await access.canReadComments(principal, page.path))
+  /** In an archived space the comments stay as they are, whoever wrote them. */
+  const isArchived = async ({ path }: PageRecord): Promise<boolean> => isReadOnlySpace(path, await authz.policy())
 
-  /** The comment with its page. A refusal does not name the page. */
+  const policyOf = async (page: PageRecord, principal: Principal | null): Promise<CommentPolicyView> =>
+    commentPolicyFor(page, principal, {
+      readable: await access.canReadComments(principal, page.path),
+      archived: await isArchived(page),
+    })
+
+  /** The comment with its page, to change it. A refusal does not name the page. */
   const openComment = async (id: string, principal: Principal | null): Promise<Result<{ comment: CommentRecord; page: PageRecord }, AppError>> => {
     const comment = await comments.findById(id)
     if (!comment) return commentGone()
     const page = await access.readExact(principal, comment.path)
     if (!page.ok) return page.error.kind === 'not_found' ? commentGone() : page
     if (page.value.id !== comment.pageId || page.value.lifecycle !== 'active') return commentGone()
-    return await access.canReadComments(principal, page.value.path) ? ok({ comment, page: page.value }) : err(forbidden())
+    if (!await access.canReadComments(principal, page.value.path) || await isArchived(page.value)) return err(forbidden())
+    return ok({ comment, page: page.value })
   }
 
   /** The first comment of the thread that `id` is in, for people who may change its state. */
@@ -314,7 +324,13 @@ export const createCommentService = ({ comments, pages, access, mentions, search
     exportAll: () => exportComments(comments),
 
     async importInto(page, transferred, importedBy) {
-      const added = await comments.importMissing(readTransferredComments(page, transferred, importedBy, Date.now()))
+      const imported = readTransferredComments(page, transferred, importedBy, Date.now())
+      // A thread that the wiki has on another page stays there, and gets no replies from here.
+      const elsewhere = new Set<string>()
+      for (const { comment, threadId } of imported) {
+        if (!threadId && ((await comments.findById(comment.id))?.pageId ?? page.id) !== page.id) elsewhere.add(comment.id)
+      }
+      const added = await comments.importMissing(imported.filter(({ threadId }) => !threadId || !elsewhere.has(threadId)))
       if (added) await searchIndexer?.indexPageById(page.id)
       return added
     },

@@ -1,10 +1,13 @@
-import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, notLike, sql } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import { assets, assetTexts } from '../schema.ts'
 import type { AssetTextRepository, AssetTextSelection } from '../../../repositories/asset-texts.ts'
 import { storedWords } from './attachment-search.ts'
 
 const ENQUEUE_BATCH = 500
+
+/** Files of personal spaces are in a folder of the space. Administrators do not learn about them. */
+const isShared = notLike(assets.folder, '~%')
 
 const selected = (selection: AssetTextSelection) =>
   'assetIds' in selection
@@ -64,7 +67,7 @@ export const createMysqlAssetTextRepository = (db: MysqlDb): AssetTextRepository
   async requeue(selection, now) {
     const [requeued] = await db.update(assetTexts)
       .set({ state: 'pending', reason: null, attempts: 0, nextAttemptAt: now, claimId: null, updatedAt: now })
-      .where(selected(selection))
+      .where(and(selected(selection), inArray(assetTexts.assetId, db.select({ id: assets.id }).from(assets).where(isShared))))
     return requeued.affectedRows
   },
   async remove(assetId) {
@@ -80,14 +83,14 @@ export const createMysqlAssetTextRepository = (db: MysqlDb): AssetTextRepository
       truncated: assetTexts.truncated, attempts: assetTexts.attempts, updatedAt: assetTexts.updatedAt,
     }).from(assetTexts)
       .innerJoin(assets, eq(assets.id, assetTexts.assetId))
-      .where(and(isNull(assets.deletedAt), state && eq(assetTexts.state, state)))
+      .where(and(isNull(assets.deletedAt), isShared, state && eq(assetTexts.state, state)))
       .orderBy(desc(assetTexts.updatedAt), asc(assetTexts.assetId))
       .limit(limit).offset(offset)
   },
   async countByState() {
     const rows = await db.select({ state: assetTexts.state, total: count() }).from(assetTexts)
       .innerJoin(assets, eq(assets.id, assetTexts.assetId))
-      .where(isNull(assets.deletedAt))
+      .where(and(isNull(assets.deletedAt), isShared))
       .groupBy(assetTexts.state)
     return Object.fromEntries(rows.map(({ state, total }) => [state, Number(total)]))
   },

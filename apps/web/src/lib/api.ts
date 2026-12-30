@@ -48,6 +48,12 @@ import type {
   MigrationJobDetails,
   MigrationJobView,
   MigrationLogView,
+  AbandonedSpace,
+  CopyPreview,
+  MovePreview,
+  SpaceMemberView,
+  SpaceSubjectView,
+  SpaceView,
 } from '@kawaii-wiki/server/contracts'
 import type {
   Action,
@@ -87,6 +93,12 @@ export type {
   MigrationJobDetails,
   MigrationJobView,
   MigrationLogView,
+  AbandonedSpace,
+  CopyPreview,
+  MovePreview,
+  SpaceMemberView,
+  SpaceSubjectView,
+  SpaceView,
 } from '@kawaii-wiki/server/contracts'
 export type {
   BuiltInNavItem,
@@ -222,6 +234,39 @@ const parseStringArray = (value: unknown): string[] => {
   } catch {
     return []
   }
+}
+
+export interface SiteManifestPage {
+  id?: string; ownerId?: string | null; reviewAt?: number | null; publishAt?: number | null
+  path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
+  content: string; labels: string; status?: 'draft' | 'in-review' | 'verified' | 'outdated'; locale?: string; navOrder?: number | null; pinned?: boolean
+  reviews?: unknown[]
+  comments?: unknown[]
+  origins?: unknown[]
+}
+type SiteImport = Parameters<ReturnType<typeof client>['api']['import']['site']['post']>[0]
+type SiteManifestSpace = NonNullable<SiteImport['spaces']>[number]
+/** Missing in backups of older versions. */
+type SiteManifestBase = NonNullable<SiteImport['bases']>[number]
+export interface ImportResult {
+  path: string
+  ok: boolean
+  error?: string
+}
+export interface BaseImportResult {
+  name: string
+  ok: boolean
+  error?: string
+  skippedRows?: number
+  skippedValues?: number
+}
+
+const download = async (path: string): Promise<Blob> => {
+  const response = await fetch(new URL(path, API_BASE_URL), {
+    headers: authToken ? { authorization: `Bearer ${authToken}` } : {},
+  })
+  if (!response.ok) throw new ApiClientError(t('exportFailed'), 'export_failed', response.status)
+  return response.blob()
 }
 
 export type PageExportFormat = 'markdown' | 'html' | 'print'
@@ -385,10 +430,14 @@ export interface YoutubeLatestView {
   fetchedAt: number
   expiresAt: number
 }
-export interface PageSpace {
-  key: string
-  pages: number
-  updatedAt: number
+export type SpaceSubject = Pick<SpaceMemberView, 'subjectType' | 'subjectId'>
+export interface SpaceDetails {
+  name?: string
+  description?: string
+  icon?: string
+  access?: SpaceView['access']
+  publicSharing?: boolean
+  aiPolicy?: SpaceView['aiPolicy']
 }
 export interface SearchHit {
   path: string
@@ -764,7 +813,8 @@ export interface PageRuleView {
   id: string
   subjectType: 'user' | 'group' | 'anonymous'
   subjectId: string | null
-  action: Action
+  /** Who manages a space is decided by its members, not by a rule. */
+  action: Exclude<Action, 'space:manage'>
   effect: 'allow' | 'deny'
   matcher: 'exact' | 'prefix' | 'suffix' | 'regex'
   pattern: string
@@ -869,6 +919,7 @@ export interface CommentPolicyView {
   writable: boolean
   groupKey: string | null
   manageable: boolean
+  archived: boolean
 }
 export interface NotificationView {
   id: string
@@ -1164,10 +1215,56 @@ export const Api = {
     call<{ path: string }>(client().api.page.purge.delete(null, { query: { path } })),
   movePage: (oldPath: string, newPath: string) =>
     call<{ page: RawPage }>(client().api.page.move.post({ oldPath, newPath }), isPageEnvelope).then((d) => pageOf(d.page)),
+  /** A page with the pages below it. There does not have to be a page at the path itself. */
+  movePageTree: (oldPath: string, newPath: string) =>
+    call<{ pages: Array<{ path: string }> }>(client().api.page.move.post({ oldPath, newPath, subtree: true })).then((d) => d.pages.length),
+  previewMove: (oldPath: string, newPath: string, subtree: boolean) =>
+    call<{ preview: MovePreview }>(client().api.page.move.preview.post({ oldPath, newPath, subtree })).then((d) => d.preview),
+  copyPageTree: (fromPath: string, newPath: string) =>
+    call<{ pages: Array<{ path: string }> }>(client().api.page.copy.post({ fromPath, newPath, subtree: true })).then((d) => d.pages.length),
+  previewCopy: (fromPath: string, newPath: string, subtree: boolean) =>
+    call<{ preview: CopyPreview }>(client().api.page.copy.preview.post({ fromPath, newPath, subtree })).then((d) => d.preview),
   deletePage: (path: string) =>
     call<{ path: string }>(client().api.page.delete(null, { query: { path } })),
   graph: () => call<PageGraph>(client().api.graph.get()),
-  spaces: () => call<{ spaces: PageSpace[] }>(client().api.spaces.get({ query: { limit: 1_000 } })).then((d) => d.spaces),
+  spaces: (state?: 'deleted') =>
+    call<{ spaces: SpaceView[] }>(client().api.spaces.get({ query: { limit: 1_000, ...(state ? { state } : {}) } })).then((d) => d.spaces),
+  space: (key: string) => call<{ space: SpaceView }>(client().api.spaces({ key }).get()).then((d) => d.space),
+  createSpace: (body: SpaceDetails & { key?: string; name: string }) =>
+    call<{ space: SpaceView }>(client().api.spaces.post(body)).then((d) => d.space),
+  openPersonalSpace: (name?: string) =>
+    call<{ space: SpaceView; created: boolean }>(client().api.spaces.personal.post(name ? { name } : {})),
+  updateSpace: (key: string, body: SpaceDetails & { ownerId?: string | null }) =>
+    call<{ space: SpaceView }>(client().api.spaces({ key }).patch(body)).then((d) => d.space),
+  orderSpaces: (keys: string[]) => call<{ spaces: SpaceView[] }>(client().api.spaces.order.put({ keys })).then((d) => d.spaces),
+  archiveSpace: (key: string) => call<{ space: SpaceView }>(client().api.spaces({ key }).archive.post()).then((d) => d.space),
+  unarchiveSpace: (key: string) => call<{ space: SpaceView }>(client().api.spaces({ key }).unarchive.post()).then((d) => d.space),
+  deleteSpace: (key: string) => call<{ space: SpaceView }>(client().api.spaces({ key }).delete()).then((d) => d.space),
+  restoreSpace: (key: string) => call<{ space: SpaceView }>(client().api.spaces({ key }).restore.post()).then((d) => d.space),
+  purgeSpace: (key: string) => call<{ key: string; pages: number }>(client().api.spaces({ key }).purge.delete()),
+  spaceMembers: (key: string) =>
+    call<{ members: SpaceMemberView[] }>(client().api.spaces({ key }).members.get()).then((d) => d.members),
+  spaceCandidates: (key: string) =>
+    call<{ candidates: SpaceSubjectView[] }>(client().api.spaces({ key }).candidates.get()).then((d) => d.candidates),
+  setSpaceMember: (key: string, member: SpaceSubject, role: SpaceMemberView['role']) =>
+    call<{ members: SpaceMemberView[] }>(client().api.spaces({ key }).members.put({ ...member, role })).then((d) => d.members),
+  removeSpaceMember: (key: string, { subjectType, subjectId }: SpaceSubject) =>
+    call<{ members: SpaceMemberView[] }>(client().api.spaces({ key }).members.delete(null, {
+      query: { subjectType, ...(subjectId ? { subjectId } : {}) },
+    })).then((d) => d.members),
+  exportSpace: (key: string, format: 'json' | 'zip') => download(`/api/spaces/${encodeURIComponent(key)}/export?format=${format}`),
+  importSpace: (key: string, manifest: { pages: SiteManifestPage[]; bases?: SiteManifestBase[] }, conflictPolicy: 'upsert' | 'skip') =>
+    call<{ results: ImportResult[]; bases: BaseImportResult[] }>(client().api.spaces({ key }).import.post({
+      pages: manifest.pages,
+      ...(manifest.bases ? { bases: manifest.bases } : {}),
+      conflictPolicy,
+    })),
+  abandonedSpaces: () =>
+    call<{ spaces: AbandonedSpace[] }>(client().api.admin['personal-spaces'].get()).then((d) => d.spaces),
+  handOverSpace: (key: string, toPath: string) =>
+    call<{ pages: string[] }>(client().api.admin['personal-spaces']({ key })['hand-over'].post({ toPath })).then((d) => d.pages),
+  deleteAbandonedSpace: (key: string) =>
+    call<{ pages: number }>(client().api.admin['personal-spaces']({ key }).delete()),
   events: () =>
     call<{ events: ExtractedCalendarEvent[] }>(client().api.events.index.get()).then((d) => d.events),
   labels: () => call<{ labels: LabelCount[] }>(client().api.labels.get()).then((d) => d.labels),
@@ -1235,7 +1332,7 @@ export const Api = {
     call<{ template: PageTemplate }>(client().api.templates({ id }).put(body)).then((d) => d.template),
   deleteTemplate: (id: string) =>
     call<{ id: string }>(client().api.templates({ id }).delete()),
-  exportSite: () => call<{
+  exportSite: (withPersonalSpaces = false) => call<{
     manifestVersion: number
     exportedAt: string
     pages: Array<{
@@ -1259,29 +1356,16 @@ export const Api = {
       updatedAt: number
     }>
     assets: AssetView[]
-  }>(client().api.export.site.get({ query: { format: 'json' } })),
-  exportSiteZip: async () => {
-    const response = await fetch(new URL('/api/export/site?format=zip', API_BASE_URL), {
-      headers: authToken ? { authorization: `Bearer ${authToken}` } : {},
-    })
-    if (!response.ok) throw new ApiClientError(t('exportFailed'), 'export_failed', response.status)
-    return response.blob()
-  },
-  importSite: (manifest: {
-    pages: Array<{
-      id?: string; ownerId?: string | null; reviewAt?: number | null; publishAt?: number | null
-      path: string; title: string; description?: string; icon?: string; coverUrl?: string; coverPosition?: string
-      content: string; labels: string; status?: Page['status']; locale?: string; navOrder?: number | null; pinned?: boolean
-      reviews?: unknown[]
-      comments?: unknown[]
-      origins?: unknown[]
-    }>
-    /** Missing in backups of older versions. */
-    bases?: Parameters<ReturnType<typeof client>['api']['import']['site']['post']>[0]['bases']
-  }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>
-    call<{ results: Array<{ path: string; ok: boolean; error?: string }>; bases: Array<{ name: string; ok: boolean; skippedRows?: number; skippedValues?: number }> }>(
-      client().api.import.site.post({ pages: manifest.pages, bases: manifest.bases, conflictPolicy }),
-    ),
+  }>(client().api.export.site.get({ query: { format: 'json', ...(withPersonalSpaces ? { personalSpaces: 'include' as const } : {}) } })),
+  exportSiteZip: (withPersonalSpaces = false) =>
+    download(`/api/export/site?format=zip${withPersonalSpaces ? '&personalSpaces=include' : ''}`),
+  importSite: (manifest: { pages: SiteManifestPage[]; spaces?: SiteManifestSpace[]; bases?: SiteManifestBase[] }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>
+    call<{ results: ImportResult[]; bases: BaseImportResult[] }>(client().api.import.site.post({
+      pages: manifest.pages,
+      ...(manifest.spaces ? { spaces: manifest.spaces } : {}),
+      ...(manifest.bases ? { bases: manifest.bases } : {}),
+      conflictPolicy,
+    })),
   importBulk: (files: File[]) =>
     call<{ results: Array<{ file: string; path: string; ok: boolean; error?: string }> }>(client().api.import.bulk.post({ files })),
   importMarkdown: (body: {
@@ -1299,9 +1383,9 @@ export const Api = {
     pinned?: boolean
   }) =>
     call<{ page: RawPage }>(client().api.import.markdown.post(body), isPageEnvelope).then((d) => pageOf(d.page)),
-  uploadAsset: (file: File, folder?: string) => {
-    return call<AssetUpload>(client().api.assets.post({ file, folder }))
-  },
+  /** `path` is where the file is used, which decides the space it belongs to. */
+  uploadAsset: (file: File, folder?: string, path?: string) =>
+    call<AssetUpload>(client().api.assets.post({ file, folder, path })),
   listAssets: (folder?: string, q?: string) =>
     call<{ assets: AssetView[] }>(client().api.assets.get({ query: { ...(folder ? { folder } : {}), ...(q ? { q } : {}), limit: 1_000 } })).then((d) => d.assets),
   assetFolders: () =>

@@ -67,6 +67,8 @@ export interface SiteSettings {
   readonly drawioUrl: string
   /** The hosts whose pages a reader may load into a frame. */
   readonly embedFrameHosts: string[]
+  /** Whether people who can create pages can have a space that only they can see. */
+  readonly personalSpaces: boolean
 }
 
 export interface PublicSettings extends SiteSettings {
@@ -105,6 +107,7 @@ export interface SettingsPatch {
   readonly enableMermaid?: boolean
   readonly drawioUrl?: string
   readonly embedFrameHosts?: string[]
+  readonly personalSpaces?: boolean
 }
 
 export const BUILT_IN_NAV_KEYS: readonly BuiltInNavKey[] = [
@@ -148,6 +151,7 @@ export const SITE_SETTING_KEYS = [
   'enableMermaid',
   'drawioUrl',
   'embedFrameHosts',
+  'personalSpaces',
 ] as const satisfies readonly (keyof SiteSettings)[]
 
 export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number]
@@ -189,6 +193,7 @@ export const defaultSiteSettings = (): SiteSettings => ({
   enableMermaid: false,
   drawioUrl: '',
   embedFrameHosts: [],
+  personalSpaces: false,
 })
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = defaultSiteSettings()

@@ -1,4 +1,4 @@
-import { type AppError, type Principal, type Result, ok, requirePermission } from '@kawaii-wiki/core'
+import { type AppError, type Principal, type Result, isPersonalPath, ok, requirePermission } from '@kawaii-wiki/core'
 import type { AnalyticsRepository } from '../repositories/analytics.ts'
 import { unrefTimer } from '../utils/timers.ts'
 
@@ -52,6 +52,8 @@ export const createAnalyticsService = (repository: AnalyticsRepository): Analyti
     recordPageView(path, principal) {
       const allowed = requirePermission(principal, 'page:read', { path })
       if (!allowed.ok) return allowed
+      // Views are counted for the site. What somebody reads in their own space is not part of that.
+      if (isPersonalPath(path)) return ok(undefined)
       const recordedAt = Date.now()
       const current = pending.get(path)
       pending.set(path, { views: (current?.views ?? 0) + 1, lastViewedAt: recordedAt })

@@ -87,6 +87,8 @@ Elasticsearch は派生インデックスであり、正本ではありません
 
 OIDCは `OIDC_ENABLED`、`OIDC_PROVIDER_ID`、`OIDC_PROVIDER_LABEL`、`OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET`、`OIDC_REDIRECT_URI`、`OIDC_SCOPES`、`OIDC_ALLOW_REGISTRATION`、`OIDC_EMAIL_DOMAINS`、`OIDC_DEFAULT_ROLE` をサポートします。これらは `OIDC_1_*`、`OIDC_2_*` のように繰り返すか、JSON配列 `KAWAII_WIKI_OIDC_PROVIDERS` を使用してください。
 
+スペースのページを読める人と編集できる人、個人スペースを作れるかどうかは、環境変数ではなく画面で設定します。[スペース](SPACES.ja.md)を参照してください。
+
 ## メール
 
 | 変数 | デフォルト | 用途 |
@@ -122,7 +124,7 @@ Draw.ioのエディターと、ページにフレーム表示できるサイト�
 
 Gitミラーリングは `KAWAII_WIKI_GIT_ENABLED`、`KAWAII_WIKI_GIT_DIR`、`KAWAII_WIKI_GIT_BRANCH`、`KAWAII_WIKI_GIT_REMOTE`、`KAWAII_WIKI_GIT_REMOTE_URL`、`KAWAII_WIKI_GIT_SOURCE_OF_TRUTH`、`KAWAII_WIKI_GIT_AUTHOR_NAME`、`KAWAII_WIKI_GIT_AUTHOR_EMAIL`、`KAWAII_WIKI_GIT_SYNC_INTERVAL_MS` を使用します。デフォルトではGitはコンテンツのミラーです。リモートリポジトリを正本とする場合は `KAWAII_WIKI_GIT_SOURCE_OF_TRUTH=true` を設定してください。この場合、起動時にGitを待機し、追跡されたMarkdownをインポートし、リポジトリに存在しないアクティブなデータベースページを削除します。ただしGitはデータベースのバックアップではありません。
 
-ファイルには下書きを含むすべてのページが入るため、公開リポジトリに置くと下書きも公開されます。まだ公開していないページは、front matterの `status: draft` と `publishAt: <ISO 8601の日時>` で区別します。Gitを正本とする場合、`status` のない新規または変更されたファイルは公開ページとして扱います。それ以外の場合、`status` のないファイルを取り込んでもページの状態は変わりません。
+ファイルには、個人スペースを除くすべてのページが入ります。下書きとメンバーのみのスペースのページも含まれるため、公開リポジトリに置くとそれらも公開されます。まだ公開していないページは、front matterの `status: draft` と `publishAt: <ISO 8601の日時>` で区別します。Gitを正本とする場合、`status` のない新規または変更されたファイルは公開ページとして扱います。それ以外の場合、`status` のないファイルを取り込んでもページの状態は変わりません。
 
 wikiとリモートが同じ箇所を変更していた場合、同期はマージを取り消し、取り込みもpushもせず、対象のファイル名を管理者用Gitパネルに表示します。解決するには、`KAWAII_WIKI_GIT_DIR` で `git pull --no-rebase` を実行し、ファイルを直してコミットしてから、もう一度同期してください。
 

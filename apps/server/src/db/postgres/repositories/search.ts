@@ -9,7 +9,7 @@
  * in `services/search-support.ts` — the same code the SQLite trigram path uses.
  */
 import { and, eq, inArray, notLike } from 'drizzle-orm'
-import { toPlainText } from '@kawaii-wiki/core'
+import { isPersonalPath, toPlainText } from '@kawaii-wiki/core'
 import { containsCjk, parseSearchQuery } from '../../../services/search-query.ts'
 import {
   countSearchCharacters,
@@ -238,7 +238,8 @@ export const createPostgresSearchIndexer = (
     },
 
     async status(): Promise<SearchIndexStatus> {
-      const active = await db.select().from(pages).where(eq(pages.lifecycle, 'active'))
+      // The numbers are for administrators, who do not learn about personal spaces.
+      const active = (await db.select().from(pages).where(eq(pages.lifecycle, 'active'))).filter(({ path }) => !isPersonalPath(path))
       const ids = active.map((page) => page.id)
       const commentsByPage = new Map<string, string[]>()
       const assetsByPage = new Map<string, string[]>()

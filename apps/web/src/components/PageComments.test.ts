@@ -87,7 +87,7 @@ describe('PageComments', () => {
 
   test('offers nothing to somebody who may only read', () => {
     const wrapper = show([comment({ anchor: { ...anchorOn(PAGE, 'First'), state: 'detached' } })], {
-      policy: ref({ mode: 'read-only', visible: true, writable: false, groupKey: null, manageable: false }),
+      policy: ref({ mode: 'read-only', visible: true, writable: false, groupKey: null, manageable: false, archived: false }),
       canChange: () => false,
       canManage: () => false,
     })

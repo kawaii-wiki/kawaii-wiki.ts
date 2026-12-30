@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { can, denies, type Principal, type Role } from '@kawaii-wiki/core'
 import { createDb } from '../db/client.ts'
 import { createSqliteAuthzRepository } from '../db/repositories/authz.ts'
+import { createSqliteSpaceRepository } from '../db/repositories/spaces.ts'
 import { createAuthzService } from './authz.ts'
 import { createServices } from '../db/services.ts'
 
@@ -127,7 +128,7 @@ describe('authz service', () => {
         await Promise.resolve()
         return repository.listPageRules()
       },
-    })
+    }, createSqliteSpaceRepository(db))
 
     expect((await Promise.all(Array.from({ length: 20 }, () => authz.canAnonymous('page:read', 'docs')))).every(Boolean)).toBe(true)
     expect(grantLoads).toBe(1)

@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { downloadBlob } from '@/lib/download'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { ref } from 'vue'
 import { Api, type Page } from '@/lib/api'
+import { downloadBlob } from '@/lib/download'
+import { importCounts, importSummary } from '@/lib/importResults'
 import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
 import FileInput from '@/components/FileInput.vue'
 
 const pagesStore = usePages()
+const spacesStore = useSpaces()
 const { t } = useI18n()
 const path = ref('')
 const content = ref('')
@@ -16,6 +19,7 @@ const labels = ref('')
 const status = ref<Page['status']>('draft')
 const importing = ref(false)
 const loading = ref(false)
+const withPersonalSpaces = ref(false)
 const error = ref<string | null>(null)
 const resultMessage = ref('')
 const installingDocs = ref(false)
@@ -24,7 +28,7 @@ async function exportSite(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const backup = await Api.exportSite()
+    const backup = await Api.exportSite(withPersonalSpaces.value)
     downloadBlob(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }), `kawaii-wiki.ts-backup-${backup.exportedAt.slice(0, 10)}.json`)
   } catch (e) {
     error.value = friendlyError(e)
@@ -37,17 +41,12 @@ async function exportZip(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    downloadBlob(await Api.exportSiteZip(), `kawaii-wiki.ts-${new Date().toISOString().slice(0, 10)}.zip`)
+    downloadBlob(await Api.exportSiteZip(withPersonalSpaces.value), `kawaii-wiki.ts-${new Date().toISOString().slice(0, 10)}.zip`)
   } catch (e) {
     error.value = friendlyError(e)
   } finally {
     loading.value = false
   }
-}
-
-const importCounts = (results: ReadonlyArray<{ ok: boolean }>): { imported: number; total: number; failed: number } => {
-  const failed = results.filter((item) => !item.ok).length
-  return { imported: results.length - failed, total: results.length, failed }
 }
 
 async function importBackup(files: FileList | null): Promise<void> {
@@ -58,22 +57,13 @@ async function importBackup(files: FileList | null): Promise<void> {
   try {
     const manifest = JSON.parse(await file.text()) as Parameters<typeof Api.importSite>[0]
     const result = await Api.importSite(manifest)
-    const { failed, ...counts } = importCounts(result.results)
-    const pagesText = failed ? t('importedPagesPartly', { ...counts, failed }) : t('importedPages', counts)
-    resultMessage.value = result.bases.length ? `${pagesText} ${basesText(result.bases)}` : pagesText
-    await pagesStore.refresh()
+    resultMessage.value = importSummary(result)
+    await Promise.all([pagesStore.refresh(), spacesStore.refresh()])
   } catch (e) {
     error.value = friendlyError(e)
   } finally {
     importing.value = false
   }
-}
-
-function basesText(bases: Awaited<ReturnType<typeof Api.importSite>>['bases']): string {
-  const { imported, total } = importCounts(bases)
-  const sumOf = (key: 'skippedRows' | 'skippedValues'): number => bases.reduce((sum, base) => sum + (base[key] ?? 0), 0)
-  const [rows, values] = [sumOf('skippedRows'), sumOf('skippedValues')]
-  return [t('importedBases', { imported, total }), ...(rows + values ? [t('importedBasesSkipped', { rows, values })] : [])].join(' ')
 }
 
 async function importBulk(files: FileList | null): Promise<void> {
@@ -146,6 +136,11 @@ async function installOfficialDocs(): Promise<void> {
       </section>
       <section class="card p-4">
         <h3 class="font-semibold mb-3">{{ t('siteExport') }}</h3>
+        <label class="flex items-start gap-2 text-sm">
+          <input v-model="withPersonalSpaces" class="mt-1 shrink-0" type="checkbox" aria-describedby="export-personal-hint" />
+          {{ t('exportPersonalSpaces') }}
+        </label>
+        <p id="export-personal-hint" class="mb-4 mt-1 text-sm text-[var(--c-text-muted)]">{{ t('exportPersonalSpacesHint') }}</p>
         <div class="flex flex-wrap gap-2">
           <button class="btn-primary" type="button" :disabled="loading" @click="exportSite">{{ t('downloadJson') }}</button>
           <button class="btn-ghost" type="button" :disabled="loading" @click="exportZip">{{ t('downloadMarkdownZip') }}</button>

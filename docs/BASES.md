@@ -207,6 +207,9 @@ and so on) and `{base: {id, page}, page?: {id, path}, changes}`; `page` is the
 row. Automation rules can start on `base.row.create` and `base.row.update`, and
 their conditions look at the page of the row. An export sends nothing.
 
+A Base in a [personal space](SPACES.md) is in neither of the two. All of its rows
+are in that space, and a page of a personal space is no row of a Base elsewhere.
+
 ## CSV
 
 **Export** saves the rows and properties that a view shows, in its order, as
@@ -248,3 +251,5 @@ working. References to pages follow the pages to another server; people and file
 are kept if they exist there, and the result of the import counts what was left
 out. A Base that is there already is replaced as a whole or not at all. Rows
 that were added to it after the backup was made stay rows.
+
+The [export of one space](SPACES.md) contains the Bases of its pages in the same way.

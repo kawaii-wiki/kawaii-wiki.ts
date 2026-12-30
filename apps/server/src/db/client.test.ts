@@ -32,6 +32,26 @@ describe('createDb', () => {
     sqlite.close()
   })
 
+  test('a database from before spaces gets them at startup, and nobody notices', async () => {
+    const db = createDb(':memory:')
+    const before = createServices(db)
+    const user = await before.users.create({ email: 'editor@example.com', name: 'Editor', password: 'password', role: 'editor' })
+    if (!user.ok) throw new Error(user.error.message)
+    const [editor] = await before.authz.principalsForUsers([user.value], [])
+    await before.pages.create({ path: 'docs/a', title: 'A', content: 'text' }, editor!)
+    await before.pages.create({ path: 'home', title: 'Home', content: 'text' }, editor!)
+    db.$client.exec("DROP TABLE space_members; DROP TABLE spaces; UPDATE pages SET space_key = 'main' WHERE path = 'home';")
+
+    runMigrations(db.$client)
+    const after = createServices(db)
+    const [reader] = await after.authz.principalsForUsers([user.value], [])
+    expect((await after.pageAccess.visible(reader!, await after.pages.list())).map(({ path, spaceKey }) => [path, spaceKey]).sort()).toEqual([['docs/a', 'docs'], ['home', 'home']])
+    expect((await after.spaces.list(reader!)).map(({ key, access, role, createdAt }) => [key, access, role, createdAt]))
+      .toEqual([['docs', 'site', 'editor', null], ['home', 'site', 'editor', null]])
+    expect((await after.pages.update('docs/a', { title: 'B' }, reader!)).ok).toBe(true)
+    db.$client.close()
+  })
+
   test('fails fast for the not-yet-runnable postgres driver', () => {
     expect(() =>
       createDb({ driver: 'postgres', url: 'postgres://localhost/wiki', ssl: false, maxConnections: null }),

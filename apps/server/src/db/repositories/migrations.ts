@@ -195,7 +195,7 @@ export const createSqliteMigrationRepository = (db: DB): MigrationRepository => 
       const uses: PageUse[] = []
       if (db.select({ id: pageComments.id }).from(pageComments).where(eq(pageComments.pageId, pageId)).limit(1).get()) uses.push('comment')
       if (db.select({ id: pageReviews.id }).from(pageReviews).where(eq(pageReviews.pageId, pageId)).limit(1).get()) uses.push('review')
-      if (db.select({ path: pageShares.path }).from(pageShares).where(eq(pageShares.path, path)).limit(1).get()) uses.push('share')
+      if (db.select({ path: pageShares.path }).from(pageShares).where(and(eq(pageShares.path, path), isNull(pageShares.revokedAt))).limit(1).get()) uses.push('share')
       if (db.select({ path: pageRedirects.toPath }).from(pageRedirects).where(eq(pageRedirects.toPath, path)).limit(1).get()) uses.push('redirect')
       if (db.select({ id: bases.id }).from(bases).where(eq(bases.pageId, pageId)).limit(1).get()
         || db.select({ id: baseRows.pageId }).from(baseRows).where(eq(baseRows.pageId, pageId)).limit(1).get()) uses.push('base')

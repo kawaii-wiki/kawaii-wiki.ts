@@ -529,5 +529,5 @@ test('a comment that says nothing about threads works as before', async () => {
   const { comment } = await wiki.must('POST', '/api/page/comments', reader.token, { path: PATH, body: 'Hi @writer' })
   expect(comment).toMatchObject({ path: PATH, body: 'Hi @writer', authorId: reader.id, authorName: 'Rita Reader', mentions: ['writer'], resolvedAt: null })
   const listed = await wiki.must('GET', `/api/page/comments?path=${PATH}`, reader.token)
-  expect(listed.policy).toEqual({ mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: false })
+  expect(listed.policy).toEqual({ mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: false, archived: false })
 })

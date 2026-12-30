@@ -5,7 +5,7 @@ import { threadsOf, type Thread } from '@/lib/commentThreads'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useAuth } from '@/stores/auth'
 
-const NO_POLICY: CommentPolicyView = { mode: 'authenticated', visible: false, writable: false, groupKey: null, manageable: false }
+const NO_POLICY: CommentPolicyView = { mode: 'authenticated', visible: false, writable: false, groupKey: null, manageable: false, archived: false }
 
 /** The comments of a page, for everything on the screen that shows them. */
 export const usePageComments = (path: Readonly<Ref<string>>) => {
@@ -69,9 +69,9 @@ export const usePageComments = (path: Readonly<Ref<string>>) => {
     moveDrafts: (to: string): void => moveDrafts(auth.user?.id ?? null, path.value, to),
     load,
     threads: computed(() => threadsOf(comments.value)),
-    canChange: (comment: PageComment): boolean => !comment.deleted && (auth.isAdmin || isAuthor(comment)),
+    canChange: (comment: PageComment): boolean => !policy.value.archived && !comment.deleted && (auth.isAdmin || isAuthor(comment)),
     /** Resolve, reopen, or attach. */
-    canManage: ({ root }: Thread): boolean => policy.value.manageable || auth.isAdmin || isAuthor(root),
+    canManage: ({ root }: Thread): boolean => !policy.value.archived && (policy.value.manageable || auth.isAdmin || isAuthor(root)),
     add: async (body: string, about: { threadId?: string; anchor?: CommentPlace } = {}) => put(await Api.createComment(path.value, body, about)),
     edit: async (id: string, body: string) => put(await Api.updateComment(id, body)),
     setResolved: async ({ root }: Thread, resolved: boolean) => put(await (resolved ? Api.resolveComment(root.id) : Api.reopenComment(root.id))),

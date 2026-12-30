@@ -199,6 +199,7 @@ const parseStoredValue = (key: SiteSettingKey, value: string): unknown => {
     || key === 'enableMath'
     || key === 'enableEmoji'
     || key === 'enableMermaid'
+    || key === 'personalSpaces'
   ) return value === 'true'
   if (key === 'tokenTtlSeconds') return cleanPositiveInteger(Number(value), 30 * 24 * 60 * 60)
   if (key === 'assetMaxBytes') return cleanPositiveInteger(Number(value), 25 * 1024 * 1024)
@@ -294,6 +295,7 @@ const validatePatch = (
     enableMermaid: patch.enableMermaid ?? current.enableMermaid,
     drawioUrl,
     embedFrameHosts,
+    personalSpaces: patch.personalSpaces ?? current.personalSpaces,
   })
 }
 
@@ -361,6 +363,7 @@ export const createSettingsService = (repository: SettingsRepository, options: S
       { key: 'enableMermaid', value: String(settings.enableMermaid), updatedAt: now },
       { key: 'drawioUrl', value: settings.drawioUrl, updatedAt: now },
       { key: 'embedFrameHosts', value: JSON.stringify(settings.embedFrameHosts), updatedAt: now },
+      { key: 'personalSpaces', value: String(settings.personalSpaces), updatedAt: now },
     ]
   }
 

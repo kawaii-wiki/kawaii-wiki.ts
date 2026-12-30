@@ -58,7 +58,17 @@ export interface AssetRepository {
   listPagesOfAssets(assetIds: readonly string[]): Promise<AssetUse[]>
   insertReferences(pageIds: readonly string[], assetId: string): Promise<void>
   listAffectedPageIds(assetId: string): Promise<string[]>
+  /** The published or draft pages that use this file, and so decide who may open it. */
   listAccessPaths(storageName: string): Promise<string[]>
+  /** The pages that use this asset, also those in the trash and the archived ones. */
+  listUsePaths(assetId: string): Promise<string[]>
+  /**
+   * Everything else that would miss this file: pages that name it in their cover, their comments, a cell or
+   * an older version. The empty path stands for what belongs to the whole site, such as a template.
+   */
+  listMentions(storageName: string): Promise<string[]>
+  /** The pages of a space, whether they are in use, archived or in the trash. */
+  listPageIdsIn(spaceKey: string): Promise<string[]>
   insert(record: AssetRecord): Promise<void>
   update(id: string, changes: Partial<Pick<AssetRecord, 'filename' | 'folder' | 'deletedAt'>>): Promise<void>
   delete(id: string): Promise<void>

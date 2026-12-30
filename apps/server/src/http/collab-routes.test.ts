@@ -72,7 +72,10 @@ const edit = async (app: App, path: string, token: string) => {
   })
   const content = doc.getText('content')
   await eventually(() => doc.getMap('meta').has('room'))
+  let closeCode: number | null = null
+  socket.onclose = ({ code }) => { closeCode = code }
   return {
+    closeCode: () => closeCode,
     text: () => content.toString(),
     type: (text: string) => content.insert(content.length, text),
     meta: (key: string) => doc.getMap('meta').get(key),
@@ -108,4 +111,47 @@ test('editors on two servers share one session, and can save by hand through eit
     return page?.content === 'text 1 2 3' && page.title === 'New title'
   })
   expect([ada.meta('stale'), bob.meta('stale')]).toEqual([undefined, undefined])
+}, 30_000)
+
+test('somebody who leaves a space loses its open pages and events on every server', async () => {
+  open.dir = mkdtempSync(join(tmpdir(), 'collab-routes-'))
+  open.db = createDb(':memory:')
+  const one = startServer()
+  const two = startServer()
+  const account = async (name: string): Promise<{ token: string; user: { id: string } }> =>
+    (await call(one, 'POST', '/api/auth/register', { email: `${name}@example.com`, name, password: 'password' })).json
+  const admin = await account('admin')
+  const ada = await account('ada')
+  const setRole = async (role: string) =>
+    await call(one, 'PUT', '/api/spaces/team/members', { subjectType: 'user', subjectId: ada.user.id, role }, admin.token)
+  await call(one, 'POST', '/api/spaces', { key: 'team', name: 'Team', access: 'members' }, admin.token)
+  await call(one, 'POST', '/api/pages', { path: 'team/a', title: 'A', content: 'text', status: 'verified' }, admin.token)
+  await setRole('editor')
+
+  // Ada is on the other server, where nobody changes the membership.
+  const events: string[] = []
+  const stream = await fetch(new URL('/api/events', two.server!.url), { headers: { authorization: `Bearer ${ada.token}` } })
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
+  void (async () => {
+    for (let part = await reader.read(); !part.done; part = await reader.read()) events.push(part.value)
+  })().catch(() => undefined)
+  const editor = await edit(two, 'team/a', ada.token)
+  expect(editor.text()).toBe('text')
+  await call(one, 'PUT', '/api/page?path=team/a', { description: 'new' }, admin.token)
+  await eventually(() => events.join('').includes('"path":"team/a"'))
+
+  await call(one, 'DELETE', `/api/spaces/team/members?subjectType=user&subjectId=${ada.user.id}`, undefined, admin.token)
+  await eventually(() => editor.closeCode() !== null)
+  await eventually(() => events.join('').includes('access:changed'))
+  events.length = 0
+  await call(one, 'PUT', '/api/page?path=team/a', { description: 'newer' }, admin.token)
+  await call(one, 'POST', '/api/pages', { path: 'docs/a', title: 'A', content: 'text', status: 'verified' }, admin.token)
+  await eventually(() => events.join('').includes('docs/a'))
+  expect(events.join('')).not.toContain('team')
+  await reader.cancel()
+
+  // A viewer of the space reads, but does not edit.
+  await setRole('viewer')
+  expect((await call(two, 'GET', '/api/page?path=team/a', undefined, ada.token)).status).toBe(200)
+  expect((await call(two, 'PUT', '/api/page?path=team/a', { content: 'x' }, ada.token)).status).toBe(403)
 }, 30_000)

@@ -28,6 +28,7 @@ import { createPostgresPageTemplateRepository } from './page-templates.ts'
 import { createPostgresBaseRepository } from './bases.ts'
 import { createPostgresPageReadRepository } from './pages.ts'
 import { createPostgresReviewRepository } from './reviews.ts'
+import { createPostgresSpaceRepository } from './spaces.ts'
 
 /** PostgreSQL composition of the driver-neutral repository surface. */
 export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepositories => ({
@@ -59,4 +60,5 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   pageReads: createPostgresPageReadRepository(db),
   bases: createPostgresBaseRepository(db),
   reviews: createPostgresReviewRepository(db),
+  spaces: createPostgresSpaceRepository(db),
 })

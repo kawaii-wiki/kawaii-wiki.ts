@@ -12,7 +12,7 @@ import type { PageRecord } from '../repositories/pages.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { PageContent, PageDecision, Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
-import { fidelityOf, parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import { fidelityOf, parseJson, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 
 /** How often a page is planned again because someone was faster. */
@@ -82,6 +82,7 @@ export const writtenVersion = (item: MigrationItemRecord, page: PageRecord, cont
 export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
   const { target } = deps
   const work = createItemWork(run, deps)
+  const { pathPrefix } = parseJson<JobOptions>(run.job.options).target
 
   const findWritten = async (item: MigrationItemRecord): Promise<PageRecord | null> =>
     await findWrittenPage(target, item, await planner.contentOf(item))
@@ -158,7 +159,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
       const bytes = await deps.files.getFile(run.job.sourceKey, item.id)
       if (!bytes) return void await work.change(item, { state: 'failed', reason: 'missing-file', message: 'The staged file is gone.' })
       const storageName = item.targetPath ?? target.storageNameFor(item.targetId, filename, mime)
-      const created = await target.createAsset({ id: item.targetId, filename, storageName, folder, mime, bytes }, principal)
+      const created = await target.createAsset({ id: item.targetId, filename, storageName, folder, path: pathPrefix, mime, bytes }, principal)
       if (!created.ok) return void await work.change(item, failureOf(created.error))
       asset = created.value
     }

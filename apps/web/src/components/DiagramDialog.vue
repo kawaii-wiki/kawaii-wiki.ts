@@ -31,7 +31,7 @@ async function keep(png: Blob): Promise<void> {
   try {
     const title = name.value.trim() || heading
     const file = new File([png], diagramFilename(props.request.diagram, title), { type: 'image/png' })
-    const asset = await Api.uploadAsset(file, props.folder)
+    const asset = await Api.uploadAsset(file, props.folder, props.folder)
     props.request.apply(diagramMarkdown({ kind: props.request.diagram, url: asset.url, title }))
   } catch (error) {
     problem.value = t('diagramSaveFailed', { reason: reasonOf(error) })

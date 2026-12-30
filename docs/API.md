@@ -121,6 +121,64 @@ people who approved. After `POST /api/import/site` they appear under `external`
 in `GET /api/page/review` with the address of the wiki they came from. They never
 verify a page, not even on the wiki that they were exported from.
 
+## Spaces
+
+[Spaces](SPACES.md) explains the roles and what applies to personal spaces. The
+key of a space is the first part of the page paths and the `spaceKey` of its
+pages. Every first path part works as a key, also without a space that somebody
+set up.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/spaces` | Spaces that the caller can open, with `limit` and `offset`; `state=deleted` lists deleted ones that the caller can restore |
+| `POST /api/spaces` | `name`; optional `key`, `description`, `icon`, `access` (`site`, `members`), `publicSharing`, `aiPolicy` (`off`, `local`, `any`) |
+| `POST /api/spaces/personal` | The personal space of the caller, created if there is none; optional `name` |
+| `PUT /api/spaces/order` | `keys` in the order of the list; administrators only |
+| `GET`, `PATCH /api/spaces/{key}` | One space; `PATCH` takes the fields of `POST` except `key`, and `ownerId`. Changing `access` to `members` turns `publicSharing` off, unless the same request sets it to `true` |
+| `POST /api/spaces/{key}/archive`, `/unarchive`, `/restore`, `DELETE /api/spaces/{key}` | Change the state |
+| `DELETE /api/spaces/{key}/purge` | Remove a deleted space with its pages for good. A space that is not open to the site takes its files along, and the versions that pages had there before they moved out |
+| `GET`, `PUT`, `DELETE /api/spaces/{key}/members` | `subjectType` (`everyone`, `group`, `user`), `subjectId`, and for `PUT` the `role` (`viewer`, `editor`, `full`) |
+| `GET /api/spaces/{key}/candidates` | People and groups that can become members |
+| `GET /api/spaces/{key}/export` | The space with its pages; `format=zip` for an archive with the files |
+| `POST /api/spaces/{key}/import` | `pages` and `bases` of an export, the pages with their `comments`; optional `conflictPolicy` (`upsert`, `skip`) |
+| `GET /api/admin/personal-spaces` | Personal spaces of deactivated accounts |
+| `POST /api/admin/personal-spaces/{key}/hand-over`, `DELETE /api/admin/personal-spaces/{key}` | Move the pages to `toPath`, or remove the space for good |
+
+`GET /api/spaces` keeps the fields `key`, `pages`, and `updatedAt`, and adds the
+others. `pages` counts the pages that the caller can read, so it can be `0`.
+`role` is the role of the caller, or `null` if only single pages are open to them.
+A space that the caller cannot open answers `404`, like one that does not exist.
+Taking the last person with full access away answers `409`.
+
+`POST /api/page/move` and `POST /api/page/copy` take `subtree: true` to include the
+pages below. The answer then has all of them in `pages`. A move with `subtree` is
+made completely or not at all. `POST /api/page/move/preview` and
+`POST /api/page/copy/preview` take the same body and change nothing. The preview of
+a move names the `pages`, how many `subpages` there are, what stands in the way
+(`conflicts`, `refused`), how many people gain or lose `access`, and the pages whose
+public link ends (`shares`, also for a move within a space) or that stop being rows
+of their Base (`endedRows`). Its `links` name the other pages whose links follow
+(`rewritten`), keep the old path that leads to the new one (`redirected`), or lead
+nowhere (`broken`).
+
+`POST /api/assets` takes the `path` of the page that the file is for. Send it for a
+page in a members-only or personal space: only then does the file belong to that
+space from the start. Without it, a file that no page uses yet belongs to the
+whole site, and uploading it needs `asset:write` on the site. A role in a space is
+not enough. The same goes for `GET /api/redirects` with `page:update`.
+
+`GET /api/export/site` has `spaces` with members and settings, and
+`personalSpaces`, which is `left-out` unless the request has
+`personalSpaces=include`. `POST /api/import/site` takes `spaces` and answers with
+those it restored and the `skippedMembers` it did not find.
+
+The event stream sends `{"type":"access:changed"}` when somebody changed who can
+read or edit what. It does not say what changed; load again what you show.
+
+Webhooks and automation rules get `space.created`, `space.updated`,
+`space.archived`, `space.unarchived`, `space.deleted`, `space.restored`, and
+`space.purged`. They get nothing about personal spaces or the pages in them.
+
 ## Import jobs
 
 Imports that run in the background, with a preview and a rollback, have routes
@@ -141,7 +199,7 @@ comment and the replies to it; replies have no replies of their own.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/page/comments?path=` | All comments, oldest first, and what the caller may do (`policy`) |
+| `GET /api/page/comments?path=` | All comments, oldest first, and what the caller may do (`policy`). In an [archived space](SPACES.md) nobody changes a comment (`archived: true`) |
 | `POST /api/page/comments` | `path`, `body`; optional `threadId` for a reply, or `anchor` for a place |
 | `PUT /api/page/comments/{id}` | `body` |
 | `POST /api/page/comments/{id}/resolve`, `/reopen` | Close a thread, or open it again |

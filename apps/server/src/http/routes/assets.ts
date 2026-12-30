@@ -1,7 +1,6 @@
 import { t } from 'elysia'
 import {
   type Principal,
-  can,
   validationError,
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
@@ -21,6 +20,7 @@ import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { assetSnapshot } from '../representations.ts'
+import { removeFile } from '../asset-files.ts'
 import type { BaseApp } from '../base.ts'
 
 const ASSET_RESPONSE_HEADER_ALLOWLIST = [
@@ -127,7 +127,6 @@ export const createAssetRoutes = ({
         return { folders: unwrap(await services.assets.folders(principal)) }
       })
       .get('/api/assets/trash', async ({ query, services, principal }) => {
-        requireHttpPermission(principal, 'admin:access')
         return pagedAssets(unwrap(await services.assets.trash(principal)), query.limit, query.offset)
       }, { query: t.Object({ limit: t.Optional(t.Numeric()), offset: t.Optional(t.Numeric()) }) })
       .get(
@@ -182,6 +181,7 @@ export const createAssetRoutes = ({
           if (file.size > maxBytes) {
             throw new HttpError(validationError(`Asset must be ${formatBytes(maxBytes)} or smaller`, 'file'))
           }
+          unwrap(await services.assets.folderFor(principal, body))
           const mime = unwrap(await validateAssetUpload(file))
           const id = crypto.randomUUID()
           const storageName = assetStorage.storageNameForUpload(id, file, mime)
@@ -199,6 +199,7 @@ export const createAssetRoutes = ({
             filename: file.name,
             storageName,
             folder: body.folder,
+            path: body.path,
             mime,
             size: file.size,
             authorId: principal?.id ?? null,
@@ -207,6 +208,7 @@ export const createAssetRoutes = ({
             userId: principal?.id ?? null,
             assetId: asset.id,
             filename: asset.filename,
+            folder: asset.folder,
             size: asset.size,
           })
           await publishAutomation({
@@ -220,19 +222,21 @@ export const createAssetRoutes = ({
           body: t.Object({
             file: t.File({ maxSize: ASSET_HARD_MAX_SIZE }),
             folder: t.Optional(t.String()),
+            /** The page that the file is for. Needed in a space that is not open to the site. */
+            path: t.Optional(t.String()),
           }),
         },
       )
       .post(
         '/api/assets/:id/restore',
         async ({ params, services, principal }) => {
-          requireHttpPermission(principal, 'admin:access')
           const asset = unwrap(await services.assets.restore(params.id, principal))
           if (!asset) throw new HttpError(validationError('Asset not found in trash', 'id'))
           audit(logger, 'asset.restore', {
             userId: principal?.id ?? null,
             assetId: asset.id,
             filename: asset.filename,
+            folder: asset.folder,
           })
           await publishAutomation({
             type: 'asset.restored',
@@ -246,16 +250,15 @@ export const createAssetRoutes = ({
       .delete(
         '/api/assets/:id/purge',
         async ({ params, services, principal }) => {
-          requireHttpPermission(principal, 'admin:access')
           const asset = unwrap(await services.assets.findDeletedById(params.id, principal))
           if (!asset) throw new HttpError(validationError('Asset not found in trash', 'id'))
-          await assetStorage.delete(asset.storageName)
-          if (asset.thumbUrl) await assetStorage.delete(thumbnailStorageName(asset.storageName))
+          await removeFile(assetStorage, asset)
           const purged = unwrap(await services.assets.purge(params.id, principal)) ?? asset
           audit(logger, 'asset.purge', {
             userId: principal?.id ?? null,
             assetId: purged.id,
             filename: purged.filename,
+            folder: purged.folder,
           })
           await publishAutomation({
             type: 'asset.purged',
@@ -277,6 +280,7 @@ export const createAssetRoutes = ({
             userId: principal?.id ?? null,
             assetId: removed.id,
             filename: removed.filename,
+            folder: removed.folder,
           })
           await publishAutomation({
             type: 'asset.deleted',
@@ -314,14 +318,16 @@ export const createAssetRoutes = ({
         const storageName = safeAssetRequestPath(params['*'])
         // The bucket also holds what migration jobs have read but not yet published.
         if (!storageName || storageName.startsWith(MIGRATION_OBJECT_PREFIX)) return new Response('Not found', { status: 404 })
-        const stored = await services.assets.stored(storageName)
-        // Those who can bring a file back can still look at it.
-        if (stored?.trashed && !(principal && can(principal, 'admin:access'))) {
+        const stored = await services.assets.stored(principal, storageName)
+        if (stored?.withheld) {
           return new Response('Not found', { status: 404 })
         }
         const accessPaths = await services.assets.accessPaths(storageName)
         const usedBy = (await Promise.all(accessPaths.map((path) => services.pages.findAny(path)))).flatMap((page) => page ?? [])
-        if (usedBy.length > 0 && !(await services.pageAccess.visible(principal, usedBy)).length) {
+        const isHidden = usedBy.length > 0
+          ? !(await services.pageAccess.visible(principal, usedBy)).length
+          : await services.assets.isHidden(principal, storageName)
+        if (isHidden) {
           return new Response('Not found', { status: 404 })
         }
         const thumbnail = query.size === 'thumb'

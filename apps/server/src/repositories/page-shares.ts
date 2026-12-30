@@ -22,4 +22,7 @@ export interface PageShareRepository {
   findActiveForPath(path: string, now: number): Promise<PageShareRecord | undefined>
   insert(share: PageShareRecord): Promise<void>
   revoke(token: string, revokedAt: number): Promise<PageShareRecord | undefined>
+  revokeForPath(path: string, revokedAt: number): Promise<void>
+  /** Whether the page came to its path after this time, as far as its history says. */
+  hasMovedSince(pageId: string, since: number): Promise<boolean>
 }

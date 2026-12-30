@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { MysqlDb } from '../client.ts'
-import { pageShares, pages } from '../schema.ts'
+import { pageRevisions, pageShares, pages } from '../schema.ts'
 import {
   DuplicatePageShareTokenError,
   type PageShareRepository,
@@ -58,5 +58,16 @@ export const createMysqlPageShareRepository = (db: MysqlDb): PageShareRepository
       }
       return share
     })
+  },
+
+  async revokeForPath(path, revokedAt) {
+    await db.update(pageShares).set({ revokedAt }).where(and(eq(pageShares.path, path), isNull(pageShares.revokedAt)))
+  },
+
+  async hasMovedSince(pageId, since) {
+    const found = await db.select({ id: pageRevisions.id }).from(pageRevisions)
+      .where(and(eq(pageRevisions.pageId, pageId), eq(pageRevisions.action, 'moved'), gt(pageRevisions.createdAt, since)))
+      .limit(1)
+    return found.length > 0
   },
 })
