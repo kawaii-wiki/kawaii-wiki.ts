@@ -1,73 +1,141 @@
-import { and, desc, eq, gt, isNull, or } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, gt, isNull, like, or } from 'drizzle-orm'
 import { isUniqueConstraintError } from '../../errors.ts'
 import type { MysqlDb } from '../client.ts'
-import { pageRevisions, pageShares, pages } from '../schema.ts'
+import { pageRevisions, pageShareExclusions, pageShareOptions, pageShares, pages } from '../schema.ts'
 import {
   DuplicatePageShareTokenError,
+  type PageShareRecord,
   type PageShareRepository,
 } from '../../../repositories/page-shares.ts'
 
+type Tx = Parameters<Parameters<MysqlDb['transaction']>[0]>[0]
+
 /** MySQL implementation of the driver-neutral page-share contract. */
-export const createMysqlPageShareRepository = (db: MysqlDb): PageShareRepository => ({
-  async findActivePage(path) {
-    const [row] = await db
-      .select()
-      .from(pages)
-      .where(and(eq(pages.path, path), eq(pages.lifecycle, 'active')))
-      .limit(1)
-    return row
-  },
+export const createMysqlPageShareRepository = (db: MysqlDb): PageShareRepository => {
+  const selectShares = (reader: MysqlDb | Tx) => reader
+    .select({ ...getTableColumns(pageShares), includeSubpages: pageShareOptions.includeSubpages, allowIndexing: pageShareOptions.allowIndexing })
+    .from(pageShares)
+    .leftJoin(pageShareOptions, eq(pageShareOptions.token, pageShares.token))
 
-  async findByToken(token) {
-    const [row] = await db.select().from(pageShares).where(eq(pageShares.token, token)).limit(1)
-    return row
-  },
+  const record = <T extends { includeSubpages: boolean | null; allowIndexing: boolean | null }>(row: T) =>
+    ({ ...row, includeSubpages: Boolean(row.includeSubpages), allowIndexing: Boolean(row.allowIndexing) })
 
-  async findActiveForPath(path, now) {
-    const [row] = await db
-      .select()
-      .from(pageShares)
-      .where(
-        and(
-          eq(pageShares.path, path),
-          isNull(pageShares.revokedAt),
-          or(isNull(pageShares.expiresAt), gt(pageShares.expiresAt, now)),
-        ),
-      )
-      .orderBy(desc(pageShares.createdAt))
-      .limit(1)
-    return row
-  },
+  const isOpen = (now: number) => and(isNull(pageShares.revokedAt), or(isNull(pageShares.expiresAt), gt(pageShares.expiresAt, now)))
 
-  async insert(share) {
-    try {
-      await db.insert(pageShares).values(share)
-    } catch (error) {
-      if (isUniqueConstraintError(error)) throw new DuplicatePageShareTokenError()
-      throw error
-    }
-  },
+  const insertShare = async (tx: Tx, { includeSubpages, allowIndexing, ...share }: PageShareRecord): Promise<void> => {
+    await tx.insert(pageShares).values(share)
+    await tx.insert(pageShareOptions).values({ token: share.token, includeSubpages, allowIndexing })
+  }
 
-  async revoke(token, revokedAt) {
-    return db.transaction(async (tx) => {
-      const [share] = await tx.select().from(pageShares).where(eq(pageShares.token, token)).limit(1)
-      if (!share) return undefined
-      if (share.revokedAt === null) {
+  const findByToken = async (reader: MysqlDb | Tx, token: string): Promise<PageShareRecord | undefined> => {
+    const [row] = await selectShares(reader).where(eq(pageShares.token, token)).limit(1)
+    return row && record(row)
+  }
+
+  const asDuplicate = (error: unknown): unknown => isUniqueConstraintError(error) ? new DuplicatePageShareTokenError() : error
+
+  return {
+    async findActivePage(path) {
+      const [row] = await db.select().from(pages).where(and(eq(pages.path, path), eq(pages.lifecycle, 'active'))).limit(1)
+      return row
+    },
+
+    async findActivePageById(id) {
+      const [row] = await db.select().from(pages).where(and(eq(pages.id, id), eq(pages.lifecycle, 'active'))).limit(1)
+      return row
+    },
+
+    async listActivePagesBelow(path) {
+      // The database compares less exactly than paths do, so what it finds is compared again.
+      const rows = await db.select().from(pages).where(and(like(pages.path, `${path}/%`), eq(pages.lifecycle, 'active')))
+      return rows.filter((page) => page.path.startsWith(`${path}/`))
+    },
+
+    async findByToken(token) {
+      return await findByToken(db, token)
+    },
+
+    async findActiveForPath(path, now) {
+      const [row] = await selectShares(db)
+        .where(and(eq(pageShares.path, path), isOpen(now)))
+        .orderBy(desc(pageShares.createdAt))
+        .limit(1)
+      return row && record(row)
+    },
+
+    async listActive(now) {
+      return (await selectShares(db).where(isOpen(now))).map(record)
+    },
+
+    async insert(share) {
+      try {
+        await db.transaction((tx) => insertShare(tx, share))
+      } catch (error) {
+        throw asDuplicate(error)
+      }
+    },
+
+    async update(token, { expiresAt, includeSubpages, allowIndexing }, forgetExclusions) {
+      return await db.transaction(async (tx) => {
+        const share = await findByToken(tx, token)
+        if (!share) return undefined
+        if (expiresAt !== undefined) await tx.update(pageShares).set({ expiresAt }).where(eq(pageShares.token, token))
+        const options = {
+          includeSubpages: includeSubpages ?? share.includeSubpages,
+          allowIndexing: allowIndexing ?? share.allowIndexing,
+        }
+        await tx.insert(pageShareOptions).values({ token, ...options })
+          .onDuplicateKeyUpdate({ set: options })
+        if (forgetExclusions) await tx.delete(pageShareExclusions).where(eq(pageShareExclusions.token, token))
+        return await findByToken(tx, token)
+      })
+    },
+
+    async replace(token, share, revokedAt) {
+      try {
+        await db.transaction(async (tx) => {
+          await tx.update(pageShares).set({ revokedAt }).where(and(eq(pageShares.token, token), isNull(pageShares.revokedAt)))
+          await insertShare(tx, share)
+          const excluded = await tx.select().from(pageShareExclusions).where(eq(pageShareExclusions.token, token))
+          if (excluded.length) {
+            await tx.insert(pageShareExclusions).values(excluded.map(({ pageId }) => ({ token: share.token, pageId })))
+          }
+        })
+      } catch (error) {
+        throw asDuplicate(error)
+      }
+    },
+
+    async revoke(token, revokedAt) {
+      return await db.transaction(async (tx) => {
+        const share = await findByToken(tx, token)
+        if (!share) return undefined
+        if (share.revokedAt !== null) return share
         await tx.update(pageShares).set({ revokedAt }).where(eq(pageShares.token, token))
         return { ...share, revokedAt }
-      }
-      return share
-    })
-  },
+      })
+    },
 
-  async revokeForPath(path, revokedAt) {
-    await db.update(pageShares).set({ revokedAt }).where(and(eq(pageShares.path, path), isNull(pageShares.revokedAt)))
-  },
+    async revokeForPath(path, revokedAt) {
+      await db.update(pageShares).set({ revokedAt }).where(and(eq(pageShares.path, path), isNull(pageShares.revokedAt)))
+    },
 
-  async hasMovedSince(pageId, since) {
-    const found = await db.select({ id: pageRevisions.id }).from(pageRevisions)
-      .where(and(eq(pageRevisions.pageId, pageId), eq(pageRevisions.action, 'moved'), gt(pageRevisions.createdAt, since)))
-      .limit(1)
-    return found.length > 0
-  },
-})
+    async listExcludedPageIds(token) {
+      const rows = await db.select({ pageId: pageShareExclusions.pageId }).from(pageShareExclusions)
+        .where(eq(pageShareExclusions.token, token))
+      return rows.map(({ pageId }) => pageId)
+    },
+
+    async exclude(exclusions) {
+      if (!exclusions.length) return
+      await db.insert(pageShareExclusions).ignore().values([...exclusions])
+    },
+
+    async hasMovedSince(pageId, since) {
+      const found = await db.select({ id: pageRevisions.id }).from(pageRevisions)
+        .where(and(eq(pageRevisions.pageId, pageId), eq(pageRevisions.action, 'moved'), gt(pageRevisions.createdAt, since)))
+        .limit(1)
+      return found.length > 0
+    },
+  }
+}

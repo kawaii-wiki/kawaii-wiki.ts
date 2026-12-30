@@ -14,10 +14,13 @@ import {
   denies,
   conflict,
   err,
+  isHidden,
   isHiddenBySpace,
   normalizePath,
   ok,
+  parseRestrictionMembers,
   requirePermission,
+  restrictionMapOf,
   validationError,
 } from '@kawaii-wiki/core'
 import {
@@ -27,6 +30,7 @@ import {
   type PageRuleRecord,
   type PermissionGrantRecord,
 } from '../repositories/authz.ts'
+import type { PageRestrictionRepository } from '../repositories/page-restrictions.ts'
 import type { SpaceMemberRecord, SpaceRecord, SpaceRepository } from '../repositories/spaces.ts'
 import type { UserRecord } from '../repositories/users.ts'
 
@@ -70,8 +74,10 @@ export interface AuthzService {
   /** The rules as they are now, for a decision about anonymous readers. */
   policy(): Promise<PermissionPolicy>
   canAnonymous(action: Action, path?: string): Promise<boolean>
-  /** Whether the reader must not learn about anything at this path, see `isHiddenBySpace` in core. */
+  /** Whether the reader must not learn about anything at this path, see `isHidden` in core. */
   hides(principal: Principal | null, path: string): Promise<boolean>
+  /** The same for questions about a space or a folder in it, where restrictions on pages say nothing. */
+  hidesSpace(principal: Principal | null, path: string): Promise<boolean>
   /**
    * Call after a change to somebody's access that this service did not make
    * itself. A quiet one is not announced to anybody.
@@ -190,7 +196,11 @@ export const spaceRulesOf = (
 
 export type AccessSpaces = Pick<SpaceRepository, 'list' | 'listMembers' | 'accessRevision' | 'touchAccess'>
 
-export const createAuthzService = (repository: AuthzRepository, spaces: AccessSpaces): AuthzService => {
+export const createAuthzService = (
+  repository: AuthzRepository,
+  spaces: AccessSpaces,
+  restrictions: Pick<PageRestrictionRepository, 'list'>,
+): AuthzService => {
   let defaultsReady: Promise<void> | null = null
   let loaded: { readonly revision: string | null; readonly policy: Promise<PermissionPolicy> } | null = null
   let revisionLoading: Promise<string | null> | null = null
@@ -225,16 +235,19 @@ export const createAuthzService = (repository: AuthzRepository, spaces: AccessSp
   }
 
   const loadPolicy = async (): Promise<PermissionPolicy> => {
-    const [grantRows, ruleRows, spaceRows, memberRows] = await Promise.all([
+    const [grantRows, ruleRows, spaceRows, memberRows, restrictionRows] = await Promise.all([
       repository.listPermissionGrants(),
       repository.listPageRules(),
       spaces.list(),
       spaces.listMembers(),
+      restrictions.list(),
     ])
     return {
       grants: grantRows.flatMap((row) => toGrant(row) ?? []),
       pageRules: ruleRows.flatMap((row) => toPolicyRule(row) ?? []),
       spaces: spaceRulesOf(spaceRows, memberRows),
+      restrictions: restrictionMapOf(restrictionRows.map(({ path, scope, members }) =>
+        ({ path, scope, members: parseRestrictionMembers(members) }))),
     }
   }
 
@@ -298,7 +311,8 @@ export const createAuthzService = (repository: AuthzRepository, spaces: AccessSp
     },
 
     async systemPrincipal(id) {
-      return { id, role: 'admin', policy: { spaces: (await policy()).spaces } }
+      const { spaces: rules, restrictions: held } = await policy()
+      return { id, role: 'admin', policy: { spaces: rules, restrictions: held } }
     },
 
     async renewed(principal, user) {
@@ -320,6 +334,10 @@ export const createAuthzService = (repository: AuthzRepository, spaces: AccessSp
     },
 
     async hides(principal, path) {
+      return isHidden(principal, path, principal ? principal.policy : await policy())
+    },
+
+    async hidesSpace(principal, path) {
       return isHiddenBySpace(principal, path, principal ? principal.policy : await policy())
     },
 

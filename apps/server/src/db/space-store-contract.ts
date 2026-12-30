@@ -83,11 +83,12 @@ const move = (paths: ReadonlyArray<readonly [string, string]>, ids: Readonly<Rec
   rewrittenPages: [],
   leaveRedirects: true,
   endedRows: [],
+  root: { from: paths[0]![0], to: paths[0]![1] },
 })
 
 export const checkPageTreeWrites = async (pages: PageWriteRepository, shares: PageShareRepository): Promise<void> => {
   const shareAt = async (token: string, path: string): Promise<void> =>
-    await shares.insert({ token, path, createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 })
+    await shares.insert({ token, path, createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1, includeSubpages: false, allowIndexing: false })
   const endOf = async (token: string): Promise<number | null | undefined> => (await shares.findByToken(token))?.revokedAt
   const pathsOf = async (paths: readonly string[]): Promise<Array<string | undefined>> =>
     Promise.all(paths.map(async (path) => (await pages.findByPath(path))?.id))
@@ -176,7 +177,7 @@ export const checkSpaceRemains = async (
   const [secret, other, similar] = [await addVersion(outside, 'か/plan'), await addVersion(outside, 'が/plan'), await addVersion(outside, 'か2/plan')]
   const [reviewed, kept] = [await review(outside, 1, 'か'), await review(outside, 2, 'wide/plan')]
   for (const [token, path] of [['remains-1', 'か/plan'], ['remains-2', 'wide/plan']] as const) {
-    await shares.insert({ token, path, createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 })
+    await shares.insert({ token, path, createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1, includeSubpages: false, allowIndexing: false })
   }
   for (const [fromPath, toPath] of [['か/plan', 'wide/plan'], ['wide/old', 'か/other'], ['が/else', 'wide/plan']] as const) {
     await pages.createRedirect({ fromPath, toPath, createdAt: 1 })

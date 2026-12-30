@@ -15,6 +15,9 @@ import {
   pageReviews,
   pageRevisions,
   pages,
+  pageRestrictions,
+  pageShareExclusions,
+  pageShareOptions,
   pageShares,
   pageMetadataRevisions,
   pageTextAuthors,
@@ -23,6 +26,9 @@ import {
 } from '../schema.ts'
 import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import { deleteReview, deleteRevision } from './revisions.ts'
+import { newRevision } from './spaces.ts'
+import { carriedRestrictions, isAtOrBelow, linkExclusionsFor } from '../../../repositories/page-restrictions.ts'
+import type { MovePagesWrite } from '../../../repositories/pages.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -129,6 +135,56 @@ export const createPostgresPageReadRepository = (db: PostgresDb): PageReadReposi
   },
 })
 
+/** Call before the pages have their new paths. */
+const carryRestrictions = async (tx: PgTx, { root, pages: moves }: MovePagesWrite): Promise<void> => {
+  const restrictions = await tx.select().from(pageRestrictions)
+  if (!restrictions.some(({ path }) => isAtOrBelow(path, root.from))) return
+  // The database compares less exactly than paths do, so what it finds is compared again.
+  const near = `${root.from}%`
+  const movedIds = new Set(moves.map(({ pageId }) => pageId))
+  const leftAt = [
+    ...await tx.select({ pageId: pages.id, path: pages.path }).from(pages).where(like(pages.path, near)),
+    ...await tx.selectDistinct({ pageId: pageRevisions.pageId, path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, near)),
+  ].filter(({ pageId }) => !movedIds.has(pageId)).map(({ path }) => path)
+  const carried = carriedRestrictions(restrictions, root, moves.map(({ oldPath }) => oldPath), leftAt)
+  if (!carried.length) return
+  for (const { restriction, toPath, stays } of carried) {
+    if (stays) await tx.insert(pageRestrictions).values({ ...restriction, id: crypto.randomUUID(), path: toPath })
+    else await tx.update(pageRestrictions).set({ path: toPath }).where(eq(pageRestrictions.id, restriction.id))
+  }
+  await newRevision(tx)
+}
+
+const excludeFromLinks = async (tx: PgTx, { pages: moves }: MovePagesWrite): Promise<void> => {
+  const links = await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares)
+    .innerJoin(pageShareOptions, eq(pageShareOptions.token, pageShares.token))
+    .where(and(isNull(pageShares.revokedAt), eq(pageShareOptions.includeSubpages, true)))
+  const exclusions = linkExclusionsFor(links, moves)
+  if (exclusions.length) await tx.insert(pageShareExclusions).values(exclusions).onConflictDoNothing()
+}
+
+const deleteShares = async (tx: PgTx, tokens: readonly string[]): Promise<void> => {
+  if (!tokens.length) return
+  await tx.delete(pageShares).where(inArray(pageShares.token, [...tokens]))
+  await tx.delete(pageShareOptions).where(inArray(pageShareOptions.token, [...tokens]))
+  await tx.delete(pageShareExclusions).where(inArray(pageShareExclusions.token, [...tokens]))
+}
+
+/** A restriction stays as long as a page, or a version of one, is left where it holds. */
+const dropEmptyRestrictions = async (tx: PgTx, paths: ReadonlySet<string>): Promise<void> => {
+  const empty: string[] = []
+  for (const { id, path } of (await tx.select().from(pageRestrictions)).filter((restriction) => paths.has(restriction.path))) {
+    const left = [
+      ...await tx.select({ path: pages.path }).from(pages).where(like(pages.path, `${path}%`)),
+      ...await tx.selectDistinct({ path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, `${path}%`)),
+    ]
+    if (!left.some((at) => isAtOrBelow(at.path, path))) empty.push(id)
+  }
+  if (!empty.length) return
+  await tx.delete(pageRestrictions).where(inArray(pageRestrictions.id, empty))
+  await newRevision(tx)
+}
+
 /**
  * PostgreSQL implementation of the driver-neutral page-write contract.
  *
@@ -199,8 +255,12 @@ export const createPostgresPageWriteRepository = (
     try {
       const created = await db.transaction(async (tx) => {
         const rows: PageRecord[] = []
-        for (const { page, revision, asRow } of entries) {
+        for (const { page, revision, asRow, restrictions } of entries) {
           await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path))
+          if (restrictions?.length) {
+            await tx.insert(pageRestrictions).values([...restrictions])
+            await newRevision(tx)
+          }
           await tx.insert(pages).values(page)
           await insertRevision(tx, revision)
           if (asRow) await insertBaseRow(tx, asRow)
@@ -247,6 +307,8 @@ export const createPostgresPageWriteRepository = (
     const changedIds = new Set([...movedIds, ...input.rewrittenPages.map(({ pageId }) => pageId)])
     try {
       const changed = await db.transaction(async (tx) => {
+        await carryRestrictions(tx, input)
+        await excludeFromLinks(tx, input)
         for (const { pageId, oldPath, newPath, spaceKey, updatedAt, revision } of input.pages) {
           await insertRevision(tx, revision)
           await tx.update(pages).set({ path: newPath, spaceKey, updatedAt }).where(eq(pages.id, pageId))
@@ -317,7 +379,8 @@ export const createPostgresPageWriteRepository = (
         await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath))
         await tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath))
       }
-      await tx.delete(pageShares).where(eq(pageShares.path, path))
+      await deleteShares(tx, (await tx.select({ token: pageShares.token }).from(pageShares).where(eq(pageShares.path, path))).map(({ token }) => token))
+      await tx.delete(pageShareExclusions).where(eq(pageShareExclusions.pageId, pageId))
       await forgetPageInBases(tx, pageId)
       await tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId))
       await tx.delete(pageComments).where(eq(pageComments.pageId, pageId))
@@ -330,6 +393,7 @@ export const createPostgresPageWriteRepository = (
       await tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId))
       await tx.delete(pageRevisions).where(eq(pageRevisions.pageId, pageId))
       await tx.delete(pages).where(eq(pages.id, pageId))
+      await dropEmptyRestrictions(tx, paths)
       if (externalSearch) await enqueueSearchOutbox(tx, pageId, 'delete')
     })
     if (!externalSearch) await searchIndexer.removePage(pageId)
@@ -347,8 +411,13 @@ export const createPostgresPageWriteRepository = (
       for (const { fromPath, toPath } of await tx.select().from(pageRedirects).where(or(like(pageRedirects.fromPath, near), like(pageRedirects.toPath, near)))) {
         if (isInside(fromPath) || isInside(toPath)) await tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, fromPath))
       }
-      for (const { token, path } of await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near))) {
-        if (isInside(path)) await tx.delete(pageShares).where(eq(pageShares.token, token))
+      await deleteShares(tx, (await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near)))
+        .filter(({ path }) => isInside(path)).map(({ token }) => token))
+      const restrictions = (await tx.select({ id: pageRestrictions.id, path: pageRestrictions.path }).from(pageRestrictions)
+        .where(like(pageRestrictions.path, near))).filter(({ path }) => isInside(path))
+      if (restrictions.length) {
+        await tx.delete(pageRestrictions).where(inArray(pageRestrictions.id, restrictions.map(({ id }) => id)))
+        await newRevision(tx)
       }
       for (const { path } of await tx.select({ path: pageAnalytics.path }).from(pageAnalytics).where(like(pageAnalytics.path, near))) {
         if (isInside(path)) await tx.delete(pageAnalytics).where(eq(pageAnalytics.path, path))

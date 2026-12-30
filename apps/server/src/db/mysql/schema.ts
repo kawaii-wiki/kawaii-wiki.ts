@@ -51,6 +51,7 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  RESTRICTION_SCOPES,
   SPACE_ACCESS_MODES,
   SPACE_ROLES,
   SPACE_STATES,
@@ -575,6 +576,38 @@ export const pageShares = mysqlTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('page_shares_path_idx').on(t.path), index('page_shares_created_by_idx').on(t.createdBy)],
+)
+
+/** Who may open a page, or a page and everything below it. */
+export const pageRestrictions = mysqlTable(
+  'page_restrictions',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    path: exactKey('path').notNull(),
+    scope: varchar('scope', { length: 32, enum: RESTRICTION_SCOPES }).notNull(),
+    /** JSON: the people and groups that get in, each with a role. */
+    members: text('members').notNull(),
+    createdBy: varchar('created_by', { length: 255 }),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('page_restrictions_path_idx').on(t.path)],
+)
+
+/** What a public link does besides opening its page. */
+export const pageShareOptions = mysqlTable('page_share_options', {
+  token: varchar('token', { length: 255 }).primaryKey(),
+  includeSubpages: boolean('include_subpages').notNull(),
+  allowIndexing: boolean('allow_indexing').notNull(),
+})
+
+/** Pages that a public link with subpages does not open, because they moved after it was made. */
+export const pageShareExclusions = mysqlTable(
+  'page_share_exclusions',
+  {
+    token: varchar('token', { length: 255 }).notNull(),
+    pageId: varchar('page_id', { length: 255 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.token, t.pageId] })],
 )
 
 export const pageTemplates = mysqlTable(

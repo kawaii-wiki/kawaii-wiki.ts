@@ -55,6 +55,8 @@ const share = (overrides: Partial<PageShareRecord> = {}): PageShareRecord => ({
   expiresAt: null,
   revokedAt: null,
   createdAt: 20,
+  includeSubpages: false,
+  allowIndexing: false,
   ...overrides,
 })
 

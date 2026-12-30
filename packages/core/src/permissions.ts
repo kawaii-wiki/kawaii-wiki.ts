@@ -6,6 +6,7 @@
  * readable, testable table.
  */
 import { forbidden, type AppError } from './errors.ts'
+import { lowestSpaceRole, restrictionsAt, type RestrictionMap, type RestrictionScope } from './restrictions.ts'
 import { err, ok, type Result } from './result.ts'
 import {
   UNCONFIGURED_SPACE,
@@ -64,6 +65,8 @@ export interface PermissionPolicy {
   readonly pageRules?: readonly PageRule[]
   /** The configured spaces by key. */
   readonly spaces?: ReadonlyMap<string, SpaceRules>
+  /** The restrictions on pages and trees of pages. */
+  readonly restrictions?: RestrictionMap
 }
 
 export interface PermissionResource {
@@ -265,6 +268,39 @@ const heldSpaceRole = (
   return highestSpaceRole(space.members.filter((member) => isMember(principal, member)).map(({ role }) => role))
 }
 
+/** The role that the members of one restriction give somebody, null when they are not one of them. */
+const listedRole = (principal: Principal | null, members: readonly SpaceMember[]): SpaceRole | null =>
+  principal === null
+    ? null
+    : highestSpaceRole(members.filter((member) => isMember(principal, member)).map(({ role }) => role))
+
+/**
+ * The most that restrictions leave somebody at a path: undefined when none holds
+ * them, null when one leaves them out. Whoever manages the space is held by
+ * none, so that nothing gets out of reach of the people who look after it.
+ */
+const restrictionRole = (
+  principal: Principal | null,
+  path: string,
+  space: SpaceRules,
+  policy: PermissionPolicy | undefined,
+): SpaceRole | null | undefined => {
+  const holding = restrictionsAt(path, policy?.restrictions)
+  if (!holding.length || heldSpaceRole(principal, space, policy) === 'full') return undefined
+  const roles = holding.map(({ members }) => listedRole(principal, members))
+  return roles.every((role) => role !== null) ? lowestSpaceRole(roles) : null
+}
+
+const withinRestrictions = (
+  principal: Principal | null,
+  action: Action,
+  path: string,
+  policy: PermissionPolicy | undefined,
+): boolean => {
+  const role = restrictionRole(principal, path, spaceRulesAt(path, policy), policy)
+  return role === undefined || (role !== null && includesAction(SPACE_MATRIX[role], action))
+}
+
 const holdsActionSomewhere = (
   principal: Principal | null,
   action: Action,
@@ -282,10 +318,12 @@ const holdsActionSomewhere = (
  * 1. a limited key does nothing beyond its scopes
  * 2. an archived space can only be read, a deleted one not even that
  * 3. a page rule or grant that denies always wins
- * 4. the role held in the space allows what `SPACE_MATRIX` says
- * 5. in a space for members only, and in a personal space, that is all. A page
+ * 4. a restriction on the page, or on a page above, takes away from everybody
+ *    who does not manage the space what their role in it does not include
+ * 5. the role held in the space allows what `SPACE_MATRIX` says
+ * 6. in a space for members only, and in a personal space, that is all. A page
  *    rule can add something only for those who are in it.
- * 6. elsewhere page rules, grants and the site role decide
+ * 7. elsewhere page rules, grants and the site role decide
  *
  * Without a path the question is whether it is possible anywhere. What concerns
  * the whole site, or has no place, asks `canOnSite` instead.
@@ -305,6 +343,7 @@ export const can = (
   const rule = pageRuleDecision(principal, action, path, policy)
   const decision = rule ?? grantDecision(principal, action, policy)
   if (decision === 'deny') return false
+  if (path && !withinRestrictions(principal, action, path, policy)) return false
   const siteAllows = decision === 'allow' || roleAllows(principal, action)
   if (!space) return siteAllows || holdsActionSomewhere(principal, action, policy)
 
@@ -333,24 +372,101 @@ export const isHiddenBySpace = (
   return isClosed(space) && heldSpaceRole(principal, space, policy) === null
 }
 
+/** Whether a restriction on a page leaves this person out of this path. */
+export const isHiddenByRestriction = (
+  principal: Principal | null,
+  path: string,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => restrictionRole(principal, path, spaceRulesAt(path, policy), policy) === null
+
+/**
+ * Whether somebody must not learn about anything at this path, because its space
+ * or a restriction leaves them out. Questions about a page ask this; questions
+ * about a space itself ask `isHiddenBySpace`.
+ */
+export const isHidden = (
+  principal: Principal | null,
+  path: string,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => isHiddenBySpace(principal, path, policy) || isHiddenByRestriction(principal, path, policy)
+
+/**
+ * Whether somebody may change who can open a path: they can edit it, and every
+ * restriction that holds them there gives them full access. Personal spaces
+ * have no restrictions, because nobody else gets into them.
+ */
+export const canRestrict = (
+  principal: Principal | null,
+  path: string,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => {
+  if (!principal) return false
+  const space = spaceRulesAt(path, policy)
+  if (space.type === 'personal' || !can(principal, 'page:update', { path }, policy)) return false
+  const role = restrictionRole(principal, path, space, policy)
+  return role === undefined || role === 'full'
+}
+
+/** What a decision about somebody and a path rests on, for those who check access. */
+export interface AccessBasis {
+  readonly siteRole: Role
+  readonly space: Pick<SpaceRules, 'type' | 'access' | 'state'>
+  /** The role held in the space itself, from membership or as an administrator of the site. */
+  readonly spaceRole: SpaceRole | null
+  /** The page rules that speak about this person and path, and the grants that deny them something. */
+  readonly pageRules: readonly PageRule[]
+  readonly deniedByGrant: readonly Action[]
+  /** Each restriction that holds at the path, with the role that it gives this person. */
+  readonly restrictions: ReadonlyArray<{ readonly path: string; readonly scope: RestrictionScope; readonly role: SpaceRole | null }>
+  /** Managing the space puts somebody above its restrictions. */
+  readonly passesRestrictions: boolean
+}
+
+export const accessBasis = (
+  principal: Principal,
+  path: string,
+  policy: PermissionPolicy | undefined = principal.policy,
+): AccessBasis => {
+  const rules = spaceRulesAt(path, policy)
+  const spaceRole = heldSpaceRole(principal, rules, policy)
+  return {
+    siteRole: principal.role,
+    space: { type: rules.type, access: rules.access, state: rules.state },
+    spaceRole,
+    pageRules: (policy?.pageRules ?? []).filter((rule) =>
+      subjectMatches(principal, rule.subjectType, rule.subjectId) && ruleSpecificity(rule, path) !== null),
+    deniedByGrant: [...new Set((policy?.grants ?? [])
+      .filter((grant) => grant.effect === 'deny' && subjectMatches(principal, grant.subjectType, grant.subjectId))
+      .map(({ action }) => action))],
+    restrictions: restrictionsAt(path, policy?.restrictions)
+      .map(({ path: at, scope, members }) => ({ path: at, scope, role: listedRole(principal, members) })),
+    passesRestrictions: spaceRole === 'full',
+  }
+}
+
 /** Whether nobody can change anything at this path now, because its space is archived or deleted. */
 export const isReadOnlySpace = (path: string, policy: PermissionPolicy | undefined): boolean =>
   spaceRulesAt(path, policy).state !== 'active'
 
-/** The role somebody has in a space in effect, from membership or the site. Null without access. */
+/**
+ * The role somebody has in a space in effect, from membership or the site. Null
+ * without access. A restriction on a page says nothing about the space.
+ */
 export const spaceRoleAt = (
   principal: Principal | null,
   key: string,
   policy: PermissionPolicy | undefined = principal?.policy,
 ): SpaceRole | null => {
-  if (can(principal, 'space:manage', { path: key }, policy)) return 'full'
-  if (can(principal, 'page:create', { path: key }, policy)) return 'editor'
-  return can(principal, 'page:read', { path: key }, policy) ? 'viewer' : null
+  const ofSpace = policy && { ...policy, restrictions: undefined }
+  if (can(principal, 'space:manage', { path: key }, ofSpace)) return 'full'
+  if (can(principal, 'page:create', { path: key }, ofSpace)) return 'editor'
+  return can(principal, 'page:read', { path: key }, ofSpace) ? 'viewer' : null
 }
 
 /**
- * Whether a rule, a grant, or the limits of a key take this action away. Where only the role does
- * not mention it, this is false. Visitors, for example, may see comments without a grant for them.
+ * Whether a rule, a grant, a restriction, or the limits of a key take this action away. Where only
+ * the role does not mention it, this is false. Visitors, for example, may see comments without a
+ * grant for them.
  */
 export const denies = (
   principal: Principal | null,
@@ -359,7 +475,8 @@ export const denies = (
   policy: PermissionPolicy | undefined = principal?.policy,
 ): boolean => {
   if (!withinLimit(principal, action)) return true
-  return (pageRuleDecision(principal, action, resource.path, policy) ?? grantDecision(principal, action, policy)) === 'deny'
+  if ((pageRuleDecision(principal, action, resource.path, policy) ?? grantDecision(principal, action, policy)) === 'deny') return true
+  return resource.path !== undefined && !withinRestrictions(principal, action, resource.path, policy)
 }
 
 export const requirePermission = (

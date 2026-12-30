@@ -32,7 +32,7 @@ import {
   can,
   canOnSite,
   isClosedSpace,
-  isHiddenBySpace,
+  isHidden,
   isPersonalPath,
   isPersonalSpaceKey,
   isReadOnlySpace,
@@ -60,6 +60,7 @@ import {
   type PageRevisionWithAuthorRecord,
   type PageWriteRepository,
 } from '../repositories/pages.ts'
+import { restrictionRecord, restrictionsNeededAt, type PageRestrictionRecord } from '../repositories/page-restrictions.ts'
 import type { BaseRowEntry, BaseRowWrite } from '../repositories/bases.ts'
 import { isPublished } from './page-access.ts'
 
@@ -257,7 +258,8 @@ export interface PageService {
   graph(): Promise<PageGraph>
   backlinks(path: string): Promise<PageBacklink[]>
   labels(): Promise<LabelCount[]>
-  brokenLinks(): Promise<BrokenLink[]>
+  /** `unwritten` are paths that count as having no page, for a reader who must not learn that there is one. */
+  brokenLinks(unwritten?: ReadonlySet<string>): Promise<BrokenLink[]>
   /** `include` decides per change, given the current state of its page, so that a full page of results comes back. */
   recentChanges(
     limit?: number,
@@ -325,7 +327,7 @@ export interface PageServiceOptions {
   readonly defaultLocale?: () => string
   /** Whether a reader must not learn about a path. Defaults to the principal's own rules. */
   readonly hides?: (principal: Principal | null, path: string) => Promise<boolean>
-  /** The spaces, for what a move may write into other pages. Defaults to the principal's own rules. */
+  /** The rules as they are now, for what a move or copy may write and restrict. Defaults to the principal's own. */
   readonly policy?: () => Promise<PermissionPolicy>
   /** The rows that a move takes away from their Base, see `rowsPartedBy`. */
   readonly partedRows?: (moves: readonly PageMove[]) => Promise<readonly BaseRowEntry[]>
@@ -353,7 +355,7 @@ export const createPageService = (
 ): PageService => {
   const renderPageMarkdown = options.renderMarkdown ?? renderMarkdown
   const defaultLocale = options.defaultLocale ?? (() => 'und')
-  const hides = options.hides ?? (async (principal: Principal | null, path: string) => isHiddenBySpace(principal, path))
+  const hides = options.hides ?? (async (principal: Principal | null, path: string) => isHidden(principal, path))
   let derivedVersion = 0
   const touchDerived = (): void => { derivedVersion += 1 }
 
@@ -577,6 +579,30 @@ export const createPageService = (
     locale: source.locale,
   })
 
+  /**
+   * A copy is restricted like what it is a copy of, so that nothing becomes readable by being copied.
+   * Whoever makes it can look after it.
+   */
+  const restrictionsForCopy = async (
+    root: { readonly from: string; readonly to: string },
+    pages: ReadonlyArray<{ readonly from: string; readonly to: string }>,
+    principal: Principal | null,
+  ): Promise<PageRestrictionRecord[]> => {
+    const policy = await options.policy?.() ?? principal?.policy
+    const now = Date.now()
+    // An API key is not a person, whom a restriction could name.
+    const copier = principal && !principal.id.startsWith('api-key:') ? principal.id : null
+    return restrictionsNeededAt(policy?.restrictions, root, pages).map((restriction) => restrictionRecord(copier
+      ? {
+          ...restriction,
+          members: [
+            ...restriction.members.filter(({ subjectType, subjectId }) => subjectType !== 'user' || subjectId !== copier),
+            { subjectType: 'user', subjectId: copier, role: 'full' },
+          ],
+        }
+      : restriction, principal?.id ?? null, now))
+  }
+
   /** The pages that go along, each with its new path. What this person cannot see stays out of it without a word. */
   const treeFor = async (
     from: string,
@@ -720,6 +746,7 @@ export const createPageService = (
         }),
         leaveRedirects: !(crossesSpaces && isPersonalSpaceKey(spaceKeyOf(to))),
         endedRows: parted.map(({ id }) => id),
+        root: { from, to },
       })
     } catch (error) {
       if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${to}"`))
@@ -800,9 +827,9 @@ export const createPageService = (
         .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
     },
 
-    async brokenLinks() {
+    async brokenLinks(unwritten) {
       const allPages = await derivedPages()
-      const existing = new Set(allPages.map((page) => page.path))
+      const existing = new Set(allPages.map((page) => page.path).filter((path) => !unwritten?.has(path)))
       const out: BrokenLink[] = []
       const seen = new Set<string>()
       for (const page of allPages) {
@@ -943,7 +970,21 @@ export const createPageService = (
       const readable = await requirePagePermission(principal, 'page:read', source.path, fromPath)
       if (!readable.ok) return readable
       if (!canView(principal, source)) return err(notFound(`No page at "${fromPath}"`))
-      return await this.create(copyOf(source, newPath, principal, keepStatus), principal)
+      const candidate = await candidateFor(copyOf(source, newPath, principal, keepStatus), principal)
+      if (!candidate.ok) return candidate
+      const root = { from: source.path, to: candidate.value.path }
+      try {
+        const [page] = await pageWrites.createAll([{
+          page: candidate.value,
+          revision: revisionFor(candidate.value, principal, 'created', candidate.value.createdAt),
+          restrictions: await restrictionsForCopy(root, [root], principal),
+        }])
+        touchDerived()
+        return page ? ok(page) : err(notFound('Page disappeared while it was being created'))
+      } catch (error) {
+        if (error instanceof DuplicatePagePathError) return err(conflict(`A page already exists at "${candidate.value.path}"`))
+        throw error
+      }
     },
 
     planCopy,
@@ -965,6 +1006,13 @@ export const createPageService = (
         if (!candidate.ok) return candidate
         entries.push({ page: candidate.value, revision: revisionFor(candidate.value, principal, 'created', candidate.value.createdAt) })
       }
+      // All of them with the first page, so that no copy is ever open.
+      const restrictions = await restrictionsForCopy(
+        { from, to },
+        pages.map((copy) => ({ from: copy.page.path, to: copy.newPath })),
+        principal,
+      )
+      if (entries[0]) entries[0] = { ...entries[0], restrictions }
       try {
         const copies = await pageWrites.createAll(entries)
         touchDerived()

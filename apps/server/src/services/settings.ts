@@ -171,6 +171,7 @@ const parseStoredValue = (key: SiteSettingKey, value: string): unknown => {
     || key === 'enableEmoji'
     || key === 'enableMermaid'
     || key === 'personalSpaces'
+    || key === 'publicSharing'
   ) return value === 'true'
   if (key === 'tokenTtlSeconds') return cleanPositiveInteger(Number(value), 30 * 24 * 60 * 60)
   if (key === 'assetMaxBytes') return cleanPositiveInteger(Number(value), 25 * 1024 * 1024)
@@ -256,6 +257,7 @@ const validatePatch = (
     enableEmoji: patch.enableEmoji ?? current.enableEmoji,
     enableMermaid: patch.enableMermaid ?? current.enableMermaid,
     personalSpaces: patch.personalSpaces ?? current.personalSpaces,
+    publicSharing: patch.publicSharing ?? current.publicSharing,
   })
 }
 
@@ -322,6 +324,7 @@ export const createSettingsService = (repository: SettingsRepository, options: S
       { key: 'enableEmoji', value: String(settings.enableEmoji), updatedAt: now },
       { key: 'enableMermaid', value: String(settings.enableMermaid), updatedAt: now },
       { key: 'personalSpaces', value: String(settings.personalSpaces), updatedAt: now },
+      { key: 'publicSharing', value: String(settings.publicSharing), updatedAt: now },
     ]
   }
 

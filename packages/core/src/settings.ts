@@ -65,6 +65,8 @@ export interface SiteSettings {
   readonly enableMermaid: boolean
   /** Whether people who can create pages can have a space that only they can see. */
   readonly personalSpaces: boolean
+  /** Whether pages can have public links. While it is off, the links that exist do not work. */
+  readonly publicSharing: boolean
 }
 
 export interface PublicSettings extends SiteSettings {
@@ -102,6 +104,7 @@ export interface SettingsPatch {
   readonly enableEmoji?: boolean
   readonly enableMermaid?: boolean
   readonly personalSpaces?: boolean
+  readonly publicSharing?: boolean
 }
 
 export const BUILT_IN_NAV_KEYS: readonly BuiltInNavKey[] = [
@@ -144,6 +147,7 @@ export const SITE_SETTING_KEYS = [
   'enableEmoji',
   'enableMermaid',
   'personalSpaces',
+  'publicSharing',
 ] as const satisfies readonly (keyof SiteSettings)[]
 
 export type SiteSettingKey = (typeof SITE_SETTING_KEYS)[number]
@@ -184,6 +188,7 @@ export const defaultSiteSettings = (): SiteSettings => ({
   enableEmoji: true,
   enableMermaid: false,
   personalSpaces: false,
+  publicSharing: true,
 })
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = defaultSiteSettings()

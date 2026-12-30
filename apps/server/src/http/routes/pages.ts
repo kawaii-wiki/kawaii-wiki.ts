@@ -2,7 +2,7 @@ import { t } from 'elysia'
 import { createHash } from 'node:crypto'
 import {
   can,
-  isHiddenBySpace,
+  isHidden,
   notFound,
   parseJsonStringArray,
   type Principal,
@@ -13,6 +13,7 @@ import { isUserActive } from '../../services/users.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
+import type { RequestIpServer } from '../rate-limit.ts'
 import {
   removedPagePayload,
   runPageWrite,
@@ -52,7 +53,30 @@ const madeInSight = (services: Services, principal: Principal | null) =>
 const shareTokenAuditId = (token: string): string =>
   createHash('sha256').update(token).digest('hex').slice(0, 12)
 
+/** Pages that a link to them must not give away: to this reader, such a link leads nowhere. */
+const hiddenPaths = async (services: Services, principal: Principal | null): Promise<Set<string>> => {
+  const policy = principal?.policy ?? await services.authz.policy()
+  return new Set((await services.pages.list()).map(({ path }) => path).filter((path) => isHidden(principal, path, policy)))
+}
+
+const restrictionBody = {
+  path: t.String(),
+  scope: t.Union([t.Literal('page'), t.Literal('subtree')]),
+  members: t.Array(t.Object({
+    subjectType: t.Union([t.Literal('user'), t.Literal('group'), t.Literal('everyone')]),
+    subjectId: t.Optional(t.Union([t.String(), t.Null()])),
+    role: t.Union([t.Literal('viewer'), t.Literal('editor'), t.Literal('full')]),
+  }), { maxItems: 200 }),
+}
+
 export interface PageRoutesContext {
+  /** Public links have their own limits, for those who read through one and those who change them. */
+  readonly enforceShareLimit: (
+    kind: 'read' | 'write',
+    request: Request,
+    server: RequestIpServer | null | undefined,
+    principal: Principal | null,
+  ) => void
   readonly logger: StructuredLogger
   readonly commands: PageCommands
   readonly pageWriteEffects: (input: PageWriteEffectsInput) => Promise<void>
@@ -62,6 +86,7 @@ export const createPageRoutes = ({
   logger,
   commands,
   pageWriteEffects,
+  enforceShareLimit,
 }: PageRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/pages', async ({ query, services, principal }) => {
@@ -113,7 +138,7 @@ export const createPageRoutes = ({
       // Which pages of a space somebody marked is for the people of that space.
       const profile = {
         ...known,
-        profileFavoritePages: known.profileFavoritePages.filter((path) => byPath.has(path) || !isHiddenBySpace(principal, path, spacePolicy)),
+        profileFavoritePages: known.profileFavoritePages.filter((path) => byPath.has(path) || !isHidden(principal, path, spacePolicy)),
       }
       const favoritePages = profile.profileFavoritePages.flatMap((path) => {
         const page = byPath.get(path)
@@ -141,11 +166,18 @@ export const createPageRoutes = ({
     .get('/api/graph', async ({ services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
       const visible = await visiblePaths(services, principal)
+      const hidden = await hiddenPaths(services, principal)
       const graph = await services.pages.graph()
-      const kindByPath = new Map(graph.nodes.map((node) => [node.path, node.kind]))
+      // A page that is hidden from this reader looks like one that nobody has written yet.
+      const nodes = graph.nodes.map((node) => hidden.has(node.path)
+        ? { path: node.path, title: node.path.split('/').at(-1) ?? node.path, kind: 'missing' as const }
+        : node)
+      const kindByPath = new Map(nodes.map((node) => [node.path, node.kind]))
+      const edges = graph.edges.filter((edge) => visible.has(edge.source) && (kindByPath.get(edge.target) === 'missing' || visible.has(edge.target)))
+      const linked = new Set(edges.map((edge) => edge.target))
       return {
-        nodes: graph.nodes.filter((node) => visible.has(node.path) || (node.kind === 'missing' && graph.edges.some((edge) => edge.target === node.path && visible.has(edge.source)))),
-        edges: graph.edges.filter((edge) => visible.has(edge.source) && (kindByPath.get(edge.target) === 'missing' || visible.has(edge.target))),
+        nodes: nodes.filter((node) => visible.has(node.path) || (node.kind === 'missing' && linked.has(node.path))),
+        edges,
       }
     })
     .get('/api/events/index', async ({ services, principal }) => {
@@ -164,7 +196,7 @@ export const createPageRoutes = ({
     .get('/api/links/broken', async ({ services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
       const readable = await visiblePaths(services, principal)
-      return { links: (await services.pages.brokenLinks()).filter((link) => readable.has(link.path)) }
+      return { links: (await services.pages.brokenLinks(await hiddenPaths(services, principal))).filter((link) => readable.has(link.path)) }
     })
     .get('/api/changes', async ({ query, services, principal }) => {
       unwrap(await services.pageAccess.requireRead(principal))
@@ -269,15 +301,72 @@ export const createPageRoutes = ({
       { query: t.Object({ path: t.String() }) },
     )
     .get(
+      '/api/page/access',
+      async ({ query, services, principal }) => ({ access: unwrap(await services.restrictions.view(principal, query.path)) }),
+      { query: t.Object({ path: t.String() }) },
+    )
+    .put(
+      '/api/page/access',
+      async ({ body, services, principal }) => {
+        const access = unwrap(await services.restrictions.set(principal, body.path, body, body.confirm))
+        audit(logger, 'page.restriction.set', {
+          userId: principal?.id ?? null,
+          path: access.path,
+          scope: body.scope,
+          members: body.members.map(({ subjectType, subjectId, role }) => `${subjectType}:${subjectId ?? ''}:${role}`),
+        })
+        return { access }
+      },
+      { body: t.Object({ ...restrictionBody, confirm: t.Optional(t.Boolean()) }) },
+    )
+    .delete(
+      '/api/page/access',
+      async ({ query, services, principal }) => {
+        const access = unwrap(await services.restrictions.remove(principal, query.path, query.confirm === 'true'))
+        audit(logger, 'page.restriction.remove', { userId: principal?.id ?? null, path: access.path })
+        return { access }
+      },
+      { query: t.Object({ path: t.String(), confirm: t.Optional(t.String()) }) },
+    )
+    .post(
+      '/api/page/access/preview',
+      async ({ body, services, principal }) => {
+        // Without members the question is what taking the restriction away would do.
+        const input = body.members && body.scope ? { scope: body.scope, members: body.members } : null
+        return { impact: unwrap(await services.restrictions.preview(principal, body.path, input)) }
+      },
+      {
+        body: t.Object({
+          path: restrictionBody.path,
+          scope: t.Optional(restrictionBody.scope),
+          members: t.Optional(restrictionBody.members),
+        }),
+      },
+    )
+    .get(
+      '/api/page/access/candidates',
+      async ({ query, services, principal }) => ({ subjects: unwrap(await services.restrictions.candidates(principal, query.path)) }),
+      { query: t.Object({ path: t.String() }) },
+    )
+    .get(
+      '/api/page/access/explain',
+      async ({ query, services, principal }) => ({
+        check: unwrap(await services.restrictions.explain(principal, query.path, query.userId || null)),
+      }),
+      { query: t.Object({ path: t.String(), userId: t.Optional(t.String()) }) },
+    )
+    .get(
       '/api/page/share',
       async ({ query, services, principal }) => ({
         share: unwrap(await services.shares.activeForPath(query.path, principal)),
+        openedBy: unwrap(await services.shares.openedBy(query.path, principal)),
       }),
       { query: t.Object({ path: t.String() }) },
     )
     .post(
       '/api/page/share',
-      async ({ body, services, principal }) => {
+      async ({ body, services, principal, request, server }) => {
+        enforceShareLimit('write', request, server, principal)
         const share = unwrap(await services.shares.create(body, principal))
         audit(logger, 'page.share.create', { userId: principal?.id ?? null, path: share.path, shareId: shareTokenAuditId(share.token) })
         return { share }
@@ -286,8 +375,42 @@ export const createPageRoutes = ({
         body: t.Object({
           path: t.String(),
           expiresAt: t.Optional(t.Union([t.Number(), t.Null()])),
+          includeSubpages: t.Optional(t.Boolean()),
+          allowIndexing: t.Optional(t.Boolean()),
         }),
       },
+    )
+    .patch(
+      '/api/page/share/:token',
+      async ({ params, body, services, principal, request, server }) => {
+        enforceShareLimit('write', request, server, principal)
+        const share = unwrap(await services.shares.update(params.token, body, principal))
+        audit(logger, 'page.share.update', { userId: principal?.id ?? null, path: share.path, shareId: shareTokenAuditId(share.token), ...body })
+        return { share }
+      },
+      {
+        params: t.Object({ token: t.String({ minLength: 16 }) }),
+        body: t.Object({
+          expiresAt: t.Optional(t.Union([t.Number(), t.Null()])),
+          includeSubpages: t.Optional(t.Boolean()),
+          allowIndexing: t.Optional(t.Boolean()),
+        }),
+      },
+    )
+    .post(
+      '/api/page/share/:token/rotate',
+      async ({ params, services, principal, request, server }) => {
+        enforceShareLimit('write', request, server, principal)
+        const share = unwrap(await services.shares.rotate(params.token, principal))
+        audit(logger, 'page.share.rotate', {
+          userId: principal?.id ?? null,
+          path: share.path,
+          shareId: shareTokenAuditId(share.token),
+          replaced: shareTokenAuditId(params.token),
+        })
+        return { share }
+      },
+      { params: t.Object({ token: t.String({ minLength: 16 }) }) },
     )
     .delete(
       '/api/page/share/:token',
@@ -300,8 +423,22 @@ export const createPageRoutes = ({
     )
     .get(
       '/api/shared/:token',
-      async ({ params, services }) => unwrap(await services.shares.resolve(params.token)),
+      async ({ params, services, request, server, set }) => {
+        enforceShareLimit('read', request, server, null)
+        // What a link opens can change at any time.
+        set.headers['cache-control'] = 'private, no-store'
+        return unwrap(await services.shares.resolve(params.token))
+      },
       { params: t.Object({ token: t.String({ minLength: 16 }) }) },
+    )
+    .get(
+      '/api/shared/:token/pages/:id',
+      async ({ params, services, request, server, set }) => {
+        enforceShareLimit('read', request, server, null)
+        set.headers['cache-control'] = 'private, no-store'
+        return unwrap(await services.shares.resolve(params.token, params.id))
+      },
+      { params: t.Object({ token: t.String({ minLength: 16 }), id: t.String() }) },
     )
     .get(
       '/api/page/backlinks',

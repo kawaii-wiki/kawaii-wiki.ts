@@ -1,4 +1,5 @@
 import type { BaseRowWrite } from './bases.ts'
+import type { PageRestrictionRecord } from './page-restrictions.ts'
 import type { PAGE_REVISION_ACTIONS } from '../db/schema-enums.ts'
 
 export type PageLifecycle = 'active' | 'archived' | 'deleted'
@@ -102,6 +103,8 @@ export interface NewPageWrite {
   readonly page: PageRecord
   readonly revision: PageRevisionRecord
   readonly asRow?: BaseRowWrite
+  /** Restrictions that hold from the first moment, for a copy of a restricted page. */
+  readonly restrictions?: readonly PageRestrictionRecord[]
 }
 
 export interface ExistingPageWrite {
@@ -144,8 +147,14 @@ export interface MovedPageWrite {
   readonly revision: PageRevisionRecord
 }
 
-/** Public links to the old and the new paths end: a link is for the page that was at its path then. */
+/**
+ * Public links to the old and the new paths end: a link is for the page that was at its path then. A
+ * link with subpages above them leaves the moved pages out from now on. Restrictions below `root.from`
+ * go along with their pages, see `carriedRestrictions`.
+ */
 export interface MovePagesWrite {
+  /** The path that moves and where it goes. Every moved page is at or below it. */
+  readonly root: { readonly from: string; readonly to: string }
   /** In an order in which every new path is free when its turn comes. */
   readonly pages: readonly MovedPageWrite[]
   readonly rewrittenPages: readonly RewrittenPageWrite[]

@@ -272,6 +272,7 @@ export const createAdminRoutes = ({
           enableEmoji: t.Optional(t.Boolean()),
           enableMermaid: t.Optional(t.Boolean()),
           personalSpaces: t.Optional(t.Boolean()),
+          publicSharing: t.Optional(t.Boolean()),
         }),
       },
     )

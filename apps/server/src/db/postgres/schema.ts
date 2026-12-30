@@ -42,6 +42,7 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  RESTRICTION_SCOPES,
   SPACE_ACCESS_MODES,
   SPACE_ROLES,
   SPACE_STATES,
@@ -561,6 +562,38 @@ export const pageShares = pgTable(
     createdAt: millis('created_at').notNull(),
   },
   (t) => [index('page_shares_path_idx').on(t.path), index('page_shares_created_by_idx').on(t.createdBy)],
+)
+
+/** Who may open a page, or a page and everything below it. */
+export const pageRestrictions = pgTable(
+  'page_restrictions',
+  {
+    id: text('id').primaryKey(),
+    path: text('path').notNull(),
+    scope: text('scope', { enum: RESTRICTION_SCOPES }).notNull(),
+    /** JSON: the people and groups that get in, each with a role. */
+    members: text('members').notNull(),
+    createdBy: text('created_by'),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [index('page_restrictions_path_idx').on(t.path)],
+)
+
+/** What a public link does besides opening its page. */
+export const pageShareOptions = pgTable('page_share_options', {
+  token: text('token').primaryKey(),
+  includeSubpages: boolean('include_subpages').notNull(),
+  allowIndexing: boolean('allow_indexing').notNull(),
+})
+
+/** Pages that a public link with subpages does not open, because they moved after it was made. */
+export const pageShareExclusions = pgTable(
+  'page_share_exclusions',
+  {
+    token: text('token').notNull(),
+    pageId: text('page_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.token, t.pageId] })],
 )
 
 export const pageTemplates = pgTable(

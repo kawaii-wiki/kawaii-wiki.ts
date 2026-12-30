@@ -13,6 +13,9 @@ import {
   pageReviews,
   pageRevisions,
   pages,
+  pageRestrictions,
+  pageShareExclusions,
+  pageShareOptions,
   pageShares,
   pageMetadataRevisions,
   pageTextAuthors,
@@ -23,6 +26,9 @@ import { isUniqueConstraintError } from '../errors.ts'
 import type { SearchIndexer } from '../../services/search.ts'
 import { endBaseRow, forgetPageInBases, insertBaseRow, touchBaseRow } from './bases.ts'
 import { deleteReview, deleteRevision } from './revisions.ts'
+import { newRevision } from './spaces.ts'
+import { carriedRestrictions, isAtOrBelow, linkExclusionsFor } from '../../repositories/page-restrictions.ts'
+import type { MovePagesWrite } from '../../repositories/pages.ts'
 import {
   DuplicatePagePathError,
   StalePageWriteError,
@@ -119,6 +125,54 @@ const enqueueSearchOutbox = (
   tx.insert(searchOutbox).values({ pageId, operation, enqueuedAt: now, attempts: 0, nextAttemptAt: now, lastError: null }).run()
 }
 
+type Tx = Parameters<Parameters<DB['transaction']>[0]>[0]
+
+/** Call before the pages have their new paths. */
+const carryRestrictions = (tx: Tx, { root, pages: moves }: MovePagesWrite): void => {
+  const restrictions = tx.select().from(pageRestrictions).all()
+  if (!restrictions.some(({ path }) => isAtOrBelow(path, root.from))) return
+  // The database compares less exactly than paths do, so what it finds is compared again.
+  const near = `${root.from}%`
+  const movedIds = new Set(moves.map(({ pageId }) => pageId))
+  const leftAt = [
+    ...tx.select({ pageId: pages.id, path: pages.path }).from(pages).where(like(pages.path, near)).all(),
+    ...tx.selectDistinct({ pageId: pageRevisions.pageId, path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, near)).all(),
+  ].filter(({ pageId }) => !movedIds.has(pageId)).map(({ path }) => path)
+  const carried = carriedRestrictions(restrictions, root, moves.map(({ oldPath }) => oldPath), leftAt)
+  if (!carried.length) return
+  for (const { restriction, toPath, stays } of carried) {
+    if (stays) tx.insert(pageRestrictions).values({ ...restriction, id: crypto.randomUUID(), path: toPath }).run()
+    else tx.update(pageRestrictions).set({ path: toPath }).where(eq(pageRestrictions.id, restriction.id)).run()
+  }
+  newRevision(tx)
+}
+
+const excludeFromLinks = (tx: Tx, { pages: moves }: MovePagesWrite): void => {
+  const links = tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares)
+    .innerJoin(pageShareOptions, eq(pageShareOptions.token, pageShares.token))
+    .where(and(isNull(pageShares.revokedAt), eq(pageShareOptions.includeSubpages, true))).all()
+  const exclusions = linkExclusionsFor(links, moves)
+  if (exclusions.length) tx.insert(pageShareExclusions).values(exclusions).onConflictDoNothing().run()
+}
+
+const deleteShares = (tx: Tx, tokens: readonly string[]): void => {
+  if (!tokens.length) return
+  tx.delete(pageShares).where(inArray(pageShares.token, [...tokens])).run()
+  tx.delete(pageShareOptions).where(inArray(pageShareOptions.token, [...tokens])).run()
+  tx.delete(pageShareExclusions).where(inArray(pageShareExclusions.token, [...tokens])).run()
+}
+
+/** A restriction stays as long as a page, or a version of one, is left where it holds. */
+const dropEmptyRestrictions = (tx: Tx, paths: ReadonlySet<string>): void => {
+  const empty = tx.select().from(pageRestrictions).all().filter(({ path }) => paths.has(path)).filter(({ path }) => ![
+    ...tx.select({ path: pages.path }).from(pages).where(like(pages.path, `${path}%`)).all(),
+    ...tx.selectDistinct({ path: pageRevisions.path }).from(pageRevisions).where(like(pageRevisions.path, `${path}%`)).all(),
+  ].some((left) => isAtOrBelow(left.path, path)))
+  if (!empty.length) return
+  tx.delete(pageRestrictions).where(inArray(pageRestrictions.id, empty.map(({ id }) => id))).run()
+  newRevision(tx)
+}
+
 export const createSqlitePageWriteRepository = (
   db: DB,
   searchIndexer: SearchIndexer,
@@ -170,8 +224,12 @@ export const createSqlitePageWriteRepository = (
   },
   async createAll(entries) {
     try {
-      const created = db.transaction((tx) => entries.flatMap(({ page, revision, asRow }) => {
+      const created = db.transaction((tx) => entries.flatMap(({ page, revision, asRow, restrictions }) => {
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, page.path)).run()
+        if (restrictions?.length) {
+          tx.insert(pageRestrictions).values([...restrictions]).run()
+          newRevision(tx)
+        }
         tx.insert(pages).values(page).run()
         insertRevision(tx, revision)
         if (asRow) insertBaseRow(tx, asRow)
@@ -221,6 +279,8 @@ export const createSqlitePageWriteRepository = (
     const changedIds = new Set([...movedIds, ...input.rewrittenPages.map(({ pageId }) => pageId)])
     try {
       const changed = db.transaction((tx) => {
+        carryRestrictions(tx, input)
+        excludeFromLinks(tx, input)
         for (const { pageId, oldPath, newPath, spaceKey, updatedAt, revision } of input.pages) {
           insertRevision(tx, revision)
           tx.update(pages).set({ path: newPath, spaceKey, updatedAt }).where(eq(pages.id, pageId)).run()
@@ -289,7 +349,8 @@ export const createSqlitePageWriteRepository = (
         tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, pagePath)).run()
         tx.delete(pageRedirects).where(eq(pageRedirects.toPath, pagePath)).run()
       }
-      tx.delete(pageShares).where(eq(pageShares.path, path)).run()
+      deleteShares(tx, tx.select({ token: pageShares.token }).from(pageShares).where(eq(pageShares.path, path)).all().map(({ token }) => token))
+      tx.delete(pageShareExclusions).where(eq(pageShareExclusions.pageId, pageId)).run()
       forgetPageInBases(tx, pageId)
       tx.delete(pageAssetRefs).where(eq(pageAssetRefs.pageId, pageId)).run()
       tx.delete(pageComments).where(eq(pageComments.pageId, pageId)).run()
@@ -302,6 +363,7 @@ export const createSqlitePageWriteRepository = (
       tx.delete(pageMetadataRevisions).where(eq(pageMetadataRevisions.pageId, pageId)).run()
       tx.delete(pageRevisions).where(eq(pageRevisions.pageId, pageId)).run()
       tx.delete(pages).where(eq(pages.id, pageId)).run()
+      dropEmptyRestrictions(tx, paths)
       if (externalSearch) enqueueSearchOutbox(tx, pageId, 'delete')
       else if (!db.$syncAfterWrite) searchIndexer.removePage(pageId)
     })
@@ -321,8 +383,13 @@ export const createSqlitePageWriteRepository = (
       for (const { fromPath, toPath } of tx.select().from(pageRedirects).where(or(like(pageRedirects.fromPath, near), like(pageRedirects.toPath, near))).all()) {
         if (isInside(fromPath) || isInside(toPath)) tx.delete(pageRedirects).where(eq(pageRedirects.fromPath, fromPath)).run()
       }
-      for (const { token, path } of tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near)).all()) {
-        if (isInside(path)) tx.delete(pageShares).where(eq(pageShares.token, token)).run()
+      deleteShares(tx, tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares).where(like(pageShares.path, near)).all()
+        .filter(({ path }) => isInside(path)).map(({ token }) => token))
+      const restrictions = tx.select({ id: pageRestrictions.id, path: pageRestrictions.path }).from(pageRestrictions)
+        .where(like(pageRestrictions.path, near)).all().filter(({ path }) => isInside(path))
+      if (restrictions.length) {
+        tx.delete(pageRestrictions).where(inArray(pageRestrictions.id, restrictions.map(({ id }) => id))).run()
+        newRevision(tx)
       }
       for (const { path } of tx.select({ path: pageAnalytics.path }).from(pageAnalytics).where(like(pageAnalytics.path, near)).all()) {
         if (isInside(path)) tx.delete(pageAnalytics).where(eq(pageAnalytics.path, path)).run()
