@@ -332,7 +332,6 @@ export const ja: LocaleServerErrors = {
   'The space for restricted content must be a team space for members only, and every member an administrator': '閲覧制限のある内容の行き先には、メンバーだけが読めて、メンバーが管理者だけのチームスペースを指定してください。',
   'Unknown account': 'このアカウントはありません。',
   'Unknown group': 'このグループはありません。',
-  'This group of an import is not known': 'インポートのこのグループは見つかりません。',
   'The import job is not in a state that allows this. Reload it and try again.': '今の状態のインポートジョブでは、この操作はできません。再読み込みしてから、もう一度試してください。',
   'The upload does not continue where it stopped. Reload it and try again.': 'アップロードの続きの位置が合いません。再読み込みしてから、もう一度試してください。',
   'The value is not valid': '値が正しくありません。',
