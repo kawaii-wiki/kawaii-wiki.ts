@@ -16,7 +16,7 @@ import { localizeBlocks } from '@/lib/blockText'
 import { enhanceSyncedBlocks } from '@/lib/syncedBlocks'
 import { isReferenceText } from '@/lib/syncedEdit'
 import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
-import { keepAtBlockEdges, reachesOverBlockEdge } from '@/lib/visualBlockEdges'
+import { keepAtBlockEdges, keepLinesApart, reachesOverBlockEdge } from '@/lib/visualBlockEdges'
 import {
   cellBelow,
   changeColumns,
@@ -426,6 +426,20 @@ function keepBlocksApart(inputType: string): boolean {
   return keepAtBlockEdges(editor.value!, selection, inputType.startsWith('delete'))
 }
 
+/** Backspace or Delete with only a cursor must not join a line to one across the edge of a block. */
+function joinsOverBlockEdge(inputType: string): boolean {
+  const selection = window.getSelection()
+  const direction = /^delete\w*(Backward|Forward)$/.exec(inputType)?.[1]
+  if (!direction || !selection?.rangeCount || !selection.isCollapsed || !editor.value!.contains(selection.anchorNode)) return false
+  const answer = keepLinesApart(editor.value!, selection, direction === 'Forward')
+  if (answer === 'joins') notice.value = t('syncedCannotJoin')
+  else if (answer === 'removed') {
+    syncFromDom()
+    updateMenus()
+  }
+  return answer !== null
+}
+
 /** For what moves the selected text into something new, which must not take it over the edge of a block. */
 function refusesAtBlockEdge(): boolean {
   const selection = window.getSelection()
@@ -465,6 +479,8 @@ function onBeforeInput(event: Event): void {
     step(inputType === 'historyUndo')
   } else if ((inputType === 'insertParagraph' || inputType === 'insertLineBreak') && closestIn(editor.value!, window.getSelection()?.anchorNode, 'td, th')) {
     // A cell of a Markdown table is one line.
+    event.preventDefault()
+  } else if (!(event as InputEvent).isComposing && joinsOverBlockEdge(inputType)) {
     event.preventDefault()
   } else if (!(event as InputEvent).isComposing && keepBlocksApart(inputType) && inputType.startsWith('delete')) {
     // It is done with already.

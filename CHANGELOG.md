@@ -15,6 +15,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 - The Markdown editor makes a synced block and ends it again. A page offers the
   reference of its block to copy into either editor, and says where its blocks are
   shown, as far as the reader may know.
+- In the visual editor, typing and deleting do not carry text into or out of a
+  block; moving text there takes a cut and a paste.
 - Blocks cannot be saved showing each other, and at most three stand on each
   other.
 - HTML export and print write synced blocks in and say so. Markdown keeps

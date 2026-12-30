@@ -306,6 +306,99 @@ describe('blocks of the visual editor', () => {
     expect(markdown()).toBe(`Dragged\n\n${AROUND}`)
   })
 
+  /** The editor with a cursor at an end of a line, and a key that deletes from there. */
+  const press = async (content: string, line: string | number, at: 'start' | 'end' | number, inputType: string) => {
+    const opened = await untouched(content)
+    const lines = [...opened.editor.element.querySelectorAll('p, li')]
+    const element = typeof line === 'number' ? lines[line]! : lines.find((found) => found.textContent === line)!
+    const text = element.firstChild instanceof Text ? element.firstChild : element
+    const offset = at === 'start' ? 0 : at === 'end' ? (text instanceof Text ? text.length : 0) : at
+    document.getSelection()!.collapse(text, offset)
+    const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+    opened.editor.element.dispatchEvent(event)
+    await flushPromises()
+    return { ...opened, prevented: event.defaultPrevented }
+  }
+
+  test('joins no line to one across the edge of an offered block with only a cursor', async () => {
+    const cases = [
+      ['One two', 'start', 'deleteContentBackward'],
+      ['Below', 'start', 'deleteContentBackward'],
+      ['Below', 'start', 'deleteWordBackward'],
+      ['Above', 'end', 'deleteContentForward'],
+      ['Three four', 'end', 'deleteContentForward'],
+      ['Three four', 'end', 'deleteWordForward'],
+    ] as const
+    for (const [line, at, inputType] of cases) {
+      const { wrapper, markdown, prevented } = await press(AROUND, line, at, inputType)
+      expect({ line, at, inputType, prevented }).toEqual({ line, at, inputType, prevented: true })
+      expect(markdown()).toBe(AROUND)
+      expect(wrapper.text()).toContain('Lines are not joined across the edge of a synced block.')
+      wrapper.unmount()
+    }
+  })
+
+  test('leaves to the browser what joins no line across an edge', async () => {
+    const cases = [
+      ['Below', 2, 'deleteContentBackward'],
+      ['Three four', 'start', 'deleteContentBackward'],
+      ['One two', 'end', 'deleteContentForward'],
+      ['One two', 3, 'deleteContentBackward'],
+      ['Above', 'start', 'deleteContentBackward'],
+      ['Below', 'end', 'deleteContentForward'],
+    ] as const
+    for (const [line, at, inputType] of cases) {
+      const { wrapper, prevented } = await press(AROUND, line, at, inputType)
+      expect({ line, at, inputType, prevented }).toEqual({ line, at, inputType, prevented: false })
+      wrapper.unmount()
+    }
+  })
+
+  test('takes away an empty line at the edge of an offered block instead of joining', async () => {
+    // Where the empty line is put, where the cursor is, the key, and where the cursor ends up.
+    const cases = [
+      ['after', '', 'deleteContentBackward', 'Below'],
+      ['before', '', 'deleteContentForward', 'Above'],
+      ['after', 'Three four', 'deleteContentForward', 'Three four'],
+      ['before', 'One two', 'deleteContentBackward', 'One two'],
+    ] as const
+    for (const [side, line, inputType, ends] of cases) {
+      const opened = await untouched(AROUND)
+      const root = opened.editor.element
+      const empty = document.createElement('p')
+      empty.append(document.createElement('br'))
+      root.querySelector('.kw-synced-source')![side](empty)
+      const element = line === '' ? empty : [...root.querySelectorAll('p')].find((found) => found.textContent === line)!
+      const at = line !== '' && inputType === 'deleteContentForward' ? line.length : 0
+      document.getSelection()!.collapse(line === '' ? element : element.firstChild!, at)
+      const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+      root.dispatchEvent(event)
+      await flushPromises()
+
+      expect({ side, line, prevented: event.defaultPrevented, left: empty.isConnected }).toEqual({ side, line, prevented: true, left: false })
+      expect(opened.markdown()).toBe(AROUND)
+      expect(document.getSelection()!.anchorNode!.textContent).toBe(ends)
+      opened.wrapper.unmount()
+    }
+  })
+
+  test('takes away a card beside an offered block without joining the lines around it', async () => {
+    const reference = '```synced\npage: p1\nblock: bbbb2222\n```'
+    const offered = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
+    for (const [line, inputType] of [['Above', 'deleteContentForward'], ['Shared words', 'deleteContentBackward']] as const) {
+      const opened = await untouched(`Above\n\n${reference}\n\n${offered}\n\nBelow\n`)
+      const text = [...opened.editor.element.querySelectorAll('p')].find((found) => found.textContent === line)!.firstChild!
+      document.getSelection()!.collapse(text, inputType === 'deleteContentForward' ? line.length : 0)
+      const event = new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })
+      opened.editor.element.dispatchEvent(event)
+      await flushPromises()
+
+      expect(event.defaultPrevented).toBe(true)
+      expect(opened.markdown()).toBe(`Above\n\n${offered}\n\nBelow\n`)
+      opened.wrapper.unmount()
+    }
+  })
+
   test('keeps the frame of an offered block whose own text is deleted', async () => {
     const { editor, markdown, edit } = await select(['One two', 0], ['Three four', 10])
     await edit('deleteContentForward')

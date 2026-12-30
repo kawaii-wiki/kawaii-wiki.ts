@@ -25,7 +25,8 @@ In the visual editor, what you do to a selection does not carry text across the
 edge of an offered block. What you type over a selection that begins outside the
 block stays outside it, each side loses only what was selected of it, and bold,
 italic, code and links are not applied across the edge. With only a cursor,
-Backspace and Delete join lines as anywhere else, also into or out of a block.
+Backspace and Delete do not join a line to one across the edge either; an empty
+line there is removed. To move text into or out of a block, cut and paste it.
 
 To move an offered block, cut it with its two comments in the Markdown editor. In
 the visual editor, select the whole block and on into the line after it, then

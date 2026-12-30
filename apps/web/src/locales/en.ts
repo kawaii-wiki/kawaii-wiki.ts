@@ -2518,6 +2518,7 @@ export const en = {
   toolbarUnsyncDetail: 'Write out a synced block, or stop offering one',
   syncedFallbackText: 'Text that other pages can show',
   syncedCannotFormat: 'This cannot be applied to a selection that crosses the edge of a synced block.',
+  syncedCannotJoin: 'Lines are not joined across the edge of a synced block.',
   syncedCannotOffer: 'These lines cannot be made a synced block. Select whole blocks outside of other synced blocks.',
   syncedNotHere: 'Put the cursor in a synced block first.',
   syncedCannotWriteOut: 'This synced block is not available, so it cannot be written out here.',

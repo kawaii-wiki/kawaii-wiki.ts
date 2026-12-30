@@ -1,7 +1,7 @@
 /**
  * The edges of the blocks that a text offers to other places, in the visual
- * editor. A change to a selection must not move text over one: what enters a
- * block is shown wherever the block is, and what leaves it is gone from there.
+ * editor. Typing and deleting must not move text over one: what enters a block
+ * is shown wherever the block is, and what leaves it is gone from there.
  */
 import { closestIn } from './visualEditing'
 
@@ -206,4 +206,76 @@ export const reachesOverBlockEdge = (root: HTMLElement, selection: Selection): b
     selection.setBaseAndExtent(...start, ...end)
   }
   return blockOf(root, start) !== blockOf(root, end) || between(start, end).cloneContents().querySelector(FRAME) !== null
+}
+
+/** A line with nothing in it. */
+const isBare = (line: Element): boolean => !line.textContent!.replace(/\u200b/g, '').trim() && !line.querySelector(WHOLE)
+
+/** Takes a line with nothing in it away, unless that would leave what holds it with nothing. */
+const removeLine = (root: HTMLElement, line: Element): boolean => {
+  if (!line.matches(LINE) || !isBare(line)) return false
+  let unit = line
+  const alone = (): boolean => !unit.previousElementSibling && !unit.nextElementSibling
+  while (alone() && unit.parentElement !== root && unit.parentElement!.matches('ul, ol')) unit = unit.parentElement!
+  if (alone()) return false
+  unit.remove()
+  return true
+}
+
+/** Whether nothing is left of a line on one side of the cursor. */
+const atEdgeOf = (line: Element, caret: Place, forward: boolean): boolean => {
+  const part = forward ? between(caret, [line, lengthOf(line)]) : between([line, 0], caret)
+  const held = part.cloneContents()
+  if (part.toString().replace(/\u200b/g, '') !== '' || held.querySelector(WHOLE)) return false
+  // The break that a browser puts at the end of a line is no line of its own.
+  return held.querySelectorAll('br').length <= (forward && line.lastChild?.nodeName === 'BR' ? 1 : 0)
+}
+
+/** The line, or what stands in place of one, that a browser would join a line to. */
+const lineBeside = (root: HTMLElement, line: Element, forward: boolean): Node | null => {
+  let found = beside(root, line, forward ? 'nextSibling' : 'previousSibling')
+  while (found instanceof Element && !found.matches(`${WRITABLE}, ${WHOLE}`)) {
+    const child = inward(found, forward ? 'firstChild' : 'lastChild')
+    if (!child) break
+    found = child
+  }
+  return found
+}
+
+/**
+ * For Backspace and Delete with only a cursor, which a browser answers at the end
+ * of a line by joining it to the next one. Across the edge of a block it must
+ * not: returns 'joins' when it would, or 'removed' when an empty line at the edge
+ * has been taken away instead.
+ */
+export const keepLinesApart = (root: HTMLElement, selection: Selection, forward: boolean): 'joins' | 'removed' | null => {
+  const [caret] = endsOf(selection)
+  const line = closestIn(root, caret[0], WRITABLE)
+  if (!line || !atEdgeOf(line, caret, forward)) return null
+  const other = lineBeside(root, line, forward)
+  if (!other) return null
+  const here = blockOf(root, caret)
+  const across = (node: Node): boolean => blockOf(root, [node, 0]) !== here
+  if (other instanceof Element && other.matches(WHOLE)) {
+    let beyond: Node | null = other
+    while (beyond instanceof Element && beyond.matches(WHOLE)) beyond = lineBeside(root, beyond, forward)
+    if (!beyond || (!across(other) && !across(beyond))) return null
+    // A browser takes a picture, a rule or a card away and joins what is on either
+    // side of it. It goes alone here, unless it is part of another block.
+    if (across(other) && blockOf(root, [other, 0])) return 'joins'
+    other.remove()
+    return 'removed'
+  }
+  if (!across(other)) return null
+  // An empty line at the edge is taken away. The cursor stays on its side of the edge if it
+  // can, so that what is typed next does not go into a block, or out of one, unnoticed.
+  const same = lineBeside(root, line, !forward)
+  const place = same instanceof Element && !same.matches(WHOLE) && !across(same)
+    ? (forward ? endOf(same) : startOf(same))
+    : (forward ? startOf(other) : endOf(other))
+  if (removeLine(root, line)) {
+    selection.collapse(...place)
+    return 'removed'
+  }
+  return other instanceof Element && removeLine(root, other) ? 'removed' : 'joins'
 }

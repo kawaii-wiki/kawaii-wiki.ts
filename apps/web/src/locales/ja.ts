@@ -2517,6 +2517,7 @@ export const ja = {
   toolbarUnsyncDetail: '同期ブロックの本文を書き出す、または公開をやめる',
   syncedFallbackText: 'ほかのページにも表示する本文',
   syncedCannotFormat: '同期ブロックの境目をまたぐ選択には適用できません。',
+  syncedCannotJoin: '同期ブロックの境目をまたいで行はつなぎません。',
   syncedCannotOffer: 'この行は同期ブロックにできません。ほかの同期ブロックの外で、ブロック全体を選んでください。',
   syncedNotHere: '同期ブロックの中にカーソルを置いてください。',
   syncedCannotWriteOut: 'この同期ブロックは表示できないため、ここに書き出せません。',
