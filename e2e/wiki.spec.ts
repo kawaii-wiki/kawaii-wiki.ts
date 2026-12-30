@@ -690,3 +690,240 @@ test('comments stay with their text, are answered on a phone, and are attached a
   await list.getByRole('button', { name: 'Resolve' }).first().click()
   await expect(list.getByRole('button', { name: 'Resolved (1)' })).toBeVisible()
 })
+
+/** A stand-in for a Draw.io editor: it speaks the same protocol, and draws nothing. */
+const drawioStandIn = `<!doctype html><button type="button">Save</button><script>
+const reply = (message) => parent.postMessage(JSON.stringify(message), '*')
+addEventListener('message', (event) => {
+  const message = JSON.parse(event.data)
+  if (message.action === 'export') reply({ event: 'export', data: 'data:image/png;base64,${Buffer.from(PNG).toString('base64')}' })
+})
+document.querySelector('button').onclick = () => reply({ event: 'save', xml: '<mxfile/>', exit: true })
+reply({ event: 'init' })
+</script>`
+
+test('tables, columns, labels, cards and diagrams are read, printed and changed by keyboard', async ({ page, context }) => {
+  test.setTimeout(180_000)
+  // Nothing outside the wiki is asked for anything, except the two services an administrator names below.
+  const outside: string[] = []
+  const refused: string[] = []
+  await context.route((url) => url.protocol !== 'data:' && url.protocol !== 'blob:' && url.hostname !== '127.0.0.1', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.hostname === 'draw.test') return route.fulfill({ contentType: 'text/html', body: drawioStandIn })
+    if (url.hostname === 'player.vimeo.com') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><p>player</p>' })
+    outside.push(url.href)
+    return route.abort()
+  })
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) refused.push(message.text())
+  })
+
+  await page.goto('/_login')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+
+  const picture = await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 160 })
+    const draw = canvas.getContext('2d')!
+    draw.fillStyle = '#ffffff'
+    draw.fillRect(0, 0, 320, 160)
+    draw.strokeStyle = '#1e1e1e'
+    draw.lineWidth = 3
+    draw.strokeRect(20, 50, 110, 60)
+    draw.strokeRect(190, 50, 110, 60)
+    draw.beginPath()
+    draw.moveTo(130, 80)
+    draw.lineTo(190, 80)
+    draw.stroke()
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((value) => resolve(value!), 'image/png'))
+    const form = new FormData()
+    form.set('file', new File([blob], 'flow.excalidraw.png', { type: 'image/png' }))
+    const response = await fetch('/api/assets', { method: 'POST', headers: { authorization: `Bearer ${localStorage.getItem('token')}` }, body: form })
+    return (await response.json() as { url: string }).url
+  })
+  const content = [
+    '## Plan',
+    '',
+    '<!-- kw:table v=1 widths=40,30,30 header=row,column bg=B3:yellow -->',
+    '| Task | Owner | State |',
+    '| --- | --- | --- |',
+    '| Alpha | Rita | :status[Done]{color=green} |',
+    '| Beta | Sam | < |',
+    '',
+    '<!-- kw:columns v=1 widths=2,1 -->',
+    '',
+    'Due on :date[2026-12-30].',
+    '',
+    '<!-- kw:column -->',
+    '',
+    `![Flow](${picture} "kw:excalidraw v=1")`,
+    '',
+    '<!-- /kw:columns -->',
+    '',
+    '```embed',
+    'url: https://vimeo.com/76979871',
+    'title: The talk',
+    'display: frame',
+    '```',
+    '',
+    '```embed',
+    'url: https://unlisted.example/thing',
+    'title: Somewhere else',
+    'display: frame',
+    '```',
+    '',
+  ].join('\n')
+  const send = (method: string, url: string, body?: unknown): Promise<unknown> => page.evaluate(async ([method, url, body]) => {
+    const headers = { authorization: `Bearer ${localStorage.getItem('token')}`, 'content-type': 'application/json' }
+    const response = await fetch(url!, { method, headers, body })
+    if (!response.ok) throw new Error(`${method} ${url}: ${response.status}`)
+    return response.json()
+  }, [method, url, body === undefined ? undefined : JSON.stringify(body)] as const)
+  await send('PUT', '/api/admin/settings', { themePreset: 'classic', drawioUrl: 'https://draw.test/', embedFrameHosts: ['player.vimeo.com'] })
+  await send('POST', '/api/pages', { path: 'blocks', title: 'Blocks', content, status: 'verified' })
+
+  const text = page.locator('.page-text .prose')
+  const barriers = async (): Promise<string[]> => {
+    // Colours that are still fading in are not yet what a reader sees.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+    return await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main, [role="dialog"]')
+  }
+  const problems: string[] = []
+  const fits = (): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
+  const show = async (mode: 'light' | 'dark', width: number): Promise<void> => {
+    await page.evaluate((mode) => localStorage.setItem('kawaii-wiki.ts:theme', mode), mode)
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/blocks')
+    await expect(text.getByRole('table')).toBeVisible()
+    await expect.poll(() => text.locator('img.kw-diagram').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth)).toBe(320)
+    await page.evaluate(() => document.fonts.ready)
+  }
+  const snapshot = (name: string) => expect.soft(text).toHaveScreenshot(name, { animations: 'disabled', maxDiffPixelRatio: 0.02 })
+
+  await show('light', 1280)
+  await expect(text.getByRole('rowheader', { name: 'Alpha' })).toBeVisible()
+  await expect(text.getByRole('columnheader', { name: 'Owner' })).toBeVisible()
+  await expect(text.locator('td[colspan="2"]')).toHaveText('Sam')
+  const columns = await text.locator('.kw-column').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(columns[0]).toBe(columns[1])
+  // Only the allowed host is offered, and it is not asked for anything before the reader does.
+  const load = text.getByRole('button', { name: 'Show player.vimeo.com here' })
+  await expect(load).toBeVisible()
+  await expect(text.getByRole('button', { name: /^Show .* here$/ })).toHaveCount(1)
+  await expect(text.locator('iframe')).toHaveCount(0)
+  problems.push(...await barriers())
+  await snapshot('blocks-light.png')
+  await load.press('Enter')
+  await expect(text.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation')
+  await expect(page.frameLocator('.page-text iframe').getByText('player')).toBeVisible()
+
+  await show('dark', 1280)
+  problems.push(...await barriers())
+  await snapshot('blocks-dark.png')
+
+  await show('light', 320)
+  const stacked = await text.locator('.kw-column').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(stacked[1]).toBeGreaterThan(stacked[0]!)
+  expect(await fits()).toBe(true)
+  await snapshot('blocks-mobile.png')
+
+  await show('light', 794)
+  await page.emulateMedia({ media: 'print' })
+  await expect(load).toBeHidden()
+  await snapshot('blocks-print.png')
+  await page.emulateMedia({ media: 'screen' })
+
+  // The editor shows every block, and leaves the text as it was.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/_edit/blocks')
+  const editor = page.locator('.visual-editor')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(editor.getByRole('table')).toBeVisible()
+  await expect(page.getByText(/shown as Markdown source/)).toHaveCount(0)
+  await editor.getByText('Due on').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('x')
+  await expect(save).toBeEnabled()
+  await page.keyboard.press('Backspace')
+  await expect(save).toBeDisabled()
+
+  // A table by keyboard: to the next cell, to the tools, a row, and back.
+  await editor.getByRole('cell', { name: 'Rita' }).click()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Alt+F10')
+  const tools = page.getByRole('toolbar', { name: 'Table tools' })
+  await expect(tools.getByRole('button', { name: 'Add row above' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(editor.getByRole('row')).toHaveCount(4)
+  problems.push(...await barriers())
+  await page.keyboard.press('Escape')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Control+z')
+  await expect(editor.getByRole('row')).toHaveCount(3)
+  await page.keyboard.press('Control+Shift+z')
+  await expect(editor.getByRole('row')).toHaveCount(4)
+
+  // A label from the "/" menu, on a new line.
+  await editor.getByText('Due on').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/status')
+  await expect(page.getByRole('option', { name: /Status label/ })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Label').fill('Review')
+  problems.push(...await barriers())
+  await dialog.getByLabel('Label').press('Enter')
+  await expect(editor.locator('.kw-status', { hasText: 'Review' })).toBeVisible()
+
+  // Excalidraw is loaded from the wiki itself, with its fonts.
+  await page.getByRole('button', { name: 'Sketch (Excalidraw)' }).click()
+  const canvas = dialog.locator('.diagram-host canvas').last()
+  await expect(canvas).toBeVisible({ timeout: 30_000 })
+  // The middle of the canvas, clear of the panels of the tools.
+  const area = (await canvas.boundingBox())!
+  const [x, y] = [area.x + area.width / 2, area.y + area.height / 2]
+  await canvas.click({ position: { x: area.width / 2, y: area.height / 2 } })
+  await page.keyboard.press('r')
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 160, y + 100, { steps: 5 })
+  await page.mouse.up()
+  await page.screenshot({ path: '/var/tmp/hsugi/tmp/claude-1000/s/096917192928/scratchpad/editor478/excal.png' })
+  problems.push(...await violations(page, ['wcag2a'], '[role="dialog"] > div:first-child'))
+  await dialog.getByRole('button', { name: 'Save diagram' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor.locator('img[data-kw-diagram="excalidraw"]')).toHaveCount(2)
+
+  // The sketch that was made can be opened again.
+  const sketch = editor.locator('img[data-kw-diagram="excalidraw"][alt="Sketch"]')
+  await sketch.click()
+  await page.keyboard.press('Enter')
+  await expect(canvas).toBeVisible({ timeout: 30_000 })
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Cancel' }).first().click()
+  await expect(dialog).toHaveCount(0)
+
+  // Draw.io runs on the host that the administrator named.
+  await page.getByRole('button', { name: 'Diagram (Draw.io)' }).click()
+  await page.frameLocator('.diagram-host iframe').getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor.locator('img[data-kw-diagram="drawio"]')).toHaveCount(1)
+
+  await save.click()
+  await expect.poll(async () => ((await send('GET', '/api/page?path=blocks')) as { page: { content: string } }).page.content).toContain('"kw:drawio v=1"')
+  const saved = ((await send('GET', '/api/page?path=blocks')) as { page: { content: string } }).page.content
+  // What was not touched is written as it was.
+  for (const part of ['<!-- kw:table v=1 widths=40,30,30 header=row,column', '| Beta | Sam | < |', '<!-- kw:columns v=1 widths=2,1 -->', `![Flow](${picture} "kw:excalidraw v=1")`, 'url: https://unlisted.example/thing\ntitle: Somewhere else\ndisplay: frame']) {
+    expect(saved).toContain(part)
+  }
+  expect(saved).toContain(':status[Review]')
+  expect(saved).toMatch(/!\[Sketch\]\(\/assets\/[^ )]+\.excalidraw\.png "kw:excalidraw v=1"\)/)
+
+  expect([...new Set(problems)]).toEqual([])
+  expect(outside).toEqual([])
+  expect(refused).toEqual([])
+})
