@@ -22,6 +22,27 @@ Versioning; API compatibility details are in `docs/API.md`.
 - API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`, `synced` on
   the Markdown export of a page, and `syncedBlocks` in the MCP tool `get_page`.
 
+## [1.11.0] - 2026-12-30
+
+### Added
+
+- Bases: list, gallery, calendar, timeline and chart views next to the table and
+  the board. All of them read rows through the same query, with the same filters,
+  permissions and limits. A query can ask for the rows that touch a range of
+  days, and group dates by day, week, month or year.
+- Bases: row templates, one of which can be the default, and a button property
+  that sets values and adds rows with the rights of the person who presses it.
+- Bases: sub-items and dependencies as two-way relations of a Base with itself,
+  refusing changes that would lead a row back to itself.
+- Bases: a lock that keeps properties and shared views as they are, in the API as
+  in the web interface.
+
+### Changed
+
+- The `base_settings` and `base_templates` tables are added when the server
+  starts.
+- A CSV export of a Base leaves out button properties.
+
 ## [1.10.0] - 2026-12-30
 
 ### Added

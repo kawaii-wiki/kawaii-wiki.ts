@@ -11,6 +11,7 @@ const props = defineProps<{
   row: BaseRowView
   references: BaseReferences
   save: (property: BaseProperty, value: Json, expected: Json, references?: BaseReferences) => Promise<string | null>
+  press: (property: BaseProperty) => Promise<void>
 }>()
 /** Keeps the saver of the row that is edited, also for a change that waits while another row is shown. */
 const saverFor = (property: BaseProperty): SaveValue => {
@@ -26,7 +27,7 @@ const saverFor = (property: BaseProperty): SaveValue => {
       <dd class="min-w-0">
         <BaseCell
           :base-id="baseId" :property="property" :value="valueIn(row, property)" :references="references" :row-title="row.title" :row-path="row.path" :editable="row.canEdit" wrap
-          :save="saverFor(property)" :error="row.errors?.[property.id]"
+          :save="saverFor(property)" :error="row.errors?.[property.id]" :press="() => press(property)"
         />
       </dd>
     </div>
