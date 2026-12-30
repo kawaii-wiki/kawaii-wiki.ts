@@ -220,23 +220,32 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
       unwrap(await services.bases.removeTemplate(principal, params.id, params.templateId)), { params: templateId })
     .post('/api/bases/:id/rows/:rowId/buttons/:propertyId', async ({ params, body, services, principal, request, server }) => {
       enforceBaseLimit('button', request, server, principal)
-      const run = async () => {
-        const result = await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId)
-        if (!result.ok) return result
-        const { pages, ...answer } = result.value
+      const press = async () => {
+        const { pages, ...answer } = unwrap(await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId))
         for (const page of pages) {
           await runPageWrite(pageWriteEffects, {
             action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'button', base: params.id }, automationType: 'page.created',
           })
         }
-        return { ok: true as const, value: answer }
+        return answer
       }
-      if (!body.requestId || !principal) return unwrap(await run())
+      if (!body.requestId || !principal) return await press()
+      let answer: Awaited<ReturnType<typeof press>> | undefined
+      // Only which rows were made is kept, so that a repeated press says nothing that may not be seen any more.
+      const run = async () => {
+        answer = await press()
+        return { ok: true as const, value: answer.created }
+      }
       // A press whose answer got lost can be sent again without doing everything a second time.
       const part = `base-button:${params.id}:${params.rowId}:${body.requestId}`
       const outcome = await services.idempotency.once(principal.id, part, params.propertyId, run)
       switch (outcome.kind) {
-        case 'done': return outcome.value
+        case 'done': {
+          if (answer) return answer
+          const { row, references } = unwrap(await services.bases.row(principal, params.id, params.rowId))
+          const seen = await Promise.all(outcome.value.map(async ({ base, id }) => await services.bases.canSee(principal, base, id)))
+          return { row, references, created: outcome.value.filter((_, index) => seen[index]) }
+        }
         case 'failed': throw new HttpError(outcome.error)
         case 'mismatch': throw new HttpError(conflict('This request was used for another button'))
         case 'unfinished': throw new HttpError(conflict('The button is still running, or it stopped halfway; look at the rows before you press it again'))

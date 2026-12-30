@@ -22,6 +22,9 @@ import {
 import type { BaseRowEntry, BaseTemplateRecord } from '../repositories/bases.ts'
 import type { OpenBase } from './bases.ts'
 
+/** Stands for the path of a row that is not written yet. No page can have it, so no rule about a single page speaks of it. */
+const UNWRITTEN = '\u0000'
+
 /** Whether a button can write into a property. What it writes is typed or chosen when the button is made. */
 export const canBeSet = ({ type }: Pick<BaseProperty, 'type'>): boolean => isEditableType(type) && type !== 'file' && type !== 'page'
 
@@ -104,7 +107,7 @@ export const planPress = async (
       continue
     }
     const target = await find(principal, action.base) ?? refuse(gone)
-    if (target.base.lifecycle !== 'active' || !target.canEdit || !can(principal, 'page:create', { path: `${target.home.path}/row` })) refuse(forbidden())
+    if (target.base.lifecycle !== 'active' || !target.canEdit || !can(principal, 'page:create', { path: `${target.home.path}/${UNWRITTEN}` })) refuse(forbidden())
     const template = action.template === undefined ? undefined : (await templates(action.base)).find(({ id }) => id === action.template) ?? refuse(gone)
     const link = action.link === undefined ? undefined : target.properties.find(({ id }) => id === action.link)
     if (action.link !== undefined) {

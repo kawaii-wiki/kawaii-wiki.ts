@@ -50,6 +50,11 @@ person or a file the reader may not see remains as an id without a name. A file
 in a cell counts as used by the page of the row, so it is not offered for
 clean-up, and it is only listed for people who may see such a page.
 
+A [page restriction](PAGE_ACCESS.md) on a row, or on the page of a Base, holds
+in all of this. Somebody left out learns nothing of the page from views,
+templates, buttons or links. **Can view** lets them read it, not add to it,
+change it, or link to it through a two-way relation.
+
 Trying out a filter, an order or a group changes nothing for others until an
 editor saves the view. A link to a view carries settings that are not saved.
 
@@ -163,7 +168,8 @@ action is not allowed, none is carried out. The actions are not one transaction:
 if one fails for another reason, those before it stay. A button that leads to a
 Base is listed only for readers who can see that Base.
 
-A request can carry a `requestId`; the same one sent again does nothing twice.
+A request can carry a `requestId`; the same one sent again does nothing twice,
+and names only what the person may still see.
 Presses are limited to 120 a minute for each person, and are in the audit log as
 `base.button.run`, next to the changes that they made.
 
