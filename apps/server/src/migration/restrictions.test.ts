@@ -342,8 +342,8 @@ describe('a rollback', () => {
 describe('the sources that answer by API', () => {
   test('name people by account and groups by name, and keep them out of pages until connected', async () => {
     const sources = [
-      { adapter: 'confluence-cloud', fetcher: cloudSite().fetcher, options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL } },
-      { adapter: 'confluence-datacenter', fetcher: dataCenterSite().fetcher, options: { baseUrl: DATA_CENTER, spaces: 'DOCS' } },
+      { adapter: 'confluence-cloud', fetcher: cloudSite().fetcher, options: { baseUrl: CLOUD, spaces: 'DOCS', email: EMAIL } as Record<string, string> },
+      { adapter: 'confluence-datacenter', fetcher: dataCenterSite().fetcher, options: { baseUrl: DATA_CENTER, spaces: 'DOCS' } as Record<string, string> },
     ]
     for (const { adapter, fetcher, options } of sources) {
       const server = await setup({ fetcher })
