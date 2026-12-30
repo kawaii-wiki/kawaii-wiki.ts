@@ -46,9 +46,9 @@ const itemsVersion = computed(() => [job.value?.phase, job.value?.status, job.va
 const progress = computed(() => {
   const { phase, summary, inventory, remaining = 0 } = job.value ?? {}
   if (!isActive.value || !summary) return null
-  const known = summary.pages.total + summary.assets.total
+  const known = summary.pages.total + summary.assets.total + (summary.bases?.total ?? 0)
   if (phase === 'apply' || phase === 'rollback') return { done: known - remaining, total: known }
-  const total = inventory ? inventory.pages + inventory.assets : 0
+  const total = inventory ? inventory.pages + inventory.assets + (inventory.bases ?? 0) : 0
   return phase === 'stage' && total ? { done: Math.min(known, total), total } : null
 })
 
@@ -209,6 +209,7 @@ onBeforeUnmount(() => {
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] content-start gap-x-4 gap-y-1.5 text-sm">
             <dt class="text-[var(--c-text-muted)]">{{ t('pages') }}</dt><dd>{{ job.inventory.pages }}</dd>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationFiles') }}</dt><dd>{{ job.inventory.assets }}</dd>
+            <template v-if="job.inventory.bases"><dt class="text-[var(--c-text-muted)]">{{ t('migrationDatabases') }}</dt><dd>{{ job.inventory.bases }}</dd></template>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationUnsupported') }}</dt><dd>{{ job.inventory.unsupported }}</dd>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationSourceSize') }}</dt><dd>{{ formatBytes(job.inventory.bytes) }}</dd>
             <template v-if="job.inventory.sourceVersion"><dt class="text-[var(--c-text-muted)]">{{ t('migrationSourceVersion') }}</dt><dd>{{ job.inventory.sourceVersion }}</dd></template>
@@ -241,6 +242,10 @@ onBeforeUnmount(() => {
           <dt>{{ t('migrationNewPages') }}</dt><dd>{{ job.summary.pages.created }}</dd>
           <dt>{{ t('migrationUpdatedPages') }}</dt><dd>{{ job.summary.pages.updated }}</dd>
           <dt>{{ t('migrationNewFiles') }}</dt><dd>{{ job.summary.assets.created }}</dd>
+          <template v-if="job.summary.bases?.total">
+            <dt>{{ t('migrationNewDatabases') }}</dt><dd>{{ job.summary.bases.created }}</dd>
+            <dt>{{ t('migrationUpdatedDatabases') }}</dt><dd>{{ job.summary.bases.updated }}</dd>
+          </template>
         </dl>
         <p class="text-sm text-[var(--c-text-muted)]">{{ t('migrationBackupHint') }}</p>
         <label class="flex items-start gap-2 text-sm">

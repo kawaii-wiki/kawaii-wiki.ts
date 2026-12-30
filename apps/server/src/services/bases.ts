@@ -93,6 +93,7 @@ import {
   tooMuch,
   valuesByRow,
 } from './base-query.ts'
+import { type BaseImports, createBaseImports } from './base-imports.ts'
 import { areSides, canBeRowOf, canRelate, shownProperties } from './base-rows.ts'
 import { type ButtonDependencies, type PressedButton, configureButton, planPress } from './base-buttons.ts'
 import { type LinkChange, closesLoop, linksAfter } from './base-loops.ts'
@@ -328,6 +329,8 @@ export interface RowOrigin {
 }
 
 export interface BaseService {
+  /** The writes of an import job. */
+  readonly imports: BaseImports
   /** A Base as this person has it open, for what is built on it: forms and automations. */
   openBase(principal: Principal | null, id: string): Promise<Result<OpenBase, AppError>>
   /** The actions of an automation, checked against what the one who saves them may see. */
@@ -407,6 +410,8 @@ export interface BaseServiceOptions {
   readonly onViewRemoved?: (viewId: string) => Promise<void>
   readonly queryLimits?: Partial<Record<keyof typeof BASE_QUERY_LIMITS, number>>
   readonly computeLimits?: ComputeLimits
+  /** How many automations a Base has. */
+  readonly automations?: (baseId: string) => Promise<number>
 }
 
 /** Leaves a method early. `attempt` turns it into the `Result` that callers get. */
@@ -490,6 +495,7 @@ export interface OpenBase {
 export const createBaseService = ({
   repository, pages, access, assets, users, timeZone, onChange = () => undefined, queryLimits = {}, computeLimits = {},
   onRowWritten = async () => undefined, onViewSaved = async () => undefined, onViewRemoved = async () => undefined,
+  automations = async () => 0,
 }: BaseServiceOptions): BaseService => {
   const engine = createBaseQueryEngine(repository, access, queryLimits)
   const newId = (): string => crypto.randomUUID()
@@ -1324,7 +1330,31 @@ export const createBaseService = ({
     }
   }
 
+  const imports = createBaseImports({
+    repository,
+    endPosition,
+    automations,
+    mayHold: canBeRowOf,
+    addComputed: (principal, baseId, draft, config) => attempt(async () => {
+      const opened = await openForSchema(principal, baseId)
+      const { property } = await configure(principal, opened, draft, config)
+      const now = Date.now()
+      const position = positionBetween(opened.records.at(-1)?.position ?? null, null)
+      const written = await repository.changeSchema({
+        baseId, expectedVersion: opened.base.schemaVersion, now, put: [recordOf(baseId, property, position, now)],
+      })
+      if (!written) refuse(propertiesChanged)
+      return true as const
+    }),
+    report: async (principal, baseId, action, data) => {
+      const base = await repository.find(baseId)
+      const [home] = base ? await repository.findPages([base.pageId]) : []
+      if (base && home) await report(principal, { base, home }, action, data)
+    },
+  })
+
   const service: BaseService = {
+    imports,
     openBase: (principal, id) => attempt(() => open(principal, id)),
 
     checkActions: (principal, id, actions) => attempt(async () => {

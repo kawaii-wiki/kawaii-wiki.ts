@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createRenderer, extractMentionedUserIds, renderMarkdown } from '@kawaii-wiki/core'
-import type { MigrationItem, SourcePage } from '../adapter.ts'
+import type { MigrationItem, SourceBase, SourcePage } from '../adapter.ts'
 import { checkMigrationAdapter } from '../adapter-contract.ts'
 import { notionApiAdapter } from '../adapters/notion-api.ts'
 import { notionExportAdapter } from '../adapters/notion-export.ts'
@@ -36,6 +36,12 @@ const pageOf = (items: readonly MigrationItem[], id: string): SourcePage => {
 /** The content with what each reference stands for in its place. */
 const shown = (content: string): string => replaceReferences(content, ({ externalId }) => `<${externalId}>`)
 
+const baseOf = (items: readonly MigrationItem[]): SourceBase => {
+  const found = items.find((item): item is SourceBase => item.kind === 'base')
+  if (!found) throw new Error('No Base')
+  return found
+}
+
 const contentOf = (items: readonly MigrationItem[], id: string): string => shown(pageOf(items, id).content)
 const codesOf = (items: readonly MigrationItem[], id: string): string[] => (pageOf(items, id).issues ?? []).map(({ code }) => code)
 
@@ -46,8 +52,9 @@ describe('the Notion API', () => {
     expect(pagesOf(items).map(({ path }) => path)).toEqual([
       'Home', 'Home/Guide', 'Home/Guide/Boxed', 'Home/Tasks', 'Home/Tasks/First task', 'Home/Tasks/Second task',
     ])
-    expect(items.every(({ restricted }) => restricted)).toBe(true)
-    expect(inventory).toMatchObject({ sourceId: `notion-api:${hex(ID.workspace)}`, sourceVersion: 'Notion API 2026-12-01', pages: 6, assets: 3 })
+    // A database follows the page that holds it.
+    expect(items.filter(({ kind }) => kind !== 'base').every(({ restricted }) => restricted)).toBe(true)
+    expect(inventory).toMatchObject({ sourceId: `notion-api:${hex(ID.workspace)}`, sourceVersion: 'Notion API 2026-12-01', pages: 6, assets: 3, bases: 1 })
     expect(inventory.findings.map(({ code }) => code)).toEqual([
       'notion-api-limits', 'notion-pages-not-reached', 'notion-workspace', 'notion-restrictions-unavailable',
     ])
@@ -164,28 +171,90 @@ describe('the Notion API', () => {
     expect(contentOf(closed.items, ID.guide)).toContain(`Synced content of [another page](<${idOf(ID.home)}>)`)
     expect(contentOf(closed.items, ID.guide)).not.toContain('Shared words')
     expect(codesOf(closed.items, ID.guide)).toContain('notion-synced-linked')
-    // Values of rows, and what Notion computes from other pages, stay out of the table and the rows.
+    // Values of rows are in their cells, not in the page of the database; what Notion computes from other pages is nowhere.
     expect(contentOf(closed.items, ID.tasks)).not.toContain('Done')
-    expect(codesOf(closed.items, ID.tasks)).toContain('notion-database-values-omitted')
     expect(contentOf(closed.items, ID.first)).not.toContain('42')
+    expect(pageOf(closed.items, ID.first).row?.values['id:sc']).toBeUndefined()
     expect(codesOf(closed.items, ID.first)).toContain('notion-computed-omitted')
+    expect(baseOf(closed.items).properties.find(({ name }) => name === 'Score')?.values).toBeUndefined()
 
     const open = await readApi({ allPagesOpen: true })
     expect(open.items.some(({ restricted }) => restricted)).toBe(false)
     expect(contentOf(open.items, ID.guide)).toContain('Shared words')
-    expect(contentOf(open.items, ID.tasks)).toContain('| Name | Status | Due | Related | Score | Owner |')
-    expect(contentOf(open.items, ID.tasks)).toContain(`| [First task](<${idOf(ID.first)}>) | Done | :date[2026-03-04] | [Second task](<${idOf(ID.second)}>), [Guide](<${idOf(ID.guide)}>) | 42 | Aoi |`)
-    expect(contentOf(open.items, ID.first)).toContain('- **Score**: 42')
+    expect(pageOf(open.items, ID.first).row?.values['id:sc']).toBe('42')
+    expect(baseOf(open.items).properties.find(({ name }) => name === 'Score')?.values).toBe(true)
   })
 
-  test('a database becomes a page with its rows below it', async () => {
+  test('a database becomes a page that holds a Base, with its rows below it and their values in cells', async () => {
     const { items } = await readApi()
 
     expect(contentOf(items, ID.tasks)).toStartWith('What is left to do.\n\nThis was a database in Notion.')
     expect(pageOf(items, ID.tasks).metadata).toMatchObject({ notionKind: 'database', dataSources: 1 })
     expect(pageOf(items, ID.first).parent?.externalId).toBe(idOf(ID.tasks))
-    expect(contentOf(items, ID.first)).toContain('- **Status**: Done')
-    expect(codesOf(items, ID.tasks)).toContain('notion-database')
+    expect(contentOf(items, ID.first)).toBe('Do this first.')
+    expect(pageOf(items, ID.first).row).toEqual({
+      base: `notion-base:${hex(ID.source)}`,
+      values: {
+        'id:st': 'option:s-done', 'id:du': { start: '2026-03-04' }, 'id:ow': [{ key: hex(ID.aoi), name: 'Aoi' }],
+        'id:re': [idOf(ID.second), idOf(ID.guide)],
+      },
+    })
+    const base = baseOf(items)
+    expect(base).toMatchObject({
+      externalId: `notion-base:${hex(ID.source)}`, pageExternalId: idOf(ID.tasks), title: 'Tasks', rows: 2,
+      metadata: { notionDataSourceId: hex(ID.source), notionDatabaseId: hex(ID.tasks), notionVersion: '2026-12-01' },
+    })
+    expect(base.properties.map(({ name, type }) => [name, type])).toEqual([
+      ['Status', 'status'], ['Due', 'date'], ['Related', 'relation'], ['Score', 'formula'], ['Owner', 'person'],
+    ])
+    expect(base.properties[0]?.options).toEqual([
+      { key: 'option:s-open', name: 'Open', color: 'blue', group: 'todo' },
+      { key: 'option:s-done', name: 'Done', color: 'green', group: 'done' },
+    ])
+    expect(base.properties[2]?.relation).toEqual({ base: `notion-base:${hex(ID.source)}`, sourceId: hex(ID.source) })
+    expect(base.properties[3]?.formula).toEqual({
+      expression: 'if(empty(prop("Due")), 0, 42)', source: 'if(empty(prop("Due")), 0, 42)',
+    })
+  })
+
+  test('brings the saved views that have a counterpart, and says what of the others is missing', async () => {
+    const space = workspace()
+    space.templates = [{ id: ID.odd, name: 'Weekly', is_default: false }]
+    const base = baseOf((await readApi({}, space)).items)
+
+    expect(base.views?.map(({ name, type }) => [name, type])).toEqual([['Open tasks', 'table'], ['By status', 'board'], ['Last year', 'list']])
+    expect(base.views?.[0]?.config).toEqual({
+      filter: { property: 'id:st', operator: 'is_not', value: 'option:s-done' },
+      sorts: [{ property: 'id:du', direction: 'desc' }],
+      columns: [{ property: 'title', width: 300 }, { property: 'id:st' }, { property: 'id:du', hidden: true }],
+    })
+    expect(base.views?.[1]?.config).toEqual({ groupBy: ['id:st'] })
+    // A filter that cannot be said is left out whole, so that the view does not show fewer rows than it would.
+    expect(base.views?.[2]).toMatchObject({ config: {}, lost: ['filter'] })
+    expect(base.opaque).toEqual([{ kind: 'view', key: `view:${hex(ID.formView)}`, name: 'Intake', type: 'form', config: '{"type":"form"}' }])
+    expect(base.templates).toBe(1)
+    expect(base.issues?.map(({ code }) => code)).toEqual(['notion-templates', 'view-partial', 'notion-view-unsupported'])
+  })
+
+  test('says that views are not imported when Notion does not give them', async () => {
+    const { items } = await readApi({}, workspace(), { refused: { '/views': 403 } })
+    const base = baseOf(items)
+
+    expect(base.views).toEqual([])
+    expect(base.issues?.map(({ code }) => code)).toContain('notion-views-unreadable')
+  })
+
+  test('keeps a property of a kind that this wiki does not have as what Notion says of it', async () => {
+    const space = workspace()
+    space.sources[0]!.properties.Go = { id: 'go', type: 'button', button: {} }
+    space.sources[0]!.properties.Mood = { id: 'mo', type: 'brand_new', brand_new: { shape: 'round' } }
+    const base = baseOf((await readApi({}, space)).items)
+
+    expect(base.opaque?.filter(({ kind }) => kind === 'property')).toEqual([
+      { kind: 'property', key: 'id:go', name: 'Go', type: 'button', config: '{}' },
+      { kind: 'property', key: 'id:mo', name: 'Mood', type: 'brand_new', config: '{"shape":"round"}' },
+    ])
+    expect(base.issues?.map(({ code }) => code)).toContain('notion-property-unknown')
   })
 
   test('follows the cursors, asks with its version and keeps the token from the files', async () => {
@@ -195,7 +264,8 @@ describe('the Notion API', () => {
     const api = requests.filter(({ url }) => url.origin === 'https://api.notion.com')
     expect(api.every(({ headers }) => headers['notion-version'] === '2026-12-01' && headers.authorization === `Bearer ${TOKEN}`)).toBe(true)
     expect(api.some(({ url }) => url.searchParams.has('start_cursor'))).toBe(true)
-    expect(api.filter(({ url }) => url.pathname.endsWith('/query')).every(({ url }) => url.searchParams.getAll('filter_properties').includes('Status'))).toBe(true)
+    // Only the names of the rows are asked for where they are listed.
+    expect(api.filter(({ url }) => url.pathname.endsWith('/query')).every(({ url }) => url.searchParams.getAll('filter_properties').join() === 'title')).toBe(true)
     expect(api.filter(({ method }) => method === 'POST').every(({ url }) => url.pathname === '/v1/search' || url.pathname.endsWith('/query'))).toBe(true)
     const files = requests.filter(({ url }) => url.origin === FILES)
     expect(files.length).toBeGreaterThan(0)
@@ -293,9 +363,9 @@ describe('a Notion export', () => {
     expect(pagesOf(items).map(({ path }) => path)).toEqual([
       'Home', 'Home/Guide', 'Home/Guide/Boxed', 'Home/Tasks', 'Home/Tasks/First task', 'Home/Tasks/Second task',
     ])
-    expect(inventory).toMatchObject({ sourceVersion: 'Notion export', pages: 6, assets: 2 })
+    expect(inventory).toMatchObject({ sourceVersion: 'Notion export', pages: 6, assets: 2, bases: 1 })
     expect(inventory.sourceId).toBeUndefined()
-    expect(items.every(({ restricted }) => restricted)).toBe(true)
+    expect(items.filter(({ kind }) => kind === 'page' || kind === 'asset').every(({ restricted }) => restricted)).toBe(true)
     expect(contentOf(items, ID.home)).toContain(`See [Guide](<${idOf(ID.guide)}>) and [notion](<${idOf(ID.first)}>).`)
     expect(contentOf(items, ID.guide)).toContain(`Back to [Home](<${idOf(ID.home)}>).`)
     expect(files.has(`notion-file:${hex(ID.home)}/pic.png`)).toBe(true)
@@ -326,14 +396,59 @@ describe('a Notion export', () => {
     })
   })
 
-  test('lists the rows of a database, with their values only when everyone may see them', async () => {
-    const closed = await readExport(markdownExport())
-    expect(contentOf(closed.items, ID.tasks)).toContain(`- [First task](<${idOf(ID.first)}>)`)
-    expect(contentOf(closed.items, ID.tasks)).not.toContain('Done')
-    expect(contentOf(closed.items, ID.first)).toContain(`- **Status**: Done\n- **Related**: [Second task](<${idOf(ID.second)}>)\n- **Score**: 42`)
+  test('makes a Base of a database, with the values of each row from its own page', async () => {
+    const { items } = await readExport(markdownExport())
 
-    const open = await readExport(markdownExport(), { allPagesOpen: true })
-    expect(contentOf(open.items, ID.tasks)).toContain(`| [First task](<${idOf(ID.first)}>) | Done | [Second task](<${idOf(ID.second)}>) | 42 |`)
+    expect(contentOf(items, ID.tasks)).toBe('This was a database in Notion. Its rows are the pages below this one.')
+    expect(contentOf(items, ID.first)).toBe('Do this first.')
+    expect(baseOf(items)).toMatchObject({
+      externalId: `notion-base:${hex(ID.tasks)}`, pageExternalId: idOf(ID.tasks), title: 'Tasks', rows: 2, views: [],
+      properties: [
+        { key: 'column:Status', name: 'Status', type: 'long_text' },
+        { key: 'column:Related', name: 'Related', type: 'relation', relation: { base: `notion-base:${hex(ID.tasks)}` } },
+        { key: 'column:Score', name: 'Score', type: 'number', numberFormat: 'plain' },
+      ],
+    })
+    expect(baseOf(items).issues?.map(({ code }) => code)).toEqual(['notion-export-types', 'notion-export-views'])
+    expect(pageOf(items, ID.first).row?.values).toEqual({
+      'column:Status': 'Done', 'column:Related': [idOf(ID.second)], 'column:Score': 42,
+    })
+    expect(pageOf(items, ID.second).row?.values).toEqual({ 'column:Status': 'Open', 'column:Related': null, 'column:Score': null })
+  })
+
+  test('reads the same logical Base from the API and from an export', async () => {
+    const read = async (items: readonly MigrationItem[]) => {
+      const base = baseOf(items)
+      const titles = new Map(pagesOf(items).map(({ externalId, title }) => [externalId, title]))
+      const names = new Map(base.properties.map(({ key, name }) => [key, name]))
+      const options = new Map(base.properties.flatMap(({ options: found = [] }) => found.map(({ key, name }) => [key, name] as const)))
+      // What the two ways can both say: the rows, and for each what a property shows.
+      const shownValue = (value: unknown): string => (Array.isArray(value)
+        ? value.map((part) => titles.get(String(part)) ?? '').filter((part) => part && part !== 'Guide').join(', ')
+        : options.get(String(value)) ?? String(value ?? ''))
+      return {
+        title: base.title,
+        rows: pagesOf(items).filter((page) => page.row).map((page) => ({
+          title: page.title,
+          values: Object.fromEntries(['Status', 'Related', 'Score'].map((name) => {
+            const key = [...names].find(([, found]) => found === name)?.[0] ?? ''
+            return [name, shownValue(page.row?.values[key])]
+          })),
+        })),
+      }
+    }
+    const api = await read((await readApi({ allPagesOpen: true })).items)
+    const exported = await read((await readExport(markdownExport(), { allPagesOpen: true })).items)
+
+    expect(api).toEqual({
+      title: 'Tasks',
+      rows: [
+        { title: 'First task', values: { Status: 'Done', Related: 'Second task', Score: '42' } },
+        { title: 'Second task', values: { Status: 'Open', Related: '', Score: '42' } },
+      ],
+    })
+    // The export of the fixture has another number on the second row than the workspace of the API.
+    expect(exported).toEqual({ ...api, rows: [api.rows[0]!, { title: 'Second task', values: { Status: 'Open', Related: '', Score: '' } }] })
   })
 
   test('knows the folder names of several versions of the export', async () => {
@@ -401,23 +516,19 @@ describe('a Notion export', () => {
     const times = (content: string): number => content.split(row).length - 1
 
     const closed = await readExport(archive)
-    for (const id of ['a', 'b']) {
-      const content = contentOf(closed.items, id.repeat(32))
-      expect(content).not.toMatch(/salary-900|total-42/)
-      expect(times(content)).toBe(1)
-    }
+    for (const id of ['a', 'b']) expect(contentOf(closed.items, id.repeat(32))).not.toMatch(/salary-900|total-42/)
+    expect(times(contentOf(closed.items, 'a'.repeat(32)))).toBe(1)
     expect(codesOf(closed.items, 'a'.repeat(32))).toContain('notion-database-values-omitted')
+    // The page of the database holds the Base in place of a table, and no value of a row comes with the Base.
+    expect(times(contentOf(closed.items, 'b'.repeat(32)))).toBe(0)
+    expect(JSON.stringify(baseOf(closed.items))).not.toMatch(/salary-900|total-42/)
 
     const opened = await readExport(archive, { allPagesOpen: true })
-    for (const id of ['a', 'b']) {
-      const content = contentOf(opened.items, id.repeat(32))
-      expect(content).toContain('salary-900')
-      // The database has one table of its rows, not the one of its file and another one beside it.
-      expect(times(content)).toBe(1)
-    }
+    expect(contentOf(opened.items, 'a'.repeat(32))).toContain('salary-900')
+    expect(contentOf(opened.items, 'b'.repeat(32))).not.toContain('salary-900')
   })
 
-  test('takes no value of a view for the name of a row, when its names do not stand first', async () => {
+  test('takes no value of the table of a database into a page or a Base', async () => {
     const home = `Home ${'a'.repeat(32)}`
     const people = `People ${'b'.repeat(32)}`
     const alice = `Alice ${'c'.repeat(32)}`
@@ -427,16 +538,11 @@ describe('a Notion export', () => {
       [`${home}/${people}.csv`]: 'Salary,Name\r\nsalary-900,Alice\r\n',
       [`${home}/${people}/${alice}.md`]: '# Alice\n',
     })
-    const row = `[Alice](<notion:${'c'.repeat(32)}>)`
-
-    const closed = await readExport(archive)
-    const content = contentOf(closed.items, 'b'.repeat(32))
-    expect(content).not.toContain('salary-900')
-    expect(content).toContain(row)
-    expect(codesOf(closed.items, 'b'.repeat(32))).toContain('notion-database-values-omitted')
-
-    const opened = await readExport(archive, { allPagesOpen: true })
-    expect(contentOf(opened.items, 'b'.repeat(32))).toContain('salary-900')
+    for (const allPagesOpen of [false, true]) {
+      const { items } = await readExport(archive, { allPagesOpen })
+      expect(JSON.stringify(items.map((item) => (item.kind === 'page' ? [item.content, item.row] : item.kind === 'base' ? item : null))))
+        .not.toContain('salary-900')
+    }
   })
 
   test('in HTML, takes the values out of a database wherever it stands, and keeps indented blocks as blocks', async () => {

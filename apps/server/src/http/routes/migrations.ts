@@ -124,7 +124,7 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
       query: t.Object({
         limit: limitSchema,
         offset: offsetSchema,
-        kind: t.Optional(t.Union([t.Literal('page'), t.Literal('asset'), t.Literal('other')])),
+        kind: t.Optional(t.Union([t.Literal('page'), t.Literal('asset'), t.Literal('base'), t.Literal('other')])),
         state: t.Optional(itemStateSchema),
         action: t.Optional(t.Union([t.Literal('create'), t.Literal('update'), t.Literal('none')])),
         reason: t.Optional(t.String({ maxLength: 100 })),

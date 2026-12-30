@@ -25,6 +25,7 @@ const filters = {
   all: { label: 'all', query: {} },
   pages: { label: 'pages', query: { kind: 'page' } },
   files: { label: 'migrationFiles', query: { kind: 'asset' } },
+  databases: { label: 'migrationDatabases', query: { kind: 'base' } },
   unsupported: { label: 'migrationUnsupported', query: { kind: 'other' } },
   idle: { label: 'migrationShowIdle', query: { action: 'none' } },
   issues: { label: 'migrationShowIssues', query: { withIssues: true } },
@@ -67,7 +68,8 @@ watch(() => props.version, () => void load(), { immediate: true })
 const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] =>
   [...(reason || message ? [migrationRemark({ code: reason, message })] : []), ...issues.map(migrationRemark)]
 const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /^https?:\/\//i.test(url) ? url : undefined)
-const isInWiki = ({ kind, state }: MigrationItemView): boolean => kind === 'page' && (state === 'applied' || state === 'kept')
+// A database stands on a page, so its path leads there.
+const isInWiki = ({ kind, state }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && (state === 'applied' || state === 'kept')
 const canDecide = (item: MigrationItemView): boolean => props.editable && item.state === 'staged'
 
 const editing = ref<MigrationItemView | null>(null)
@@ -130,6 +132,8 @@ async function decide(): Promise<void> {
             <td class="max-w-64 break-words p-3">
               <a v-if="webAddress(item)" class="quiet-link" :href="webAddress(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
               <template v-else>{{ item.title }}</template>
+              <!-- A database has the title and the path of the page that holds it. -->
+              <span v-if="item.kind === 'base'" class="block whitespace-nowrap text-[var(--c-text-muted)]">{{ t('migrationDatabase') }}</span>
             </td>
             <td class="max-w-64 break-words p-3">
               <RouterLink v-if="isInWiki(item)" class="quiet-link" :to="`/${item.path}`">{{ item.path }}</RouterLink>

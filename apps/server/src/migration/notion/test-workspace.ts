@@ -38,6 +38,10 @@ export const ID = {
   tab: uuid(19),
   tabOne: uuid(20),
   odd: uuid(21),
+  allView: uuid(22),
+  boardView: uuid(23),
+  formView: uuid(24),
+  oldView: uuid(25),
 }
 
 // --- the API ------------------------------------------------------------------
@@ -73,15 +77,23 @@ export const workspace = () => {
   blocks = 0
   const home = { type: 'page_id', page_id: ID.home }
   const rowParent = { type: 'data_source_id', data_source_id: ID.source, database_id: ID.tasks }
-  const row = (id: string, title: string, status: string, related: string[]) => page(id, title, rowParent, {
+  const statuses = {
+    Open: { id: 's-open', name: 'Open', color: 'blue' },
+    Done: { id: 's-done', name: 'Done', color: 'green' },
+  }
+  const row = (id: string, title: string, status: keyof typeof statuses, related: string[]) => page(id, title, rowParent, {
     properties: {
       Name: { id: 'title', type: 'title', title: [plain(title)] },
-      Status: { id: 'st', type: 'status', status: { name: status, color: 'green' } },
+      Status: { id: 'st', type: 'status', status: statuses[status] },
       Due: { id: 'du', type: 'date', date: { start: '2026-03-04', end: null } },
       Related: { id: 're', type: 'relation', relation: related.map((other) => ({ id: other })), has_more: false },
       Score: { id: 'sc', type: 'formula', formula: { type: 'number', number: 42 } },
       Owner: { id: 'ow', type: 'people', people: [user] },
     },
+  })
+  const view = (id: string, name: string, type: string, extra: Record<string, unknown> = {}) => ({
+    object: 'view', id, name, type, parent: { type: 'database_id', database_id: ID.tasks }, data_source_id: ID.source,
+    filter: null, sorts: [], quick_filters: {}, configuration: null, ...extra,
   })
   return {
     pages: [
@@ -106,10 +118,36 @@ export const workspace = () => {
       object: 'data_source', id: ID.source, parent: { type: 'database_id', database_id: ID.tasks }, database_parent: home,
       title: [plain('Tasks')], created_time: '2026-01-04T00:00:00.000Z',
       properties: {
-        Name: { id: 'title', type: 'title' }, Status: { id: 'st', type: 'status' }, Due: { id: 'du', type: 'date' },
-        Related: { id: 're', type: 'relation' }, Score: { id: 'sc', type: 'formula' }, Owner: { id: 'ow', type: 'people' },
+        Name: { id: 'title', type: 'title', title: {} },
+        Status: {
+          id: 'st', type: 'status',
+          status: {
+            options: Object.values(statuses),
+            groups: [{ name: 'To-do', option_ids: ['s-open'] }, { name: 'In progress', option_ids: [] }, { name: 'Complete', option_ids: ['s-done'] }],
+          },
+        },
+        Due: { id: 'du', type: 'date', date: {} },
+        Related: { id: 're', type: 'relation', relation: { data_source_id: ID.source, database_id: ID.tasks, type: 'single_property', single_property: {} } },
+        Score: { id: 'sc', type: 'formula', formula: { expression: 'if(empty(prop("Due")), 0, 42)' } },
+        Owner: { id: 'ow', type: 'people', people: {} },
       },
-    }],
+    }] as Array<Record<string, any> & { id: string }>,
+    views: [
+      view(ID.allView, 'Open tasks', 'table', {
+        filter: { property: 'Status', status: { does_not_equal: 'Done' } },
+        sorts: [{ property: 'Due', direction: 'descending' }],
+        configuration: {
+          type: 'table',
+          properties: [
+            { property_id: 'title', visible: true, width: 300 }, { property_id: 'st', visible: true }, { property_id: 'du', visible: false },
+          ],
+        },
+      }),
+      view(ID.boardView, 'By status', 'board', { configuration: { type: 'board', group_by: { type: 'status', property_id: 'st' } } }),
+      view(ID.formView, 'Intake', 'form', { configuration: { type: 'form' } }),
+      view(ID.oldView, 'Last year', 'list', { filter: { property: 'Due', date: { past_year: {} } } }),
+    ] as Array<Record<string, any> & { id: string }>,
+    templates: [] as Array<{ id: string; name: string; is_default: boolean }>,
     rows: { [ID.source]: [ID.first, ID.second] } as Record<string, string[]>,
     blocks: {
       [ID.home]: [
@@ -266,6 +304,16 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
       const item = found(space.databases, dashed(id))
       return item ? json(signed(item)) : missing()
     }
+    if (kind === 'views' && !id) {
+      const database = dashed(url.searchParams.get('database_id') ?? '')
+      const all = space.views.filter((item) => item.parent.database_id === database).map((item) => ({ object: 'view', id: item.id }))
+      return listed(all, start)
+    }
+    if (kind === 'views') {
+      const item = found(space.views, dashed(id))
+      return item ? json(item) : missing()
+    }
+    if (kind === 'data_sources' && rest === 'templates') return json({ templates: space.templates, has_more: false, next_cursor: null })
     if (kind === 'data_sources' && !rest) {
       const item = found(space.sources, dashed(id))
       return item ? json(item) : missing()

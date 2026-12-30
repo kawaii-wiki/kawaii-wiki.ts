@@ -5,6 +5,26 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Imports from Notion make a Base of each database: its properties, rows with
+  their values, relations, formulas and rollups that can be written here, and,
+  through the API, the saved views that have a counterpart. Values come only to
+  rows whose pages are imported, a later import does not undo changes made here,
+  and a rollback takes back what nobody changed. The report names what has no
+  counterpart and what is not restored, and the JSON report maps every property
+  and view of the source to its ID here. An export does not say what kind a
+  property is, so only numbers, checkboxes, days, addresses and relations are
+  recognized. See `docs/NOTION.md`.
+- API: import jobs can have items of kind `base`, and their summaries and
+  inventories count them as `bases`.
+
+### Changed
+
+- The page that a Notion database becomes no longer holds a table of its rows,
+  and the rows of an imported database hold their values in the cells of the
+  Base in place of a list at the top of the page.
+
 ## [1.14.0] - 2026-12-30
 
 ### Added

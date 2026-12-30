@@ -295,6 +295,7 @@ export const createServiceLayer = (
     timeZone: () => settings.public().timezone,
     onChange: options.onBaseChange,
     onRowWritten: (written) => baseAutomations.rowWritten(written),
+    automations: async (baseId) => (await repositories.baseFlows.listAutomations(baseId)).length,
     onViewSaved: (principal, view) => baseForms.viewSaved(principal, view),
     onViewRemoved: (viewId) => baseForms.viewRemoved(viewId),
   })

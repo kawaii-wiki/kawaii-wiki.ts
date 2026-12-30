@@ -30,6 +30,7 @@ import {
   stableJson,
   type JobOptions,
   type StagedAsset,
+  type StagedBase,
   type StagedPage,
 } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
@@ -87,6 +88,7 @@ export interface Planner {
   place(item: MigrationItemRecord): Promise<MigrationItemChanges>
   decidePage(item: MigrationItemRecord): Promise<PageDecision>
   decideAsset(item: MigrationItemRecord): Promise<MigrationItemChanges>
+  decideBase(item: MigrationItemRecord): Promise<MigrationItemChanges>
   /** The page as it would be written, with all links resolved. */
   contentOf(item: MigrationItemRecord): Promise<PageContent>
   /** The path whose space a file belongs to: that of the page that holds it, so that both have the same readers. */
@@ -111,7 +113,7 @@ export interface PlannerDeps {
   readonly target: Pick<
     MigrationTarget,
     'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'isPrivatePlace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
-    | 'isAccount' | 'isGroup' | 'restrictionsHolding'
+    | 'isAccount' | 'isGroup' | 'restrictionsHolding' | 'bases'
   >
 }
 
@@ -434,7 +436,8 @@ export const createPlanner = (
       metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
       provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
       chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders,
-      includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, ...page
+      includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, row: _row, rowDone: _rowDone, rowChange: _rowChange,
+      ...page
     } = staged
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references))
@@ -519,8 +522,31 @@ export const createPlanner = (
     return !others.restricted && others.folder === staged.folder && spaceKeyOf(await folderPathFor(others)) === spaceKeyOf(holder) ? first : null
   }
 
+  /** A database follows its page: it is made only on a page that this source brings. */
+  const decideBase = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
+    if (!item.included) return leave('excluded')
+    const { pageExternalId } = parseJson<StagedBase>(item.data)
+    const origin = await originOf(item.externalId)
+    if (origin?.kind === 'base') {
+      const found = await target.bases.schema(origin.targetId)
+      const known = { targetId: origin.targetId }
+      // Deleted here: it stays deleted. Archived: it stays as it is.
+      if (!found) return { ...leave('target-deleted'), ...known }
+      if (found.archived) return { ...leave('changed-here', 'The Base is archived here.'), ...known }
+      if (origin.sourceHash === item.sourceHash) return { ...leave('unchanged'), ...known }
+      return { action: 'update', reason: null, message: null, ...known }
+    }
+    const holder = await jobs.findItem(itemIdOf(job.id, pageExternalId))
+    const isComing = holder?.kind === 'page' && holder.state !== 'failed' && (holder.state === 'applied'
+      || (holder.included && (holder.action !== 'none' || holder.reason === 'unchanged' || holder.reason === 'changed-here')))
+    if (!isComing) return leave(holder?.reason?.startsWith('restricted') ? 'restricted' : 'base-page-missing')
+    const taken = await target.bases.schema(item.targetId)
+    return { action: 'create', reason: null, message: null, targetPath: holder.targetPath, ...(taken ? { targetId: crypto.randomUUID() } : {}) }
+  }
+
   return {
     contentOf,
+    decideBase,
     mapsRestrictions: mapRestrictions,
     accessOf,
     restrictedHolderOf: (item) => restrictedHolderOf(item),
@@ -529,7 +555,11 @@ export const createPlanner = (
       const addresses = await addressesOf(texts.flatMap(referencesIn))
       return texts.map((text) => resolved(text, addresses, () => undefined))
     },
-    place: (item) => (item.kind === 'page' ? placePage(item) : placeAsset(item)),
+    // A Base has no place of its own: it is on its page.
+    place: async (item) => {
+      if (item.kind === 'base') return {}
+      return await (item.kind === 'page' ? placePage(item) : placeAsset(item))
+    },
 
     async decidePage(item) {
       const staged = parseJson<StagedPage>(item.data)

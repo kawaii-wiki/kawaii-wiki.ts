@@ -94,14 +94,16 @@ const checkDescription = ({ id, version, fields, capabilities }: MigrationAdapte
   for (const { kind, choices } of fields) expect((choices?.length ?? 0) > 0).toBe(kind === 'choice')
 }
 
-const checkItems = (items: readonly MigrationItem[], { pages, assets, unsupported }: MigrationInventory): void => {
+const checkItems = (items: readonly MigrationItem[], { pages, assets, unsupported, bases = 0 }: MigrationInventory): void => {
   const ids = items.map(({ externalId }) => externalId)
   expect(new Set(ids).size).toBe(ids.length)
   for (const id of ids) expect(id.length > 0 && id.length <= 2_000 && !id.includes('\u0000')).toBe(true)
   const count = (kind: 'page' | 'asset') => items.filter((item) => item.kind === kind || (item.kind === 'unreadable' && item.of === kind)).length
   // The preflight promises what the job then brings.
-  expect({ pages: count('page'), assets: count('asset'), unsupported: items.filter(({ kind }) => kind === 'unsupported').length })
-    .toEqual({ pages, assets, unsupported })
+  expect({
+    pages: count('page'), assets: count('asset'), unsupported: items.filter(({ kind }) => kind === 'unsupported').length,
+    bases: items.filter(({ kind }) => kind === 'base').length,
+  }).toEqual({ pages, assets, unsupported, bases })
   for (const item of items) {
     if (item.kind !== 'page') continue
     for (const { fallback } of referencesIn(`${item.content}\n${item.coverUrl ?? ''}`)) expect(fallback).toMatch(/^(?!.*kwref:).+$/)

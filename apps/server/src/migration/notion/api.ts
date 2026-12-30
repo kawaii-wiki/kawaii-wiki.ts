@@ -6,27 +6,30 @@
  * Nothing here depends on what was read before, apart from caches of names, so
  * a reading that goes on after an interruption gives the same pages.
  */
-import type { MigrationIssue, SourceComment, SourcePerson } from '../adapter.ts'
+import type { MigrationIssue, SourceCell, SourceComment, SourcePerson, SourceRow, SourceView, SourceOpaque } from '../adapter.ts'
 import { commentText } from '../confluence/comment-text.ts'
-import type { Block, Inline } from '../confluence/ir.ts'
+import type { Block } from '../confluence/ir.ts'
 import { safeUrl } from '../confluence/urls.ts'
 import { MigrationSourceError } from '../errors.ts'
 import type { MigrationHttp } from '../source-http.ts'
 import { type BlockContext, type BlockNode, blocksOf, emojiOf, isSigned } from './blocks.ts'
-import { isJson, type Json, jsonOf, listOf, type NotionClient, stringOf } from './client.ts'
-import { databaseBlocks, type DatabaseRow, type DatabaseTable, TABLE_ROWS } from './databases.ts'
+import { isJson, type Json, jsonOf, listOf, NOTION_VERSION, type NotionClient, stringOf } from './client.ts'
+import { databaseBlocks } from './databases.ts'
 import { notionAddress, notionId, unsigned } from './ids.ts'
-import { createNotes, fileReference, type NotionFile, type NotionPage, paragraphOf, textOf } from './model.ts'
-import { type PropertyContext, propertyValue } from './properties.ts'
+import { createNotes, fileReference, type NotionBase, type NotionFile, type NotionPage, paragraphOf, textOf } from './model.ts'
+import { type PropertyContext, propertyValue, shownText } from './properties.ts'
 import { plainText, richText } from './rich-text.ts'
+import { baseIdOf, type CellContext, cellOf, issuesOfViews, propertyKey, schemaOf, viewOf } from './schema.ts'
 
 /** More blocks than this make one page that nothing can show. */
 const MAX_BLOCKS = 20_000
 const MAX_BLOCK_DEPTH = 40
 /** A property of a page answers with this many parts at most; the rest has to be asked for. */
 const PROPERTY_PARTS = 25
-const MAX_TABLE_COLUMNS = 41
 const MAX_PARENTS = 100
+/** A Base has no more views than this. */
+const MAX_VIEWS = 100
+const MAX_TEMPLATE_PAGES = 10
 
 export interface NodeRef {
   readonly id: string
@@ -256,21 +259,23 @@ export const createNotionReader = (
         return fileReference(externalId, id, blockId)
       },
     }
+    /** A file of a property of this page, taken into the import once. */
+    const propertyFile = (propertyId: string, name: string, url: string, index: number): string => {
+      const path = unsigned(url)?.replace(/^https?:\/\/[^/]+/, '') ?? String(index)
+      const externalId = `notion-file:${id}/property/${path}`.slice(0, 1_000)
+      add(fileOf(externalId, name, url, notionAddress(id), async () => {
+        const page = await client.get(`/pages/${id}`, isMissing)
+        const property = Object.values(jsonOf(page?.properties)).map(jsonOf).find((value) => value.id === propertyId)
+        return fileUrl(listOf(property?.files)[index])
+      }))
+      return externalId
+    }
     const properties: PropertyContext = {
       note: notes.note,
       person: nameOf,
       titleOf: (other) => titles.get(other),
       computed: allPagesOpen,
-      hosted: (propertyId, name, url, index) => {
-        const path = unsigned(url)?.replace(/^https?:\/\/[^/]+/, '') ?? String(index)
-        const externalId = `notion-file:${id}/property/${path}`.slice(0, 1_000)
-        add(fileOf(externalId, name, url, notionAddress(id), async () => {
-          const page = await client.get(`/pages/${id}`, isMissing)
-          const property = Object.values(jsonOf(page?.properties)).map(jsonOf).find((value) => value.id === propertyId)
-          return fileUrl(listOf(property?.files)[index])
-        }))
-        return fileReference(externalId, id)
-      },
+      hosted: (propertyId, name, url, index) => fileReference(propertyFile(propertyId, name, url, index), id),
     }
     const decoration = (object: Json): { icon?: string; cover?: string } => {
       const icon = jsonOf(object.icon)
@@ -291,7 +296,7 @@ export const createNotionReader = (
       }
       return { ...(emoji && emoji.length <= 16 ? { icon: emoji } : {}), ...(shown ? { cover: shown } : {}) }
     }
-    return { notes, files, block, properties, decoration }
+    return { notes, files, block, properties, propertyFile, decoration }
   }
 
   const commentsOf = async (pageId: string): Promise<SourceComment[]> => {
@@ -355,14 +360,42 @@ export const createNotionReader = (
     return { ...property, [type]: found.flatMap(({ results }) => results).map((item) => item[type]).filter(isJson), has_more: false }
   }
 
-  const propertyList = async (pageId: string, properties: Json, context: PropertyContext): Promise<Block[]> => {
+  const propertyList = async (
+    pageId: string, properties: Json, context: PropertyContext, only?: string,
+  ): Promise<Block[]> => {
     const items: Array<{ blocks: Block[] }> = []
     for (const [name, value] of Object.entries(properties)) {
-      if (jsonOf(value).type === 'title') continue
+      if (jsonOf(value).type === 'title' || (only && jsonOf(value).type !== only)) continue
       const words = propertyValue(await wholeProperty(pageId, jsonOf(value)), context)
       if (words.length) items.push({ blocks: [paragraphOf([{ t: 'mark', m: 'strong', c: [textOf(name)] }, textOf(': '), ...words])] })
     }
     return items.length ? [{ t: 'list', ordered: false, start: 1, items }, { t: 'rule' }] : []
+  }
+
+  /** The values of a row for the cells of its Base. */
+  const rowValues = async (
+    pageId: string, properties: Json, parts: ReturnType<typeof createPageParts>,
+  ): Promise<Record<string, SourceCell | null>> => {
+    const context: CellContext = {
+      person: personOf,
+      hosted: parts.propertyFile,
+      text: (property) => shownText(propertyValue(property, parts.properties)),
+      computed: allPagesOpen,
+    }
+    const values: [string, SourceCell | null][] = []
+    for (const value of Object.values(properties)) {
+      const property = jsonOf(value)
+      if (property.type === 'title') continue
+      if (property.type === 'files' && listOf(property.files).some((file) => file.type === 'external')) {
+        parts.notes.note('lossy', 'notion-file-external', 'A link in a files property is no file of this wiki; it stays in the text of the page.')
+      }
+      if ((property.type === 'formula' || property.type === 'rollup') && !allPagesOpen) {
+        parts.notes.note('lossy', 'notion-computed-omitted', 'Formulas and rollups are computed from other pages, so their values are not copied.')
+      }
+      const cell = cellOf(await wholeProperty(pageId, property), context)
+      if (cell !== undefined) values.push([propertyKey(stringOf(property.id)), cell])
+    }
+    return Object.fromEntries(values)
   }
 
   // --- pages ------------------------------------------------------------------
@@ -405,8 +438,16 @@ export const createNotionReader = (
         const parts = createPageParts(ref.id)
         const properties = jsonOf(page.properties)
         await learn(peopleIn(properties))
-        const isRow = ['data_source_id', 'database_id'].includes(stringOf(jsonOf(page.parent).type))
-        const head = isRow ? await propertyList(ref.id, properties, parts.properties) : []
+        const parent = jsonOf(page.parent)
+        const isRow = ['data_source_id', 'database_id'].includes(stringOf(parent.type))
+        // A row whose database comes with it has its values in the cells of the Base. Only its files stay in
+        // its text, so that they are kept as the files of a page are.
+        const dataSource = notionId(parent.data_source_id)
+        const isInBase = Boolean(dataSource) && notionId(parent.database_id) === place.parentId
+        const row: SourceRow | undefined = isInBase
+          ? { base: baseIdOf(dataSource!), values: await rowValues(ref.id, properties, parts) }
+          : undefined
+        const head = isRow ? await propertyList(ref.id, properties, parts.properties, isInBase ? 'files' : undefined) : []
         const written = [...head, ...blocksOf(blocks, parts.block)]
         const comments = await commentsOf(ref.id)
         const decoration = parts.decoration(page)
@@ -423,6 +464,7 @@ export const createNotionReader = (
           provenance: await provenanceOf(page),
           comments,
           metadata: { notionKind: 'page' },
+          ...(row ? { row } : {}),
         }
       },
     }
@@ -430,18 +472,17 @@ export const createNotionReader = (
 
   // --- databases --------------------------------------------------------------
 
-  interface SourceTable extends DatabaseTable {
-    readonly rows: ReadonlyArray<DatabaseRow & { readonly properties?: Json }>
+  /** One data source of a database: what becomes a Base. */
+  interface DataSource {
+    readonly id: string
+    readonly name: string
+    readonly described: Json
+    rows: number
   }
 
-  /** The value of a row in the table of its database. A long list is whole on the page of the row. */
-  const cellOf = (property: Json, context: PropertyContext): Inline[] => {
-    const words = propertyValue(property, context)
-    return property.has_more === true ? [...words, textOf(', …')] : words
-  }
-
-  const readRows = async (dataSourceId: string, columns: readonly string[]): Promise<{ rows: Json[]; cut: boolean }> => {
-    const query = new URLSearchParams(columns.map((name) => ['filter_properties', name]))
+  /** The rows of a data source, with their names only. `title` is the id of that property in every one. */
+  const readRows = async (dataSourceId: string): Promise<{ rows: Json[]; cut: boolean }> => {
+    const query = new URLSearchParams([['filter_properties', 'title']])
     const found = await client.search(`/data_sources/${dataSourceId}/query?${query}`, {
       sorts: [{ timestamp: 'created_time', direction: 'ascending' }], archive_status: 'all',
     })
@@ -449,6 +490,76 @@ export const createNotionReader = (
       rows: found.flatMap(({ results }) => results).filter((row) => row.object === 'page' && row.in_trash !== true),
       cut: found.some(({ answer }) => jsonOf(answer.request_status).type === 'incomplete'),
     }
+  }
+
+  /** How many templates a data source has; they are not imported. */
+  const templatesOf = async (dataSourceId: string): Promise<number> => {
+    let count = 0
+    let cursor = ''
+    for (let pages = 0; pages < MAX_TEMPLATE_PAGES; pages += 1) {
+      const answer = await client.get(`/data_sources/${dataSourceId}/templates`, [400, ...isMissing], cursor ? { start_cursor: cursor } : {})
+      if (!answer) break
+      count += listOf(answer.templates).length
+      cursor = answer.has_more === true ? stringOf(answer.next_cursor) : ''
+      if (!cursor) break
+    }
+    return count
+  }
+
+  /** The saved views of a database, or null when Notion does not give them. */
+  const viewsOf = async (databaseId: string): Promise<{ readonly views: Json[]; readonly unread: number } | null> => {
+    const found = await client.list('/views', { database_id: databaseId }, [400, ...isMissing])
+    if (!found) return null
+    const listed = found.flatMap(({ results }) => results)
+    const views: Json[] = []
+    let unread = Math.max(0, listed.length - MAX_VIEWS)
+    for (const { id } of listed.slice(0, MAX_VIEWS)) {
+      const viewId = notionId(id)
+      const view = viewId ? await client.get(`/views/${viewId}`, [400, ...isMissing]) : null
+      // A view that the connection may not see comes without its settings.
+      if (view && typeof view.configuration === 'object') views.push(view)
+      else unread += 1
+    }
+    return { views, unread }
+  }
+
+  const basesOf = async (database: string, title: string, sources: readonly DataSource[]): Promise<NotionBase[]> => {
+    if (!sources.length) return []
+    const saved = await viewsOf(database)
+    const bases: NotionBase[] = []
+    for (const source of sources) {
+      const notes = createNotes()
+      const schema = schemaOf(source.described, { allPagesOpen }, notes.note)
+      const views: SourceView[] = []
+      const opaque: SourceOpaque[] = [...schema.opaque]
+      for (const view of saved?.views ?? []) {
+        if ((notionId(view.data_source_id) ?? sources[0]!.id) !== source.id) continue
+        const made = viewOf(view, schema)
+        if ('view' in made) views.push(made.view)
+        else opaque.push(made.opaque)
+      }
+      if (!saved || saved.unread) {
+        notes.note('lossy', 'notion-views-unreadable', saved
+          ? 'Notion does not give all views of this database, so some are not imported.'
+          : 'Notion does not give the views of this database, so none are imported.')
+      }
+      const templates = await templatesOf(source.id)
+      if (templates) notes.note('unsupported', 'notion-templates', 'The templates of this database are not imported.')
+      const name = (sources.length > 1 ? source.name : title).trim() || title
+      bases.push({
+        externalId: baseIdOf(source.id),
+        title: name,
+        url: notionAddress(database),
+        properties: schema.properties,
+        views,
+        opaque,
+        rows: source.rows,
+        templates,
+        metadata: { notionDataSourceId: source.id, notionDatabaseId: database, notionVersion: NOTION_VERSION },
+        issues: [...notes.list(), ...issuesOfViews(views, opaque)],
+      })
+    }
+    return bases
   }
 
   const readDatabase = async (ref: NodeRef): Promise<NotionNode | null> => {
@@ -460,7 +571,7 @@ export const createNotionReader = (
     if (database.in_trash === true) return null
     const title = plainText(database.title).trim() || ref.title || 'Database'
 
-    const tables: SourceTable[] = []
+    const sources: DataSource[] = []
     const children: NodeRef[] = []
     let cut = false
     let unreadSources = 0
@@ -471,21 +582,16 @@ export const createNotionReader = (
         unreadSources += 1
         continue
       }
-      const properties = Object.entries(jsonOf(described.properties))
-      const titleColumn = properties.find(([, value]) => jsonOf(value).type === 'title')?.[0] ?? 'Name'
-      const columns = properties.map(([name]) => name).filter((name) => name !== titleColumn)
-      const found = await readRows(id, [titleColumn, ...columns].slice(0, MAX_TABLE_COLUMNS))
+      const found = await readRows(id)
       cut ||= found.cut
-      const rows = found.rows.flatMap((row, index) => {
+      let rows = 0
+      for (const row of found.rows) {
         const pageId = notionId(row.id)
-        if (!pageId) return []
-        const rowTitle = titleOfPage(row) || 'Untitled'
-        children.push({ id: pageId, kind: 'page', title: rowTitle })
-        // Values of rows that the table does not list are not kept in memory.
-        const values = allPagesOpen && index < TABLE_ROWS ? { properties: jsonOf(row.properties) } : {}
-        return [{ pageId, title: rowTitle, ...values }]
-      })
-      tables.push({ name: stringOf(source.name), titleColumn, columns, rows })
+        if (!pageId) continue
+        rows += 1
+        children.push({ id: pageId, kind: 'page', title: titleOfPage(row) || 'Untitled' })
+      }
+      sources.push({ id, name: stringOf(source.name), described, rows })
     }
 
     return {
@@ -493,25 +599,11 @@ export const createNotionReader = (
       children,
       page: async (place) => {
         const parts = createPageParts(ref.id)
-        const written: DatabaseTable[] = []
-        for (const table of tables) {
-          await learn(table.rows.flatMap((row) => peopleIn(row.properties ?? {})))
-          written.push({
-            ...table,
-            rows: table.rows.map(({ properties, ...row }) => ({
-              ...row,
-              ...(properties ? { values: table.columns.map((name) => cellOf(jsonOf(properties[name]), parts.properties)) } : {}),
-            })),
-          })
-        }
-        if (!allPagesOpen && tables.some(({ columns, rows }) => columns.length && rows.length)) {
-          parts.notes.note('lossy', 'notion-database-values-omitted',
-            'Who may see the rows is not known, so their values are on the rows only, not in the table of the database.')
-        }
         if (cut) parts.notes.note('lossy', 'notion-query-cut', 'Notion gives only the first 10000 rows of a database. The others are missing.')
         if (unreadSources) parts.notes.note('lossy', 'notion-source-unreadable', 'A data source of this database could not be read.')
-        const blocks = databaseBlocks(richText(database.description, parts.notes.note), written, parts.notes.note)
+        const blocks = databaseBlocks(richText(database.description, parts.notes.note))
         const decoration = parts.decoration(database)
+        const bases = await basesOf(ref.id, title, sources)
         return {
           id: ref.id,
           title,
@@ -522,7 +614,8 @@ export const createNotionReader = (
           files: parts.files,
           ...decoration,
           provenance: await provenanceOf(database),
-          metadata: { notionKind: 'database', dataSources: tables.length },
+          metadata: { notionKind: 'database', dataSources: sources.length },
+          bases,
         }
       },
     }

@@ -3,13 +3,15 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { BaseProperty, Principal } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
+import { restrictionRecord } from '../../repositories/page-restrictions.ts'
 import type { WebhookFetcher } from '../../services/webhooks.ts'
 import { notionApiAdapter } from '../adapters/notion-api.ts'
 import { notionExportAdapter } from '../adapters/notion-export.ts'
-import { createTestProcess, createTestWiki, lastImport, run, valueOf, workOff, type TestProcess } from '../test-support.ts'
-import { block, FILES, ID, markdownExport, markdownFiles, notion, plain, TOKEN, type Workspace, workspace } from './test-workspace.ts'
+import { createTestProcess, createTestWiki, lastImport, run, valueOf, workOff, type ProcessOptions, type TestProcess } from '../test-support.ts'
+import { block, FILES, hex, ID, markdownExport, markdownFiles, notion, plain, TOKEN, type Workspace, workspace } from './test-workspace.ts'
 
 const TIMEOUT_MS = 30_000
 /** The rate that Notion allows would make the tests wait; `adapters.test.ts` checks that the adapter asks for it. */
@@ -76,7 +78,7 @@ describe('a job from the Notion API', () => {
     expect(home).toContain('[Tasks](/home/tasks)')
     expect(home).not.toContain('kwref:W')
     expect(await contentOf(server, 'home/guide/boxed')).toBe('In a box.')
-    expect(await contentOf(server, 'home/tasks')).toContain('| [First task](/home/tasks/first-task) | Done |')
+    expect(await contentOf(server, 'home/tasks')).toContain('This was a database in Notion.')
 
     const visible = await visibleOf(server, id)
     for (const secret of [TOKEN, encodeURIComponent(TOKEN), Buffer.from(TOKEN).toString('base64'), 'X-Amz-Signature']) {
@@ -158,7 +160,261 @@ describe('a job from the Notion API', () => {
     expect(done).toMatchObject({ status: 'done', summary: { pages: { created: 0 }, assets: { created: 0 } } })
     expect(await contentOf(server, 'home')).toBeNull()
     const items = await itemsOf(server, id)
-    expect(items.every(({ included }) => !included)).toBe(true)
+    expect(items.filter(({ kind }) => kind !== 'base').every(({ included }) => !included)).toBe(true)
+    expect(await server.wiki.services.bases.list(server.wiki.admin)).toMatchObject({ ok: true, value: [] })
+  }, TIMEOUT_MS)
+})
+
+class Killed extends Error {}
+
+/**
+ * Ends the process right after one of its writes to a Base: the write happened, and nothing that the
+ * process does after it has an effect.
+ */
+const killedAt = (call: number): { wrap: NonNullable<ProcessOptions['wrap']>; isDead: () => boolean } => {
+  let writes = 0
+  let isDead = false
+  const reads = new Set(['schema', 'rows', 'rowCount', 'relationsInto'])
+  const guard = <T extends object>(part: T, isBase: boolean): T => new Proxy(part, {
+    get(object, name) {
+      const value: unknown = Reflect.get(object, name)
+      if (name === 'bases') return guard(value as object, true)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        if (isDead) throw new Killed()
+        const result: unknown = value.apply(object, args)
+        if (!isBase || reads.has(String(name)) || (writes += 1) !== call) return result
+        return (result as Promise<unknown>).then(() => {
+          isDead = true
+          throw new Killed()
+        })
+      }
+    },
+  })
+  return { wrap: <T extends object>(part: T): T => guard(part, false), isDead: () => isDead }
+}
+
+/** The one Base, with the values of its rows by the names of the properties, and what they name by title. */
+const baseIn = async ({ wiki }: TestProcess, principal: Principal | null) => {
+  const [summary, ...others] = valueOf(await wiki.services.bases.list(principal))
+  expect(others).toEqual([])
+  const base = valueOf(await wiki.services.bases.get(principal, summary!.id))
+  const answer = valueOf(await wiki.services.bases.query(principal, base.id, {}))
+  const options = new Map(base.properties.flatMap((property) => (property.config.options ?? []).map(({ id, name }) => [id, name] as const)))
+  const shown = (value: unknown): unknown => (Array.isArray(value)
+    ? value.map((part) => answer.references.pages[String(part)]?.title ?? part)
+    : typeof value === 'string' ? options.get(value) ?? value : value)
+  return {
+    base,
+    rows: answer.rows.map((row) => ({
+      id: row.id, title: row.title, path: row.path,
+      values: Object.fromEntries(base.properties.map(({ id, name }) => [name, shown(row.values[id])])) as Record<string, unknown>,
+    })),
+  }
+}
+
+const propertyOf = (base: { readonly properties: readonly BaseProperty[] }, name: string): BaseProperty =>
+  base.properties.find((property) => property.name === name)!
+
+describe('a database that becomes a Base', () => {
+  test('arrives with its properties, rows, relations and views, and a second run adds nothing', async () => {
+    const server = await setup()
+    const { id, done } = await apiImport(server, { allPagesOpen: true })
+    const { admin } = server.wiki
+
+    expect(done).toMatchObject({ status: 'done', summary: { bases: { total: 1, created: 1 } } })
+    const { base, rows } = await baseIn(server, admin)
+    expect(base.name).toBe('Tasks')
+    expect(base.properties.map(({ name, type }) => [name, type])).toEqual([
+      ['Status', 'status'], ['Due', 'date'], ['Related', 'relation'], ['Score', 'formula'], ['Owner', 'person'],
+    ])
+    expect(rows.map(({ title, values }) => [title, values.Status, values.Due, values.Related, values.Score])).toEqual([
+      ['First task', 'Done', { start: '2026-03-04' }, ['Second task'], 42],
+      ['Second task', 'Open', { start: '2026-03-04' }, undefined, 42],
+    ])
+    expect(base.views.map(({ name, type }) => [name, type])).toEqual([['Open tasks', 'table'], ['By status', 'board'], ['Last year', 'list']])
+    const openTasks = valueOf(await server.wiki.services.bases.query(admin, base.id, { view: base.views[0]!.id }))
+    expect(openTasks.rows.map(({ title }) => title)).toEqual(['Second task'])
+
+    // The relation to a page that is no row of the database is reported, by its id alone.
+    const items = await itemsOf(server, id)
+    const first = items.find(({ externalId }) => externalId === `notion:${hex(ID.first)}`)!
+    expect(first.issues.map(({ code }) => code)).toContain('relation-unresolved')
+    expect(items.find(({ kind }) => kind === 'base')).toMatchObject({ state: 'applied', result: 'created', path: 'home/tasks' })
+    expect((await visibleOf(server, id))).not.toContain(TOKEN)
+
+    // The report says what each property and view became, to check the import against the source.
+    let report = ''
+    for await (const part of valueOf(await server.service.report(id, 'json', 'en')).parts) report += part
+    const { database } = (JSON.parse(report) as { items: Array<{ kind: string; database?: any }> }).items.find(({ kind }) => kind === 'base')!
+    expect(database).toMatchObject({ sourceRows: 2, rows: 2, opaque: [{ kind: 'view', name: 'Intake', type: 'form' }] })
+    expect(database.properties.map(({ sourceKey, targetId }: any) => [sourceKey, targetId])).toEqual(
+      ['id:st', 'id:du', 'id:re', 'id:sc', 'id:ow'].map((key, index) => [key, base.properties[index]!.id]),
+    )
+
+    const again = await apiImport(server, { allPagesOpen: true }, await lastImport(server))
+    expect(again.done).toMatchObject({ status: 'done', summary: { bases: { created: 0, updated: 0 }, pages: { created: 0 } } })
+    const after = await baseIn(server, admin)
+    expect(after.base).toEqual(base)
+    expect(after.rows).toEqual(rows)
+  }, TIMEOUT_MS)
+
+  test('keeps what was changed or removed here when it is imported again', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    await apiImport(server, { allPagesOpen: true })
+    const { admin } = server.wiki
+    const before = await baseIn(server, admin)
+    const [first, second] = before.rows
+    const due = propertyOf(before.base, 'Due')
+
+    valueOf(await server.wiki.services.bases.updateRow(admin, before.base.id, first!.id, { values: { [due.id]: { start: '2026-05-05' } } }))
+    valueOf(await server.wiki.services.bases.releaseRow(admin, before.base.id, second!.id))
+    const properties = (page: string) => space.pages.find((item) => item.id === page)!.properties as Record<string, any>
+    properties(ID.first).Due.date = { start: '2026-06-06', end: null }
+    properties(ID.first).Status.status = { id: 's-open', name: 'Open', color: 'blue' }
+
+    const again = await apiImport(server, { allPagesOpen: true }, await lastImport(server))
+
+    expect(again.done.status).toBe('done')
+    const after = await baseIn(server, admin)
+    expect(after.rows.map(({ title, values }) => [title, values.Status, values.Due])).toEqual([['First task', 'Open', { start: '2026-05-05' }]])
+    const codes = (await itemsOf(server, again.id)).flatMap(({ issues }) => issues.map(({ code }) => code))
+    expect(codes).toEqual(expect.arrayContaining(['cell-changed-here', 'row-removed-here']))
+
+    // Taking the second run back puts back what it changed, and leaves what was changed here.
+    expect((await run(server, again.id, 'rollBack')).status).toBe('done')
+    expect((await baseIn(server, admin)).rows.map(({ title, values }) => [title, values.Status, values.Due, values.Related]))
+      .toEqual([['First task', 'Done', { start: '2026-05-05' }, undefined]])
+  }, TIMEOUT_MS)
+
+  test('brings rows without values when the database is left out, and their values when a later import takes it', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN } }, admin))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    const base = (await itemsOf(server, id)).find(({ kind }) => kind === 'base')!
+    valueOf(await server.service.decide(id, base.id, { included: false }, admin))
+
+    expect(await run(server, id, 'apply')).toMatchObject({ status: 'done', summary: { pages: { created: 6 }, bases: { leftOut: 1 } } })
+    expect(valueOf(await server.wiki.services.bases.list(admin))).toEqual([])
+    const first = (await itemsOf(server, id)).find(({ externalId }) => externalId === `notion:${hex(ID.first)}`)!
+    expect(first.issues.map(({ code }) => code)).toContain('row-base-missing')
+
+    const again = await apiImport(server, { allPagesOpen: true }, await lastImport(server))
+    expect(again.done).toMatchObject({ status: 'done', summary: { bases: { created: 1 }, pages: { created: 0 } } })
+    expect((await baseIn(server, admin)).rows.map(({ title, values }) => [title, values.Status, values.Related])).toEqual([
+      ['First task', 'Done', ['Second task']], ['Second task', 'Open', undefined],
+    ])
+  }, TIMEOUT_MS)
+
+  test('goes on after a stop at any moment of writing the Base, without doing anything twice', async () => {
+    const whole = async (server: TestProcess) => {
+      const { base, rows } = await baseIn(server, server.wiki.admin)
+      return {
+        properties: base.properties.map(({ name, type }) => [name, type]),
+        views: base.views.map(({ name }) => name),
+        rows: rows.map(({ title, values }) => [title, values]),
+      }
+    }
+    const clean = await setup()
+    await apiImport(clean, { allPagesOpen: true })
+    const expected = await whole(clean)
+
+    let stops = 0
+    for (let call = 1; ; call += 1) {
+      const space = workspace()
+      const server = await setup(space)
+      const { db } = open.at(-1)!
+      const { id } = valueOf(await server.service.create({
+        adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN },
+      }, server.wiki.admin))
+      await run(server, id, 'check')
+      await run(server, id, 'prepare')
+      valueOf(await server.service.apply(id, true, server.wiki.admin))
+
+      const { wrap, isDead } = killedAt(call)
+      const mortal = createTestProcess(server.wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher, wrap })
+      await workOff(mortal).catch((error: unknown) => { if (!(error instanceof Killed)) throw error })
+      if (!isDead()) break
+      stops += 1
+      db.$client.exec("update migration_jobs set next_attempt_at = 0 where status = 'active'")
+      await workOff(server)
+
+      expect(valueOf(await server.service.get(id))).toMatchObject({ status: 'done' })
+      expect({ call, ...await whole(server) }).toEqual({ call, ...expected })
+    }
+    expect(stops).toBeGreaterThan(10)
+  }, 4 * TIMEOUT_MS)
+
+  test('is taken back with its pages, but not where it was worked on since', async () => {
+    const server = await setup()
+    const { id } = await apiImport(server, { allPagesOpen: true })
+    const rolled = await run(server, id, 'rollBack')
+
+    expect(rolled).toMatchObject({ status: 'done', summary: { bases: { withdrawn: 1, kept: 0 }, pages: { withdrawn: 6 } } })
+    expect(valueOf(await server.wiki.services.bases.list(server.wiki.admin))).toEqual([])
+    expect(await contentOf(server, 'home/tasks')).toBeNull()
+
+    const kept = await setup()
+    const second = await apiImport(kept, { allPagesOpen: true })
+    const { admin } = kept.wiki
+    const before = await baseIn(kept, admin)
+    valueOf(await kept.wiki.services.bases.addRow(admin, before.base.id, { title: 'Written here' }))
+
+    expect(await run(kept, second.id, 'rollBack')).toMatchObject({ status: 'done', summary: { bases: { withdrawn: 0, kept: 1 } } })
+    const after = await baseIn(kept, admin)
+    expect(after.rows.map(({ title }) => title)).toContain('Written here')
+  }, TIMEOUT_MS)
+
+  test('brings no row and no value of a page that is held back, and names no hidden page to others', async () => {
+    const server = await setup()
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-api', options: {}, secrets: { token: TOKEN } }, server.wiki.admin))
+    const { admin } = server.wiki
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    // Everything on the way to the database and one of its two rows.
+    const items = await itemsOf(server, id)
+    for (const external of [ID.home, ID.tasks, ID.first]) {
+      const item = items.find(({ externalId }) => externalId === `notion:${hex(external)}`)!
+      valueOf(await server.service.decide(id, item.id, { included: true }, admin))
+    }
+    expect((await run(server, id, 'apply')).status).toBe('done')
+
+    const { base, rows } = await baseIn(server, admin)
+    expect(rows.map(({ title }) => title)).toEqual(['First task'])
+    expect(rows[0]!.values.Related).toBeUndefined()
+    // Computed from other pages, so not copied without the word of an administrator; the formula is made again here.
+    expect(JSON.stringify(rows)).not.toContain('Second task')
+    expect(base.properties.map(({ name }) => name)).toContain('Score')
+
+    const space = workspace()
+    Object.assign(space.sources[0]!.properties, {
+      Linked: {
+        id: 'ro', type: 'rollup',
+        rollup: { relation_property_id: 're', relation_property_name: 'Related', rollup_property_id: 'title', rollup_property_name: 'Name', function: 'show_original' },
+      },
+    })
+    const open = await setup(space)
+    await apiImport(open, { allPagesOpen: true })
+    // It is worked out here, not copied.
+    expect((await baseIn(open, open.wiki.admin)).rows[0]!.values.Linked).toEqual(['Second task'])
+    const reader = valueOf(await open.wiki.services.users.create({
+      email: 'ren@example.com', name: 'ren', password: 'a long enough password', role: 'editor',
+    }))
+    const other = valueOf(await open.wiki.services.users.create({
+      email: 'mia@example.com', name: 'mia', password: 'a long enough password', role: 'editor',
+    }))
+    await open.wiki.services.restrictions.place('home/tasks/second-task', [restrictionRecord(
+      { path: 'home/tasks/second-task', scope: 'subtree', members: [{ subjectType: 'user', subjectId: reader.id, role: 'viewer' }] },
+      open.wiki.admin.id, Date.now(),
+    )])
+    const seen = await baseIn(open, await open.wiki.services.authz.principalForUser(other))
+    expect(seen.rows.map(({ title }) => title)).toEqual(['First task'])
+    // Neither the relation nor the rollup through it names the row that this reader cannot see.
+    expect([seen.rows[0]!.values.Related ?? [], seen.rows[0]!.values.Linked ?? []]).toEqual([[], []])
+    expect(JSON.stringify(seen.rows)).not.toContain('Second task')
   }, TIMEOUT_MS)
 })
 
@@ -169,7 +425,11 @@ describe('a job from a Notion export', () => {
 
     expect(done).toMatchObject({ status: 'done', summary: { pages: { created: 6 }, assets: { created: 1 } } })
     expect(await contentOf(server, 'home')).toContain('See [Guide](/home/guide) and [notion](/home/tasks/first-task).')
-    expect(await contentOf(server, 'home/tasks/first-task')).toContain('- **Related**: [Second task](/home/tasks/second-task)')
+    expect(await contentOf(server, 'home/tasks/first-task')).toBe('Do this first.')
+    const { base, rows } = await baseIn(server, server.wiki.admin)
+    expect(base.properties.map(({ name }) => name)).toEqual(['Status', 'Related', 'Score'])
+    expect(rows.map(({ title, values }) => [title, values.Status, values.Score])).toEqual([['First task', 'Done', 42], ['Second task', 'Open', undefined]])
+    expect(rows[0]!.values.Related).toEqual(['Second task'])
     const missing = (await itemsOf(server, id)).find(({ reason }) => reason === 'notion-file-missing')
     expect(missing).toMatchObject({ kind: 'asset', state: 'failed', message: 'The export has no file that a page links to: “Home/lost.pdf · Home”.' })
 

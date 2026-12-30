@@ -137,6 +137,8 @@ A rollback takes back what the job brought, and nothing else.
 | Updated a page | Restores what it was before, as a new revision |
 | Added a file | Moves it to the trash of the files |
 | Added earlier versions and comments | Removes them; a version that a review is about, and a comment that someone edited or answered, stay |
+| Made a [Base](BASES.md) | Removes it when nobody changed it and it has no rows, templates, automations or relations of other Bases left |
+| Added rows and values to a Base | Takes back the values that nobody changed since. Properties and views that it added to an older Base stay |
 | Set or tightened a page restriction | Puts back what stood there. It stays when somebody changed it here, or while something that it protects is left |
 
 It leaves these alone and names them in the report:
@@ -355,6 +357,7 @@ other system or of the export format.
 | --- | --- |
 | `page` | Title, path, Markdown, and optional details such as labels and status |
 | `asset` | A file; `load(maxBytes)` fetches its content |
+| `base` | A database: its properties and views, to become a [Base](BASES.md) on a page. The values of a row come with its `page` as `row` |
 | `unsupported` | Something the wiki has no place for, such as a whiteboard |
 | `unreadable` | A page or file that is damaged or protected, while the rest is fine |
 

@@ -46,6 +46,8 @@ export interface MigrationInventory {
   readonly assets: number
   /** Things that will not come, such as comments or whiteboards. */
   readonly unsupported: number
+  /** Databases that become Bases. Their rows are counted as pages. */
+  readonly bases?: number
   /** Size of all files to import, if the source tells it. */
   readonly bytes: number
   readonly findings: readonly MigrationFinding[]
@@ -181,6 +183,109 @@ export interface SourcePage extends SourceItem {
   readonly restrictions?: readonly SourceRestriction[]
   /** Who views the whole space, on its home page and only for the report: space permissions are not carried over. */
   readonly spaceReaders?: readonly SourcePrincipal[]
+  /**
+   * The page is a row of a Base of this source. The values go into cells of the
+   * Base, which are read by those who may read the page: never put in `content`
+   * what only they should see.
+   */
+  readonly row?: SourceRow
+}
+
+/**
+ * A value of a cell. The type of its property says which of these it is: a text,
+ * a number, yes or no, a date, the key of an option, the keys of options, the
+ * `externalId`s of the pages of a relation or of the files of a file property, or
+ * people. A formula or rollup that this wiki cannot work out takes the text that
+ * the source showed, only where everybody may read what it was computed from.
+ */
+export type SourceCell =
+  | string
+  | number
+  | boolean
+  | { readonly start: string; readonly end?: string; readonly timeZone?: string }
+  | readonly string[]
+  | readonly SourcePerson[]
+
+export interface SourceRow {
+  /** `externalId` of the Base. */
+  readonly base: string
+  /** By the key of the property. `null`: empty in the source. A property that could not be read is left out. */
+  readonly values: Readonly<Record<string, SourceCell | null>>
+}
+
+export interface SourceOption {
+  readonly key: string
+  readonly name: string
+  /** A color of this wiki, when it has a like one. */
+  readonly color?: string
+  /** For a status: `todo`, `doing` or `done`. */
+  readonly group?: string
+}
+
+export interface SourceProperty {
+  /** Stays the same for the same property of the Base in the source. */
+  readonly key: string
+  readonly name: string
+  /** A property type of this wiki. */
+  readonly type: string
+  readonly options?: readonly SourceOption[]
+  readonly numberFormat?: string
+  readonly currency?: string
+  /**
+   * `base` is the `externalId` of the other Base, `inverse` the key of the
+   * property that shows the same links there.
+   */
+  readonly relation?: { readonly base: string; readonly inverse?: string; readonly sourceId?: string }
+  /**
+   * For a formula or rollup: the rows carry the text that the source showed,
+   * for a column in its place when it cannot be made here.
+   */
+  readonly values?: boolean
+  /**
+   * Written as formulas of this wiki are, with the names of the properties in
+   * `prop()`. Left out when it cannot be said so; `source` is what the source has.
+   */
+  readonly formula?: { readonly expression?: string; readonly source: string }
+  /** `relation` and `target` are property keys, `target` also `title`. Left out what has no counterpart. */
+  readonly rollup?: { readonly relation: string; readonly target: string; readonly function?: string; readonly source: string }
+}
+
+export interface SourceView {
+  readonly key: string
+  readonly name: string
+  /** A view type of this wiki. */
+  readonly type: string
+  /**
+   * The settings of a view of this wiki, naming properties by their keys,
+   * options by their keys, people by theirs and pages by their `externalId`.
+   * `title` names the title of the page.
+   */
+  readonly config: Readonly<Record<string, unknown>>
+  /** Why the view is not all that it was. */
+  readonly lost?: readonly string[]
+}
+
+/** What this wiki has no counterpart for, kept as the source describes it. */
+export interface SourceOpaque {
+  readonly kind: 'property' | 'view'
+  readonly key: string
+  readonly name: string
+  readonly type: string
+  readonly config?: string
+}
+
+/** A database. It becomes a Base on the page named. */
+export interface SourceBase extends SourceItem {
+  readonly kind: 'base'
+  /** `externalId` of the page of this source that holds the Base. */
+  readonly pageExternalId: string
+  readonly properties: readonly SourceProperty[]
+  readonly views?: readonly SourceView[]
+  readonly opaque?: readonly SourceOpaque[]
+  /** How many rows the source has, to check against what is imported. */
+  readonly rows?: number
+  /** How many templates the source has; they are not imported. */
+  readonly templates?: number
 }
 
 export interface SourceAsset extends SourceItem {
@@ -216,7 +321,7 @@ export interface SourceUnreadable extends SourceItem {
   readonly message: string
 }
 
-export type MigrationItem = SourcePage | SourceAsset | SourceUnsupported | SourceUnreadable
+export type MigrationItem = SourcePage | SourceAsset | SourceBase | SourceUnsupported | SourceUnreadable
 
 export interface MigrationBatch {
   /** Parents before children. A few dozen at a time, so that little is lost when the server stops. */

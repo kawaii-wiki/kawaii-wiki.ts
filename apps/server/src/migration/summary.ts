@@ -27,12 +27,14 @@ export interface MigrationTotals {
 export interface MigrationSummary {
   readonly pages: MigrationTotals
   readonly assets: MigrationTotals
+  /** Databases that become Bases. */
+  readonly bases: MigrationTotals
   /** Things that this wiki has no place for. */
   readonly unsupported: number
 }
 
 const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted'])
-const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open'])
+const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open', 'base-page-missing'])
 const PLACED = new Set(['applied', 'written', 'staged', 'writing'])
 
 /** What happened to an item, or would happen to it. */
@@ -67,14 +69,15 @@ const totalsOf = (counts: readonly MigrationItemCount[], kind: MigrationItemKind
 export const summarize = (counts: readonly MigrationItemCount[]): MigrationSummary => ({
   pages: totalsOf(counts, 'page'),
   assets: totalsOf(counts, 'asset'),
+  bases: totalsOf(counts, 'base'),
   unsupported: counts.filter(({ kind }) => kind === 'other').reduce((sum, { items }) => sum + items, 0),
 })
 
 /** `partial`: something did not come. `lossy`: everything came, but not everything in it. */
-export const outcomeOf = ({ pages, assets, unsupported }: MigrationSummary): MigrationOutcome => {
-  const both = [pages, assets]
-  if (both.some(({ conflicts, leftOut, failed, open }) => conflicts + leftOut + failed + open > 0)) return 'partial'
-  return unsupported > 0 || both.some(({ lossy }) => lossy > 0) ? 'lossy' : 'complete'
+export const outcomeOf = ({ pages, assets, bases, unsupported }: MigrationSummary): MigrationOutcome => {
+  const all = [pages, assets, bases]
+  if (all.some(({ conflicts, leftOut, failed, open }) => conflicts + leftOut + failed + open > 0)) return 'partial'
+  return unsupported > 0 || all.some(({ lossy }) => lossy > 0) ? 'lossy' : 'complete'
 }
 
 /** How many items a running phase still has to do, for the progress bar. */

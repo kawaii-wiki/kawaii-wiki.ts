@@ -240,7 +240,9 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const read = readSource(source)
       if (!read) continue
       const known = views.get(source) ?? { id: sha256Hex(source), ...read, name: names.get(source) ?? null, pages: 0, assets: 0, importedAt: 0 }
-      views.set(source, { ...known, [kind === 'page' ? 'pages' : 'assets']: items, importedAt: Math.max(known.importedAt, importedAt) })
+      // Bases and their rows are not counted apart.
+      const counted = kind === 'page' ? { pages: items } : kind === 'asset' ? { assets: items } : {}
+      views.set(source, { ...known, ...counted, importedAt: Math.max(known.importedAt, importedAt) })
     }
     return [...views].map(([source, view]) => ({ source, view })).sort((left, right) => right.view.importedAt - left.view.importedAt)
   }
@@ -476,9 +478,10 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
-      const planned = async () => item.kind === 'page'
-        ? (await planner.decidePage({ ...changed, data })).changes
-        : await planner.decideAsset({ ...changed, data })
+      const planned = async () => {
+        if (item.kind === 'page') return (await planner.decidePage({ ...changed, data })).changes
+        return await (item.kind === 'base' ? planner.decideBase({ ...changed, data }) : planner.decideAsset({ ...changed, data }))
+      }
       let plan = await planned()
       // The word counts only where the item is held back without it. What the administrator saw may be older
       // than the connections: where the restriction can be set by now, nothing is kept that would outlast it.

@@ -97,7 +97,7 @@ export const MIGRATION_STATUSES = ['waiting', 'active', 'done', 'cancelled', 'fa
 export const MIGRATION_OUTCOMES = ['complete', 'lossy', 'partial'] as const
 
 /** migration_items.kind: `other` is something that this wiki has no place for. */
-export const MIGRATION_ITEM_KINDS = ['page', 'asset', 'other'] as const
+export const MIGRATION_ITEM_KINDS = ['page', 'asset', 'base', 'other'] as const
 
 /** migration_items.state */
 export const MIGRATION_ITEM_STATES = [
@@ -117,7 +117,7 @@ export const MIGRATION_LOG_LEVELS = ['info', 'warning', 'error'] as const
 export const ATTRIBUTION_KINDS = ['author', 'owner', 'revision', 'comment'] as const
 
 /** content_origins.kind */
-export const CONTENT_ORIGIN_KINDS = ['page', 'asset'] as const
+export const CONTENT_ORIGIN_KINDS = ['page', 'asset', 'base', 'row'] as const
 
 /** page_comment_anchors.kind */
 export { BLOCK_KINDS } from '@kawaii-wiki/core'

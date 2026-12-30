@@ -33,12 +33,11 @@ This also copies what Notion shows on one page but keeps elsewhere:
 
 - the content of a synced block whose original is on another page (API),
 - the values of formulas and rollups (API and HTML export),
-- the values of rows in the table of a database.
+- the values in a view of a database that a page of an HTML export shows.
 
 Without it, the API writes a link for a synced block whose original is on
-another page, and the table of a database lists its rows by title only, also
-where a page of an HTML export shows that table. The values stand on the page of
-each row, which is restricted on its own.
+another page, and such a view lists its rows by title only. The values of a row
+of a [database](#databases) are its own: they come only when its page comes.
 
 An export does not mark synced blocks. What it writes on a page is imported as
 the text of that page, also when the original stands on another one, with or
@@ -46,7 +45,7 @@ without the tick.
 
 A page that you include one by one still shows the titles of the pages that it
 links to. A Markdown export does not say which values Notion computed, so the
-page of a row holds all of them as they are.
+row holds all of them as they are.
 
 ## Notion API
 
@@ -121,7 +120,7 @@ version of**. Otherwise it counts as another source.
 | Synced block | API: a copy, or a link to the original ([who may read](#who-may-read-the-imported-pages)). Export: what it writes on each page |
 | Mention of a page, link to a page | Link to the imported page |
 | Mention of a person, date | The name as text, the day |
-| Database, data source | A page with a table of its rows; the rows are pages below it |
+| Database, data source | A page that holds a [Base](BASES.md); the rows are pages below it ([databases](#databases)) |
 | Table of contents, breadcrumb | Left to the wiki |
 | Meeting notes | Summary, notes and transcript under headings; no recording |
 | Template button | What it would add |
@@ -137,13 +136,75 @@ nobody is matched to an account by name.
 
 ## Databases
 
-Until the wiki imports Notion databases as [Bases](BASES.md)
-([#488](https://github.com/kawaii-wiki/kawaii-wiki.ts/issues/488)), a database
-becomes a page that lists its rows in a table, and each row is a page below it
-with its properties at the top. Views, filters, sorts, property types, relations
-as relations, formulas and buttons are not kept. The table lists at most 500
-rows and 40 properties; every row is a page all the same. Notion gives at most
-10,000 rows of one data source to a query.
+A database becomes a page with its description, and each of its data sources a
+[Base](BASES.md) on that page. The rows are pages below it, and what Notion
+keeps as their properties are the cells of the Base. Who may read the page may
+read the Base; a row is shown to those who may read the page of the row.
+
+A row gets values only when its page is imported. A page that is held back is no
+row, and nothing of its values is in the Base. A relation names only rows that
+are imported; the report lists the others by their Notion IDs.
+
+### Properties
+
+| Notion | Base |
+| --- | --- |
+| Title | Title of the page |
+| Text | Long text |
+| Number | Number; commas, percent and currencies stay |
+| Select, multi-select, status | The same, with options, colours and the three groups of a status |
+| Date | Date; a time of day keeps its time zone |
+| Person | Person. Only people that you [connected to accounts](MIGRATION.md#people-and-their-names) are in the cells |
+| Files & media | Files. Files stay listed on the page of the row too; a link to elsewhere stays only there |
+| Checkbox, URL, email, phone | The same |
+| Created time, last edited time | A date with what Notion recorded |
+| Created by, last edited by | Text with the name |
+| Relation | Relation; a two-way relation stays two-way when both databases are imported |
+| Formula | A formula, when it can be written with the [functions here](BASES.md#formulas) |
+| Rollup | A rollup, when its relation and calculation exist here |
+| ID, place, verification | Text |
+| Button, and kinds that are not known | Left out, and reported |
+
+A formula or rollup that cannot be made here becomes a column of text with what
+Notion showed, when you ticked that everyone may see every page. Without the
+tick it is left out. Either way the report says so: it is not restored.
+
+What this wiki has no counterpart for is kept with the import as Notion
+describes it, and the JSON report of the job shows it under `opaque`.
+
+### Views
+
+The API gives the saved views of a database. Table, board, list, gallery,
+calendar, timeline and bar, column and line charts become views, with their
+filters, sorting, visible columns and widths, grouping, date properties and
+cover. The report names the settings that do not come:
+
+- A filter that cannot be said here as a whole is left out, so that a view does
+  not show fewer rows than it did.
+- "Past month" and "next month" become the past and next 30 days.
+- Form, map, dashboard and custom views, and donut and number charts, are not
+  made. The JSON report shows what Notion says of them.
+
+Automations of a database cannot be read from the API, and templates and forms
+are not imported. Make them again in the [Base](BASES.md#automations).
+
+### From an export
+
+An export holds the name of each property and what each row shows, not the kind
+of the property or the views. Columns in which every value is a number, a
+checkbox, a day, an address or a link to rows of one database become those
+kinds; all others are long text. Selections stay text: their options are not
+made from the rows, which not everyone may see. Each row gets its values from its
+own page, not from the table of the database. Rows that the table names and that
+have no page are not imported.
+
+### Check what arrived
+
+The check before the import counts the databases. The JSON report of the job has,
+for each database, the number of rows in Notion and in the Base, and for every
+property and view its key in the source and its ID here. Each row is a page of
+the report with its Notion ID and its ID here. Notion gives at most 10,000 rows
+of one data source to a query.
 
 ## Import again
 
@@ -153,6 +214,11 @@ apply: a page that somebody edited in the wiki stays unless the job says
 "Replace". Pages in the trash of Notion are not imported. Archived pages get the
 status "outdated". A page that an earlier import brought and that Notion no
 longer gives stays in the wiki, and the job's log names it.
+
+A later import writes a cell only where nobody changed it here since the last
+import, or where the job says "Replace". A row, property or view that was removed
+here stays removed. New rows, properties, options and views come; properties
+and views that exist are not renamed or changed.
 
 An export and the API are different sources: importing the same pages both ways
 does not update them, and the pages of the first import are in the way.
@@ -169,7 +235,11 @@ does not update them, and the pages of the first import are in the way.
 ## Not verified
 
 - No request was sent to Notion. The API is tested against a fake server that
-  follows Notion's published reference.
+  follows Notion's published reference, also for views, templates and the
+  properties of databases.
+- How an export writes dates, checkboxes and relations in a table depends on
+  its language and settings. Dates are recognized in English and as
+  `2026-12-30`; others stay text.
 - The names of files and folders in an export, and the HTML of an HTML export,
   follow Notion's help page and public descriptions of real exports; Notion does
   not document them. Toggles in a Markdown export look like lists and stay lists.

@@ -1,7 +1,7 @@
 /**
- * The values of the properties of a page in a database, as words. Issue #488
- * makes Bases of them; until then they stand in the table of the database and at
- * the top of each row.
+ * The values of the properties of a page in a database, as words. They stand at
+ * the top of a row whose database does not come with it, and in the cells of a
+ * Base where a property has no kind of its own.
  * https://developers.notion.com/reference/page-property-values
  */
 import type { Inline } from '../confluence/ir.ts'
@@ -30,6 +30,19 @@ const joined = (parts: ReadonlyArray<readonly Inline[]>): Inline[] =>
   parts.filter((part) => part.length).flatMap((part, index) => [...(index ? [textOf(', ')] : []), ...part])
 
 const words = (value: string): Inline[] => (value ? [textOf(value)] : [])
+
+/** What the words say, without their marks. */
+export const shownText = (inlines: readonly Inline[]): string => inlines.map((inline) => {
+  switch (inline.t) {
+    case 'text':
+    case 'status':
+    case 'date':
+    case 'math': return inline.v
+    case 'break': return '\n'
+    case 'image': return inline.alt
+    default: return shownText(inline.c)
+  }
+}).join('')
 
 const dates = (value: unknown): Inline[] => {
   const { start, end } = jsonOf(value)

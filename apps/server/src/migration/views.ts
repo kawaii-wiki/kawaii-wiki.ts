@@ -89,7 +89,7 @@ export interface MigrationItemView {
   readonly externalId: string
   readonly title: string
   readonly url: string | null
-  /** Path of a page. */
+  /** Path of a page, or of the page that a Base is on. */
   readonly path: string | null
   readonly size: number
   readonly included: boolean
@@ -189,7 +189,8 @@ export const itemView = (item: MigrationItemSummary): MigrationItemView => ({
   externalId: item.externalId,
   title: item.title,
   url: item.url,
-  path: item.kind === 'page' ? item.targetPath : null,
+  // For a Base, the page that it is on.
+  path: item.kind === 'page' || item.kind === 'base' ? item.targetPath : null,
   size: item.size,
   included: item.included,
   action: item.action,

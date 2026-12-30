@@ -82,6 +82,9 @@ export const pageItems = (page: NotionPage, settings: EmitSettings): MigrationIt
     // `spaceKey` is what the platform goes by to tell which pages of an earlier import are gone.
     metadata: { notionId: page.id, spaceKey: page.top, ...page.metadata },
     ...(issues.length ? { issues } : {}),
+    ...(page.row ? { row: page.row } : {}),
   }
-  return [item, ...files]
+  // A database follows its page: whoever may see that may see its properties and views.
+  const bases = (page.bases ?? []).map((base): MigrationItem => ({ kind: 'base', ...base, pageExternalId: item.externalId }))
+  return [item, ...files, ...bases]
 }
