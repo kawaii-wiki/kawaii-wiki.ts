@@ -595,7 +595,8 @@ test('saving or copying a view keeps what it says about a relation that the save
   view = await save(admin, stored)
   value(await pages.remove('tasks', editor))
   view = await save(editor, await shownTo(editor))
-  expect(JSON.parse(wiki.db.$client.query<{ config: string }, [string]>('select config from base_views where id = ?').get(view.id)!.config)).toEqual(stored)
+  const kept = (await createDatabaseRepositories(wiki.db).bases.listViews(projects.id)).find((item) => item.id === view.id)!
+  expect(JSON.parse(kept.config)).toEqual(stored)
 })
 
 test('a property gets its own place and name also next to a relation that the editor is not shown', async () => {
@@ -617,7 +618,7 @@ test('a property gets its own place and name also next to a relation that the ed
   value(await add(other, 'Waits for', { type: 'relation', config: { relation: { base: tasks.id, twoWay: true, inverseName: 'Project' } } }))
   expect((await detail(tasks.id)).properties.map(({ name }) => name))
     .toEqual(['Hours', 'Done', 'Project', 'After the relation', 'Note', 'After the note', 'Waits for', 'Project 2'])
-  const positions = wiki.db.$client.query<{ position: string }, [string]>('select position from base_properties where base_id = ?').all(tasks.id).map(({ position }) => position)
+  const positions = (await createDatabaseRepositories(wiki.db).bases.listProperties(tasks.id)).map(({ position }) => position)
   expect(new Set(positions).size).toBe(positions.length)
 })
 
