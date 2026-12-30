@@ -6,6 +6,7 @@ import { slugifyHeading } from '@kawaii-wiki/core'
 import type { Context, Link, PageTarget } from './context.ts'
 import { type Block, type Cell, code, link, type ListItem, type Mark, type Node, paragraph, text, toBlocks, toInlines } from './ir.ts'
 import { convertMacro, emoticonOf, type Macro, type MacroParam } from './macros.ts'
+import { lookup } from './model.ts'
 import { childOf, elementsOf, find, isElement, parseXml, positionsIn, textOf, type XmlElement, type XmlNode } from './xml.ts'
 
 interface Reading {
@@ -154,7 +155,7 @@ const listItems = (element: XmlElement, reading: Reading): ListItem[] => {
 }
 
 const taskItems = (element: XmlElement, reading: Reading): ListItem[] => {
-  const items: ListItem[] = []
+  const items: Array<{ done: boolean; blocks: Block[] }> = []
   for (const child of elementsOf(element)) {
     if (child.name === 'ac:task') {
       const body = childOf(child, 'ac:task-body')
@@ -163,7 +164,7 @@ const taskItems = (element: XmlElement, reading: Reading): ListItem[] => {
     } else if (child.name === 'ac:task-list') {
       const last = items.at(-1)
       const nested: Block = { t: 'list', ordered: false, start: 1, items: taskItems(child, reading) }
-      if (last) items[items.length - 1] = { ...last, blocks: [...last.blocks, nested] }
+      if (last) last.blocks.push(nested)
       else items.push({ done: false, blocks: [nested] })
     }
   }
@@ -201,7 +202,7 @@ const PANELS: Readonly<Record<string, string>> = {
   info: 'info', note: 'note', tip: 'tip', success: 'success', warning: 'warning', error: 'danger',
 }
 
-export const panelType = (name: string): string => PANELS[name] ?? 'info'
+export const panelType = (name: string): string => lookup(PANELS, name) ?? 'info'
 
 /** What the newer editor of Confluence Cloud cannot write as XHTML: its ADF node inside the storage format. */
 const adfExtension = (element: XmlElement, reading: Reading): Node[] => {

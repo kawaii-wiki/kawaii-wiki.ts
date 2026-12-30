@@ -101,7 +101,6 @@ describe('the same space, four ways', () => {
     expect(pages(reading)['page:101']!.metadata).toMatchObject({ version: 3, inlineComments: 1, 'property.editor': 'v2', author: 'Aoi' })
     expect(item(reading, 'whiteboard:105')).toMatchObject({ kind: 'unsupported', code: 'confluence-whiteboard' })
     expect(reading.inventory).toMatchObject({ pages: 6, assets: 1, unsupported: 1, sourceId: `confluence:${CLOUD}/wiki` })
-    expect(reading.inventory.findings).toContainEqual(expect.objectContaining({ code: 'folder-restrictions' }))
 
     const exported = await checkMigrationAdapter(xml())
     expect(pages(exported)['page:104']!.path).toBe('DOCS/blog/2026/12/01/Launch')
@@ -199,6 +198,51 @@ describe('the REST sources', () => {
     expect(pages(reading)['page:101']!.restricted).toBe(true)
     expect(item(reading, 'attachment:101/diagram.png').restricted).toBe(true)
     expect(reading.inventory.findings).toContainEqual(expect.objectContaining({ code: 'restrictions-unknown', count: 1 }))
+  })
+
+  test('a restricted folder hides the pages below it, and so does one that cannot be asked', async () => {
+    for (const answer of [() => ({ state: 'VIEW_RESTRICTED' }), () => new Response('no', { status: 403 }), () => new Response('gone', { status: 404 })]) {
+      const source = cloud({ answers: { '/api/v2/folders/106/restriction-state': answer } })
+      const reading = await checkMigrationAdapter(source)
+      expect(pages(reading)['page:107']!.restricted).toBe(true)
+      expect(pages(reading)['page:101']!.restricted).toBeUndefined()
+    }
+    const open = cloud()
+    expect(pages(await checkMigrationAdapter(open))['page:107']!.restricted).toBeUndefined()
+    expect(open.requests.seen.some(({ url }) => url.endsWith('/api/v2/whiteboards/105/restriction-state'))).toBe(true)
+  })
+
+  test('an ancestor that the lists do not give hides the page', async () => {
+    // Data Center names every ancestor; one that no list holds cannot be asked who may see it.
+    const written = (ancestors: ReadonlyArray<{ id: string }>) => ({
+      id: '101', type: 'page', title: 'Guide', ancestors, body: { storage: { value: '<p>x</p>' } },
+      restrictions: { read: { restrictions: { user: { results: [] }, group: { results: [] } } } },
+    })
+    for (const ancestors of [[{ id: '999' }], [{ id: '999' }, { id: '100' }]]) {
+      const home = { ...written([]), id: '100', title: 'Home' }
+      const reading = await checkMigrationAdapter(dataCenter({ answers: {
+        '/rest/api/content/scan': () => ({ results: [home, written(ancestors)], _links: {} }),
+      } }))
+      expect([pages(reading)['page:100']!.restricted, pages(reading)['page:101']!.restricted]).toEqual([undefined, true])
+    }
+    const orphan = zipOf({
+      'exportDescriptor.properties': 'source=server\ncreatedByVersionNumber=9.2.4\n',
+      'entities.xml': entitiesXml().replace(/(<id name="id">101<\/id><property name="title">[\s\S]*?<property name="parent" class="Page" package="x"><id name="id">)100</, '$1999<'),
+      'attachments/101/300/2': PNG,
+    })
+    const reading = await checkMigrationAdapter(xml(orphan))
+    expect(pages(reading)['page:101']!.restricted).toBe(true)
+    expect(item(reading, 'attachment:101/diagram.png').restricted).toBe(true)
+  })
+
+  test('a site that lists the same content again and again is not followed for ever', async () => {
+    const source = cloud({ answers: { '/api/v2/pages/100/descendants': () => ({
+      results: [{ id: '106', type: 'folder', title: 'Folder', parentId: '100', depth: 10 }], _links: {},
+    }), '/api/v2/folders/106/descendants': () => ({
+      results: [{ id: '106', type: 'folder', title: 'Folder', parentId: '100', depth: 10 }], _links: {},
+    }) } })
+    await checkMigrationAdapter(source)
+    expect(source.requests.seen.filter(({ url }) => url.includes('/folders/106/descendants')).length).toBeLessThan(10)
   })
 
   test('a space that is not there blocks the job', async () => {

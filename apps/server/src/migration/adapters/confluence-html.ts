@@ -147,6 +147,25 @@ const roots = (names: readonly string[]): string[] => {
   return found.filter((name) => name.split('/').length === depth)
 }
 
+/**
+ * The page files and the attachments of each folder that has an index, found in
+ * one pass over the names. All of these folders are `parts - 1` deep.
+ */
+const byFolder = (names: readonly string[], parts: number): ReadonlyMap<string, { pages: string[]; attached: string[] }> => {
+  const folders = new Map<string, { pages: string[]; attached: string[] }>()
+  for (const name of names) {
+    const segments = name.split('/')
+    const rest = segments.slice(parts - 1)
+    const isPage = rest.length === 1 && /\.html$/i.test(name) && !INDEX.test(name)
+    if (!isPage && !(rest.length > 1 && rest[0] === 'attachments')) continue
+    const prefix = segments.slice(0, parts - 1).map((segment) => `${segment}/`).join('')
+    let folder = folders.get(prefix)
+    if (!folder) folders.set(prefix, folder = { pages: [], attached: [] })
+    ;(isPage ? folder.pages : folder.attached).push(name)
+  }
+  return folders
+}
+
 const readExport = async (context: Context): Promise<Export> => {
   const { archive, signal } = context
   const names = archive.entries.map(({ name }) => name)
@@ -155,6 +174,7 @@ const readExport = async (context: Context): Promise<Export> => {
   if (!indexes.length) {
     throw new MigrationSourceError('not-confluence-export', 'The archive is not an HTML export of a Confluence space: it has no index.html.')
   }
+  const folders = byFolder(names, indexes[0]!.split('/').length)
   const spaces: Space[] = []
   const nodes: ContentNode[] = []
   const pages = new Map<string, PageFile>()
@@ -169,17 +189,18 @@ const readExport = async (context: Context): Promise<Export> => {
     const top = [...listed.values()].find((entry) => !entry.parentId)
     spaces.push({ ...space, homeId: top?.id })
 
-    const inside = (name: string) => name.startsWith(prefix) && !name.slice(prefix.length).includes('/')
-    const byName = new Set(names.filter((name) => inside(name) && /\.html$/i.test(name) && !INDEX.test(name)))
+    const folder = folders.get(prefix)
+    const byName = new Set(folder?.pages)
     // The order of the tree, then files that the tree does not list, such as blog posts.
     const ordered = [...[...listed.values()].map((entry) => `${prefix}${entry.href}`).filter((name) => byName.delete(name)), ...byName]
 
     const own = new Map<string, string[]>()
-    for (const name of names) {
-      if (!name.startsWith(`${prefix}attachments/`)) continue
+    for (const name of folder?.attached ?? []) {
       const path = name.slice(prefix.length)
       const pageId = path.split('/')[1] ?? ''
-      own.set(pageId, [...(own.get(pageId) ?? []), path])
+      const paths = own.get(pageId)
+      if (paths) paths.push(path)
+      else own.set(pageId, [path])
     }
 
     for (const name of ordered) {
@@ -248,7 +269,10 @@ const readExport = async (context: Context): Promise<Export> => {
     }
     orphans += [...own.values()].reduce((sum, list) => sum + list.length, 0)
   }
-  return { tree: createContentTree(spaces, nodes), pages, files, orphans }
+  // An export that says nothing about restrictions hides nothing when a parent is not in it.
+  const known = new Set(nodes.map(({ id }) => id))
+  const placed = nodes.map((node) => (node.parentId === undefined || known.has(node.parentId) ? node : { ...node, parentId: undefined }))
+  return { tree: createContentTree(spaces, placed), pages, files, orphans }
 }
 
 const preflight = async (context: Context): Promise<MigrationInventory> => {

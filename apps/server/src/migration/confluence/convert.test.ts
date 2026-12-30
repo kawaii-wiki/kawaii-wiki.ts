@@ -9,6 +9,7 @@ import { renderMarkdown } from '@kawaii-wiki/core'
 import type { MigrationIssue, MigrationItem } from '../adapter.ts'
 import { replaceReferences } from '../references.ts'
 import { CONVERTER_VERSION } from './convert.ts'
+import { RESERVED_FENCES } from './markdown.ts'
 import { contentItems, type EmitSettings } from './emit.ts'
 import { MACROS } from './macros.ts'
 import type { Attachment, ContentNode, PageData } from './model.ts'
@@ -86,6 +87,15 @@ describe('golden corpus', () => {
       { type: 'panel', attrs: { panelType: 'info' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Note' }] }] },
     ] }))
     expect(adf.content).toBe(storage.content)
+  })
+
+  test('elements are known by their namespace, whatever prefix a document gives it', () => {
+    const renamed = convert('storage', '<div xmlns:c="http://atlassian.com/content" xmlns:r="http://atlassian.com/resource/identifier"><c:structured-macro c:name="info"><c:rich-text-body><p><c:link><r:page r:content-title="Home" /></c:link></p></c:rich-text-body></c:structured-macro></div>')
+    const usual = convert('storage', '<ac:structured-macro ac:name="info"><ac:rich-text-body><p><ac:link><ri:page ri:content-title="Home" /></ac:link></p></ac:rich-text-body></ac:structured-macro>')
+    expect(renamed.content).toBe(usual.content)
+    // A look-alike in the text of a page or in code is text, not a macro.
+    const written = convert('storage', '<p>&lt;ac:structured-macro ac:name="info"&gt;</p><p><code>ac:name="info"</code></p>')
+    expect(written.content).not.toContain('```callout')
   })
 
   test('warnings name the page and the place in the source', () => {
@@ -202,5 +212,152 @@ describe('hostile input', () => {
     for (const value of ['{"version":2,"type":"doc","content":[]}', '{"type":"doc"}', 'not json']) {
       expect(itemsFor({ format: 'adf', value })[0]).toMatchObject({ kind: 'unreadable', of: 'page' })
     }
+  })
+
+  test('a name that every object has is only a name, wherever a source gives it', () => {
+    for (const name of ['constructor', '__proto__', 'toString']) {
+      const source = [
+        `<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">${name}</ac:parameter><ac:plain-text-body><![CDATA[x]]></ac:plain-text-body></ac:structured-macro>`,
+        `<p><ac:emoticon ac:name="${name}" /></p>`,
+        `<ac:adf-extension><ac:adf-node type="panel"><ac:adf-attribute key="panel-type">${name}</ac:adf-attribute><ac:adf-content><p>y</p></ac:adf-content></ac:adf-node></ac:adf-extension>`,
+        `<div xmlns:other="${name}"><other:thing>z</other:thing></div>`,
+      ].join('')
+      const { content } = convert('storage', source)
+      expect(content).toContain(`:${name}:`.replaceAll('_', '\\_'))
+      expect(content).toContain('type: info')
+      expect(content).toContain('z')
+    }
+  })
+
+  test('a zero byte cannot put a placeholder together after the text was checked', () => {
+    const fake = `kwre\u0000f:${Buffer.from(JSON.stringify(['asset', 'attachment:1/secret.pdf', 'x', ''])).toString('base64url')}~`
+    for (const node of [
+      { type: 'codeBlock', content: [{ type: 'text', text: fake }] },
+      { type: 'paragraph', content: [{ type: 'text', text: fake }] },
+      { type: 'paragraph', content: [{ type: 'text', text: fake, marks: [{ type: 'code' }] }] },
+    ]) {
+      const item = itemsFor({ format: 'adf', value: JSON.stringify({ version: 1, type: 'doc', content: [node] }) })[0]!
+      if (item.kind !== 'page') throw new Error('not a page')
+      expect(item.content).not.toContain('\u0000')
+      let found = 0
+      replaceReferences(item.content, () => { found += 1; return '' })
+      expect(found).toBe(0)
+    }
+  })
+
+  test('long runs of space, of breaks and of marks are each read once', () => {
+    const large = { ...SETTINGS, limits: { ...SETTINGS.limits, pageBytes: 20 * 1024 * 1024 } }
+    const started = performance.now()
+    const { content } = convert('storage', [
+      `<p>a${' '.repeat(200_000)}b <code>c${' '.repeat(200_000)}d</code></p>`,
+      `<h1>e${' '.repeat(200_000)}f</h1>`,
+      `<p>g${'<br/>'.repeat(100_000)}h</p>`,
+      `<p>${'<strong>i</strong>'.repeat(50_000)}</p>`,
+      `<ac:task-list><ac:task><ac:task-body>j</ac:task-body></ac:task>${'<ac:task-list><ac:task><ac:task-body>k</ac:task-body></ac:task></ac:task-list>'.repeat(20_000)}</ac:task-list>`,
+    ].join(''), large)
+    expect(performance.now() - started).toBeLessThan(10_000)
+    expect(content).toContain(`**${'i'.repeat(50_000)}**`)
+  })
+
+  test('merged cells, nesting and lists cannot make a short page huge', () => {
+    const wide = `<table><tbody><tr>${'<td colspan="100">a</td>'.repeat(40)}</tr>${'<tr><td>b</td></tr>'.repeat(2_000)}</tbody></table>`
+    const table = convert('storage', wide)
+    expect(table.content.length).toBeLessThan(200_000)
+    expect(codes(table)).toContain('table-cells-merged')
+
+    const quoted = `${'<blockquote>'.repeat(90)}<pre>${'x\n'.repeat(5_000)}</pre>${'</blockquote>'.repeat(90)}`
+    const quote = convert('storage', quoted)
+    expect(quote.content.length).toBeLessThan(200_000)
+    expect(codes(quote)).toContain('too-deep')
+
+    // What still grows past the limit leaves the page out, with that reason.
+    const lists = `${'<ul><li>'.repeat(16)}<pre>${'x\n'.repeat(5_000)}</pre>${'</li></ul>'.repeat(16)}`
+    const small = { ...SETTINGS, limits: { ...SETTINGS.limits, pageBytes: 100_000 } }
+    expect(itemsFor({ format: 'storage', value: lists }, small)[0]).toMatchObject({ kind: 'unreadable', code: 'too-large' })
+  })
+
+  test('an ADF card without an address does not start counting the depth again', () => {
+    const nested = (levels: number): string => {
+      let inner: unknown = { type: 'paragraph', content: [{ type: 'text', text: 'deep' }] }
+      for (let level = 0; level < levels; level += 1) inner = { type: 'blockCard', attrs: {}, content: [inner] }
+      return JSON.stringify({ version: 1, type: 'doc', content: [inner] })
+    }
+    const started = performance.now()
+    const converted = convert('adf', nested(500))
+    expect(performance.now() - started).toBeLessThan(5_000)
+    expect(converted.content).toContain('deep')
+    expect(codes(converted)).toContain('too-deep')
+    expect(converted.content.length).toBeLessThan(1_000_000)
+    // Nodes inside one another are kept by the source of the outer one, not each again.
+    expect(convert('adf', nested(10)).content.match(/```json/g)).toHaveLength(1)
+  })
+
+  test('code of a page does not turn into a widget of the wiki', () => {
+    for (const language of ['recent', 'Pages', 'embed', 'mermaid']) {
+      const { content } = convert('storage', `<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">${language}</ac:parameter><ac:plain-text-body><![CDATA[limit: 3]]></ac:plain-text-body></ac:structured-macro>`)
+      expect(content).toBe('```\nlimit: 3\n```')
+    }
+    // Every fence that the wiki renders as something of its own is one that code may not take.
+    const blocks = readFileSync(join(import.meta.dir, '../../../../../packages/core/src/blocks.ts'), 'utf8')
+    const renderer = blocks.slice(blocks.indexOf('export const renderBuiltInBlock'))
+    const names = [...renderer.matchAll(/case '([\w-]+)':/g)].map((match) => match[1]!)
+    expect(names.length).toBeGreaterThan(10)
+    for (const name of [...names, 'event']) expect(RESERVED_FENCES).toContain(name)
+  })
+
+  test('a section keeps what stands between and after its columns, in order', () => {
+    const column = (words: string) => `<ac:structured-macro ac:name="column"><ac:rich-text-body><p>${words}</p></ac:rich-text-body></ac:structured-macro>`
+    const { content } = convert('storage', `<ac:structured-macro ac:name="section"><ac:rich-text-body><p>one</p>${column('two')}<p>three</p>${column('four')}${column('five')}<p>six</p></ac:rich-text-body></ac:structured-macro>`)
+    expect(content).toBe('one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix')
+  })
+})
+
+describe('what only some may see', () => {
+  const page = (id: string, title: string, parentId?: string, restricted?: boolean): ContentNode => ({ ...node(id, title, parentId), restricted })
+  const space = [{ key: 'DOCS', name: 'Documentation', homeId: '100' }]
+
+  test('a restriction reaches down however far, and a parent that is not there counts as one', () => {
+    const chain = Array.from({ length: 400 }, (_, level) => page(`c${level}`, `Level ${level}`, level ? `c${level - 1}` : undefined, level === 0))
+    const tree = createContentTree(space, [
+      ...chain, page('open', 'Open'), page('orphan', 'Orphan', 'gone'), page('below', 'Below', 'orphan'),
+      page('one', 'One', 'two'), page('two', 'Two', 'one'),
+    ])
+    const held = (id: string) => tree.isRestricted(tree.byId(id)!)
+    expect([held('c399'), held('open'), held('orphan'), held('below'), held('one'), held('two')]).toEqual([true, false, true, true, true, true])
+  })
+
+  test('a list and a link without words do not name pages that fewer people may see', () => {
+    const tree = createContentTree(space, [
+      page('100', 'Home'), page('101', 'Guide', '100'), page('102', 'Salaries', '100', true), page('103', 'Bonus', '102'),
+      page('104', 'Steps', '101'),
+    ])
+    const settings = { ...SETTINGS, tree }
+    const list = '<ac:structured-macro ac:name="pagetree"><ac:parameter ac:name="root"><ac:link><ri:page ri:content-title="Home" /></ac:link></ac:parameter></ac:structured-macro>'
+    const byId = '<p><ac:link><ri:content-entity ri:content-id="102" /></ac:link></p>'
+    const open = contentItems(tree.byId('101')!, { body: { format: 'storage', value: list + byId }, attachments: [] }, settings)[0]!
+    if (open.kind !== 'page') throw new Error('not a page')
+    expect(readable(open.content)).toContain('[Guide](ref:page:page:101)')
+    expect(readable(open.content)).not.toMatch(/Salaries|Bonus/)
+    expect(readable(open.content)).toContain('[page](ref:page:page:102)')
+    // Nor in the address that stands where the page did not come along.
+    replaceReferences(open.content, ({ fallback }) => {
+      expect(fallback).not.toMatch(/Salaries|Bonus/)
+      return ''
+    })
+    expect(open.issues).toContainEqual(expect.objectContaining({ code: 'list-restricted' }))
+
+    // Who may see the restricted page sees what is below it.
+    const hidden = contentItems(tree.byId('102')!, { body: { format: 'storage', value: '<ac:structured-macro ac:name="children" />' }, attachments: [] }, settings)[0]!
+    if (hidden.kind !== 'page') throw new Error('not a page')
+    expect(readable(hidden.content)).toContain('[Bonus](ref:page:page:103)')
+  })
+
+  test('the lists that macros make have one limit for the whole page', () => {
+    const tree = createContentTree(space, [page('100', 'Home'), ...Array.from({ length: 600 }, (_, at) => page(`p${at}`, `Page ${at}`, '100'))])
+    const body = '<ac:structured-macro ac:name="children" />'.repeat(50)
+    const item = contentItems(tree.byId('100')!, { body: { format: 'storage', value: body }, attachments: [] }, { ...SETTINGS, tree })[0]!
+    if (item.kind !== 'page') throw new Error('not a page')
+    expect(item.content.split('\n').filter((line) => /^[-*] /.test(line))).toHaveLength(2_000)
+    expect(item.issues).toContainEqual(expect.objectContaining({ code: 'list-cut' }))
   })
 })

@@ -8,7 +8,7 @@ import { err, ok, validationError } from '@kawaii-wiki/core'
 import type { ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory, MigrationItem } from '../adapter.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
 import { contentItems, isUnsupported, unsupportedItem, type EmitSettings } from '../confluence/emit.ts'
-import { PAGE_TYPES, type Attachment, type Comment, type ContentNode, type ContentType, type PageData, type Space } from '../confluence/model.ts'
+import { lookup, PAGE_TYPES, type Attachment, type Comment, type ContentNode, type ContentType, type PageData, type Space } from '../confluence/model.ts'
 import {
   after, allResults, createRestClient, cursorPages, decodeCursor, encodeCursor, jsonOf, listOf, numberOr, parseSiteUrl,
   textOr, unknownAnswer, type Auth, type Json, type RestClient,
@@ -56,6 +56,8 @@ interface Site {
   readonly tree: ContentTree
   readonly spaces: readonly SiteSpace[]
   readonly missing: readonly string[]
+  /** Nodes whose restrictions could not be read, and count as restricted. */
+  readonly unknownRestrictions: number
 }
 
 const TYPES: Readonly<Record<string, ContentType>> = {
@@ -87,16 +89,20 @@ const pageNode = (result: Json, spaceKey: string, options: Options, type: Conten
 /** What stands in the tree below the home page of a space, besides pages: folders, whiteboards and the like. */
 const discover = async (client: RestClient, context: Context, space: SiteSpace, nodes: Map<string, ContentNode>): Promise<void> => {
   const rest: Array<{ type: string; id: string }> = space.homeId ? [{ type: 'page', id: space.homeId }] : []
+  const queued = new Set(rest.map(({ id }) => id))
   for (let at = 0; at < rest.length && nodes.size < MAX_DISCOVERED; at += 1) {
     const { type, id } = rest[at]!
     for await (const page of cursorPages(client, `${API}/${type}s/${encodeURIComponent(id)}/descendants`, { depth: String(DESCENDANT_DEPTH), limit: NAMES })) {
       for (const result of page.results) {
         context.signal.throwIfAborted()
-        const found = TYPES[textOr(result.type) ?? '']
+        const found = lookup(TYPES, textOr(result.type) ?? '')
         const childId = textOr(result.id)
         if (!found || !childId) continue
         // The answer ends at this depth; go on from there.
-        if (numberOr(result.depth) === DESCENDANT_DEPTH) rest.push({ type: found, id: childId })
+        if (numberOr(result.depth) === DESCENDANT_DEPTH && !queued.has(childId) && queued.size < MAX_DISCOVERED) {
+          queued.add(childId)
+          rest.push({ type: found, id: childId })
+        }
         if (found !== 'page' && !nodes.has(childId)) nodes.set(childId, pageNode(result, space.key, context.options, found))
       }
     }
@@ -115,6 +121,44 @@ const discover = async (client: RestClient, context: Context, space: SiteSpace, 
       break
     }
   }
+}
+
+/** Where the API says who may view a node. Smart links and contents of apps have no such place. */
+const STATE_LISTS: Partial<Record<ContentType, string>> = {
+  page: 'pages', live: 'pages', blogpost: 'blogposts', folder: 'folders', whiteboard: 'whiteboards', database: 'databases',
+}
+
+/** The pages and everything above them: what decides who may see a page. */
+const deciding = (nodes: ReadonlyMap<string, ContentNode>): ReadonlySet<string> => {
+  const found = new Set<string>()
+  for (const node of nodes.values()) {
+    if (!PAGE_TYPES.has(node.type)) continue
+    for (let next: ContentNode | undefined = node; next && !found.has(next.id); next = next.parentId === undefined ? undefined : nodes.get(next.parentId)) {
+      found.add(next.id)
+    }
+  }
+  return found
+}
+
+/**
+ * Marks what not everyone may view. The API gives the state of one node without
+ * what it inherits, so each of them is asked, folders and whiteboards too: their
+ * titles stand in lists of pages. What cannot be asked counts as restricted.
+ * Returns how many of the nodes that decide about a page could not be asked.
+ */
+const markRestricted = async (client: RestClient, context: Context, nodes: Map<string, ContentNode>): Promise<number> => {
+  const needed = deciding(nodes)
+  let unknown = 0
+  for (const node of nodes.values()) {
+    context.signal.throwIfAborted()
+    const list = STATE_LISTS[node.type]
+    const answer = list ? await client.get(`${API}/${list}/${encodeURIComponent(node.id)}/restriction-state`, {}, [403, 404]) : null
+    const state = textOr(answer?.state)
+    if (state === 'OPEN' || state === 'EDIT_RESTRICTED') continue
+    if (state !== 'VIEW_RESTRICTED' && needed.has(node.id)) unknown += 1
+    nodes.set(node.id, { ...node, restricted: true })
+  }
+  return unknown
 }
 
 const listPath = (space: SiteSpace, list: 'pages' | 'blogposts'): string => `${API}/spaces/${encodeURIComponent(space.id)}/${list}`
@@ -152,39 +196,17 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
       }
     }
   }
-  return { spaces, tree: createContentTree(spaces, [...nodes.values()]), missing: options.spaces.filter((key) => !have.has(key.toLowerCase())) }
+  const unknownRestrictions = await markRestricted(client, context, nodes)
+  return {
+    spaces,
+    tree: createContentTree(spaces, [...nodes.values()]),
+    missing: options.spaces.filter((key) => !have.has(key.toLowerCase())),
+    unknownRestrictions,
+  }
 }
 
 const contentPath = (node: ContentNode): string =>
   `${API}/${node.type === 'blogpost' ? 'blogposts' : 'pages'}/${encodeURIComponent(node.id)}`
-
-/** Who may view a page. What cannot be asked counts as restricted. */
-const createRestrictions = (client: RestClient, tree: ContentTree) => {
-  const known = new Map<string, boolean>()
-  let unknown = 0
-  const own = async (node: ContentNode): Promise<boolean> => {
-    if (!PAGE_TYPES.has(node.type)) return false
-    const before = known.get(node.id)
-    if (before !== undefined) return before
-    const answer = await client.get(`${contentPath(node)}/restriction-state`, {}, [403, 404])
-    const state = textOr(answer?.state)
-    const open = state === 'OPEN' || state === 'EDIT_RESTRICTED'
-    if (!open && state !== 'VIEW_RESTRICTED') unknown += 1
-    known.set(node.id, !open)
-    return !open
-  }
-  return {
-    /** By its own restrictions or those of a page above it. */
-    async isRestricted(node: ContentNode): Promise<boolean> {
-      let restricted = false
-      for (const one of [node, ...tree.ancestors(node)]) restricted = await own(one) || restricted
-      return restricted
-    },
-    get unknown() {
-      return unknown
-    },
-  }
-}
 
 const attachmentsOf = async (client: RestClient, options: Options, node: ContentNode): Promise<Attachment[]> =>
   (await allResults(client, `${contentPath(node)}/attachments`, { limit: NAMES })).map((file) => {
@@ -262,7 +284,6 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   const { options, limits, signal } = context
   const client = clientFor(context)
   const site = await readSite(client, context)
-  const restrictions = createRestrictions(client, site.tree)
   const people = createPeople(client)
   const settings: EmitSettings = { tree: site.tree, limits, base: options.site, jiraUrl: options.jiraUrl, userName: people.nameOf }
   const lists = listsOf(site)
@@ -290,7 +311,6 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
         const key = textOr(property.key)
         return key ? [[key, typeof property.value === 'string' ? property.value : JSON.stringify(property.value ?? null)]] : []
       })),
-      restricted: await restrictions.isRestricted(node),
       comments: await commentsOf(client, node),
       attachments: await attachmentsOf(client, options, node),
     }
@@ -331,14 +351,13 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { options, limits, signal } = context
   const client = clientFor(context)
   const site = await readSite(client, context)
-  const restrictions = createRestrictions(client, site.tree)
   const { pages, unsupported } = countNodes(site.tree)
   let assets = 0
   let bytes = 0
   let restricted = 0
   for (const node of site.tree.nodes.filter(({ type }) => PAGE_TYPES.has(type))) {
     signal.throwIfAborted()
-    if (await restrictions.isRestricted(node)) restricted += 1
+    if (site.tree.isRestricted(node)) restricted += 1
     // Counting more than a job may bring would only take requests.
     if (assets > limits.items) continue
     const files = await attachmentsOf(client, options, node)
@@ -348,8 +367,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
   const findings: MigrationFinding[] = [
     ...(site.missing.length ? [{ severity: 'blocker' as const, code: 'space-missing', message: `The account finds no space with this key: ${site.missing.join(', ')}` }] : []),
     ...(client.deprecated ? [{ severity: 'warning' as const, code: 'api-deprecated', message: 'The source says that the API this importer reads is going to be removed.' }] : []),
-    ...countFinding('warning', 'restrictions-unknown', 'The restrictions of some pages could not be read. They count as restricted.', restrictions.unknown),
-    ...countFinding('warning', 'folder-restrictions', 'Restrictions on folders cannot be read through the API. Check the pages below folders.', site.tree.nodes.filter(({ type }) => type === 'folder').length),
+    ...countFinding('warning', 'restrictions-unknown', 'The restrictions of some pages could not be read. They count as restricted.', site.unknownRestrictions),
     { severity: 'info', code: 'history-skipped', message: 'Only the current version of each page is imported.' },
     { severity: 'info', code: 'comments-skipped', message: 'Comments are counted in the report and not imported.' },
     { severity: 'info', code: 'api-capability', message: `Reading REST API v2 with pages as ${options.bodyFormat === 'storage' ? 'storage format' : 'ADF'}.` },
@@ -375,7 +393,7 @@ export const confluenceCloudAdapter: ConnectionAdapter<Options> = {
     { name: 'customContentTypes', kind: 'text' },
     { name: 'jiraUrl', kind: 'url' },
   ],
-  capabilities: capabilities({ restrictions: 'partial' }),
+  capabilities: capabilities({}),
   parseOptions: (values) => {
     const given = parseSiteUrl(values.baseUrl)
     if (!given.ok) return given

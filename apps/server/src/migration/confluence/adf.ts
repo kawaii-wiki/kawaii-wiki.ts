@@ -27,7 +27,16 @@ interface AdfNode {
 interface Reading {
   readonly context: Context
   count: number
+  /** The source of an unknown node around this one is kept whole, this one with it. */
+  kept?: boolean
+  /** Characters of source written out so far. */
+  written?: number
 }
+
+/** A source that is kept is as long as this at most. */
+const MAX_SOURCE = 64 * 1024
+/** Nodes inside one another would each be written out again, so a page has a limit for all of them. */
+const MAX_SOURCES = 8 * 1024 * 1024
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -57,6 +66,13 @@ export const canonicalJson = (value: unknown): string => {
     if (!(error instanceof RangeError)) throw error
     throw new MigrationSourceError('too-complex', 'The page has too many elements to be read.')
   }
+}
+
+const sourceOf = (node: AdfNode, reading: Reading): string => {
+  if ((reading.written ?? 0) > MAX_SOURCES) return 'The source is too long to be kept.'
+  const source = canonicalJson(node.raw)
+  reading.written = (reading.written ?? 0) + source.length
+  return source
 }
 
 const walk = (content: readonly unknown[], reading: Reading, depth: number, at: string): Node[] =>
@@ -89,7 +105,7 @@ const marked = (node: AdfNode, reading: Reading, at: string): Inline => {
 }
 
 const items = (node: AdfNode, reading: Reading, depth: number, at: string): ListItem[] => {
-  const result: ListItem[] = []
+  const result: Array<{ done?: boolean; blocks: Block[] }> = []
   node.content.forEach((raw, index) => {
     const child = nodeOf(raw)
     const here = `${at}content[${index}]`
@@ -101,7 +117,7 @@ const items = (node: AdfNode, reading: Reading, depth: number, at: string): List
       // A task list inside a task list belongs to the item before it.
       const nested = toBlocks(convert(child, reading, depth + 1, here))
       const last = result.at(-1)
-      if (last) result[result.length - 1] = { ...last, blocks: [...last.blocks, ...nested] }
+      if (last) last.blocks.push(...nested)
       else result.push({ blocks: nested })
     }
   })
@@ -142,11 +158,11 @@ const media = (node: AdfNode, reading: Reading, at: string): Node => {
   return href ? link(href, [shown]) : shown
 }
 
-const card = (node: AdfNode, reading: Reading, at: string): Node[] => {
+const card = (node: AdfNode, reading: Reading, depth: number, at: string): Node[] => {
   const data = isObject(node.attrs.data) ? node.attrs.data : {}
   const address = textOr(node.attrs.url) || textOr(data.url)
   const href = address ? reading.context.resolve.url(address) : null
-  if (!href) return unknownNode(node, reading, 0, at)
+  if (!href) return unknownNode(node, reading, depth, at)
   if (node.type !== 'inlineCard' && /^https?:/.test(href)) return [{ t: 'embed', url: href }]
   return [link(href, [text(textOr(data.name) || address)])]
 }
@@ -169,7 +185,8 @@ const extension = (node: AdfNode, reading: Reading, depth: number, at: string): 
     params,
     rich: node.content.length ? () => walk(node.content, reading, depth, `${at}.`) : null,
     plain: null,
-    source: { language: 'json' as const, text: canonicalJson(node.raw) },
+    // Written out only for a macro that is kept as its source.
+    source: { language: 'json' as const, get text() { return sourceOf(node, reading) } },
     at,
     inLine: node.type === 'inlineExtension',
   }
@@ -179,13 +196,20 @@ const extension = (node: AdfNode, reading: Reading, depth: number, at: string): 
 }
 
 const unknownNode = (node: AdfNode, reading: Reading, depth: number, at: string): Node[] => {
-  reading.context.notes.issue('unsupported', 'node-unknown', `An unknown kind of content is kept as its source: ${node.type}`, at)
-  const source = canonicalJson(node.raw)
+  const { notes } = reading.context
+  notes.issue('unsupported', 'node-unknown', `An unknown kind of content is kept as its source: ${node.type}`, at)
+  const source = reading.kept ? null : sourceOf(node, reading)
+  const isCut = source !== null && source.length > MAX_SOURCE
+  if (isCut) notes.issue('lossy', 'macro-source-cut', `The source of the macro “${node.type}” is too long to be kept whole.`, at)
+  const before = reading.kept
+  reading.kept = before || (source !== null && !isCut)
+  const inside = toBlocks(walk(node.content, reading, depth, `${at}.`))
+  reading.kept = before
   return [{
     t: 'callout',
     type: 'confluence-macro',
     title: `Confluence content: ${node.type}`,
-    c: [...toBlocks(walk(node.content, reading, depth, `${at}.`)), { t: 'code', language: 'json', text: source.slice(0, 64 * 1024) }],
+    c: [...inside, ...(source === null ? [] : [{ t: 'code' as const, language: 'json', text: source.slice(0, MAX_SOURCE) }])],
   }]
 }
 
@@ -263,7 +287,7 @@ const convert = (node: AdfNode, reading: Reading, depth: number, at: string): No
     }
     case 'inlineCard':
     case 'blockCard':
-    case 'embedCard': return card(node, reading, at)
+    case 'embedCard': return card(node, reading, depth, at)
     case 'extension':
     case 'bodiedExtension':
     case 'inlineExtension': return extension(node, reading, depth, at)

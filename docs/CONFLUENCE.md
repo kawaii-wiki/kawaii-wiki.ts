@@ -15,7 +15,7 @@ and check the preview and the report before you rely on an import.
 
 | Source | Use it when | What it lacks |
 | --- | --- | --- |
-| Confluence Cloud (REST API) | The site is in Atlassian's cloud and you can create a token | Comments, earlier versions, restrictions of folders |
+| Confluence Cloud (REST API) | The site is in Atlassian's cloud and you can create a token | Comments, earlier versions |
 | Confluence Data Center or Server (REST API) | You run Confluence and the wiki can reach it | Comments, earlier versions |
 | Confluence XML export | The wiki cannot reach Confluence, or you want one file that holds everything | Comments, earlier versions |
 | Confluence HTML export | You have nothing else | Also page restrictions, labels, and most details of pages |
@@ -30,8 +30,11 @@ backups there. This wiki does not read CSV backups.
   first when that is too wide.
 - Restricted pages, and the pages below them, are held back until an
   administrator includes them one by one. So are their files. When the
-  restrictions of a page cannot be read, it counts as restricted. An HTML export
-  says nothing about restrictions: it holds what the person who made it could see.
+  restrictions of a page or of anything above it cannot be read, it counts as
+  restricted, and so does a page whose parent the source does not give. A list of
+  pages that a macro made leaves out what fewer people may see than the page it
+  stands on. An HTML export says nothing about restrictions: it holds what the
+  person who made it could see.
 - New pages are drafts unless you choose another status. Until a page is
   published, its pictures do not load in the browser.
 
@@ -61,6 +64,10 @@ mentions have no names).
 
 The importer does not renew tokens. An OAuth 2.0 access token lasts about an
 hour, so use an API token for a large space.
+
+The API gives the restrictions of each page, folder, whiteboard and database on
+its own, so the importer asks for every one of them. A smart link in the content
+tree has no such answer; pages below one are held back.
 
 The account sees what it sees: pages that it may not read do not appear and are
 not counted. Use an account that reads everything you want to move.
@@ -122,7 +129,7 @@ The limits for archives are those of [import jobs](CONFIGURATION.md#import-jobs)
 | Whiteboards, databases, smart links in the tree, app content | Named in the report | — | Named or counted in the report | No |
 | Attachments | Latest version | Latest version | Latest version | As exported |
 | Labels | Yes | Yes | Yes | No |
-| Page restrictions | Pages; folders cannot be read | Yes | Yes | No |
+| Page restrictions | Yes | Yes | Yes | No |
 | Authors, dates, version number | In the report | In the report | In the report | Author only |
 | Content properties | In the report | In the report | No | No |
 | Comments | Counted | Counted | Counted | Counted |
@@ -189,12 +196,12 @@ Text is escaped, so that characters of the source do not turn into formatting.
 
 | Macro | Becomes |
 | --- | --- |
-| `code`, `noformat` | A code block with its language and title |
+| `code`, `noformat` | A code block with its language and title. A language that the wiki would draw as something of its own, such as `mermaid` or `recent`, is dropped |
 | `info`, `note`, `tip`, `warning`, `panel` | A callout with the title (`panel`: note) |
 | `expand` | An open callout with the title |
 | `excerpt`, `details` | Its content |
 | `excerpt-include`, `include` | A link to the page |
-| `section`, `column` | Its content, one column below the other |
+| `section`, `column` | Its content in the same order, one column below the other |
 | `status` | Inline code |
 | `anchor` | Dropped |
 | `toc`, `toc-zone` | The table of contents of the page, with the same depth |
@@ -226,9 +233,12 @@ of inline comment marks, and the number of comments.
 
 - **XML** is read without DTDs: entities that a file declares are not expanded,
   and no other file or address is read.
-- **Limits**: nesting deeper than 100 levels is flattened; a page with more than
-  300,000 elements, or with a text larger than a page may be, is left out with
-  that reason. A single object of an XML export may have 16 MiB.
+- **Limits**: nesting deeper than 100 levels is flattened, and lists, quotes and
+  boxes deeper than 16 are written flat. A table of more than 50,000 cells keeps
+  each merged cell once. The lists that macros make on one page hold 2,000
+  entries together. A page with more than 300,000 elements, or with a text
+  larger than a page may be before or after conversion, is left out with that
+  reason. A single object of an XML export may have 16 MiB.
 - **HTML and links**: nothing that runs is taken over. Only `http`, `https` and
   `mailto` addresses become links, and user names and passwords in addresses are
   removed. Text of a page cannot pose as a link between imported pages.

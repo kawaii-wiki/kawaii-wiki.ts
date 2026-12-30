@@ -9,7 +9,7 @@ import { migrationReference } from '../references.ts'
 import type { FileLink, Link, PageTarget, PageTree, Resolver } from './context.ts'
 import { CONVERTER_VERSION, convertBody } from './convert.ts'
 import type { Attachment, ContentNode, PageData } from './model.ts'
-import { PAGE_TYPES } from './model.ts'
+import { lookup, PAGE_TYPES } from './model.ts'
 import type { ContentTree } from './tree.ts'
 import { inLink, safeUrl } from './urls.ts'
 
@@ -42,9 +42,16 @@ const attachmentAddress = (pageId: string, title: string, settings: EmitSettings
     ? `${settings.base}/download/attachments/${pageId}/${encodeURIComponent(title)}`
     : encodeURIComponent(title))
 
-const pageLink = (node: ContentNode, settings: EmitSettings): Link => ({
-  title: node.title,
-  href: PAGE_TYPES.has(node.type) ? reference('page', pageExternalId(node.id), pageAddress(node, settings)) : node.url ? inLink(node.url) : null,
+/** An address of a page that does not spell out its title, as the address of the page or its path would. */
+const plainAddress = (node: ContentNode, settings: EmitSettings): string =>
+  inLink(settings.base ? `${settings.base}/pages/viewpage.action?pageId=${node.id}` : node.id)
+
+/** A page that the readers of the page with the link may not see is not named. */
+const pageLink = (node: ContentNode, settings: EmitSettings, isNamed: boolean): Link => ({
+  title: isNamed ? node.title : 'page',
+  href: PAGE_TYPES.has(node.type)
+    ? reference('page', pageExternalId(node.id), isNamed ? pageAddress(node, settings) : plainAddress(node, settings))
+    : isNamed && node.url ? inLink(node.url) : null,
 })
 
 const decodePart = (part: string): string => {
@@ -56,7 +63,7 @@ const decodePart = (part: string): string => {
 }
 
 /** An address of this site that leads to a page or a file that the import may bring. */
-const sameSite = (address: string, settings: EmitSettings): string | null => {
+const sameSite = (address: string, settings: EmitSettings, from: ContentNode): string | null => {
   const { base, tree } = settings
   if (!base || !address.startsWith(`${base}/`)) return null
   const url = new URL(address)
@@ -67,7 +74,7 @@ const sameSite = (address: string, settings: EmitSettings): string | null => {
   const byTitle = /^\/display\/([^/]+)\/([^/]+)$/.exec(path)
   const node = id ? tree.byId(id)
     : byTitle ? tree.byTitle(decodePart(byTitle[1]!), decodePart(byTitle[2]!.replaceAll('+', ' '))) : undefined
-  if (node && PAGE_TYPES.has(node.type)) return `${pageLink(node, settings).href}${hash}`
+  if (node && PAGE_TYPES.has(node.type)) return `${pageLink(node, settings, Boolean(byTitle) || tree.mayName(node, from)).href}${hash}`
   const file = /^\/download\/(?:attachments|thumbnails)\/(\d+)\/([^/]+)$/.exec(path)
   if (file && tree.byId(file[1]!)) {
     const title = decodePart(file[2]!)
@@ -76,7 +83,7 @@ const sameSite = (address: string, settings: EmitSettings): string | null => {
   return null
 }
 
-const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings): Resolver => {
+const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, hidden: Set<string>): Resolver => {
   const { tree, base } = settings
   const files = new Map(data.attachments.map((attachment) => [attachment.title, attachment]))
   const byFileId = new Map(data.attachments.flatMap((attachment) => (attachment.fileId ? [[attachment.fileId, attachment]] : [])))
@@ -94,19 +101,31 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings):
     mediaType: attachment.mediaType ?? '',
     href: reference('asset', attachmentExternalId(attachment.pageId, attachment.title), attachmentAddress(attachment.pageId, attachment.title, settings)),
   })
-  const treeOf = (parent: ContentNode, depth: number, seen: Set<string>): PageTree[] =>
-    tree.childrenOf(parent.id).flatMap((child) => {
-      if (seen.has(child.id)) return []
+  const treeOf = (parent: ContentNode, depth: number, seen: Set<string>, left: { count: number }): PageTree[] => {
+    const found: PageTree[] = []
+    for (const child of tree.childrenOf(parent.id)) {
+      if (left.count <= 0) break
+      if (seen.has(child.id)) continue
       seen.add(child.id)
-      const below = depth > 1 ? treeOf(child, depth - 1, seen) : []
+      // A list would show the titles of restricted pages to everyone who may read this one.
+      if (!tree.mayName(child, node)) {
+        hidden.add(child.id)
+        continue
+      }
+      left.count -= 1
       // A folder has no page to link to; its pages still belong in the list.
-      return [{ link: pageLink(child, settings), children: below }]
-    })
+      found.push({ link: pageLink(child, settings, true), children: depth > 1 ? treeOf(child, depth - 1, seen, left) : [] })
+    }
+    return found
+  }
+  let linked: readonly FileLink[] | undefined
 
   return {
     page(target) {
       const found = find(target)
-      if (found) return pageLink(found, settings)
+      // A title that the page wrote itself tells its readers nothing new.
+      const isWritten = target.id === undefined && target.title !== undefined && !target.title.startsWith('@')
+      if (found) return pageLink(found, settings, isWritten || tree.mayName(found, node))
       const title = target.title ?? target.id ?? 'page'
       // A page of another space stays a link to Confluence, when its address is known.
       const href = base && target.title && target.spaceKey
@@ -129,10 +148,10 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings):
       const file = byFileId.get(fileId) ?? settings.file?.(fileId)
       return file ? fileLink(file) : null
     },
-    attachments: () => data.attachments.map(fileLink),
-    children(depth, root) {
+    attachments: () => (linked ??= data.attachments.map(fileLink)),
+    children(depth, limit, root) {
       const from = root ? find(root) : node
-      return from ? treeOf(from, depth, new Set([from.id])) : []
+      return from ? treeOf(from, depth, new Set([from.id]), { count: limit }) : []
     },
     space(key) {
       const href = base ? inLink(`${base}/spaces/${encodeURIComponent(key)}`) : null
@@ -141,7 +160,7 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings):
     userName: (accountId) => settings.userName?.(accountId),
     url(address) {
       const safe = safeUrl(address, base ? `${base}/` : undefined)
-      return safe === null ? null : sameSite(safe, settings) ?? safe
+      return safe === null ? null : sameSite(safe, settings, node) ?? safe
     },
   }
 }
@@ -188,10 +207,11 @@ export const unreadableItem = (node: ContentNode, code: string, message: string,
 })
 
 const pageItem = (node: ContentNode, data: PageData, restricted: boolean, settings: EmitSettings): SourcePage | SourceUnreadable => {
+  const hidden = new Set<string>()
   let converted
   try {
     converted = data.body
-      ? convertBody(data.body, { pageId: node.id, resolve: resolverFor(node, data, settings), jiraUrl: settings.jiraUrl }, settings.limits.pageBytes)
+      ? convertBody(data.body, { pageId: node.id, resolve: resolverFor(node, data, settings, hidden), jiraUrl: settings.jiraUrl }, settings.limits.pageBytes)
       : { content: '', issues: [], mentions: [], inlineComments: [] }
   } catch (error) {
     if (!(error instanceof MigrationSourceError)) throw error
@@ -199,6 +219,7 @@ const pageItem = (node: ContentNode, data: PageData, restricted: boolean, settin
   }
   const comments = data.commentCount ?? data.comments?.length ?? 0
   const issues: MigrationIssue[] = [...converted.issues]
+  if (hidden.size) issues.push({ severity: 'lossy', code: 'list-restricted', message: 'Restricted pages were left out of a list of pages.' })
   if (comments) issues.push({ severity: 'lossy', code: 'comments-dropped', message: `Comments on the page are not imported: ${comments}` })
   const url = data.url ?? node.url
   return {
@@ -249,7 +270,7 @@ export const uniqueAttachments = (attachments: readonly Attachment[]): Attachmen
 
 /** A page and its files. What a parent hides, stays hidden in its files as well. */
 export const contentItems = (node: ContentNode, data: PageData, settings: EmitSettings): MigrationItem[] => {
-  const restricted = data.restricted === true || settings.tree.isRestricted(node)
+  const restricted = settings.tree.isRestricted(node)
   const attachments = uniqueAttachments(data.attachments)
   return [
     pageItem(node, { ...data, attachments }, restricted, settings),
@@ -267,7 +288,7 @@ export const unsupportedItem = (node: ContentNode): SourceUnsupported => ({
   title: node.title || node.id,
   ...(node.url ? { url: node.url } : {}),
   code: `confluence-${node.type}`,
-  message: `${PLURALS[node.type] ?? 'Contents of this kind'} have no place in this wiki. The original stays in Confluence.`,
+  message: `${lookup(PLURALS, node.type) ?? 'Contents of this kind'} have no place in this wiki. The original stays in Confluence.`,
   metadata: { confluenceId: node.id, type: node.type, spaceKey: node.spaceKey, ...(node.parentId ? { parentId: node.parentId } : {}) },
 })
 

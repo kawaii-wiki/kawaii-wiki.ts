@@ -34,8 +34,8 @@ export interface Resolver {
   media(fileId: string): FileLink | null
   /** The files of this page. */
   attachments(): readonly FileLink[]
-  /** The pages below this page or below `root`. */
-  children(depth: number, root?: PageTarget): readonly PageTree[]
+  /** The pages below this page or below `root`, no more than `limit` of them. */
+  children(depth: number, limit: number, root?: PageTarget): readonly PageTree[]
   space(key: string): Link
   userName(accountId: string): string | undefined
   /** An address that a page wrote: null when it is not safe, a reference when it leads to a page of the source. */
@@ -56,6 +56,9 @@ export interface Notes {
   toc(depth?: number): void
   mention(accountId: string): void
   inlineComment(marker: string): void
+  /** How many entries the lists that macros make may still take on this page. */
+  listRoom(): number
+  listed(count: number): void
 }
 
 export interface Context extends PageEnvironment {
@@ -71,12 +74,15 @@ export interface Collected {
 
 const MAX_ISSUES = 100
 const MAX_MESSAGE = 500
+/** A short macro can ask for hundreds of entries, so a page has a limit for all its macros together. */
+const MAX_LISTED_PER_PAGE = 2_000
 
 export const createNotes = (pageId: string): { readonly notes: Notes; collect(): Collected } => {
   const issues = new Map<string, MigrationIssue>()
   const mentions = new Set<string>()
   const inlineComments = new Set<string>()
   let toc: { depth?: number } | null = null
+  let listed = 0
   return {
     notes: {
       issue(severity, code, message, at) {
@@ -89,6 +95,8 @@ export const createNotes = (pageId: string): { readonly notes: Notes; collect():
       },
       mention: (accountId) => { mentions.add(accountId) },
       inlineComment: (marker) => { inlineComments.add(marker) },
+      listRoom: () => Math.max(0, MAX_LISTED_PER_PAGE - listed),
+      listed: (count) => { listed += count },
     },
     collect: () => ({ issues: [...issues.values()], toc, mentions: [...mentions], inlineComments: [...inlineComments] }),
   }

@@ -8,7 +8,7 @@
  */
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
-import type { Comment, ContentNode, ContentType, Space } from './model.ts'
+import { type Comment, type ContentNode, type ContentType, lookup, type Space } from './model.ts'
 import { type ExportObject, readObjects } from './xml-objects.ts'
 
 const DESCRIPTOR = 'exportDescriptor.properties'
@@ -128,7 +128,7 @@ const PAGE_CLASSES: Readonly<Record<string, ContentType>> = {
 
 const collect = (into: Collected, object: ExportObject): void => {
   const { id } = object
-  const type = PAGE_CLASSES[object.class]
+  const type = lookup(PAGE_CLASSES, object.class)
   if (type) {
     if (isHistory(object)) {
       const original = idOf(object, 'originalVersion') ?? valueOf(object, 'originalVersionId')!
@@ -143,7 +143,7 @@ const collect = (into: Collected, object: ExportObject): void => {
     case 'Space': into.spaces.push(object); break
     case 'BodyContent': {
       const page = object.references.get('content')
-      if (page && PAGE_CLASSES[page.class]) into.bodyPages.set(id, page.id)
+      if (page && lookup(PAGE_CLASSES, page.class)) into.bodyPages.set(id, page.id)
       into.bodyTypes.set(id, valueOf(object, 'bodyType') ?? '2')
       break
     }
@@ -219,7 +219,10 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
   const labels = new Map<string, string[]>()
   for (const [contentId, labelId] of into.labellings) {
     const name = into.labels.get(labelId)
-    if (name) labels.set(contentId, [...(labels.get(contentId) ?? []), name])
+    if (!name) continue
+    const list = labels.get(contentId)
+    if (list) list.push(name)
+    else labels.set(contentId, [name])
   }
   const comments = new Map<string, Comment[]>()
   for (const comment of into.comments) {

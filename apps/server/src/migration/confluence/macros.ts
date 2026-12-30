@@ -4,8 +4,9 @@
  * cannot work out, stays visible as a box with its settings and its source:
  * nothing is dropped silently, and nothing of it is run.
  */
-import type { Context, PageTarget, PageTree } from './context.ts'
+import type { Context, FileLink, PageTarget, PageTree } from './context.ts'
 import { type Block, code, link, type ListItem, type Node, paragraph, strong, text, toBlocks, toInlines } from './ir.ts'
+import { lookup } from './model.ts'
 import { safeUrl } from './urls.ts'
 
 export interface MacroParam {
@@ -86,7 +87,7 @@ const LANGUAGES: Readonly<Record<string, string>> = {
   text: '', vb: 'vbnet', yml: 'yaml',
 }
 
-export const languageOf = (name: string): string => LANGUAGES[name.toLowerCase()] ?? name.toLowerCase()
+export const languageOf = (name: string): string => lookup(LANGUAGES, name.toLowerCase()) ?? name.toLowerCase()
 
 const codeMacro: Handler = (macro, context) => {
   const title = value(macro, 'title')
@@ -146,10 +147,19 @@ const listOfPages = (tree: readonly PageTree[], left: { count: number }): Block[
 
 const childList = (depth: number, root: PageTarget | undefined, macro: Macro, context: Context): Node[] => {
   asListed(macro, context)
-  const left = { count: MAX_LISTED }
-  const blocks = listOfPages(context.resolve.children(depth, root), left)
-  if (left.count <= 0) context.notes.issue('lossy', 'list-cut', `A list of pages was cut off after ${MAX_LISTED} entries.`, macro.at)
+  const limit = Math.min(MAX_LISTED, context.notes.listRoom())
+  const left = { count: limit }
+  const blocks = limit ? listOfPages(context.resolve.children(depth, limit, root), left) : []
+  context.notes.listed(limit - left.count)
+  if (left.count <= 0) context.notes.issue('lossy', 'list-cut', `A list of pages was cut off after ${limit} entries.`, macro.at)
   return blocks
+}
+
+/** The files of the page that a macro shows, within what is left for this page. */
+const filesShown = (context: Context, isShown: (file: FileLink) => boolean = () => true): FileLink[] => {
+  const shown = context.resolve.attachments().filter(isShown).slice(0, Math.min(MAX_LISTED, context.notes.listRoom()))
+  context.notes.listed(shown.length)
+  return shown
 }
 
 const depthOf = (macro: Macro, fallback: number): number => {
@@ -168,20 +178,18 @@ const pageTree: Handler = (macro, context) => {
 
 const fileList: Handler = (macro, context) => {
   asListed(macro, context)
-  const files = context.resolve.attachments()
+  const files = filesShown(context)
   return files.length
     ? [{
       t: 'list', ordered: false, start: 1,
-      items: files.slice(0, MAX_LISTED).map((file) => ({ blocks: [paragraph([file.href ? link(file.href, [text(file.title)]) : text(file.title)])] })),
+      items: files.map((file) => ({ blocks: [paragraph([file.href ? link(file.href, [text(file.title)]) : text(file.title)])] })),
     }]
     : []
 }
 
 const gallery: Handler = (macro, context) => {
   asListed(macro, context)
-  return context.resolve.attachments()
-    .filter((file) => file.href && file.mediaType.startsWith('image/'))
-    .slice(0, MAX_LISTED)
+  return filesShown(context, (file) => Boolean(file.href) && file.mediaType.startsWith('image/'))
     .map((file) => paragraph([{ t: 'image', src: file.href!, alt: file.title }]))
 }
 
@@ -252,9 +260,20 @@ export const MACROS: Readonly<Record<string, Handler>> = {
   details: passThrough,
   detailssummary: dynamic,
   section: (macro) => {
-    const inside = toBlocks(body(macro))
-    const columns = inside.flatMap((block) => (block.t === 'columns' ? block.columns : []))
-    return columns.length ? [{ t: 'columns', columns }] : inside
+    // Columns that follow one another stand side by side; what is written between them stays where it is.
+    const result: Block[] = []
+    let columns: Array<readonly Block[]> | null = null
+    for (const block of toBlocks(body(macro))) {
+      if (block.t !== 'columns') {
+        columns = null
+        result.push(block)
+      } else if (columns) columns.push(...block.columns)
+      else {
+        columns = [...block.columns]
+        result.push({ t: 'columns', columns })
+      }
+    }
+    return result
   },
   column: (macro) => [{ t: 'columns', columns: [toBlocks(body(macro))] }],
   status,
@@ -309,4 +328,4 @@ const EMOTICONS: Readonly<Record<string, string>> = {
   heart: '❤️', 'broken-heart': '💔',
 }
 
-export const emoticonOf = (name: string): string => EMOTICONS[name] ?? `:${name}:`
+export const emoticonOf = (name: string): string => lookup(EMOTICONS, name) ?? `:${name}:`

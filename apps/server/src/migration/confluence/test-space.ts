@@ -201,6 +201,7 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
       { id: '106', type: 'folder', title: 'Folder', parentId: '100', depth: 1 },
     ])
   }
+  if (/^\/api\/v2\/(folders|whiteboards|databases)\/\d+\/restriction-state$/.test(path)) return { state: 'OPEN' }
   const content = /^\/api\/v2\/(pages|blogposts)\/(\d+)\/([a-z-]+)$/.exec(path)
   if (content) {
     const [, , pageId, what] = content

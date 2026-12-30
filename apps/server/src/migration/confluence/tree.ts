@@ -6,7 +6,8 @@
 import type { ContentNode, Space } from './model.ts'
 import { PAGE_TYPES } from './model.ts'
 
-const MAX_ANCESTORS = 100
+/** A path names no more parents than this. Restrictions are looked for in all of them. */
+const MAX_PATH_PARENTS = 100
 
 export interface ContentTree {
   readonly spaces: readonly Space[]
@@ -17,14 +18,17 @@ export interface ContentTree {
   childrenOf(id: string): readonly ContentNode[]
   topOf(spaceKey: string): readonly ContentNode[]
   home(spaceKey: string): ContentNode | undefined
-  /** Parents, the top one first. */
-  ancestors(node: ContentNode): readonly ContentNode[]
   /** Path below the folder of the job: space, parents, title. The home page of a space is the space itself. */
   pathOf(node: ContentNode): string
   /** Place among its siblings. */
   rankOf(node: ContentNode): number
-  /** Seen by some people only, by its own restrictions or those of a parent. */
+  /**
+   * Seen by some people only: by its own restrictions, by those of a parent, or
+   * because a parent is not there to be asked.
+   */
   isRestricted(node: ContentNode): boolean
+  /** Whether the title of `other` may stand on the page of `node`: whoever may see that page may see `other`. */
+  mayName(other: ContentNode, node: ContentNode): boolean
 }
 
 const segment = (title: string): string => title.replaceAll('/', ' ').trim()
@@ -60,13 +64,42 @@ export const createContentTree = (spaces: readonly Space[], nodes: readonly Cont
   const ancestors = (node: ContentNode): ContentNode[] => {
     const found: ContentNode[] = []
     const seen = new Set([node.id])
-    for (let next = node.parentId; next !== undefined && found.length < MAX_ANCESTORS;) {
+    for (let next = node.parentId; next !== undefined && found.length < MAX_PATH_PARENTS;) {
       const parent = ids.get(next)
       if (!parent || seen.has(parent.id)) break
       seen.add(parent.id)
       found.unshift(parent)
       next = parent.parentId
     }
+    return found
+  }
+
+  // Where the restriction of each node comes from: the nearest node, itself or above, that is restricted,
+  // `?` with what is missing when the parents do not lead to a top, or nothing. Found once per node.
+  const barriers = new Map<string, string | null>()
+  const barrierOf = (node: ContentNode): string | null => {
+    const walked = new Set<string>()
+    let found: string | null = null
+    for (let next = node; ;) {
+      const known = barriers.get(next.id)
+      if (known !== undefined) {
+        found = known
+        break
+      }
+      walked.add(next.id)
+      if (next.restricted === true) {
+        found = next.id
+        break
+      }
+      if (next.parentId === undefined) break
+      const parent = ids.get(next.parentId)
+      if (!parent || walked.has(parent.id)) {
+        found = parent ? '?loop' : `?${next.parentId}`
+        break
+      }
+      next = parent
+    }
+    for (const id of walked) barriers.set(id, found)
     return found
   }
 
@@ -90,9 +123,12 @@ export const createContentTree = (spaces: readonly Space[], nodes: readonly Cont
       const id = homes.get(spaceKey)
       return id === undefined ? undefined : ids.get(id)
     },
-    ancestors,
     pathOf,
     rankOf: (node) => ranks.get(node.id) ?? 0,
-    isRestricted: (node) => node.restricted === true || ancestors(node).some((above) => above.restricted === true),
+    isRestricted: (node) => barrierOf(node) !== null,
+    mayName(other, node) {
+      const barrier = barrierOf(other)
+      return barrier === null || barrier === barrierOf(node)
+    },
   }
 }

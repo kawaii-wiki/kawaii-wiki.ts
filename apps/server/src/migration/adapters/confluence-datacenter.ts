@@ -115,6 +115,7 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
   }
   const listings = await listingsOf(client, spaces)
   const nodes = new Map<string, ContentNode>()
+  const above = new Map<string, readonly string[]>()
   let unknownRestrictions = 0
   for (const listing of listings) {
     const expand = `ancestors,extensions.position,history,${RESTRICTIONS}`
@@ -132,8 +133,14 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
         }
         // What cannot be known is treated as restricted.
         nodes.set(node.id, { ...node, restricted: restricted ?? true })
+        above.set(node.id, listOf(result.ancestors).map((ancestor) => textOr(ancestor.id) ?? ''))
       }
     }
+  }
+  // Each ancestor is asked, not only the parent: one that the lists did not give may hide what is below it.
+  for (const [id, ancestors] of above) {
+    const node = nodes.get(id)!
+    if (!node.restricted && ancestors.some((ancestor) => nodes.get(ancestor)?.restricted !== false)) nodes.set(id, { ...node, restricted: true })
   }
   return { tree: createContentTree(spaces, [...nodes.values()]), listings, missing, unknownRestrictions }
 }

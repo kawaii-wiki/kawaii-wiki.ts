@@ -75,10 +75,13 @@ export interface PageData {
   readonly updatedAt?: string
   readonly version?: number
   readonly labels?: readonly string[]
-  readonly restricted?: boolean
   readonly comments?: readonly Comment[]
   /** For sources that only say how many comments there are. */
   readonly commentCount?: number
   readonly properties?: Readonly<Record<string, string>>
   readonly attachments: readonly Attachment[]
 }
+
+/** An entry of a table of this importer. A name from the source, such as `constructor`, finds nothing else. */
+export const lookup = <T>(table: Readonly<Record<string, T>>, name: string): T | undefined =>
+  (Object.hasOwn(table, name) ? table[name] : undefined)

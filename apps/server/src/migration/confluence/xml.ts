@@ -7,6 +7,7 @@
  */
 import { decodeEntities } from '@kawaii-wiki/core'
 import { MigrationSourceError } from '../errors.ts'
+import { lookup } from './model.ts'
 
 export interface XmlElement {
   readonly type: 'element'
@@ -160,7 +161,7 @@ export const parseXml = (source: string, options: XmlOptions = {}): ParsedXml =>
   }
   const declarePrefixes = (attributes: Record<string, string>): void => {
     for (const [key, value] of Object.entries(attributes)) {
-      const prefix = key.startsWith('xmlns:') ? NAMESPACES[value] : undefined
+      const prefix = key.startsWith('xmlns:') ? lookup(NAMESPACES, value) : undefined
       if (prefix) prefixes.set(key.slice('xmlns:'.length), prefix)
     }
   }

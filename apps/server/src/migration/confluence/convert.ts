@@ -35,6 +35,7 @@ const SIMPLIFIED: Readonly<Record<Simplification, string>> = {
   'table-cells-merged': 'Merged table cells were split; their text is in the first one.',
   'table-cell-flattened': 'Lists, code and line breaks inside table cells were put on one line.',
   'layout-flattened': 'Columns follow one another.',
+  'too-deep': 'Content that is nested very deeply was flattened.',
 }
 
 const read = (body: PageBody, context: Context): Node[] => {
@@ -50,7 +51,7 @@ export const convertBody = (body: PageBody, environment: PageEnvironment, maxByt
   }
   const { notes, collect } = createNotes(environment.pageId)
   const blocks = toBlocks(read(body, { ...environment, notes }))
-  const markdown = writeMarkdown(blocks, (simplification) => notes.issue('lossy', simplification, SIMPLIFIED[simplification]))
+  const markdown = writeMarkdown(blocks, (simplification) => notes.issue('lossy', simplification, SIMPLIFIED[simplification]), maxBytes)
   const { issues, toc, mentions, inlineComments } = collect()
   return {
     content: toc ? contentWithTocFrontmatter({ content: markdown, toc: true, tocDepth: toc.depth }) : markdown,
