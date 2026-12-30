@@ -400,6 +400,12 @@ test('a backup keeps links, formulas and rollups, and a restore brings them back
   }
   await restore()
   expect(await read(projects.id, projectOf.alpha.id)).toEqual(before)
+
+  // Restoring what such a manager took along leaves the links that it could not have.
+  const paths = new Map(all.map((page) => [page.id, page.path]))
+  value(await services.baseBackup.restore(outsider, theirs.find((backup) => backup.id === projects.id)!, (oldId) => paths.get(oldId)))
+  expect(await read(projects.id, projectOf.alpha.id)).toEqual(before)
+  expect((await read(projects.id, projectOf.hidden.id)).values.Tasks).toEqual([taskOf.second.id])
   expect((await read(tasks.id, taskOf.build.id)).values.Project).toEqual([projectOf.alpha.id])
 
   // A row that was added after the backup stays, with its links.

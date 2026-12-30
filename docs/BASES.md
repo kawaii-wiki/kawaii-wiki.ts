@@ -396,7 +396,7 @@ working. References to pages follow the pages to another server; people and file
 are kept if they exist there, and the result of the import counts what was left
 out. Relations are written as links, without those to rows that whoever exports
 may not see, and formulas and rollups as their settings: their values are worked
-out again. A Base that is there already is replaced as a whole or not at all. Rows
+out again. A restore leaves the links to rows that whoever restores may not see. A Base that is there already is replaced as a whole or not at all. Rows
 that were added to it after the backup was made stay rows.
 
 The [export of one space](SPACES.md) contains the Bases of its pages in the same way.

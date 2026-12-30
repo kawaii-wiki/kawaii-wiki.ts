@@ -197,6 +197,11 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         theirValues.set(rowId, row)
         row[propertyId] = [...(row[propertyId] ?? []) as readonly string[], targetId]
       }
+      // A backup has no links to rows that whoever made it could not see. Restoring it does not take those away.
+      const current = existing ? await repository.listLinks(relationIds, usable.map(({ id }) => id)) : []
+      const targets = await repository.findPages([...new Set(current.map(({ targetId }) => targetId))])
+      const seen = new Set((await access.visible(principal, targets)).map(({ id }) => id))
+      const unseen = Map.groupBy(current.filter(({ targetId }) => !seen.has(targetId)), ({ rowId }) => rowId)
       const all = [...usable, ...later.map(({ id }) => ({ id, values: theirValues.get(id) ?? {} }))]
       const places = positionsAfter(null, all.length)
       const rows = []
@@ -204,7 +209,7 @@ export const createBaseBackupService = ({ repository, pages, access, assets, use
         const cells = await cellsOf(id, values)
         rows.push({
           row: { pageId: id, baseId: backup.id, position: places[index]!, version: 1, updatedBy: userId, updatedAt: now }, cells, schemaVersion,
-          links: links.splice(0),
+          links: [...new Map([...links.splice(0), ...unseen.get(id) ?? []].map((link) => [`${link.propertyId}/${link.targetId}`, link])).values()],
         })
       }
 
