@@ -22,8 +22,11 @@ it as one thing, which can be moved past or deleted. The text of an offered bloc
 is changed in its own page like any other text.
 
 To move an offered block, cut it with its two comments in the Markdown editor. In
-the visual editor, let the selection reach into the line after the block before
-cutting; a browser may otherwise move the text without the block.
+the visual editor, select the whole block and on into the line after it, then
+cut; a browser may otherwise move the text without the block. Deleting such a
+selection removes the block, while deleting only text inside the block keeps it.
+A page offers a block once: pasting one into a page that has it already gives
+ordinary text.
 
 **Stop syncing**, also in the Markdown editor, works on both sides. In a reference it writes the text of the
 block into the page, after asking: from then on everybody who can read that page
@@ -118,9 +121,11 @@ A block can contain references. They are bounded:
 - at most 3 blocks stand on each other;
 - one request fills at most 100 different references and 200 places;
 - one request, and one page on the screen, holds at most 2,000,000 characters of
-  blocks, counting the places inside them that show nothing.
+  blocks, counting the places inside them that show nothing and, in Markdown
+  written out, the quote marks and indents that go before each of their lines.
 
-A place beyond one of these says that there are too many synced blocks.
+A place beyond one of these says that there are too many synced blocks. In
+Markdown written out, it stays a reference.
 
 Saving a page through the editor or the API is refused if a new reference inside
 a block would make a circle or nest too deeply. Only pages that you can read are

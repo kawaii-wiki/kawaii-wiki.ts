@@ -144,19 +144,89 @@ describe('blocks of the visual editor', () => {
     wrapper.unmount()
   })
 
-  test('moves an offered block that is cut and pasted, though the browser left its frame behind', async () => {
-    const block = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
-    const { editor, markdown } = await untouched(`${block}\n\nAfter\n\nThe end\n`)
-    const frame = editor.element.querySelector('.kw-synced-source')!
-    const clipboard = frame.outerHTML
-    const range = document.createRange()
-    range.selectNodeContents(frame)
-    document.getSelection()!.removeAllRanges()
-    document.getSelection()!.addRange(range)
-    editor.element.dispatchEvent(new Event('cut', { bubbles: true }))
-    // What Chrome leaves when the selection runs to the start of the next line: the frame, around that line.
-    frame.replaceChildren(frame.nextElementSibling!)
+  const BLOCK = '<!-- kw:synced v=1 id=abcd1234 -->\n\nShared words\n\n<!-- /kw:synced -->'
+  /** The block and a line after it, with a selection from the first words of the block to a place in that line. */
+  const selectPastBlock = async (into = 0) => {
+    const opened = await untouched(`${BLOCK}\n\nPrivate line\n\nThe end\n`)
+    const frame = opened.editor.element.querySelector<HTMLElement>('.kw-synced-source')!
+    const words = frame.querySelector('p')!.firstChild!
+    document.getSelection()!.setBaseAndExtent(words, 0, frame.nextElementSibling!.firstChild!, into)
+    const edit = async (inputType: string, leaves: () => void): Promise<void> => {
+      opened.editor.element.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true }))
+      leaves()
+      opened.editor.element.dispatchEvent(new InputEvent('input', { inputType, bubbles: true }))
+      await flushPromises()
+    }
+    return { ...opened, frame, words, edit }
+  }
 
+  test('never takes the next line into an offered block that is deleted or typed over', async () => {
+    for (const inputType of ['deleteByCut', 'deleteContentForward']) {
+      const { markdown, frame, words, edit, wrapper } = await selectPastBlock()
+      const clipboard = frame.outerHTML
+      // The selection ends with the block, so the browser leaves the next line where it is.
+      await edit(inputType, () => {
+        expect(document.getSelection()!.focusNode).toBe(words)
+        frame.innerHTML = '<p><br></p>'
+      })
+      expect([inputType, markdown()]).toEqual([inputType, 'Private line\n\nThe end\n'])
+      // Pasted back, it is the same block again.
+      const end = document.createRange()
+      end.selectNodeContents(document.querySelector('.visual-editor')!.lastElementChild!)
+      end.collapse(false)
+      document.getSelection()!.removeAllRanges()
+      document.getSelection()!.addRange(end)
+      await transfer(wrapper.get('.visual-editor').element, 'paste', clipboard, 'Shared words')
+      expect(markdown()).toBe(`Private line\n\nThe end\n\n${BLOCK}\n`)
+      wrapper.unmount()
+    }
+
+    const { markdown, frame, edit } = await selectPastBlock()
+    await edit('insertText', () => { frame.querySelector('p')!.textContent = 'New words' })
+    expect(markdown()).toBe(`${BLOCK.replace('Shared words', 'New words')}\n\nPrivate line\n\nThe end\n`)
+  })
+
+  test('takes away the frame of an offered block that a deletion took all of, around what is left', async () => {
+    const { markdown, frame, edit } = await selectPastBlock('Private '.length)
+    await edit('deleteContentBackward', () => { frame.innerHTML = '<p>line</p>'; frame.nextElementSibling!.remove() })
+    expect(markdown()).toBe('line\n\nThe end\n')
+  })
+
+  test('takes the frame away from text that is typed or composed over a whole block and more', async () => {
+    const typed = await selectPastBlock('Private '.length)
+    await typed.edit('insertText', () => { typed.frame.innerHTML = '<p>Myline</p>'; typed.frame.nextElementSibling!.remove() })
+    expect(typed.markdown()).toBe('Myline\n\nThe end\n')
+    typed.wrapper.unmount()
+
+    // What is being composed stays where it is until it is done.
+    const { editor, markdown, frame } = await selectPastBlock('Private '.length)
+    const compose = async (event: Event): Promise<void> => {
+      editor.element.dispatchEvent(event)
+      await flushPromises()
+    }
+    const input = (type: string): InputEvent => new InputEvent(type, { inputType: 'insertCompositionText', isComposing: true, bubbles: true })
+    await compose(new CompositionEvent('compositionstart', { bubbles: true }))
+    await compose(input('beforeinput'))
+    frame.innerHTML = '<p>日本line</p>'
+    frame.nextElementSibling!.remove()
+    await compose(input('input'))
+    expect(frame.isConnected).toBe(true)
+    await compose(new CompositionEvent('compositionend', { data: '日本', bubbles: true }))
+    expect(frame.isConnected).toBe(false)
+    expect(markdown()).toBe('日本line\n\nThe end\n')
+  })
+
+  test('keeps the frame of an offered block whose own text is deleted', async () => {
+    const { editor, markdown, frame, words, edit } = await selectPastBlock()
+    document.getSelection()!.setBaseAndExtent(words, 0, words, 'Shared words'.length)
+    await edit('deleteContentForward', () => { frame.innerHTML = '<p><br></p>' })
+    expect(editor.element.querySelector('.kw-synced-source')).not.toBeNull()
+    expect(markdown()).toContain('<!-- kw:synced v=1 id=abcd1234 -->')
+  })
+
+  test('pastes an offered block that the text has already as what it holds', async () => {
+    const { editor, markdown } = await untouched(`${BLOCK}\n\nThe end\n`)
+    const clipboard = editor.element.querySelector('.kw-synced-source')!.outerHTML
     const end = document.createRange()
     end.selectNodeContents(editor.element.lastElementChild!)
     end.collapse(false)
@@ -164,7 +234,7 @@ describe('blocks of the visual editor', () => {
     document.getSelection()!.addRange(end)
     await transfer(editor.element, 'paste', clipboard, 'Shared words')
 
-    expect(markdown()).toBe(`After\n\nThe end\n\n${block}\n`)
+    expect(markdown()).toBe(`${BLOCK}\n\nThe endShared words\n`)
   })
 
   test('pastes a table from another program and says what was left behind', async () => {

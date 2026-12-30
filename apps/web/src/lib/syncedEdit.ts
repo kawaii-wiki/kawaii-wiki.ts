@@ -64,7 +64,7 @@ export const offerBlock = (doc: string, from: number, to: number, fallback: stri
     while (start > 0 && !isBlank(lines[start - 1])) start -= 1
     while (end < lines.length && !isBlank(lines[end])) end += 1
   }
-  const text = lines.slice(start, end).join('\n').replace(/^\s*\n|\s+$/g, '') || fallback
+  const text = lines.slice(start, end).join('\n').trimEnd().replace(/^\s*\n/, '') || fallback
   if (extractSyncedContent(doc).blocks.some((block) => start < block.lines[1] && end > block.lines[0])) return null
   const block = syncedSourceMarkdown(id, text)
   const before = lines.slice(0, start)

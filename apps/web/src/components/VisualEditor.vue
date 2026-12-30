@@ -22,7 +22,9 @@ import {
   changeTable,
   closestIn,
   elementOf,
+  endAtFrame,
   enterBlock,
+  framesTakenBy,
   insertBlocks,
   neighbourCell,
   placeCaret,
@@ -39,7 +41,7 @@ import { columnsSnippet, dateRequest, statusRequest, useRichBlocks, cardRequest 
 import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { mentionQueryAt } from '@/lib/mentionDraft'
 import { markRanges, placeInEditor } from '@/lib/visualComments'
-import { DIAGRAM_KINDS, isRichColor, RICH_COLORS, userMention, type DiagramKind, type RichColor } from '@kawaii-wiki/core'
+import { DIAGRAM_KINDS, extractSyncedContent, isRichColor, RICH_COLORS, userMention, type DiagramKind, type RichColor } from '@kawaii-wiki/core'
 
 const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -173,6 +175,7 @@ function insertHtml(html: string): void {
   ensureSelection()
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
+  keepBlocksApart('insertText')
   const range = selection.getRangeAt(0)
   range.deleteContents()
   const fragment = range.createContextualFragment(html)
@@ -184,6 +187,7 @@ function insertHtml(html: string): void {
     selection.removeAllRanges()
     selection.addRange(range)
   }
+  removeTakenFrames()
   syncFromDom()
 }
 
@@ -411,8 +415,45 @@ function onSlashKey(event: KeyboardEvent): boolean {
   return true
 }
 
+/** What puts something else, or nothing, where a selection was. */
+const REPLACES = /^(?:delete|insert(?:Text|CompositionText|FromPaste|Paragraph|LineBreak))/
+/** The frames that the change under way takes all of, to be taken away after it. */
+let takenFrames: HTMLElement[] = []
+
+/** Before a selection is replaced: the change must not move text into an offered block. */
+function keepBlocksApart(inputType: string): void {
+  const selection = window.getSelection()
+  takenFrames = []
+  if (!REPLACES.test(inputType) || !selection?.rangeCount || selection.isCollapsed || !editor.value!.contains(selection.anchorNode)) return
+  // A deletion takes what was selected, marks and all, so that it can be put back elsewhere.
+  // What is typed over the whole of one block, up to the start of the next line, stays in it.
+  const deletes = inputType.startsWith('delete')
+  if (deletes) takenFrames = framesTakenBy(editor.value!, selection.getRangeAt(0))
+  endAtFrame(editor.value!, selection)
+  if (!deletes) takenFrames = framesTakenBy(editor.value!, selection.getRangeAt(0))
+}
+
+function removeTakenFrames(): void {
+  const selection = window.getSelection()
+  const [node, offset] = [selection?.anchorNode, selection?.anchorOffset ?? 0]
+  const frames = takenFrames.filter((frame) => frame.isConnected)
+  takenFrames = []
+  if (!frames.length) return
+  for (const frame of frames) frame.replaceWith(...frame.childNodes)
+  // Moving what holds the cursor would leave it behind.
+  if (node?.isConnected && editor.value!.contains(node)) selection!.collapse(node, Math.min(offset, node instanceof Text ? node.length : node.childNodes.length))
+}
+
+/** Moving what is being composed would end the composition. */
+function onCompositionEnd(): void {
+  if (!takenFrames.length) return
+  removeTakenFrames()
+  syncFromDom(true)
+}
+
 function onEditorInput(event: Event): void {
   notice.value = ''
+  if (!(event as InputEvent).isComposing) removeTakenFrames()
   syncFromDom(/^(?:insertText|insertCompositionText|delete)/.test((event as InputEvent).inputType ?? ''))
   updateMenus()
 }
@@ -425,7 +466,7 @@ function onBeforeInput(event: Event): void {
   } else if ((inputType === 'insertParagraph' || inputType === 'insertLineBreak') && closestIn(editor.value!, window.getSelection()?.anchorNode, 'td, th')) {
     // A cell of a Markdown table is one line.
     event.preventDefault()
-  }
+  } else if (!(event as InputEvent).isComposing) keepBlocksApart(inputType)
 }
 
 // ----- mentions -----
@@ -948,29 +989,18 @@ function insertPlainText(text: string): void {
   syncFromDom()
 }
 
+/** A text offers a block once. One that it has already is pasted as what it holds. */
+const withoutHeldBlocks = (markdown: string): string => {
+  const held = extractSyncedContent(markdown).blocks.filter(({ id }) => editor.value!.querySelector(`[data-md-synced="${id}"]`))
+  const marks = new Set(held.flatMap(({ lines: [first, after] }) => [first, after - 1]))
+  // Without the empty lines that stood around the marks, a line of words stays a line of words.
+  return markdown.split('\n').filter((_, line) => !marks.has(line)).join('\n').trim()
+}
+
 /**
  * Puts in what pasted or dropped HTML stands for. None of the HTML itself enters
  * the editor, so the caller has to keep the browser from doing it on its own.
  */
-/** The offered blocks that were cut with all that they held. Pasting one back moves it. */
-let cutBlocks: string[] = []
-
-function onCut(): void {
-  const selection = window.getSelection()
-  const selected = selection?.rangeCount ? selection.getRangeAt(0).toString() : ''
-  cutBlocks = [...editor.value!.querySelectorAll<HTMLElement>('[data-md-synced]')]
-    .filter((block) => Boolean(block.textContent?.trim()) && selected.includes(block.textContent!))
-    .map((block) => block.dataset.mdSynced!)
-}
-
-/**
- * A browser can leave the frame of a block behind when the block is cut, around
- * what followed it. It is not the block any more once the block is back.
- */
-const leftBehind = (markdown: string): HTMLElement[] => cutBlocks
-  .filter((id) => markdown.includes(` id=${id} -->`))
-  .flatMap((id) => [...editor.value!.querySelectorAll<HTMLElement>(`[data-md-synced="${id}"]`)])
-
 function insertForeignHtml(html: string, text: string): void {
   if (takesTextOnly()) {
     insertPlainText(text)
@@ -978,13 +1008,7 @@ function insertForeignHtml(html: string, text: string): void {
   }
   const { markdown, lost } = htmlToMarkdown(html)
   if (markdown) {
-    const frames = leftBehind(markdown)
-    insertPasted(markdown, lost)
-    if (frames.length) {
-      for (const frame of frames) frame.replaceWith(...frame.childNodes)
-      cutBlocks = []
-      syncFromDom()
-    }
+    insertPasted(withoutHeldBlocks(markdown), lost)
     return
   }
   insertPlainText(text)
@@ -1139,8 +1163,8 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         @click="onClick"
         @dblclick="onDoubleClick"
         @blur="closeMentions"
-        @cut="onCut"
-        @copy="cutBlocks = []"
+        @compositionstart="keepBlocksApart('insertCompositionText')"
+        @compositionend="onCompositionEnd"
         @paste="onPaste"
         @drop="onDrop"
         @dragstart="draggingOwn = true"

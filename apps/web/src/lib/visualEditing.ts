@@ -20,6 +20,10 @@ import type { MarkdownFeatureSettings } from './markdownEnhance'
 import { inlineDomToMarkdown, inlineEditableHtml } from './visualMarkdown'
 import { cellElementAt, cellPositions, readTableGrid, tableHtml } from './visualTable'
 
+/** The frames of the blocks that a text offers to other places. */
+const FRAME = '[data-md-synced]'
+/** What says something without any text, and is selected or not as one thing. */
+const WHOLE = 'img, hr, video, audio, iframe, input, [contenteditable="false"]'
 /** Elements that hold blocks. */
 const CONTAINERS = '.kw-column, [data-callout-body]'
 /** Blocks that are written as a fence. The fence of a callout would end where theirs begins. */
@@ -43,6 +47,43 @@ export const placeCaret = (node: Node, atEnd = false): void => {
   selection.removeAllRanges()
   selection.addRange(range)
 }
+
+const endOf = (element: Node): [Node, number] => {
+  let node = element
+  while (node.lastChild && !(node.lastChild instanceof Element && node.lastChild.matches(`br, ${WHOLE}`))) node = node.lastChild
+  return [node, node instanceof Text ? node.length : node.childNodes.length]
+}
+
+/**
+ * A browser that deletes or types over a selection which runs from a block to the
+ * start of what follows pulls that line into the block. Nothing of the line is
+ * selected, so the selection ends where the block does.
+ */
+export const endAtFrame = (root: HTMLElement, selection: Selection): void => {
+  const range = selection.getRangeAt(0)
+  const frame = closestIn(root, range.startContainer, FRAME)
+  if (!frame || frame.contains(range.endContainer)) return
+  const beyond = range.cloneRange()
+  beyond.setStartAfter(frame)
+  if (beyond.toString().trim() || beyond.cloneContents().querySelector(WHOLE)) return
+  selection.setBaseAndExtent(range.startContainer, range.startOffset, ...endOf(frame))
+}
+
+/**
+ * The frames whose whole content a selection takes, with more than the inside of
+ * the frame. What such a frame holds after a deletion was never part of its block.
+ */
+export const framesTakenBy = (root: HTMLElement, range: Range): HTMLElement[] =>
+  [...root.querySelectorAll<HTMLElement>(FRAME)].filter((frame) => {
+    if (!range.intersectsNode(frame) || (frame.contains(range.startContainer) && frame.contains(range.endContainer))) return false
+    const all = document.createRange()
+    all.selectNodeContents(frame)
+    const part = range.cloneRange()
+    if (part.compareBoundaryPoints(Range.START_TO_START, all) < 0) part.setStart(all.startContainer, all.startOffset)
+    if (part.compareBoundaryPoints(Range.END_TO_END, all) > 0) part.setEnd(all.endContainer, all.endOffset)
+    const taken = part.cloneContents()
+    return taken.textContent === frame.textContent && taken.querySelectorAll(WHOLE).length === frame.querySelectorAll(WHOLE).length
+  })
 
 const emptyParagraph = (): HTMLParagraphElement => {
   const paragraph = document.createElement('p')
