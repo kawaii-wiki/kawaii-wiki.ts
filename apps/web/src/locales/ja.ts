@@ -1505,6 +1505,7 @@ export const ja = {
   migrationWhyOwnerDropped: '所有者は別のWikiのアカウントのため、引き継ぎません。',
   migrationWhyOriginDropped: '以前のインポート元の記録は引き継ぎません。',
   migrationWhyCommentsDropped: 'ページへのコメントは取り込みません。',
+  migrationWhyRestrictionDropped: '取り込み元ではページの閲覧が制限されています。取り込み先では制限されません。',
   migrationWhyNoPages: 'ZIPファイルにMarkdownファイルがありません。',
   migrationWhyFilesTooLarge: '大きすぎるファイルはインポートされません。',
   migrationWhyDuplicateFiles: '同じ名前のファイルが複数あります。最初のファイルだけを読み取ります。',
