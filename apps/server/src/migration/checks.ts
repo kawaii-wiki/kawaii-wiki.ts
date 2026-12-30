@@ -150,9 +150,10 @@ export const goneFromSource = async (
   // What a later import brought says nothing about what this one was given.
   const later = new Set<string>()
   for (const id of new Set(all.map(({ jobId }) => jobId))) {
-    if (id !== job.id && ((await jobs.findJob(id))?.createdAt ?? 0) > job.createdAt) later.add(id)
+    if (id && id !== job.id && ((await jobs.findJob(id))?.createdAt ?? 0) > job.createdAt) later.add(id)
   }
-  const known = all.filter(({ jobId }) => !later.has(jobId))
+  // An origin without a job is older than any job here: it came with a restored site.
+  const known = all.filter(({ jobId }) => !jobId || !later.has(jobId))
   const found = new Set<string>()
   for (let at = 0; at < known.length; at += LOOKUPS) {
     const items = await jobs.findItems(known.slice(at, at + LOOKUPS).map(({ externalId }) => itemIdOf(job.id, externalId)))

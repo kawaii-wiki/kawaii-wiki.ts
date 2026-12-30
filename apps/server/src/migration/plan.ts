@@ -126,7 +126,7 @@ export interface PlannerDeps {
   readonly target: Pick<
     MigrationTarget,
     'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'isPrivatePlace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
-    | 'isAccount' | 'isGroup' | 'restrictionsHolding'
+    | 'isAccount' | 'isGroup' | 'restrictionsHolding' | 'isReadableByViewers'
   >
 }
 

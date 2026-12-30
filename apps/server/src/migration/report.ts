@@ -138,7 +138,7 @@ async function* csvParts(jobs: Rows, job: MigrationJobDetails, inspection: Migra
 type Label = MigrationResult | CheckSeverity | ExpectationKind | ExpectationStatus | 'unsupported' | 'lossy' | 'total' | 'files' | 'report' | 'plan'
   | 'source' | 'hash' | 'title' | 'path' | 'result' | 'remarks' | 'items' | 'complete' | 'partial' | 'onlyLossy' | 'summary' | 'finished'
   | 'checks' | 'seeChecks' | 'blocked' | 'warnings' | 'clear' | 'counted' | 'expected' | 'read' | 'present' | 'planned' | 'state' | 'severity'
-  | 'check' | 'count' | 'examples' | 'visible' | 'kind'
+  | 'check' | 'count' | 'examples' | 'visible' | 'kind' | 'unconnected'
 
 const LABELS: Record<ReportLanguage, Record<Label, string>> = {
   en: {
