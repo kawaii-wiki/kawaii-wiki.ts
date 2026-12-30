@@ -2,9 +2,11 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { Page, PageTemplate, PublicUser } from '@/lib/api'
+import type { Page, PageTemplate, PublicUser, SpaceView } from '@/lib/api'
 import { ApiClientError } from '@/lib/api'
+import { movePreview, spaceView } from '@/test/spaces'
 import { useAuth } from '@/stores/auth'
+import { useSpaces } from '@/stores/spaces'
 import PageEdit from './PageEdit.vue'
 
 const api = vi.hoisted(() => ({
@@ -15,7 +17,7 @@ const api = vi.hoisted(() => ({
   templates: vi.fn(),
   getPage: vi.fn(),
   assetUsage: vi.fn(),
-  backlinks: vi.fn(),
+  previewMove: vi.fn(),
   updatePage: vi.fn(),
   movePage: vi.fn(),
   createPage: vi.fn(),
@@ -117,7 +119,10 @@ const settle = async (): Promise<void> => {
   await Promise.resolve()
 }
 
-async function mountEdit(path = '/_edit/docs/source'): Promise<{ wrapper: VueWrapper; router: Router }> {
+async function mountEdit(
+  path = '/_edit/docs/source',
+  { role = 'editor', spaces = [] }: { role?: PublicUser['role']; spaces?: SpaceView[] } = {},
+): Promise<{ wrapper: VueWrapper; router: Router }> {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -131,7 +136,8 @@ async function mountEdit(path = '/_edit/docs/source'): Promise<{ wrapper: VueWra
   await router.isReady()
   const pinia = createPinia()
   setActivePinia(pinia)
-  useAuth(pinia).user = user()
+  useAuth(pinia).user = { ...user(), role }
+  useSpaces(pinia).list = spaces
   const wrapper = mount(PageEdit, {
     attachTo: document.body,
     global: { plugins: [pinia, router] },
@@ -173,8 +179,8 @@ describe('PageEdit', () => {
     api.templates.mockResolvedValue([])
     api.getPage.mockResolvedValue(page())
     api.assetUsage.mockResolvedValue([])
-    api.comments.mockResolvedValue({ comments: [], policy: { mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: true } })
-    api.backlinks.mockResolvedValue([])
+    api.comments.mockResolvedValue({ comments: [], policy: { mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: true, archived: false } })
+    api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to))
   })
 
   afterEach(() => {
@@ -272,7 +278,9 @@ describe('PageEdit', () => {
   })
 
   test('asks before moving a page with inbound links and cancels without saving', async () => {
-    api.backlinks.mockResolvedValue([{ path: 'docs/other', title: 'Other', label: 'Other', kind: 'wikilink' }])
+    api.previewMove.mockResolvedValue(movePreview('docs/source', 'docs/moved', {
+      links: { rewritten: [{ path: 'docs/other', title: 'Other' }], redirected: [], broken: [], toPersonal: [], redirects: true },
+    }))
     const confirm = vi.fn(() => false)
     vi.stubGlobal('confirm', confirm)
     const mounted = await mountEdit()
@@ -283,9 +291,35 @@ describe('PageEdit', () => {
     await saveButton(mounted.wrapper).trigger('click')
     await settle()
 
-    expect(confirm).toHaveBeenCalledWith('1 inbound link points to /docs/source. Move anyway?')
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The links in 1 other page follow.'))
     expect(api.updatePage).not.toHaveBeenCalled()
     expect((pathInput(mounted.wrapper).element as HTMLInputElement).value).toBe('docs/source')
+  })
+
+  test('saves nothing when the new path is taken', async () => {
+    api.previewMove.mockResolvedValue(movePreview('docs/source', 'docs/moved', { conflicts: [{ path: 'docs/moved', inTrash: false }] }))
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+
+    await openSettings(mounted.wrapper)
+    await pathInput(mounted.wrapper).setValue('docs/moved')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(mounted.wrapper.text()).toContain('A page already uses /docs/moved')
+    expect(api.updatePage).not.toHaveBeenCalled()
+    expect(api.movePage).not.toHaveBeenCalled()
+  })
+
+  test('puts a new page into a space that its author can edit', async () => {
+    const spaces = [spaceView('docs'), spaceView('team', { name: 'Team', access: 'members', role: 'editor' })]
+    const mounted = await mountEdit('/_new', { role: 'viewer', spaces })
+    wrappers.push(mounted.wrapper)
+
+    const select = mounted.wrapper.get<HTMLSelectElement>('#new-page-space')
+    expect(select.findAll('option').map((option) => option.text())).toEqual(['Team'])
+    expect(select.element.value).toBe('team')
+    expect(mounted.wrapper.text()).toContain('/team/new-page')
   })
 
   test('prevents accidental tab close when the page has unsaved changes', async () => {

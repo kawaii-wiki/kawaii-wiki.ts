@@ -98,6 +98,12 @@ export interface PageRevisionRecord {
   readonly createdAt: number
 }
 
+export interface NewPageWrite {
+  readonly page: PageRecord
+  readonly revision: PageRevisionRecord
+  readonly asRow?: BaseRowWrite
+}
+
 export interface ExistingPageWrite {
   readonly pageId: string
   readonly changes: Partial<Omit<PageRecord, 'id'>>
@@ -129,14 +135,24 @@ export interface RewrittenPageWrite {
   readonly revision: PageRevisionRecord
 }
 
-export interface MovePageWrite {
+export interface MovedPageWrite {
   readonly pageId: string
   readonly oldPath: string
   readonly newPath: string
   readonly spaceKey: string
   readonly updatedAt: number
   readonly revision: PageRevisionRecord
+}
+
+/** Public links to the old and the new paths end: a link is for the page that was at its path then. */
+export interface MovePagesWrite {
+  /** In an order in which every new path is free when its turn comes. */
+  readonly pages: readonly MovedPageWrite[]
   readonly rewrittenPages: readonly RewrittenPageWrite[]
+  /** Whether the old paths lead to the new ones. Otherwise nothing leads there any more. */
+  readonly leaveRedirects: boolean
+  /** Pages that are no row of a Base any more. */
+  readonly endedRows: readonly string[]
 }
 
 export interface RemovePageWrite {
@@ -154,11 +170,19 @@ export interface PageWriteRepository {
   writeExisting(input: ExistingPageWrite): Promise<PageRecord | undefined>
   /** `asRow` makes the new page a row of a Base, in the same transaction. */
   create(page: PageRecord, revision: PageRevisionRecord, asRow?: BaseRowWrite): Promise<PageRecord | undefined>
+  /** All or none. */
+  createAll(entries: readonly NewPageWrite[]): Promise<PageRecord[]>
   createRedirect(record: PageRedirectRecord): Promise<void>
   deleteRedirect(fromPath: string): Promise<void>
   setLifecycle(input: PageLifecycleWrite): Promise<PageRecord | undefined>
-  move(input: MovePageWrite): Promise<PageRecord | undefined>
+  /** All or none. Returns the moved pages, and throws DuplicatePagePathError when a new path is taken. */
+  move(input: MovePagesWrite): Promise<PageRecord[]>
   remove(input: RemovePageWrite): Promise<PageRecord | undefined>
   /** With `expectedUpdatedAt`, only while the stored page still has this version; otherwise throw StalePageWriteError. */
   purge(pageId: string, path: string, expectedUpdatedAt?: number): Promise<void>
+  /**
+   * Delete what is still recorded under the paths of a space whose pages are gone: the versions of pages
+   * that moved out of it, with the reviews of these versions, redirects, public links and view counts.
+   */
+  forgetSpace(key: string): Promise<void>
 }

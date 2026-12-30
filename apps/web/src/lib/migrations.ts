@@ -43,6 +43,7 @@ const remarks: Texts = {
   'path-taken': 'migrationWhyPathTaken',
   'path-in-trash': 'migrationWhyPathInTrash',
   'target-deleted': 'migrationWhyTargetDeleted',
+  'space-closed': 'migrationWhySpaceClosed',
   restricted: 'migrationWhyRestricted',
   excluded: 'migrationWhyExcluded',
   // Why it could not be read or written

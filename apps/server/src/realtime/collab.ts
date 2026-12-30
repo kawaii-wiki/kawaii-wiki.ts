@@ -129,6 +129,9 @@ export interface CollabHub {
     roomId?: string | null,
   ): boolean
   message(roomName: string, conn: CollabConn, data: Uint8Array): void
+  /** The person behind a connection has other rights now. */
+  renew(roomName: string, conn: CollabConn, principal: Principal): void
+  /** Edits that are not saved yet are saved by somebody who is still there, if there is anybody. */
   close(roomName: string, conn: CollabConn): void
   /**
    * The version a manual save of `content` should be checked against. An editor
@@ -535,12 +538,22 @@ export const createCollabHub = (options: CollabOptions = {}): CollabHub => {
       }
     },
 
+    renew(name, conn, principal) {
+      const room = rooms.get(name)
+      if (!room?.conns.has(conn)) return
+      room.principals.set(conn, principal)
+      if (room.lastPrincipal?.id === principal.id) room.lastPrincipal = principal
+    },
+
     close(name, conn) {
       const room = rooms.get(name)
       if (!room?.conns.has(conn)) return
       const owned = room.conns.get(conn)
+      const leaving = room.principals.get(conn)
       room.conns.delete(conn)
       room.principals.delete(conn)
+      const [successor] = room.principals.values()
+      if (successor && room.lastPrincipal?.id === leaving?.id) room.lastPrincipal = successor
       if (owned && owned.size > 0) {
         awarenessProtocol.removeAwarenessStates(room.awareness, Array.from(owned), null)
       }

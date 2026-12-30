@@ -16,6 +16,8 @@ const props = defineProps<{
   property: BaseProperty
   value: Json
   references: BaseReferences
+  /** The page that the value belongs to. A file that is added goes to the space of that page. */
+  path: string
   /** `references` names what was newly chosen. */
   save: SaveValue
   /** For several rows at once: there is no one value to clear, and the saver keeps its own order. */
@@ -159,7 +161,7 @@ const upload = async (files: FileList | null): Promise<void> => {
   if (!files?.length) return
   uploading.value = true
   try {
-    const added = await Promise.all([...files].map((file) => Api.uploadAsset(file)))
+    const added = await Promise.all([...files].map((file) => Api.uploadAsset(file, undefined, props.path)))
     names.value = { ...names.value, files: { ...names.value.files, ...Object.fromEntries(added.map(({ id, filename, url }) => [id, { name: filename, url, mime: '' }])) } }
     const ids = added.map(({ id }) => id)
     chosen.value = single.value ? ids.slice(-1) : [...chosen.value, ...ids]

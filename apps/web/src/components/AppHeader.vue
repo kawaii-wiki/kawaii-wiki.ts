@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { defaultPublicSettings } from '@kawaii-wiki/core'
 import { Api, type PublicSettings } from '@/lib/api'
 import { useAuth } from '@/stores/auth'
+import { useSpaces } from '@/stores/spaces'
 import { localeOptions, setDateFormatSettings, useI18n, type Locale, type MessageKey } from '@/lib/i18n'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { useTheme, applySiteDefault } from '@/composables/useTheme'
@@ -16,6 +17,7 @@ import AppIcon, { type AppIconName } from '@/components/AppIcon.vue'
 
 const router = useRouter()
 const auth = useAuth()
+const spaces = useSpaces()
 const { t, locale, setLocale } = useI18n()
 const theme = useTheme()
 const themeIcon = computed<AppIconName>(() => (theme.mode.value === 'light' ? 'sun' : theme.mode.value === 'dark' ? 'moon' : 'monitor'))
@@ -40,7 +42,7 @@ const builtInNav = computed(() => {
     graph: { to: '/_graph', label: t('graph'), show: true },
     redirects: { to: '/_redirects', label: t('redirects'), show: auth.canEdit },
     templates: { to: '/_templates', label: t('templates'), show: auth.canEdit },
-    new: { to: '/_new', label: t('newPage'), show: auth.canEdit },
+    new: { to: '/_new', label: t('newPage'), show: spaces.canEditSomewhere },
   }
   return settings.value.navItems
     .filter((item) => item.visible)
@@ -142,7 +144,7 @@ onMounted(async () => {
         </span>
         <!-- Stands in for the sidebar's "New page" button while the sidebar is a drawer. -->
         <RouterLink
-          v-if="auth.canEdit"
+          v-if="spaces.canEditSomewhere"
           to="/_new"
           class="btn-ghost icon-control h-9 w-9 px-0 md:hidden"
           :title="t('newPage')"
@@ -227,6 +229,7 @@ onMounted(async () => {
                 </a>
               </div>
             </template>
+            <RouterLink to="/_spaces" class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]">{{ t('spaces') }}</RouterLink>
             <RouterLink
               v-for="item in builtInNav"
               :key="'mobile:' + item.key"

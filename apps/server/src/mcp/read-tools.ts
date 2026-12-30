@@ -85,14 +85,12 @@ export const readTools: readonly Tool[] = [
   readTool({
     name: 'list_spaces',
     title: 'List spaces',
-    description: 'The spaces of the wiki with the number of pages you can read in each.',
+    description: 'The spaces that you can read, each with its name, your role in it and the number of pages. The key is the first part of the paths. An archived space cannot be changed.',
     scope: 'page:read',
     fields: pagingFields,
   }, async (args, context) => {
-    const spaces = Map.groupBy(await visiblePages(context), (page) => page.spaceKey)
-    const { items, ...rest } = paged([...spaces]
-      .map(([key, pages]) => ({ key, pages: pages.length, updatedAt: Math.max(...pages.map((page) => page.updatedAt)) }))
-      .sort((a, b) => a.key.localeCompare(b.key)), args)
+    const { items, ...rest } = paged((await context.services.spaces.list(context.principal))
+      .map(({ key, name, description, type, state, role, pages, updatedAt }) => ({ key, name, description, type, state, role, pages, updatedAt })), args)
     return ok({ data: { spaces: items, ...rest } })
   }),
 

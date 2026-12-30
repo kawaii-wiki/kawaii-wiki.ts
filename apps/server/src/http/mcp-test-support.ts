@@ -1,4 +1,4 @@
-/** A wiki with an MCP client for tests of the endpoint. */
+/** A wiki with accounts, and an MCP client, for tests over HTTP. */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { createDb } from '../db/client.ts'
 import type { Env } from '../env.ts'
 import { MODERN_VERSION } from '../mcp/protocol.ts'
 import type { LogEvent } from '../observability/logging.ts'
-import { createApp, type App } from './app.ts'
+import { createApp, type App, type AppDeps } from './app.ts'
 import { createSqliteDatabaseAdapter } from './database-adapter.ts'
 import { testEnv } from './test-support.ts'
 
@@ -22,7 +22,7 @@ export const ALL_SCOPES: readonly ApiKeyScope[] = [
 const cleanups: (() => void)[] = []
 export const closeWikis = (): void => { for (const cleanup of cleanups.splice(0)) cleanup() }
 
-export const createWiki = (change: (env: Env) => Env = (env) => env) => {
+export const createWiki = (change: (env: Env) => Env = (env) => env, options: Partial<AppDeps> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'mcp-'))
   const db = createDb(':memory:', { ftsTokenizer: 'unicode61' })
   const events: LogEvent[] = []
@@ -31,6 +31,7 @@ export const createWiki = (change: (env: Env) => Env = (env) => env) => {
     database: createSqliteDatabaseAdapter(db),
     env: change(testEnv(dir)),
     logger: { info: log, warn: log, error: log },
+    ...options,
   })
   cleanups.push(() => {
     db.$client.close()
@@ -48,7 +49,7 @@ export const createWiki = (change: (env: Env) => Env = (env) => env) => {
     }))
     return { status: response.status, body: await response.json() as Json }
   }
-  const must = async (method: string, path: string, token: string, body?: unknown): Promise<Json> => {
+  const must = async (method: string, path: string, token?: string, body?: unknown): Promise<Json> => {
     const answer = await request(method, path, token, body)
     if (answer.status !== 200) throw new Error(`${method} ${path}: ${answer.status} ${JSON.stringify(answer.body)}`)
     return answer.body

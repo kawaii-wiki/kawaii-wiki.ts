@@ -24,6 +24,7 @@ const panels = [
   { id: 'trash', label: 'adminTrash', category: 'content', keywords: 'adminKeywordsTrash', component: defineAsyncComponent(() => import('@/components/admin/AdminTrashPanel.vue')) },
   { id: 'users', label: 'adminUsers', category: 'access', keywords: 'adminKeywordsUsers', component: defineAsyncComponent(() => import('@/components/admin/AdminUsersPanel.vue')) },
   { id: 'groups', label: 'adminGroups', category: 'access', keywords: 'adminKeywordsGroups', component: defineAsyncComponent(() => import('@/components/admin/AdminGroupsPanel.vue')) },
+  { id: 'spaces', label: 'spaces', category: 'access', keywords: 'adminKeywordsSpaces', component: defineAsyncComponent(() => import('@/components/admin/AdminSpacesPanel.vue')) },
   { id: 'security', label: 'adminSecurity', category: 'access', keywords: 'adminKeywordsSecurity', component: defineAsyncComponent(() => import('@/components/admin/AdminSecurityPanel.vue')) },
   { id: 'webhooks', label: 'adminWebhooks', category: 'automation', keywords: 'adminKeywordsWebhooks', component: defineAsyncComponent(() => import('@/components/admin/AdminWebhookSubscriptionsPanel.vue')) },
   { id: 'webhook-deliveries', label: 'adminDeliveries', category: 'automation', keywords: 'adminKeywordsWebhookDeliveries', component: defineAsyncComponent(() => import('@/components/admin/AdminWebhookDeliveriesPanel.vue')) },

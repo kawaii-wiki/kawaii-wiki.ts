@@ -20,6 +20,7 @@ import type { PageTemplateRepository } from './page-templates.ts'
 import type { PasskeyRepository } from './passkeys.ts'
 import type { ReviewRepository } from './reviews.ts'
 import type { SettingsRepository } from './settings.ts'
+import type { SpaceRepository } from './spaces.ts'
 import type { TotpRepository } from './totp.ts'
 import type { UserPreferenceRepository } from './user-preferences.ts'
 import type { UserRepository } from './users.ts'
@@ -55,6 +56,7 @@ export interface ServiceRepositories {
   readonly pageReads: PageReadRepository
   readonly bases: BaseRepository
   readonly reviews: ReviewRepository
+  readonly spaces: SpaceRepository
 }
 
 export interface ServiceDataLayer {

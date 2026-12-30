@@ -25,7 +25,7 @@ const saverFor = (property: BaseProperty): SaveValue => {
       <dt class="min-w-0 break-words px-2 py-1.5 text-[var(--c-text-muted)]">{{ property.name }}</dt>
       <dd class="min-w-0">
         <BaseCell
-          :base-id="baseId" :property="property" :value="valueIn(row, property)" :references="references" :row-title="row.title" :editable="row.canEdit" wrap
+          :base-id="baseId" :property="property" :value="valueIn(row, property)" :references="references" :row-title="row.title" :row-path="row.path" :editable="row.canEdit" wrap
           :save="saverFor(property)" :error="row.errors?.[property.id]"
         />
       </dd>

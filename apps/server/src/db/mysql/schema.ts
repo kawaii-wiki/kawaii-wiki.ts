@@ -25,7 +25,7 @@
  * fails loudly on drift. Full-text search (SQLite FTS5 -> MySQL `FULLTEXT`) is
  * intentionally NOT here yet — it lands in a later search slice.
  */
-import { mysqlTable, varchar, text, longtext, bigint, boolean, index, primaryKey } from 'drizzle-orm/mysql-core'
+import { customType, mysqlTable, varchar, text, longtext, bigint, boolean, index, primaryKey } from 'drizzle-orm/mysql-core'
 import {
   ROLES,
   WEBAUTHN_CHALLENGE_PURPOSES,
@@ -51,6 +51,11 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  SPACE_ACCESS_MODES,
+  SPACE_ROLES,
+  SPACE_STATES,
+  SPACE_SUBJECT_TYPES,
+  SPACE_TYPES,
   MIGRATION_PHASES,
   MIGRATION_STATUSES,
   MIGRATION_OUTCOMES,
@@ -65,6 +70,11 @@ import {
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
 const millis = (name: string) => bigint(name, { mode: 'number' })
+
+/** A key that is compared by its characters. The usual collation takes か and が for the same one. */
+const exactKey = customType<{ data: string }>({
+  dataType: () => 'varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin',
+})
 
 export const schemaMigrations = mysqlTable('schema_migrations', {
   version: millis('version').primaryKey(),
@@ -905,6 +915,42 @@ export const auditLog = mysqlTable(
     index('audit_log_action_idx').on(t.action),
     index('audit_log_user_idx').on(t.userId),
   ],
+)
+
+export const spaces = mysqlTable('spaces', {
+  /** The first path segment of every page in the space. */
+  key: exactKey('key').primaryKey(),
+  name: varchar('name', { length: 255 }).notNull(),
+  description: varchar('description', { length: 512 }).notNull().default(''),
+  icon: varchar('icon', { length: 512 }).notNull().default(''),
+  type: varchar('type', { length: 32, enum: SPACE_TYPES }).notNull().default('team'),
+  access: varchar('access', { length: 32, enum: SPACE_ACCESS_MODES }).notNull().default('site'),
+  state: varchar('state', { length: 32, enum: SPACE_STATES }).notNull().default('active'),
+  ownerId: varchar('owner_id', { length: 255 }),
+  /** The owner of a personal space. Unique, so nobody has two. */
+  personalOf: varchar('personal_of', { length: 255 }).unique(),
+  /** JSON, see `SpaceSettings` in core. */
+  settings: text('settings').notNull(),
+  position: millis('position').notNull().default(0),
+  /** Counts changes, so that two at once cannot overwrite each other. */
+  version: millis('version').notNull().default(1),
+  createdBy: varchar('created_by', { length: 255 }),
+  createdAt: millis('created_at').notNull(),
+  updatedAt: millis('updated_at').notNull(),
+})
+
+export const spaceMembers = mysqlTable(
+  'space_members',
+  {
+    spaceKey: exactKey('space_key').notNull(),
+    subjectType: varchar('subject_type', { length: 32, enum: SPACE_SUBJECT_TYPES }).notNull(),
+    /** Empty for everyone. */
+    subjectId: exactKey('subject_id').notNull(),
+    role: varchar('role', { length: 32, enum: SPACE_ROLES }).notNull(),
+    addedBy: varchar('added_by', { length: 255 }),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.spaceKey, t.subjectType, t.subjectId] })],
 )
 
 /** Imports from other systems, and how far they are. */

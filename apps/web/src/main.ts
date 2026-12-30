@@ -12,7 +12,8 @@ import { router } from './router'
 import { initTheme } from './composables/useTheme'
 import { useAuth } from './stores/auth'
 import { usePages } from './stores/pages'
-import { connectRealtime, onWikiEvent } from './lib/realtime'
+import { useSpaces } from './stores/spaces'
+import { connectRealtime, onAccessChange, onWikiEvent } from './lib/realtime'
 
 // Apply the saved/OS theme before mount so there is no light-mode flash.
 initTheme()
@@ -29,4 +30,8 @@ void useAuth().fetchMe()
 connectRealtime()
 onWikiEvent(() => {
   usePages().scheduleRefresh()
+})
+onAccessChange(() => {
+  usePages().scheduleRefresh(0)
+  void useSpaces().refresh()
 })

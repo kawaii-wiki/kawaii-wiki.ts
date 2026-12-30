@@ -20,8 +20,48 @@ Versioning; API compatibility details are in `docs/API.md`.
 ### Changed
 
 - The `base_links` table is added when the server starts.
-- `base:changed` events are also sent for Bases that are linked with the one that
+- `base:changed` events are also sent for Bases that link to the one that
   changed, and name the row for new, adopted and released rows too.
+
+## [1.5.0] - 2026-12-30
+
+### Added
+
+- Spaces: a name, an owner, members and settings for the first part of page
+  paths, which keeps its meaning and its addresses. A space is open to the site
+  or for members only, its members can read, edit or manage it, and it can exist
+  without pages. `docs/SPACES.md` has the table of what each role allows.
+- Spaces can be archived, deleted, restored, removed for good, put in order, and
+  exported and imported with their comments and Bases. The last person who can
+  manage a space cannot be removed.
+- Closing a space to the site turns its public links off, unless whoever does it
+  keeps them on. Its files and the versions of its pages stay with it.
+- Personal spaces, which nobody but their owner can see, administrators included.
+  They are off after an upgrade; administrators turn them on under Spaces.
+- Pages can be moved and copied together with the pages below them. A preview
+  shows what becomes of links, readers, public links and rows of Bases.
+- API: `/api/spaces`, `subtree` for moving and copying pages, `/preview` for both,
+  `path` for uploads, `spaces` and `personalSpaces` in the site export, the event
+  `access:changed`, and `space.*` for webhooks and automation rules.
+
+### Changed
+
+- A page that moves loses its public link, also within a space.
+- Import jobs leave archived, deleted and personal spaces alone. The files of an
+  import into a members-only space belong to that space.
+- A change to somebody's access reaches their open pages and shared editing within
+  seconds.
+
+### Fixed
+
+- A page that was moved away, or that the reader may no longer see, does not stay
+  on the screen.
+
+### Security
+
+- A public link opens only the page that was shared. Before, it opened whatever
+  page came to its path after the page was moved or deleted for good, without
+  signing in. Links that were left behind this way open nothing after the upgrade.
 
 ## [1.4.0] - 2026-12-30
 

@@ -47,9 +47,10 @@ export interface AutomationRules {
 export interface AutomationRuleOptions {
   readonly now: () => number
   readonly pageService?: PageService
+  readonly principal?: () => Promise<Principal>
 }
 
-const automationPrincipal: Principal = { id: 'automation', role: 'admin' }
+const defaultPrincipal = async (): Promise<Principal> => ({ id: 'automation', role: 'admin' })
 
 const recordFrom = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -63,7 +64,7 @@ const cleanPriority = (value: unknown): number =>
 
 const pageLeaf = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? 'page'
 
-export const createAutomationRules = (repository: WebhookAutomationRepository, { now, pageService }: AutomationRuleOptions): AutomationRules => {
+export const createAutomationRules = (repository: WebhookAutomationRepository, { now, pageService, principal: principalOf = defaultPrincipal }: AutomationRuleOptions): AutomationRules => {
   const findPageForEvent = async (event: AutomationEvent): Promise<PageRecord | null> => {
     const page = recordFrom(event.data.page)
     const id = page?.id
@@ -120,6 +121,7 @@ export const createAutomationRules = (repository: WebhookAutomationRepository, {
 
   const applyPageActions = async (current: PageRecord | null, actions: AutomationRuleActions): Promise<PageRecord | null> => {
     if (!current || current.lifecycle !== 'active' || !pageService) return current
+    const automationPrincipal = await principalOf()
     let next = current
     const labels = parseLabels(next.labels)
     const nextLabels = actions.addLabel ? normalizeLabels([...labels, actions.addLabel]) : labels

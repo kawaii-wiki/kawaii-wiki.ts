@@ -113,6 +113,10 @@ settings are `{"relation": {"base": ID, "twoWay"?: true, "inverseName"?: …},
   that is purged or taken out of its Base loses its links.
 - When the property of one side is deleted, the other keeps the links and goes on
   as a one-way relation. When the related Base is deleted, the relation is empty.
+- A new relation does not reach into a [personal space](SPACES.md): from a Base
+  in one, only a one-way relation can lead outside, and no Base outside can link
+  to it. A Base that is moved into a personal space keeps its relations, and
+  their rows are hidden from everybody else like any others there.
 
 ### Formulas
 
@@ -194,8 +198,8 @@ multi-select, by row ids.
 
 A CSV export writes relations as paths and computed values as text; a cell with
 an error reads `#divide_by_zero` and so on. The import does not read these
-columns. A change in a Base is also announced for the Bases that are linked with
-it, so that they are read again; an event that names a row only reaches those who
+columns. A change in a Base is also announced for the Bases that link to it, so
+that they are read again; an event that names a row only reaches those who
 may see that row's page.
 
 ### Limits
@@ -348,6 +352,9 @@ and so on) and `{base: {id, page}, page?: {id, path}, changes}`; `page` is the
 row. Automation rules can start on `base.row.create` and `base.row.update`, and
 their conditions look at the page of the row. An export sends nothing.
 
+A Base in a [personal space](SPACES.md) is in neither of the two. All of its rows
+are in that space, and a page of a personal space is no row of a Base elsewhere.
+
 ## CSV
 
 **Export** saves the rows and properties that a view shows, in its order, as
@@ -387,6 +394,9 @@ properties, views, rows and values. The site import takes the JSON file; from a
 ZIP export, take `manifest.json`. Ids stay the same, so views in texts keep
 working. References to pages follow the pages to another server; people and files
 are kept if they exist there, and the result of the import counts what was left
-out. Relations are written as links, and formulas and rollups as their settings:
-their values are worked out again. A Base that is there already is replaced as a whole or not at all. Rows
+out. Relations are written as links, without those to rows that whoever exports
+may not see, and formulas and rollups as their settings: their values are worked
+out again. A Base that is there already is replaced as a whole or not at all. Rows
 that were added to it after the backup was made stay rows.
+
+The [export of one space](SPACES.md) contains the Bases of its pages in the same way.

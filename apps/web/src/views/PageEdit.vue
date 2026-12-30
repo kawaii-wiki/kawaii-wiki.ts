@@ -2,14 +2,16 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { ref, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, provide, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
-import { normalizePath } from '@kawaii-wiki/core'
+import { normalizePath, spaceKeyOf } from '@kawaii-wiki/core'
 import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type UserPreferenceMap } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
+import { useSpaces } from '@/stores/spaces'
 import { usePresence } from '@/composables/usePresence'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { assetFolderFromPagePath, attachmentsForPage } from '@/lib/assets'
+import { moveEffects } from '@/lib/pageMove'
 import { baseInsertionKey } from '@/lib/editorActions'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useDialogs } from '@/composables/useDialogs'
@@ -47,6 +49,7 @@ const PageAttachments = defineAsyncComponent(() => import('@/components/PageAtta
 const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
+const spaces = useSpaces()
 const pagesStore = usePages()
 const { t, locale: interfaceLocale } = useI18n()
 const dialogs = useDialogs()
@@ -288,7 +291,8 @@ const saveStatus = computed(() => {
 const useCollaborativeMarkdown = computed(
   () => isEdit.value && editorMode.value === 'markdown' && originalPath.value && !collabDisabledForSession.value,
 )
-const assetFolder = computed(() => assetFolderFromPagePath(path.value || originalPath.value))
+const pagePath = computed(() => path.value || originalPath.value)
+const assetFolder = computed(() => assetFolderFromPagePath(pagePath.value))
 const existingPaths = computed(() => new Set(pagesStore.list.map((page) => page.path)))
 const createPathPreview = computed(() => path.value || nextAvailablePath(suggestedCreatePath()))
 const titlePathSegment = (): string => normalizePath(title.value || 'new-page') || 'new-page'
@@ -321,12 +325,27 @@ function setManualPath(value: string): void {
   path.value = value
 }
 
+/** The space of the new page. Choosing one also goes back to the path that follows the title. */
+const createSpace = computed({
+  get: () => {
+    const key = spaceKeyOf(createPathPreview.value)
+    return createPathPreview.value !== key && spaces.editable.some((space) => space.key === key) ? key : ''
+  },
+  set: (key) => {
+    createParentPath.value = key
+    pathManuallyEdited.value = false
+    applyAutoPath()
+  },
+})
+
 function seedCreatePathFromRoute(): void {
   const seed = normalizePath(String(route.query.path ?? ''))
   createParentPath.value = ''
   pathManuallyEdited.value = false
   advancedPathOpen.value = false
   if (!seed) {
+    // Somebody who can only edit in some spaces starts in one of them.
+    if (!auth.canEdit) createParentPath.value = spaces.editable[0]?.key ?? ''
     applyAutoPath()
     return
   }
@@ -469,7 +488,7 @@ async function uploadCover(files: FileList | null): Promise<void> {
   coverUploading.value = true
   error.value = null
   try {
-    const asset = await Api.uploadAsset(files[0], assetFolder.value)
+    const asset = await Api.uploadAsset(files[0], assetFolder.value, pagePath.value)
     coverUrl.value = asset.url
   } catch (e) {
     error.value = friendlyError(e)
@@ -484,7 +503,7 @@ async function uploadAttachments(files: FileList | null): Promise<void> {
   error.value = null
   try {
     const uploaded: Array<{ asset: AssetUpload; file: File }> = []
-    for (const file of Array.from(files)) uploaded.push({ asset: await Api.uploadAsset(file, assetFolder.value), file })
+    for (const file of Array.from(files)) uploaded.push({ asset: await Api.uploadAsset(file, assetFolder.value, pagePath.value), file })
     const links = uploaded.map(({ asset, file }) => file.type.startsWith('image/')
       ? `![${asset.filename}](${asset.url})`
       : `[${asset.filename}](${asset.url})`)
@@ -501,7 +520,7 @@ usePresence(originalPath, 'editing')
 
 onMounted(async () => {
   try {
-    if (!auth.canEdit) {
+    if (!spaces.canEditSomewhere) {
       router.replace({ name: 'login', query: { redirect: route.fullPath } })
       return
     }
@@ -581,10 +600,16 @@ async function save(): Promise<void> {
     if (!isEdit.value && !path.value) path.value = createPathPreview.value
     if (isEdit.value) {
       if (path.value !== originalPath.value) {
-        const inbound = await Api.backlinks(originalPath.value).catch(() => [])
-        if (inbound.length > 0 && !await dialogs.confirm({
+        const preview = await Api.previewMove(originalPath.value, path.value, false)
+        if (preview.conflicts.length) {
+          error.value = t('pathTaken', { path: preview.to })
+          return
+        }
+        const effects = moveEffects(preview, spaces.nameOf).map(({ text }) => text)
+        // The last one is about the old address. On its own it is no reason to ask.
+        if (effects.length > 1 && !await dialogs.confirm({
           title: t('movePage'),
-          message: t('inboundLinksMoveConfirm', { count: inbound.length, path: originalPath.value }),
+          message: [t('movePageConfirm', { from: preview.from, to: preview.to }), ...effects].join('\n'),
           confirmLabel: t('move'),
         })) {
           path.value = originalPath.value
@@ -710,6 +735,7 @@ async function archive(): Promise<void> {
         {{ isEdit ? t('backToEditor') : t('startWriting') }}
       </button>
     </div>
+    <p v-if="error" class="mb-3 text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <PageMetaBar
       v-model:title="title"
       v-model:status="status"
@@ -738,6 +764,12 @@ async function archive(): Promise<void> {
         <span class="text-[var(--c-text-muted)]">{{ t('pagePathLabel') }}</span>
         <span class="font-mono">/{{ createPathPreview }}</span>
       </div>
+      <FormField v-if="spaces.editable.length" :label="t('space')" for-id="new-page-space">
+        <select id="new-page-space" v-model="createSpace" class="input">
+          <option v-if="auth.canEdit || !createSpace" value="">{{ t('noSpaceChosen') }}</option>
+          <option v-for="space in spaces.editable" :key="space.key" :value="space.key">{{ space.name }}</option>
+        </select>
+      </FormField>
       <details
         class="rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-3"
         :open="advancedPathOpen"

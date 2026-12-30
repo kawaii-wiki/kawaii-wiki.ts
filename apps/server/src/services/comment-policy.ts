@@ -11,6 +11,8 @@ export interface CommentPolicyView {
   readonly groupKey: string | null
   /** May resolve, reopen and attach any thread, not only their own. */
   readonly manageable: boolean
+  /** The space of the page is archived, so every comment stays as it is, also for the person who wrote it. */
+  readonly archived: boolean
 }
 
 const PREFIX = 'kawaii-wiki-comments-'
@@ -35,8 +37,8 @@ export const canManageComments = (path: string, principal: Principal | null): bo
 export const commentPolicyFor = (
   page: { readonly path: string; readonly labels: string },
   principal: Principal | null,
-  /** No rule hides the comments from them. */
-  readable: boolean,
+  /** `readable`: no rule hides the comments from them. */
+  { readable, archived }: { readonly readable: boolean; readonly archived: boolean },
 ): CommentPolicyView => {
   const labels = parseJsonStringArray(page.labels)
   const groupKey = labels.find((label) => label.startsWith(GROUP_PREFIX))?.slice(GROUP_PREFIX.length).trim() || null
@@ -44,8 +46,9 @@ export const commentPolicyFor = (
   return {
     mode,
     visible: readable && mode !== 'off',
-    writable: canWrite(mode, groupKey, page.path, principal),
+    writable: !archived && canWrite(mode, groupKey, page.path, principal),
     groupKey,
-    manageable: readable && canManageComments(page.path, principal),
+    manageable: readable && !archived && canManageComments(page.path, principal),
+    archived,
   }
 }

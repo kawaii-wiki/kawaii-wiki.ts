@@ -374,13 +374,19 @@ test('a backup keeps links, formulas and rollups, and a restore brings them back
   const before = await read(projects.id, projectOf.alpha.id)
   const all = await Promise.all(['projects', 'tasks', 'tasks/build', 'tasks/test', 'tasks/secret', 'tasks/secret-two', 'projects/alpha', 'projects/hidden', 'projects/empty']
     .map(async (path) => value(await pages.getByPath(path))))
-  const backups = await services.baseBackup.export(all)
+  const backups = await services.baseBackup.export(admin, all)
   const projectsBackup = backups.find((backup) => backup.id === projects.id)!
   const link = await id(projects.id, 'Tasks')
   expect(projectsBackup.rows.find(({ page }) => page === 'projects/alpha')!.values[link]).toHaveLength(3)
   // Formulas and rollups are worked out again, so a backup has no value of theirs.
   expect(Object.keys(projectsBackup.rows.find(({ page }) => page === 'projects/alpha')!.values).sort())
     .toEqual([await id(projects.id, 'Budget'), link].sort())
+
+  // Whoever exports, such as the manager of a space, takes along only the links to rows that they may see.
+  const theirs = await services.baseBackup.export(outsider, all.filter(({ path }) => !path.includes('/secret')))
+  expect(theirs.find((backup) => backup.id === projects.id)!.rows.find(({ page }) => page === 'projects/alpha')!.values[link]).toHaveLength(2)
+  expect(JSON.stringify(theirs)).not.toContain(taskOf.secret.id)
+  expect(JSON.stringify(theirs)).not.toContain(taskOf.second.id)
 
   value(await bases.updateRow(editor, projects.id, projectOf.alpha.id, { values: { [link]: [] } }))
   const restore = async () => {

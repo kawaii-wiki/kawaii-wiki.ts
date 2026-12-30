@@ -369,3 +369,134 @@ describe('where pages came from', () => {
     expect(readFileSync(join(target.dir, 'migrations', readdirSync(join(target.dir, 'migrations'))[0]!)).equals(archive)).toBe(true)
   }, TIMEOUT_MS)
 })
+
+describe('import jobs and spaces', () => {
+  const account = async ({ app }: Fixture, name: string): Promise<{ token: string; id: string }> => {
+    const { token, user } = await send<{ token: string; user: { id: string } }>(app, 'POST', '/api/auth/register', undefined, {
+      email: `${name}@example.com`, name, password: 'password',
+    })
+    return { token, id: user.id }
+  }
+  const foldersOf = ({ db }: Fixture): Array<[string, string]> =>
+    (db.$client.prepare('SELECT filename, folder FROM assets WHERE deleted_at IS NULL ORDER BY filename').all() as Array<{ filename: string; folder: string }>)
+      .map(({ filename, folder }) => [filename, folder])
+  const addressesOf = ({ db }: Fixture): string[] =>
+    (db.$client.prepare('SELECT storage_name FROM assets').all() as Array<{ storage_name: string }>).map(({ storage_name: name }) => `/assets/${name}`)
+  /** Everything that an administrator can read about a job. */
+  const wordsOf = async ({ app, admin }: Fixture, id: string): Promise<string> => {
+    const base = `/api/admin/migrations/${id}`
+    const texts = ['', '/items', '/log', '/log?format=text', '/report', '/report?format=csv'].map(async (part) => (await request(app, 'GET', `${base}${part}`, admin)).text())
+    return (await Promise.all([...texts, request(app, 'GET', '/api/admin/migration-sources', admin).then((answer) => answer.text())])).join('\n')
+  }
+
+  test('keep the files of a space for members in it, and take them back from there', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const viewer = await account(fixture, 'viewer')
+    await send(app, 'POST', '/api/spaces', admin, { key: 'team', name: 'Team', access: 'members' })
+    const statusOf = async (path: string, token?: string) => (await request(app, 'GET', path, token)).status
+
+    // `unused.png` is on no page, so only its folder says where it belongs.
+    const into = await applyJob(fixture, zipOf({ ...NOTES, 'img/unused.png': PNG }), { pathPrefix: 'team' })
+    expect(into.outcome).toBe('complete')
+    expect(foldersOf(fixture)).toEqual([['logo.png', 'team/img'], ['unused.png', 'team/img']])
+    for (const address of addressesOf(fixture)) {
+      expect([await statusOf(address), await statusOf(address, viewer.token), await statusOf(address, admin)]).toEqual([404, 404, 200])
+    }
+    expect(await act(fixture, into.id, 'roll-back')).toMatchObject({ outcome: 'complete', summary: { pages: { withdrawn: 2 }, assets: { withdrawn: 2, kept: 0 } } })
+    expect(foldersOf(fixture)).toEqual([])
+
+    // Without a folder for the import, the folders in the archive name the spaces.
+    const top = await applyJob(fixture, zipOf({ 'team/a.md': '![](../pics/used.png)', 'team/b.png': PNG, 'pics/used.png': PNG, 'pics/other.png': PNG }))
+    expect(foldersOf(fixture)).toEqual([['b.png', 'team'], ['other.png', 'pics'], ['used.png', 'team/pics']])
+    expect(await act(fixture, top.id, 'roll-back')).toMatchObject({ outcome: 'complete', summary: { assets: { withdrawn: 3, kept: 0 } } })
+
+    // Whoever files one elsewhere has changed it.
+    const moved = await applyJob(fixture, zipOf({ 'x.md': 'X', 'x.png': PNG }), { pathPrefix: 'team' })
+    const [file] = (await send<{ assets: Array<{ id: string }> }>(app, 'GET', '/api/assets', admin)).assets
+    await send(app, 'PATCH', `/api/assets/${file!.id}`, admin, { folder: 'kept' })
+    expect(await act(fixture, moved.id, 'roll-back')).toMatchObject({ outcome: 'partial', summary: { assets: { withdrawn: 0, kept: 1 } } })
+    expect(foldersOf(fixture)).toEqual([['x.png', 'team/kept']])
+  }, TIMEOUT_MS)
+
+  test('take a page that somebody moved into a personal space for gone, and tell nobody where it is', async () => {
+    const fixture = await createFixture()
+    const { app, admin, db } = fixture
+    const owner = await account(fixture, 'owner')
+    await send(app, 'PUT', '/api/admin/users/role', admin, { userId: owner.id, role: 'editor' })
+    await send(app, 'PUT', '/api/admin/settings', admin, { personalSpaces: true })
+    const { space } = await send<{ space: { key: string } }>(app, 'POST', '/api/spaces/personal', owner.token, { name: 'Mine' })
+    const first = await applyJob(fixture, zipOf(NOTES))
+    const [source] = await importedInto(fixture)
+
+    // Planned as an update, and gone when the import comes to it.
+    const files = { ...NOTES, 'home.md': '# Home 2\n\n![Logo](img/logo.png)\n', 'guide/start.md': '# Start 2\n\nBack [home](../home.md).\n' }
+    const staged = await stageJob(fixture, zipOf(files), { conflicts: 'replace' }, source!.id)
+    expect((await itemsOf(fixture, staged.id, 'kind=page')).map(({ path, action }) => [path, action])).toEqual([['home', 'update'], ['guide/start', 'update']])
+    await send(app, 'POST', '/api/page/move', owner.token, { oldPath: 'home', newPath: `${space.key}/home` })
+    expect(foldersOf(fixture)).toEqual([['logo.png', `${space.key}/img`]])
+    const mine = () => send<{ page: { id: string; content: string; updatedAt: number } }>(app, 'GET', `/api/page?path=${space.key}/home`, owner.token)
+    const before = await mine()
+
+    // An archive without the page cannot link to it any more.
+    const without = await applyJob(fixture, zipOf({ 'guide/start.md': '# Start 1\n\nBack [home](../home.md).\n' }), { conflicts: 'replace' }, source!.id)
+    expect((await itemsOf(fixture, without.id)).map(({ path, issues }) => [path, issues.map(({ code }) => code)])).toEqual([['guide/start', ['broken-link']]])
+    expect(await contentOf(fixture, 'guide/start')).toContain('[home](../home.md)')
+
+    const second = await act(fixture, staged.id, 'apply', { backupConfirmed: true })
+    expect(second).toMatchObject({ outcome: 'complete', summary: { pages: { created: 1, updated: 1 }, assets: { created: 1 } } })
+    expect(paths(fixture)).toEqual(['guide/start', 'home', `${space.key}/home`])
+    expect(await contentOf(fixture, 'guide/start')).toContain('[home](/home)')
+
+    // The page and its file are no longer the business of the first import.
+    await act(fixture, first.id, 'roll-back')
+    expect((await itemsOf(fixture, first.id)).map(({ title, state, reason }) => [title, state, reason]).sort()).toEqual([
+      ['Getting started', 'kept', 'imported-again'], ['home', 'withdrawn', 'already-gone'], ['logo.png', 'withdrawn', 'already-gone'],
+    ])
+    expect(await mine()).toEqual(before)
+    expect(db.$client.prepare('SELECT count(*) AS n FROM assets WHERE deleted_at IS NULL').get()).toEqual({ n: 2 })
+    for (const { id } of [first, without, second]) expect(await wordsOf(fixture, id)).not.toContain(space.key)
+
+    // Every administrator can read a job, so none goes into a personal space, not even their own.
+    const own = (await send<{ space: { key: string } }>(app, 'POST', '/api/spaces/personal', admin, { name: 'Mine' })).space.key
+    const refusalOf = async (method: string, path: string, body: unknown) => {
+      const answer = await request(app, method, path, admin, body)
+      return [answer.status, (await answer.json() as { error: { message: string } }).error.message]
+    }
+    const refused = [422, 'An import cannot go into a personal space']
+    expect(await refusalOf('POST', '/api/admin/migrations', { adapter: 'markdown-zip', target: { pathPrefix: `${own}/in` } })).toEqual(refused)
+    const last = await stageJob(fixture, zipOf({ 'c.md': 'C', [`${own}/d.md`]: 'D', [`${own}/d.png`]: PNG }))
+    const items = await itemsOf(fixture, last.id)
+    expect(items.map(({ title, action, reason }) => [title, action, reason])).toEqual([['c', 'create', null], ['d', 'none', 'space-closed'], ['d.png', 'none', 'space-closed']])
+    expect(await refusalOf('PATCH', `/api/admin/migrations/${last.id}/items/${items[0]!.id}`, { path: `${own}/c` })).toEqual(refused)
+  }, TIMEOUT_MS)
+
+  test('say in the preview that nothing goes into an archived space', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const first = await applyJob(fixture, zipOf({ 'old/a.md': 'A', 'old/b.md': 'B' }))
+    const [source] = await importedInto(fixture)
+    const linkFrom = async (path: string): Promise<string> => {
+      await applyJob(fixture, zipOf({ [`${path}.md`]: '[A](../old/a.md)' }), {}, source!.id)
+      return await contentOf(fixture, path)
+    }
+    await send(app, 'POST', '/api/spaces/old/archive', admin)
+    const files = zipOf({ 'old/a.md': 'A', 'old/b.md': 'B2', 'old/c.md': 'C', 'old/x.png': PNG, 'new/d.md': 'D' })
+    const staged = await stageJob(fixture, files, { conflicts: 'replace' }, source!.id)
+    const planned = [
+      ['old/a', 'none', 'unchanged'], ['old/b', 'none', 'space-closed'], ['old/c', 'none', 'space-closed'], [null, 'none', 'space-closed'], ['new/d', 'create', null],
+    ]
+    const planOf = async () => new Set((await itemsOf(fixture, staged.id)).map(({ path, action, reason }) => JSON.stringify([path, action, reason])))
+    expect(await planOf()).toEqual(new Set(planned.map((item) => JSON.stringify(item))))
+    expect(await act(fixture, staged.id, 'apply', { backupConfirmed: true })).toMatchObject({ outcome: 'partial', summary: { pages: { created: 1, unchanged: 1, failed: 2 } } })
+    expect(paths(fixture)).toEqual(['new/d', 'old/a', 'old/b'])
+    expect(await contentOf(fixture, 'old/b')).toBe('B')
+
+    // Links lead to an archived page, but not to one that nobody can open. A rollback finds both.
+    expect(await linkFrom('new/e')).toBe('[A](/old/a)')
+    await send(app, 'DELETE', '/api/spaces/old', admin)
+    expect(await linkFrom('new/f')).toBe('[A](../old/a.md)')
+    expect(await act(fixture, first.id, 'roll-back')).toMatchObject({ outcome: 'complete', summary: { pages: { withdrawn: 2 } } })
+    expect(paths(fixture)).toEqual(['new/d', 'new/e', 'new/f'])
+  }, TIMEOUT_MS)
+})

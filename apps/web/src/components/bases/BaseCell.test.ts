@@ -12,7 +12,7 @@ const none = { users: {}, pages: {}, files: {} }
 const property = (type: string, config: BaseProperty['config'] = {}): BaseProperty => ({ id: 'p', name: 'Pages', type, config, position: 'a', version: 1 } as unknown as BaseProperty)
 const save = vi.fn<SaveValue>()
 const cell = (type: string, value: Json, config: BaseProperty['config'] = {}, editable = true): VueWrapper =>
-  mount(BaseCell, { attachTo: document.body, props: { baseId: 'b', property: property(type, config), value, references: none, rowTitle: 'First', editable, save } })
+  mount(BaseCell, { attachTo: document.body, props: { baseId: 'b', property: property(type, config), value, references: none, rowTitle: 'First', rowPath: 'plan/first', editable, save } })
 const edit = async (wrapper: VueWrapper): Promise<HTMLElement> => {
   await wrapper.get('button').trigger('click')
   await flushPromises()

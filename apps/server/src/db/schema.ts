@@ -33,6 +33,11 @@ import {
   REVIEW_REMINDER_KINDS,
   ASSET_TEXT_STATES,
   ASSET_TEXT_REASONS,
+  SPACE_ACCESS_MODES,
+  SPACE_ROLES,
+  SPACE_STATES,
+  SPACE_SUBJECT_TYPES,
+  SPACE_TYPES,
   MIGRATION_PHASES,
   MIGRATION_STATUSES,
   MIGRATION_OUTCOMES,
@@ -892,6 +897,42 @@ export const auditLog = sqliteTable(
   ],
 )
 
+export const spaces = sqliteTable('spaces', {
+  /** The first path segment of every page in the space. */
+  key: text('key').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  icon: text('icon').notNull().default(''),
+  type: text('type', { enum: SPACE_TYPES }).notNull().default('team'),
+  access: text('access', { enum: SPACE_ACCESS_MODES }).notNull().default('site'),
+  state: text('state', { enum: SPACE_STATES }).notNull().default('active'),
+  ownerId: text('owner_id'),
+  /** The owner of a personal space. Unique, so nobody has two. */
+  personalOf: text('personal_of').unique(),
+  /** JSON, see `SpaceSettings` in core. */
+  settings: text('settings').notNull(),
+  position: integer('position').notNull().default(0),
+  /** Counts changes, so that two at once cannot overwrite each other. */
+  version: integer('version').notNull().default(1),
+  createdBy: text('created_by'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+export const spaceMembers = sqliteTable(
+  'space_members',
+  {
+    spaceKey: text('space_key').notNull(),
+    subjectType: text('subject_type', { enum: SPACE_SUBJECT_TYPES }).notNull(),
+    /** Empty for everyone. */
+    subjectId: text('subject_id').notNull(),
+    role: text('role', { enum: SPACE_ROLES }).notNull(),
+    addedBy: text('added_by'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.spaceKey, t.subjectType, t.subjectId] })],
+)
+
 /** Imports from other systems, and how far they are. */
 export const migrationJobs = sqliteTable(
   'migration_jobs',
@@ -1038,3 +1079,5 @@ export type WebhookSubscription = typeof webhookSubscriptions.$inferSelect
 export type WebhookDelivery = typeof webhookDeliveries.$inferSelect
 export type AutomationRule = typeof automationRules.$inferSelect
 export type AuditLogRow = typeof auditLog.$inferSelect
+export type SpaceRow = typeof spaces.$inferSelect
+export type SpaceMemberRow = typeof spaceMembers.$inferSelect

@@ -131,6 +131,17 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   expect(await pages.findById('eel')).toBeDefined()
   expect((await bases.listRows('base', null, 9)).map(({ id }) => id)).toEqual(['carp'])
 
+  // A move can end the row together with its values. The page stays.
+  expect(await bases.addRows([{ ...rowWrite('late', 'k', [cell('late', 'note', '"soon"')]), schemaVersion: 2 }])).toBe(true)
+  const late = { ...pageOf('late', 'pond/late'), updatedAt: 9 }
+  await pages.move({
+    pages: [{ pageId: 'late', oldPath: 'fish/late', newPath: late.path, spaceKey: 'pond', updatedAt: 9, revision: { ...revisionOf(late), id: 'revision-moved', action: 'moved' } }],
+    rewrittenPages: [], leaveRedirects: false, endedRows: ['late'],
+  })
+  expect(await bases.findRows(['late'])).toEqual([])
+  expect(await bases.cellsOfRows(['late'])).toEqual([])
+  expect(await pages.findById('late')).toMatchObject({ path: 'pond/late' })
+
   // Without its page a Base has no place. The pages of its rows stay.
   await bases.update('base', { name: 'Fishes', lifecycle: 'archived', updatedAt: 10 })
   expect(await bases.list()).toEqual([{ ...base, name: 'Fishes', lifecycle: 'archived', schemaVersion: 2, updatedAt: 10 }])

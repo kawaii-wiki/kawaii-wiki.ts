@@ -37,6 +37,10 @@ export interface PageShareService {
   activeForPath(path: string, principal: Principal | null): Promise<Result<PageShareView | null, AppError>>
   create(input: CreatePageShareInput, principal: Principal | null): Promise<Result<PageShareView, AppError>>
   revoke(token: string, principal: Principal | null): Promise<Result<PageShareView, AppError>>
+  /** Whether a link leads to the page at this path. */
+  isShared(path: string): Promise<boolean>
+  /** Call when a page has left this path in another way than through the page service, which ends its links itself. */
+  endLinksTo(path: string): Promise<void>
   resolve(token: string): Promise<Result<SharedPage, AppError>>
 }
 
@@ -55,7 +59,12 @@ const toView = (share: PageShareRecord): PageShareView => ({
   createdAt: share.createdAt,
 })
 
-export const createPageShareService = (repository: PageShareRepository): PageShareService => {
+export interface PageShareOptions {
+  /** Whether the space of a page allows public links. When it does not, the ones that exist stop working. */
+  readonly allowsSharing: (path: string) => Promise<boolean>
+}
+
+export const createPageShareService = (repository: PageShareRepository, { allowsSharing }: PageShareOptions): PageShareService => {
   const canManageShare = (path: string, principal: Principal | null): principal is Principal =>
     Boolean(principal && requirePermission(principal, 'page:update', { path }).ok)
 
@@ -70,20 +79,36 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
     return `${crypto.randomUUID().replace(/-/g, '')}${crypto.randomUUID().replace(/-/g, '')}`
   }
 
+  /**
+   * A link only knows a path. It is for the page that was there when somebody
+   * made it, and not for one that has come to this path since.
+   */
+  const isFor = async (share: PageShareRecord, page: PageRecord): Promise<boolean> =>
+    page.createdAt <= share.createdAt && !await repository.hasMovedSince(page.id, share.createdAt)
+
+  const activeShare = async (path: string): Promise<PageShareRecord | null> => {
+    const share = await repository.findActiveForPath(path, Date.now())
+    if (!share) return null
+    const page = await repository.findActivePage(path)
+    return !page || await isFor(share, page) ? share : null
+  }
+
   return {
     async activeForPath(path, principal) {
       const normalized = normalizePath(path)
       const allowed = ensureManageShare(normalized, principal)
       if (!allowed.ok) return allowed
-      const share = await repository.findActiveForPath(normalized, Date.now())
-      return ok(share ? toView(share) : null)
+      const share = await activeShare(normalized)
+      return ok(share && await allowsSharing(normalized) ? toView(share) : null)
     },
 
     async create(input, principal) {
       const path = normalizePath(input.path)
       const allowed = ensureManageShare(path, principal)
       if (!allowed.ok) return allowed
-      if (!await repository.findActivePage(path)) return err(notFound(`No page at "${path}"`))
+      const page = await repository.findActivePage(path)
+      if (!page) return err(notFound(`No page at "${path}"`))
+      if (!await allowsSharing(path)) return err(forbidden('Public links are turned off in this space'))
 
       const now = Date.now()
       const expiresAt = input.expiresAt ?? null
@@ -91,7 +116,7 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
         return err(validationError('Share expiration must be in the future', 'expiresAt'))
       }
 
-      const existing = await repository.findActiveForPath(path, now)
+      const existing = await activeShare(path)
       if (existing) return ok(toView(existing))
 
       const share: PageShareRecord = {
@@ -100,7 +125,8 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
         createdBy: allowed.value.id,
         expiresAt,
         revokedAt: null,
-        createdAt: now,
+        // The version of a page can be ahead of the clock, and this link is for the page as it is now.
+        createdAt: Math.max(now, page.updatedAt),
       }
       await repository.insert(share)
       return ok(toView(share))
@@ -116,6 +142,14 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
       return ok(toView(share))
     },
 
+    async isShared(path) {
+      return await activeShare(normalizePath(path)) !== null
+    },
+
+    async endLinksTo(path) {
+      await repository.revokeForPath(normalizePath(path), Date.now())
+    },
+
     async resolve(token) {
       const share = await repository.findByToken(token.trim())
       const now = Date.now()
@@ -123,7 +157,8 @@ export const createPageShareService = (repository: PageShareRepository): PageSha
         return err(notFound('Share link not found'))
       }
       const page = await repository.findActivePage(share.path)
-      if (!page) return err(notFound('Shared page not found'))
+      if (!page || !await isFor(share, page)) return err(notFound('Shared page not found'))
+      if (!await allowsSharing(share.path)) return err(notFound('Share link not found'))
       return ok({ share: toView(share), page })
     },
   }

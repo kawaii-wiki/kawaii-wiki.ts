@@ -16,6 +16,7 @@ const props = defineProps<{
   references: BaseReferences
   /** The title of the row, so that a screen reader says which cell this is. */
   rowTitle: string
+  rowPath: string
   editable: boolean
   wrap?: boolean
   tabindex?: number
@@ -69,6 +70,6 @@ const finish = (): void => {
     <BaseValue :property="property" :value="value" :references="references" :wrap="wrap" :error="error" links />
   </div>
   <AnchoredPanel v-if="editing" :anchor="button" :label="property.name" @close="leave">
-    <BaseValueInput ref="input" :base-id="baseId" :property="property" :value="value" :references="references" :save="save" @close="finish" />
+    <BaseValueInput ref="input" :base-id="baseId" :property="property" :value="value" :references="references" :path="rowPath" :save="save" @close="finish" />
   </AnchoredPanel>
 </template>

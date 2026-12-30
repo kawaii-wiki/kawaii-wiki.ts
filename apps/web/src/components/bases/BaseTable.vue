@@ -253,7 +253,7 @@ const setTotal = (id: string, name: string): void => {
               >
                 <BaseCell
                   :base-id="state.base.value!.id" :property="column.property" :value="valueIn(row, column.property)" :references="state.references.value"
-                  :row-title="row.title" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" :save="(value, expected, names) => save(row, column.property, value, expected, names)" :error="row.errors?.[column.property.id]"
+                  :row-title="row.title" :row-path="row.path" :editable="row.canEdit" :tabindex="canEdit && !isStop(row.id, index + 1) ? -1 : 0" :save="(value, expected, names) => save(row, column.property, value, expected, names)" :error="row.errors?.[column.property.id]"
                 />
               </td>
               <td class="text-center">

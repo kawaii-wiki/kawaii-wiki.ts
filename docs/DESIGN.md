@@ -244,6 +244,30 @@ clear a flag, so a new one cannot forget it.
 - Review policies are part of the administration of a site, like page rules. A
   site export does not contain them; a database backup does.
 
+## Spaces And Access
+
+[Spaces](SPACES.md) documents the roles. The code keeps the decision in one place:
+
+- `can(principal, action, { path })` in `packages/core/src/permissions.ts` decides
+  everything, from the role on the site, the space of the path, page rules, and
+  global grants. Every principal carries the policy, which holds all of them, so
+  no caller has to load or remember a part of it.
+- A space is the first part of a path. A key without a row in `spaces` is an open
+  space without members. Nothing is copied from `pages`, so the two cannot differ.
+- `services/page-access.ts` answers what somebody can read. Lists, counts, search,
+  feeds, events, exports, and the MCP tools ask it, or take the readable paths from
+  it.
+- `site_settings` holds a value that is replaced with each change of a space,
+  member, group, rule, or grant. A process loads the policy again when the value is
+  a new one, so every request uses the rules of that moment, with several processes
+  too.
+- The event `access:changed` tells open connections to check again. Streams,
+  presence, and shared editing of people who lost access end.
+- What has no reader (webhooks, automation, the Git mirror, statistics, the audit
+  log) leaves personal spaces out by the path, `isPersonalPath`.
+- `docs/SPACES.md` has the permissions as tables. A test reads the tables and
+  compares every cell with `can`.
+
 ## Backup Strategy
 
 SQLite is the canonical store. Back it up online with:

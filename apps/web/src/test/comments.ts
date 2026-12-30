@@ -40,7 +40,7 @@ export const pageComments = (initial: PageComment[], patch: Partial<PageComments
   let begunAt: CommentPlace | null = null
   return {
     comments,
-    policy: ref({ mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: true }),
+    policy: ref({ mode: 'authenticated', visible: true, writable: true, groupKey: null, manageable: true, archived: false }),
     loading: ref(false),
     loadedPath: ref('docs/deploy'),
     error: ref(null),

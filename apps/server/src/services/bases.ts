@@ -80,6 +80,7 @@ import {
   tooMuch,
   valuesByRow,
 } from './base-query.ts'
+import { canBeRowOf, canRelate } from './base-rows.ts'
 import type { PageAccessService } from './page-access.ts'
 import { type CsvExport, type CsvImportInput, type CsvImportResult, type ImportLookup, exportBaseCsv, importBaseCsv } from './base-csv.ts'
 import type { PageService } from './pages.ts'
@@ -501,7 +502,7 @@ export const createBaseService = ({
     return { person: (id) => people.get(id), page: (id) => titles.get(id), file: (id) => filenames.get(id) }
   }
 
-  /** The Bases that link to this one or are linked from it, however far. */
+  /** The Bases that link to this one, however far: what they show can follow from it. */
   const relatedTo = async (baseId: string): Promise<string[]> => {
     const links = (await repository.listPropertiesOfType('relation')).flatMap((record) => {
       const relation = toProperty(record).config.relation
@@ -760,6 +761,9 @@ export const createBaseService = ({
     if (typeof wanted?.base !== 'string') return refuse(validationError('A relation needs a Base to link to', draft.name))
     // A Base that the editor cannot see answers like one that does not exist.
     const target = await open(principal, wanted.base)
+    if (!canRelate(opened.home.path, target.home.path, wanted.twoWay === true)) {
+      refuse(validationError('Only a one-way relation can leave a personal space, and none can enter one', draft.name))
+    }
     if (wanted.twoWay !== true) return { property: await settled({ ...limit, relation: { base: target.base.id } }), related: [] }
     if (!target.canEdit) refuse(target.base.lifecycle === 'active' ? forbidden() : archived)
     const same = target.base.id === baseId
@@ -1244,6 +1248,7 @@ export const createBaseService = ({
       if (page.lifecycle !== 'active') refuse(notFound(`No page at "${path}"`))
       if (!can(principal, 'page:update', { path: page.path })) refuse(forbidden())
       if (page.id === opened.base.pageId) refuse(validationError('The page of a Base cannot be one of its rows', 'path'))
+      if (!canBeRowOf(opened.home.path, page.path)) refuse(validationError('A Base in a personal space and its rows stay together in that space', 'path'))
       if ((await repository.findRows([page.id])).length) refuse(conflict('This page is a row of a Base already'))
       const added = await repository.addRows([{
         row: { pageId: page.id, baseId: id, position: await endPosition(id), version: 1, updatedBy: principal?.id ?? null, updatedAt: Date.now() },

@@ -1,6 +1,19 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, like } from 'drizzle-orm'
+import { spaceKeyOf } from '@kawaii-wiki/core'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or } from 'drizzle-orm'
 import type { DB } from '../client.ts'
-import { assets, baseCells, baseProperties, bases, pageAssetRefs, pages } from '../schema.ts'
+import {
+  assets,
+  baseCells,
+  baseProperties,
+  bases,
+  pageAssetRefs,
+  pageComments,
+  pageRevisions,
+  pages,
+  pageTemplates,
+  siteSettings,
+  users,
+} from '../schema.ts'
 import { type AssetRepository, fileReferences } from '../../repositories/assets.ts'
 
 const CHUNK = 500
@@ -16,6 +29,16 @@ const baseReferences = async (db: DB, assetId?: string) => fileReferences(
     .innerJoin(bases, eq(bases.id, baseProperties.baseId))
     .where(eq(baseProperties.type, 'file')).all(),
 )
+
+const usesOf = async (db: DB, assetId: string): Promise<{ path: string; lifecycle: string }[]> => {
+  const ids = new Set((await baseReferences(db, assetId)).filter((use) => use.assetId === assetId).map(({ pageId }) => pageId))
+  for (const { pageId } of await db.select({ pageId: pageAssetRefs.pageId }).from(pageAssetRefs).where(eq(pageAssetRefs.assetId, assetId)).all()) ids.add(pageId)
+  const uses: { path: string; lifecycle: string }[] = []
+  for (const chunk of chunksOf([...ids])) {
+    uses.push(...await db.select({ path: pages.path, lifecycle: pages.lifecycle }).from(pages).where(inArray(pages.id, chunk)).all())
+  }
+  return uses
+}
 
 export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
   async listActive(folder) {
@@ -74,17 +97,32 @@ export const createSqliteAssetRepository = (db: DB): AssetRepository => ({
       .where(eq(pageAssetRefs.assetId, assetId)).all().map((row) => row.id)
   },
   async listAccessPaths(storageName) {
-    const shown = db.select({ path: pages.path }).from(assets)
-      .innerJoin(pageAssetRefs, eq(pageAssetRefs.assetId, assets.id))
-      .innerJoin(pages, eq(pages.id, pageAssetRefs.pageId))
-      .where(and(eq(assets.storageName, storageName), eq(pages.lifecycle, 'active')))
-      .all()
     const asset = db.select({ id: assets.id }).from(assets).where(eq(assets.storageName, storageName)).get()
-    const rows = asset ? (await baseReferences(db, asset.id)).filter(({ assetId }) => assetId === asset.id) : []
-    for (const chunk of chunksOf([...new Set(rows.map(({ pageId }) => pageId))])) {
-      shown.push(...db.select({ path: pages.path }).from(pages).where(and(inArray(pages.id, chunk), eq(pages.lifecycle, 'active'))).all())
-    }
-    return [...new Set(shown.map((row) => row.path))]
+    return asset ? (await usesOf(db, asset.id)).filter(({ lifecycle }) => lifecycle === 'active').map(({ path }) => path) : []
+  },
+  async listUsePaths(assetId) {
+    return (await usesOf(db, assetId)).map(({ path }) => path)
+  },
+  async listMentions(storageName) {
+    const name = `%${storageName}%`
+    const onPages = [
+      ...await db.select({ path: pages.path }).from(pages).where(or(like(pages.content, name), like(pages.coverUrl, name))).all(),
+      ...await db.selectDistinct({ path: pages.path }).from(pageRevisions)
+        .innerJoin(pages, eq(pages.id, pageRevisions.pageId)).where(like(pageRevisions.content, name)).all(),
+      ...await db.select({ path: pageComments.path }).from(pageComments).where(like(pageComments.body, name)).all(),
+      ...await db.select({ path: pages.path }).from(baseCells)
+        .innerJoin(pages, eq(pages.id, baseCells.rowId)).where(like(baseCells.value, name)).all(),
+    ]
+    const onSite = [
+      ...await db.select({ id: pageTemplates.id }).from(pageTemplates).where(or(like(pageTemplates.content, name), like(pageTemplates.metadata, name))).limit(1).all(),
+      ...await db.select({ id: users.id }).from(users).where(like(users.profileCoverUrl, name)).limit(1).all(),
+      ...await db.select({ id: siteSettings.key }).from(siteSettings).where(like(siteSettings.value, name)).limit(1).all(),
+    ]
+    return [...new Set([...onPages.map(({ path }) => path), ...onSite.map(() => '')])]
+  },
+  async listPageIdsIn(spaceKey) {
+    const found = await db.select({ id: pages.id, path: pages.path }).from(pages).where(eq(pages.spaceKey, spaceKey)).all()
+    return found.filter(({ path }) => spaceKeyOf(path) === spaceKey).map(({ id }) => id)
   },
   async insert(record) {
     db.insert(assets).values(record).run()
