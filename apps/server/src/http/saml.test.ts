@@ -301,7 +301,7 @@ describe('accounts and SAML', () => {
 
     // As following the link in the verification mail does.
     for (const id of [ann.id, ops.id, wiki.admin.id]) {
-      wiki.db.$client.run('UPDATE users SET email_verified_at = created_at + 1000 WHERE id = ?', [id])
+      wiki.db.$client.prepare('UPDATE users SET email_verified_at = created_at + 1000 WHERE id = ?').run(id)
     }
     expect(tokenOf(await signIn(wiki))).not.toBeNull()
     // An administrator by role, or by group, is linked only by hand.
