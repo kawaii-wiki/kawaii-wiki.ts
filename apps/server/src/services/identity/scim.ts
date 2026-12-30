@@ -52,8 +52,6 @@ interface UserState {
   externalId: string | null
   email: string | null
   active: boolean
-  /** The request says whether the account is active, rather than leaving it as it was. */
-  activeSaid: boolean
   displayName: string | null
   givenName: string | null
   familyName: string | null
@@ -160,7 +158,6 @@ const patchAttribute = (state: UserState, op: PatchOperation['op'], path: string
     case 'active':
       if (removing) throw new ScimError(400, 'active cannot be removed', 'mutability')
       state.active = booleanValue(value, 'active')
-      state.activeSaid = true
       return
     case 'username':
       if (removing) throw new ScimError(400, 'userName cannot be removed', 'mutability')
@@ -216,7 +213,6 @@ const resourceState = (body: unknown, current: UserState | null): UserState => {
     externalId: resource.has('externalid') ? optionalString(resource.get('externalid'), 'externalId') : current?.externalId ?? null,
     email: pickEmail(resource.get('emails')) ?? current?.email ?? (userName.includes('@') ? userName : null),
     active: resource.has('active') ? booleanValue(resource.get('active'), 'active') : current?.active ?? true,
-    activeSaid: resource.has('active'),
     displayName: optionalString(resource.get('displayname'), 'displayName', 200),
     givenName: null,
     familyName: null,
@@ -224,6 +220,41 @@ const resourceState = (body: unknown, current: UserState | null): UserState => {
   }
   if (resource.get('name') !== undefined && resource.get('name') !== null) setName(state, resource.get('name'))
   return state
+}
+
+const readable = <T>(read: () => T): T | undefined => {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+
+/** What a request sets, as `[attribute, value]`, leaving out the parts that cannot be read. */
+const assignments = (body: unknown, request: 'replace' | 'patch'): [string, unknown][] => {
+  const fields = readable(() => attributesOf(body))
+  if (!fields) return []
+  if (request === 'replace') return [...fields]
+  const operations = fields.get('operations')
+  return (Array.isArray(operations) ? operations : []).flatMap((operation) => readable((): [string, unknown][] => {
+    const one = attributesOf(operation)
+    if (!['add', 'replace'].includes(String(one.get('op')).toLowerCase())) return []
+    const path = one.get('path')
+    return path ? [[String(path).trim(), one.get('value')]] : [...attributesOf(one.get('value'))]
+  }) ?? [])
+}
+
+/**
+ * Whether a request switches the account off, read before and apart from the rest:
+ * a deactivation holds also when something else in the request is refused. The
+ * last `active` that can be read counts, as it does for the whole request.
+ */
+const asksToSwitchOff = (body: unknown, request: 'replace' | 'patch'): boolean => {
+  let active: boolean | undefined
+  for (const [name, value] of assignments(body, request)) {
+    active = readable(() => pathParts(name, USER_SCHEMA)?.attribute === 'active' ? booleanValue(value, 'active') : undefined) ?? active
+  }
+  return active === false
 }
 
 const memberIds = (value: unknown): string[] => {
@@ -360,6 +391,18 @@ export const createScimService = (
     }
   }
 
+  /**
+   * The sign-in that an account deleted over SCIM still has goes to whoever is
+   * given it next. Until then it stays, so that the deleted one is refused and
+   * not registered anew.
+   */
+  const releaseSignIn = async (subject: string | null): Promise<void> => {
+    if (!config.linkProvider || !subject) return
+    const link = (await identity.listAccounts(config.linkProvider)).find(({ providerSubject }) => providerSubject === subject)
+    const holder = link && await identity.findScimUser(link.userId)
+    if (holder && isDeleted(holder)) await identity.unlinkAccounts(holder.userId, config.linkProvider)
+  }
+
   const allowedEmail = (value: string | null): string => {
     const email = value ? externalEmail(value) : null
     if (!email) throw invalidValue('A valid email address is required')
@@ -385,23 +428,21 @@ export const createScimService = (
     }
   }
 
-  const update = async (id: string, next: (current: UserState) => UserState): Promise<ScimUserResource> => {
+  const update = async (id: string, body: unknown, request: 'replace' | 'patch'): Promise<ScimUserResource> => {
     const row = await findUser(id)
+    // Before anything else is checked: whatever is wrong with the rest of the
+    // request, somebody who is to be switched off is switched off.
+    if (asksToSwitchOff(body, request)) await switchOff(id)
     const current: UserState = {
       ...storedName(row),
       userName: row.userName,
       externalId: row.externalId,
       email: row.email,
       active: row.disabledAt === null,
-      activeSaid: false,
     }
-    const state = next(current)
+    const state = request === 'replace' ? resourceState(body, current) : patchedState(current, body)
     const user = await users.findById(id)
     if (!user) throw scimNotFound()
-    // Before the rest of the request is checked: whatever else is wrong with it,
-    // somebody who is to be switched off is switched off. A request about something
-    // else leaves it to whoever switched them off to switch them on again.
-    if (state.activeSaid && !state.active) await switchOff(id)
     const email = state.email?.toLowerCase() === row.email ? row.email : allowedEmail(state.email)
     await refuseTaken(state, id)
     const provisioned = await identity.findProvisioned(id)
@@ -417,6 +458,7 @@ export const createScimService = (
     // It may be refused, and then nothing else changes.
     if (state.active && !current.active) await switchOn(id)
     const name = accountName(state, user.name)
+    if (linkChanged) await releaseSignIn(linkValue(state))
     try {
       await identity.updateUser(id, { ...(name === user.name ? {} : { name }), ...(email === user.email ? {} : { email }) })
       await identity.updateScimUser({
@@ -591,6 +633,7 @@ export const createScimService = (
           }
           // Switching off comes first: when it is refused, nothing has changed yet.
           if (!state.active) await switchOff(existing.id)
+          await releaseSignIn(linkValue(state))
           const account = signInLink(existing.id, email, linkValue(state))
           if (held) await identity.updateScimUser(resource(existing.id), account)
           else await identity.createScimUser({ record: resource(existing.id), account })
@@ -601,6 +644,7 @@ export const createScimService = (
           return userResource(existing.id)
         }
         await authz.ensureDefaults()
+        await releaseSignIn(linkValue(state))
         const user = await accounts.createAccount({
           email,
           name: accountName(state, state.userName),
@@ -622,8 +666,8 @@ export const createScimService = (
       }
     }),
 
-    replaceUser: (id, body) => inTurn(() => update(id, (current) => resourceState(body, current))),
-    patchUser: (id, body) => inTurn(() => update(id, (current) => patchedState(current, body))),
+    replaceUser: (id, body) => inTurn(() => update(id, body, 'replace')),
+    patchUser: (id, body) => inTurn(() => update(id, body, 'patch')),
 
     deleteUser: (id) => inTurn(async () => {
       const row = await findUser(id)

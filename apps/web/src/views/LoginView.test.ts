@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   authDiscovery: vi.fn(),
   authProviders: vi.fn(),
   publicSettings: vi.fn(),
+  acceptHandover: vi.fn(),
+  me: vi.fn(),
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -102,6 +104,25 @@ describe('LoginView', () => {
 
     expect(api.authDiscovery).toHaveBeenCalledWith('ann@example.com')
     expect(wrapper.text()).toContain('Sign in with Company directory for this address')
+  })
+
+  test('uses the token in the address only when this browser was given it', async () => {
+    const stored = () => localStorage.getItem('token')
+    api.me.mockResolvedValue({ id: '1', name: 'Ann', email: 'ann@example.com', role: 'viewer' })
+
+    // A link from somebody else, with their token in it.
+    api.acceptHandover.mockResolvedValue(false)
+    window.location.hash = '#token=somebody-else'
+    const refused = await open()
+    expect(api.acceptHandover).toHaveBeenCalledWith('somebody-else')
+    expect(refused.text()).toContain('Single sign-on failed.')
+    expect([stored(), window.location.hash]).toEqual([null, ''])
+
+    api.acceptHandover.mockResolvedValue(true)
+    window.location.hash = '#token=mine'
+    await open()
+    expect([stored(), window.location.hash]).toEqual(['mine', ''])
+    setToken(null)
   })
 
   test('says why single sign-on was refused, from a code alone', async () => {

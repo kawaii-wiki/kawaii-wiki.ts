@@ -89,6 +89,9 @@ export const createSqliteIdentityRepository = (db: DB): IdentityRepository => {
     async findProvisioned(userId) {
       return db.select().from(provisionedUsers).where(eq(provisionedUsers.userId, userId)).get()
     },
+    async listProvisioned() {
+      return db.select().from(provisionedUsers).all()
+    },
     async saveProvisioned(record) {
       db.insert(provisionedUsers).values(record)
         .onConflictDoUpdate({ target: provisionedUsers.userId, set: record })

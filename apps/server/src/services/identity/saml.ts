@@ -24,7 +24,8 @@ export interface SamlServiceProvider extends AuthProvider {
    * Checks a posted response. The ticket it returns is used up by
    * `handleCallback`, which also asks for the cookie of the browser that started.
    */
-  consumeResponse(samlResponse: string): Promise<SamlResponseResult>
+  /** `maxNodes` is what a response may hold to be read at all. */
+  consumeResponse(samlResponse: string, maxNodes?: number): Promise<SamlResponseResult>
 }
 
 export type SamlResponseResult =
@@ -37,6 +38,13 @@ export const SAML_REQUEST_TTL_MS = 15 * 60_000
 const TICKET_TTL_MS = 2 * 60_000
 const MAX_ASSERTION_AGE_MS = 10 * 60_000
 export const SAML_MAX_RESPONSE_CHARS = 350_000
+/**
+ * Elements, attributes and namespace declarations, pieces of text, comments and
+ * the like. The signature library takes time that grows with the square of this
+ * number, on the one thread that serves everybody, before it can tell that a
+ * response is forged.
+ */
+export const SAML_MAX_NODES = 5000
 const MAX_GROUPS = 500
 
 const PROTOCOL = 'urn:oasis:names:tc:SAML:2.0:protocol'
@@ -73,9 +81,34 @@ const valuesOf = (attributes: Record<string, unknown>, names: readonly string[])
   return []
 }
 
+/**
+ * More tags and attributes than the limit on nodes allows for: an element has at
+ * most two tags and everything else has one mark. It is told from the text, so
+ * that such a document is not even parsed.
+ */
+const hasTooManyMarks = (xml: string, maxNodes: number): boolean => {
+  const mark = /<|=\s*["']/g
+  let count = 0
+  while (count <= 2 * maxNodes && mark.test(xml)) count += 1
+  return count > 2 * maxNodes
+}
+
+const hasTooManyNodes = (document: Node, maxNodes: number): boolean => {
+  const pending: Node[] = [document]
+  let count = 0
+  while (pending.length) {
+    const node = pending.pop()!
+    count += 1 + ((node as Element).attributes?.length ?? 0)
+    if (count > maxNodes) return true
+    for (let child = node.firstChild; child; child = child.nextSibling) pending.push(child)
+  }
+  return false
+}
+
 /** Refusals that need no signature check, so they come first. */
-const refuseDocument = (xml: string, acsUrl: string, requireDestination: boolean): string | null => {
+const refuseDocument = (xml: string, acsUrl: string, requireDestination: boolean, maxNodes: number): string | null => {
   if (/<!DOCTYPE/i.test(xml)) return 'doctype'
+  if (hasTooManyMarks(xml, maxNodes)) return 'too-many-nodes'
   const fail = (): never => { throw new Error('invalid') }
   let root: Element
   let document: Document
@@ -86,6 +119,7 @@ const refuseDocument = (xml: string, acsUrl: string, requireDestination: boolean
   } catch {
     return 'not-xml'
   }
+  if (hasTooManyNodes(document, maxNodes)) return 'too-many-nodes'
   for (const tag of ['SignatureMethod', 'DigestMethod']) {
     const elements = document.getElementsByTagNameNS(SIGNATURE, tag)
     for (let index = 0; index < elements.length; index += 1) {
@@ -202,11 +236,11 @@ export const createSamlServiceProvider = (
       return ok({ url, browserBinding })
     },
 
-    async consumeResponse(samlResponse) {
+    async consumeResponse(samlResponse, maxNodes = SAML_MAX_NODES) {
       const refuse = (reason: string): SamlResponseResult => ({ ok: false, reason })
       if (samlResponse.length > SAML_MAX_RESPONSE_CHARS) return refuse('too-large')
       const xml = Buffer.from(samlResponse, 'base64').toString('utf8')
-      const refused = refuseDocument(xml, acsUrl, config.wantResponseSigned)
+      const refused = refuseDocument(xml, acsUrl, config.wantResponseSigned, maxNodes)
       if (refused) return refuse(refused)
 
       let profile: Profile

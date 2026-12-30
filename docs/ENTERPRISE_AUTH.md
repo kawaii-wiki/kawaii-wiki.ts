@@ -73,6 +73,11 @@ account that has it.
 SAML and OIDC sign-ins rely on the provider for a second factor. LDAP sign-ins
 are asked for the wiki's second factor where a password sign-in would be.
 
+A SAML or OIDC sign-in ends only in the browser that began it, so a link from
+somebody else cannot sign a person in to that somebody's account. For OIDC, open
+the wiki under the host name of `OIDC_REDIRECT_URI`: under another name the
+first try fails, and the next one, from the right name, works.
+
 Accounts made by a provider or directory have a random password. If the site
 sends mail, their owners can set a password with **Forgot password**. A
 deactivated account cannot sign in either way.
@@ -116,6 +121,14 @@ another audience, address or issuer; expired or not yet valid; used before; not
 asked for (sign-in started at the provider is not supported); encrypted; holding
 a document type; or finished in another browser than the one that started. The
 reason is written to the audit log (`auth.saml.failed`).
+
+A response may hold at most 5,000 XML nodes (elements, attributes and pieces of
+text), because checking its signature takes longer the more there are, and
+happens before anything in it can be trusted. A few hundred groups fit; if
+people are in more, have the provider send only those that the wiki maps. After
+ten refused responses from one address within a minute, only ordinary ones, of
+up to 1,000 nodes, are read from it for a minute. Behind a reverse proxy, set
+`KAWAII_WIKI_TRUST_PROXY_HEADERS=true`, or everybody counts as one address.
 
 ## LDAP and LDAPS
 
@@ -200,7 +213,9 @@ sign-in.
 - A repeated create is answered with `409 uniqueness`: the same `userName`,
   `externalId` or address does not make a second account.
 - An account that exists and was not made by SCIM is not taken over, unless
-  `SCIM_ADOPT_EXISTING=true`.
+  `SCIM_ADOPT_EXISTING=true`. That includes the accounts that SAML, LDAP or OIDC
+  sign-ins created: without it, SCIM cannot change or deactivate them. If people
+  have signed in before you turn SCIM on, turn this on as well.
 - `active: false` and `DELETE` deactivate the account, also when the rest of the
   request is refused. An LDAP sync that had switched it off already can then no
   longer switch it on again.
@@ -208,6 +223,8 @@ sign-in.
   it carries the same `externalId` (or with `SCIM_ADOPT_EXISTING=true`), so that
   a new person with a reused address does not inherit it. With a role map, the
   role that the groups gave is gone by then.
+- The sign-in that `SCIM_LINK_PROVIDER` gave stays with a deleted account, which
+  refuses it, until another user is given that subject.
 - An account that an administrator deactivated stays deactivated.
 - One email address is kept, the primary or work one.
 
@@ -260,6 +277,9 @@ A source adds and removes only memberships that it gave, in groups that its map
 Reactivating an account restores sign-in, not the old sessions, keys or ended
 links. A space left without an administrator gets the site administrators.
 
+A provider or directory can switch on again what it switched off. To keep such an
+account off, choose **Keep deactivated** for it under Admin > Users.
+
 Use SCIM, or an LDAP sync, when leavers must lose access promptly. A SAML or
 OIDC provider alone does not tell the wiki that somebody left. Site API keys made
 by administrators are not tied to a person; revoke them separately.
@@ -272,9 +292,14 @@ by administrators are not tied to a person; revoke them separately.
 - **SCIM token**: set the new `SCIM_TOKEN` and the old one as
   `SCIM_PREVIOUS_TOKEN`, restart, update the provider, then remove the previous.
 - **Turning a provider off, or after its keys were exposed**: choose **End
-  sessions** for it first. That signs out everybody who has used it and stops
-  their personal API keys. Then remove its variables (or set new keys) and
-  restart. After the variables are gone, the provider is no longer listed.
+  sessions** for it first. That signs out everybody who has used it, closes what
+  they have open and stops their personal API keys. Then remove its variables (or
+  set new keys) and restart. After the variables are gone, the provider is no
+  longer listed.
+- **After somebody may have got in**: passkeys and public links made during that
+  time survive **End sessions**. Have the owners of the affected accounts remove
+  passkeys that they do not know, and check the public links of their pages.
+  Deactivating an account stops its passkeys.
 
 ## Several providers
 

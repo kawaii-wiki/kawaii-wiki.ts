@@ -20,7 +20,7 @@ describe.each(drivers)('%s realtime ticket repository contract', (_driver, creat
     const repo = createSqliteRealtimeTicketRepository(db)
 
     await repo.insert({ ticket: 't1', userId: 'u1', expiresAt: 100, createdAt: 1 })
-    expect(await repo.consume('t1')).toEqual({ userId: 'u1', expiresAt: 100 })
+    expect(await repo.consume('t1')).toEqual({ userId: 'u1', expiresAt: 100, createdAt: 1 })
     expect(await repo.consume('t1')).toBeUndefined() // single-use
     expect(await repo.consume('missing')).toBeUndefined()
 
@@ -28,6 +28,6 @@ describe.each(drivers)('%s realtime ticket repository contract', (_driver, creat
     await repo.insert({ ticket: 't3', userId: 'u3', expiresAt: 100, createdAt: 1 })
     await repo.cleanupExpired(50)
     expect(await repo.consume('t2')).toBeUndefined() // pruned as expired
-    expect(await repo.consume('t3')).toEqual({ userId: 'u3', expiresAt: 100 })
+    expect(await repo.consume('t3')).toEqual({ userId: 'u3', expiresAt: 100, createdAt: 1 })
   })
 })

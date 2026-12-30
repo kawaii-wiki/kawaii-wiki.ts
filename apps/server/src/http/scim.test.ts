@@ -1,7 +1,9 @@
 /** SCIM 2.0 as identity providers call it, and what it must not be able to do. */
 import { afterEach, describe, expect, test } from 'bun:test'
+import { IDP_ENTITY_ID, IDP_SSO_URL, generateKeys } from '../services/identity/saml-test-support.ts'
 import { closeWikis, startWiki } from './identity-test-support.ts'
-import { GROUP, OLD_TOKEN, TOKEN, USER, startScim as start } from './scim-test-support.ts'
+import { samlSignIn } from './saml-http-test-support.ts'
+import { GROUP, OLD_TOKEN, TOKEN, USER, startScim as start, userBody } from './scim-test-support.ts'
 
 const TIMEOUT_MS = 60_000
 
@@ -122,7 +124,10 @@ describe('SCIM users', () => {
     const wiki = await start()
     const id = await wiki.created('ann')
     await wiki.patch(`/Users/${id}`, [{ op: 'replace', path: 'active', value: false }])
+    // The administration says who switched the account off, so that it can be kept off.
+    expect(await wiki.userByEmail('ann@example.com')).toMatchObject({ deactivatedBy: 'scim' })
     await wiki.must('POST', '/api/admin/users/deactivate', { token: wiki.admin.token, body: { userId: id } })
+    expect(await wiki.userByEmail('ann@example.com')).toMatchObject({ deactivatedBy: null })
     const answer = await wiki.patch(`/Users/${id}`, [{ op: 'replace', path: 'active', value: true }])
     expect(answer.status).toBe(409)
     expect((await wiki.userByEmail('ann@example.com'))!.disabledAt).not.toBeNull()
@@ -234,6 +239,33 @@ describe('SCIM and what else happens to an account', () => {
     expect(await disabledAt(wiki, 'ann@example.com')).not.toBeNull()
   }, TIMEOUT_MS)
 
+  test('switches somebody off before it reads a value that it cannot keep', async () => {
+    const wiki = await start()
+    type Send = (id: string, name: string) => ReturnType<typeof wiki.scim>
+    const long = 'x'.repeat(201)
+    const requests: [string, Send][] = [
+      ['a long value after it', (id) => wiki.patch(`/Users/${id}`, [...active(false), { op: 'replace', path: 'displayName', value: long }])],
+      ['a long value before it', (id) => wiki.patch(`/Users/${id}`, [{ op: 'replace', path: 'displayName', value: long }, ...active(false)])],
+      ['a line break in a value without a path', (id) => wiki.patch(`/Users/${id}`, [{ op: 'replace', value: { active: 'False', 'name.formatted': 'A\nB' } }])],
+      ['an unknown operation', (id) => wiki.patch(`/Users/${id}`, [{ op: 'move', path: 'displayName' }, ...active(false)])],
+      ['a path that cannot be read', (id) => wiki.patch(`/Users/${id}`, [{ op: 'replace', path: '???', value: 1 }, ...active(false)])],
+      ['the full name of the attribute', (id) => wiki.patch(`/Users/${id}`, [{ op: 'add', path: `${USER}:active`, value: false }, { op: 'remove' }])],
+      ['PUT with a long name', (id, name) => wiki.scim('PUT', `/Users/${id}`, userBody(name, { active: false, name: { givenName: long } }))],
+      ['PUT without a userName', (id) => wiki.scim('PUT', `/Users/${id}`, { schemas: [USER], active: false })],
+    ]
+    for (const [index, [what, send]] of requests.entries()) {
+      const name = `user${index}`
+      const id = await wiki.created(name)
+      expect([what, (await send(id, name)).status]).toEqual([what, 400])
+      expect([what, await disabledAt(wiki, `${name}@example.com`) !== null]).toEqual([what, true])
+    }
+
+    // The last one that can be read counts, so a request that ends with "on" switches nobody off.
+    const id = await wiki.created('kim')
+    expect((await wiki.patch(`/Users/${id}`, [...active(false), ...active(true)])).status).toBe(200)
+    expect(await disabledAt(wiki, 'kim@example.com')).toBeNull()
+  }, TIMEOUT_MS)
+
   test('gives a user who comes back none of the role that a group gave before', async () => {
     const wiki = await start({ SCIM_ROLE_MAP: 'Wiki admins=admin' })
     const id = await wiki.created('ann')
@@ -260,6 +292,40 @@ describe('SCIM and what else happens to an account', () => {
     const moved = await wiki.patch(`/Users/${bea.id}`, [{ op: 'replace', path: 'emails[type eq "work"].value', value: 'other@example.com' }])
     expect(moved.status).toBe(409)
     expect(await wiki.userByEmail('bea@example.com')).toMatchObject({ id: bea.id })
+  }, TIMEOUT_MS)
+})
+
+describe('SCIM and the sign-in it links', () => {
+  const idp = generateKeys()
+  const linked = () => start({
+    SAML_ENABLED: 'true', SAML_IDP_SSO_URL: IDP_SSO_URL, SAML_IDP_ENTITY_ID: IDP_ENTITY_ID, SAML_IDP_CERT: idp.publicKey,
+    SAML_EMAIL_DOMAINS: 'example.com', SCIM_LINK_PROVIDER: 'saml', SCIM_LINK_ATTRIBUTE: 'userName',
+  })
+  /** The id of the account that signs in as `subject`, or null when nobody gets in. */
+  const signsIn = async (wiki: Awaited<ReturnType<typeof start>>, subject: string, email: string): Promise<string | null> => {
+    const token = await samlSignIn(wiki, idp.privateKey, { nameId: subject, attributes: { email: [email] } })
+    return token ? (await wiki.must('GET', '/api/auth/me', { token })).user.id : null
+  }
+
+  test('passes to whoever is given the userName of a deleted user, and not before', async () => {
+    const wiki = await linked()
+    const first = await wiki.created('ann', { userName: 'jsmith' })
+    expect(await signsIn(wiki, 'jsmith', 'ann@example.com')).toBe(first)
+    expect((await wiki.scim('DELETE', `/Users/${first}`)).status).toBe(204)
+    // Also with another address: the deleted one is not registered anew.
+    expect(await signsIn(wiki, 'jsmith', 'ann.new@example.com')).toBeNull()
+
+    const second = await wiki.created('bea', { userName: 'jsmith' })
+    expect(second).not.toBe(first)
+    expect(await signsIn(wiki, 'jsmith', 'bea@example.com')).toBe(second)
+
+    // A change of userName takes it over in the same way.
+    const third = await wiki.created('cam', { userName: 'cam' })
+    expect((await wiki.scim('DELETE', `/Users/${second}`)).status).toBe(204)
+    expect((await wiki.patch(`/Users/${third}`, [{ op: 'replace', path: 'userName', value: 'jsmith' }])).status).toBe(200)
+    expect(await signsIn(wiki, 'jsmith', 'cam@example.com')).toBe(third)
+    // Nobody takes it from somebody who is still there.
+    expect((await wiki.create('dee', { userName: 'JSmith' })).status).toBe(409)
   }, TIMEOUT_MS)
 })
 

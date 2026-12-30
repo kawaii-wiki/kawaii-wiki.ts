@@ -30,6 +30,8 @@ export interface AdminUserView {
   readonly role: Role
   readonly groups: readonly string[]
   readonly disabledAt: number | null
+  /** The identity source that switched the account off and may switch it on again. */
+  readonly deactivatedBy: string | null
   readonly tokenInvalidBefore: number
   readonly createdAt: number
 }
@@ -130,15 +132,16 @@ const roleGroup = (role: Role): string => role === 'admin' ? 'admins' : role ===
 export const createAdminService = (
   repository: AdminRepository,
   authz: AuthzService,
-  accounts: Pick<AccountService, 'changeRole' | 'deactivate'>,
+  accounts: Pick<AccountService, 'changeRole' | 'deactivate' | 'deactivationSources'>,
 ): AdminService => {
-  const toView = (u: AdminUserRecord, groupKeys?: readonly string[]): AdminUserView => ({
+  const toView = (u: AdminUserRecord, sources: ReadonlyMap<string, string>, groupKeys?: readonly string[]): AdminUserView => ({
     id: u.id,
     email: u.email,
     name: u.name,
     role: u.role,
     groups: groupKeys ?? [roleGroup(u.role)],
     disabledAt: u.disabledAt,
+    deactivatedBy: u.disabledAt === null ? null : sources.get(u.id) ?? null,
     tokenInvalidBefore: u.tokenInvalidBefore,
     createdAt: u.createdAt,
   })
@@ -279,7 +282,8 @@ export const createAdminService = (
         if (!list.includes(membership.key)) list.push(membership.key)
         keysByUser.set(membership.userId, list)
       }
-      return ok(rows.map((user) => toView(user, [...new Set([user.role === 'admin' ? 'admins' : user.role === 'editor' ? 'editors' : 'viewers', ...(keysByUser.get(user.id) ?? [])])])))
+      const sources = await accounts.deactivationSources()
+      return ok(rows.map((user) => toView(user, sources, [...new Set([user.role === 'admin' ? 'admins' : user.role === 'editor' ? 'editors' : 'viewers', ...(keysByUser.get(user.id) ?? [])])])))
     },
 
     async setUserRole(principal, userId, role) {
@@ -297,7 +301,7 @@ export const createAdminService = (
         await authz.syncRoleGroup(userId, role)
         await authz.accessChanged()
       }
-      return ok(toView({ ...target, role }))
+      return ok(toView({ ...target, role }, await accounts.deactivationSources()))
     },
 
     async setUserPassword(principal, userId, password) {
@@ -309,7 +313,7 @@ export const createAdminService = (
       const passwordHash = await hashPassword(password)
       const tokenInvalidBefore = Date.now()
       await repository.updateUserPassword(userId, passwordHash, tokenInvalidBefore)
-      return ok({ ...toView(target), tokenInvalidBefore })
+      return ok({ ...toView(target, await accounts.deactivationSources()), tokenInvalidBefore })
     },
 
     async deactivateUser(principal, userId) {
@@ -321,7 +325,7 @@ export const createAdminService = (
       if (await accounts.deactivate(userId, null) === 'last-admin') {
         return err(conflict('Cannot deactivate the last active admin'))
       }
-      return ok(toView(await repository.findUser(userId) ?? target))
+      return ok(toView(await repository.findUser(userId) ?? target, await accounts.deactivationSources()))
     },
   }
 }

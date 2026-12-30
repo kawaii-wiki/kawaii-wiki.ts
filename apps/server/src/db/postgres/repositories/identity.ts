@@ -125,6 +125,9 @@ export const createAsyncIdentityRepository = (db: PostgresDb, tables: IdentityTa
       const [row] = await db.select().from(provisionedUsers).where(eq(provisionedUsers.userId, userId)).limit(1)
       return row
     },
+    async listProvisioned() {
+      return db.select().from(provisionedUsers)
+    },
     async saveProvisioned(record) {
       await upserts.provisioned(db, record)
     },

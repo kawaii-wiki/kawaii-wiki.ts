@@ -784,6 +784,8 @@ export interface AdminUserView {
   role: 'admin' | 'editor' | 'viewer'
   groups: string[]
   disabledAt: number | null
+  /** The identity source that switched the account off and may switch it on again. */
+  deactivatedBy: string | null
   tokenInvalidBefore: number
   createdAt: number
 }
@@ -1180,6 +1182,14 @@ export const Api = {
     call<{ user: PublicUser }>(client().api.auth.password.put(body)).then((d) => d.user),
   authProviders: () =>
     call<{ providers: PublicAuthProvider[] }>(client().api.auth.providers.get()).then((d) => d.providers),
+  /**
+   * Whether this browser is the one that the server gave this session token to.
+   * Asked of the page's own address, which is where the sign-in came back to.
+   */
+  acceptHandover: async (token: string): Promise<boolean> =>
+    (await fetch(new URL('/api/auth/handover', window.location.origin), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }),
+    })).ok,
   /** Providers that sign in addresses of this domain. */
   authDiscovery: (email: string) =>
     call<{ providers: string[] }>(client().api.auth.discovery.get({ query: { email } })).then((d) => d.providers),

@@ -235,6 +235,39 @@ describe('SAML sign-in', () => {
     expect(huge.headers.get('location')).toBe('/_login?ssoError=failed')
   }, TIMEOUT_MS)
 
+  test('checks no signature of a response with more nodes than a real one has', async () => {
+    const wiki = await startWiki(settings())
+    const stuffed = (inner: string) => (values: AssertionValues) =>
+      signedResponse(values, idp.privateKey).replace('</samlp:Response>', `${inner}</samlp:Response>`)
+    const many = (count: number, one: (index: number) => string) => Array.from({ length: count }, (_, index) => one(index)).join('')
+    // Every kind of node counts, and none of these needs many characters.
+    for (const inner of [
+      '<a/>'.repeat(5000),
+      '<a/>'.repeat(20_000),
+      `<a${many(5000, (index) => ` a${index}=""`)}/>`,
+      `<a${many(5000, (index) => ` xmlns:n${index}="u"`)}/>`,
+      'a<!---->'.repeat(2500),
+      '<?a?><![CDATA[a]]>'.repeat(2500),
+    ]) expect(await refused(wiki, stuffed(inner))).toBe('too-many-nodes')
+  }, TIMEOUT_MS)
+
+  test('takes a response that names hundreds of groups', async () => {
+    const wiki = await startWiki(settings())
+    const groups = [...Array.from({ length: 600 }, (_, index) => `Team ${index}`), 'Finance']
+    expect(tokenOf(await signIn(wiki, { attributes: { email: ['ann@example.com'], groups } }))).not.toBeNull()
+    expect((await wiki.userByEmail('ann@example.com'))!.groups).toContain('finance')
+  }, TIMEOUT_MS)
+
+  test('reads only ordinary responses from an address that keeps sending bad ones', async () => {
+    const wiki = await startWiki(settings())
+    const groups = [...Array.from({ length: 600 }, (_, index) => `Team ${index}`), 'Finance']
+    const big = { attributes: { email: ['ann@example.com'], groups } }
+    for (let attempt = 0; attempt < 11; attempt += 1) await post(wiki, '<x/>')
+    expect(await refused(wiki, (values) => signedResponse({ ...values, ...big }, idp.privateKey))).toBe('too-many-failures')
+    // Whoever else shares the address, such as everybody behind one proxy, still gets in.
+    expect(tokenOf(await signIn(wiki))).not.toBeNull()
+  }, TIMEOUT_MS)
+
   test('finishes only in the browser that asked, and only once', async () => {
     const wiki = await startWiki(settings())
     for (const cookie of [undefined, 'other']) {
@@ -345,6 +378,62 @@ describe('accounts and SAML', () => {
     expect((await wiki.send('GET', '/api/auth/me', { token })).status).toBe(401)
     await wiki.must('POST', '/api/admin/users/deactivate', { token: wiki.admin.token, body: { userId: ann.id } })
     expect(await signIn(wiki)).toBe('/_login?ssoError=deactivated')
+  }, TIMEOUT_MS)
+
+  test('ending sessions also closes what is open and refuses a ticket from before', async () => {
+    const wiki = await startWiki(settings({ SAML_DEFAULT_ROLE: 'editor' }))
+    await wiki.page('docs/a')
+    const token = tokenOf(await signIn(wiki))!
+    wiki.app.listen(0)
+    const at = (path: string): URL => new URL(path, wiki.app.server!.url)
+    const ticketFor = async (of: string): Promise<string> =>
+      (await wiki.must('POST', '/api/realtime/ticket', { token: of, body: {} })).ticket as string
+    const sockets: WebSocket[] = []
+    /** Waits until the server has let the socket in, and then tells with which code it closed. */
+    const connect = async (path: string): Promise<{ closed: Promise<number> }> => {
+      const url = at(`${path}${path.includes('?') ? '&' : '?'}ticket=${await ticketFor(token)}`)
+      const socket = new WebSocket(url.href.replace(/^http/, 'ws'))
+      sockets.push(socket)
+      const closed = new Promise<number>((resolve) => { socket.onclose = ({ code }) => resolve(code) })
+      await new Promise<void>((resolve) => { socket.onmessage = () => resolve() })
+      return { closed }
+    }
+    /** An event stream, and everything it says until the server ends it. */
+    const listen = async (path: string, of?: string): Promise<{ ended: Promise<string>; stop: () => Promise<void> }> => {
+      const response = await fetch(at(path), { headers: of ? { authorization: `Bearer ${of}` } : {} })
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+      let said = (await reader.read()).value ?? ''
+      const ended = (async () => {
+        for (let part = await reader.read(); !part.done; part = await reader.read()) said += part.value
+        return said
+      })()
+      return { ended, stop: () => reader.cancel() }
+    }
+    const soon = <T>(promise: Promise<T>): Promise<T | 'still open'> =>
+      Promise.race([promise, Bun.sleep(5000).then(() => 'still open' as const)])
+
+    try {
+      const byHeader = await listen('/api/events', token)
+      const byTicket = await listen(`/api/events?ticket=${await ticketFor(token)}`)
+      const ofAdmin = await listen('/api/events', wiki.admin.token)
+      const editor = await connect('/api/collab/docs%2Fa')
+      const viewer = await connect('/api/presence?path=docs%2Fa')
+      const held = await ticketFor(token)
+
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await wiki.must('POST', '/api/admin/identity/providers/saml/end-sessions', { token: wiki.admin.token })
+
+      expect(await soon(byHeader.ended)).not.toBe('still open')
+      expect(await soon(byTicket.ended)).not.toBe('still open')
+      expect(await soon(editor.closed)).toBe(4403)
+      expect(await soon(viewer.closed)).toBe(1008)
+      expect((await wiki.send('GET', `/api/events?ticket=${held}`)).status).toBe(401)
+      // Somebody else's stays.
+      expect(await Promise.race([ofAdmin.ended, Bun.sleep(200).then(() => 'still open')])).toBe('still open')
+      await ofAdmin.stop()
+    } finally {
+      for (const socket of sockets) socket.close()
+    }
   }, TIMEOUT_MS)
 
   test('keeps the last administrator, whatever the groups say', async () => {

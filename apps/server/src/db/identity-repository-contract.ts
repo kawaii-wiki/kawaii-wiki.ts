@@ -85,6 +85,7 @@ export const checkIdentityUsers = async (identity: IdentityRepository): Promise<
 
   await identity.saveProvisioned({ userId: 'ann', createdBy: 'scim', deactivatedBy: 'scim', updatedAt: 2 })
   expect((await identity.findProvisioned('ann'))?.deactivatedBy).toBe('scim')
+  expect(await identity.listProvisioned()).toMatchObject([{ userId: 'ann', createdBy: 'scim', deactivatedBy: 'scim' }])
 }
 
 export const checkIdentityAdministrators = async (identity: IdentityRepository): Promise<void> => {

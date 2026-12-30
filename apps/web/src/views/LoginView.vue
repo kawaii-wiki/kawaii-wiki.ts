@@ -247,11 +247,15 @@ onMounted(async () => {
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
   const token = hash.get('token')
   if (token) {
-    setToken(token)
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
-    await auth.fetchMe()
-    finishLogin()
-    return
+    // Anybody can write such a link, with a token of their own in it.
+    if (await Api.acceptHandover(token).catch(() => false)) {
+      setToken(token)
+      await auth.fetchMe()
+      finishLogin()
+      return
+    }
+    error.value = t('ssoErrorFailed')
   }
   await Promise.all([loadProviders(), loadPublicSettings()])
   const refusal = route.query.ssoError

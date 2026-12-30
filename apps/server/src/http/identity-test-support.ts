@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDb, type DB } from '../db/client.ts'
+import type { AuthEnv } from '../env.ts'
 import { loadIdentityEnv } from '../services/identity/config.ts'
 import type { LdapConnector } from '../services/identity/ldap-client.ts'
 import { type App, createApp } from './app.ts'
@@ -36,15 +37,17 @@ export interface SendOptions {
 export interface WikiOptions {
   readonly ldapConnector?: LdapConnector
   readonly publicOrigin?: string
+  readonly oidcProviders?: AuthEnv['oidcProviders']
 }
 
-export const startWiki = async (variables: Record<string, string>, { ldapConnector, publicOrigin = 'http://localhost' }: WikiOptions = {}) => {
+export const startWiki = async (variables: Record<string, string>, { ldapConnector, publicOrigin = 'http://localhost', oidcProviders = [] }: WikiOptions = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'identity-http-'))
   mkdirSync(join(dir, 'web-dist'), { recursive: true })
   writeFileSync(join(dir, 'web-dist', 'index.html'), '<!doctype html><html><head><title>t</title></head><body></body></html>')
   const db = createDb(':memory:', { ftsTokenizer: 'unicode61' })
   const base = testEnv(dir)
-  const env = { ...base, auth: { ...base.auth, publicOrigin, identity: loadIdentityEnv(variables, [], publicOrigin) } }
+  const identity = loadIdentityEnv(variables, oidcProviders.map(({ id }) => id), publicOrigin)
+  const env = { ...base, auth: { ...base.auth, publicOrigin, oidcProviders, identity } }
   const logs: Array<Record<string, unknown>> = []
   const log = (entry: Record<string, unknown>): void => { logs.push(entry) }
   const database = createSqliteDatabaseAdapter(db)

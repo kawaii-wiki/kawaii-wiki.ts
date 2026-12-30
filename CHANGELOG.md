@@ -13,7 +13,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 - SCIM 2.0 at `/scim/v2` for users and groups.
 - **Single sign-on** in the administration: provider addresses and warnings,
   directory test and sync, requests to link accounts, and ending the sessions of
-  a provider.
+  a provider, which also closes what those sessions have open. Admin > Users can
+  keep deactivated an account that SCIM or a directory switched off.
 - `docs/ENTERPRISE_AUTH.md`, the runbook for all three.
 - Schema: tables for provisioned accounts, SCIM records, memberships given by a
   provider, link requests and one-time sign-in values. They are added at start.
@@ -26,6 +27,10 @@ Versioning; API compatibility details are in `docs/API.md`.
   the same time cannot both pass it.
 - On MySQL and MariaDB, an OIDC sign-in is no longer linked to an account whose
   address only resembles the verified one (for example `é` for `e`).
+- A SAML or OIDC sign-in ends only in the browser that began it, and the sign-in
+  page takes a token from its address only in that browser, so that a link from
+  somebody else cannot sign a person in to another account. For OIDC, open the
+  wiki under the host name of `OIDC_REDIRECT_URI`.
 
 ## [1.11.0] - 2026-12-30
 

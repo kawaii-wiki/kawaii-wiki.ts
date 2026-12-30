@@ -986,6 +986,8 @@ export const ja = {
   currentUser: '（自分）',
   deactivate: '利用停止',
   deactivateUserConfirm: '{email} の利用を停止しますか？',
+  keepDeactivated: '停止のままにする',
+  keepDeactivatedConfirm: '{email} は認証の提供元が利用を停止しました。提供元で再び有効になっても、停止のままにしますか？',
   group: 'グループ',
   groupDescription: 'グループの説明',
   groupName: 'グループ名',

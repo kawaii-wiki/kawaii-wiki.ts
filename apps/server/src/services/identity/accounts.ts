@@ -65,6 +65,8 @@ export interface AccountService {
   deactivate(userId: string, by: string | null): Promise<GuardedResult>
   /** Switches on an account that `by` switched off. False when somebody else did. */
   reactivate(userId: string, by: string): Promise<boolean>
+  /** The identity source behind each account that one switched off, by user id. */
+  deactivationSources(): Promise<ReadonlyMap<string, string>>
   changeRole(userId: string, role: Role): Promise<GuardedResult>
   /** The record of a new account, not stored yet. */
   createAccount(input: NewAccount): Promise<UserRecord>
@@ -377,6 +379,10 @@ export const createAccountService = ({
     administers,
     async keepMembership(userId, groupKey) {
       await identity.releaseClaims(userId, normalizePath(groupKey).replace(/\//g, '-').slice(0, 80))
+    },
+
+    async deactivationSources() {
+      return new Map((await identity.listProvisioned()).flatMap(({ userId, deactivatedBy }) => deactivatedBy ? [[userId, deactivatedBy]] : []))
     },
 
     async deactivate(userId, by) {

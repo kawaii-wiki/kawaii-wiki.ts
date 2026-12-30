@@ -987,6 +987,8 @@ export const en = {
   currentUser: '(you)',
   deactivate: 'Deactivate',
   deactivateUserConfirm: 'Deactivate {email}?',
+  keepDeactivated: 'Keep deactivated',
+  keepDeactivatedConfirm: 'The identity provider switched off {email}. Keep it deactivated even if the provider switches it on again?',
   group: 'Group',
   groupDescription: 'Group description',
   groupName: 'Group name',

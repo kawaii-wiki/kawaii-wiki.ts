@@ -18,7 +18,8 @@ import type { RequestIpServer } from '../rate-limit.ts'
 import { publicUser } from '../representations.ts'
 import type { BaseApp } from '../base.ts'
 import { createSessions, type JwtSigner } from '../sessions.ts'
-import { providerRedirect } from './sso.ts'
+import { handOverCookie, secureOrigin, startedState } from '../sign-in-cookies.ts'
+import { providerRedirect, redirectResponse } from './sso.ts'
 
 const DUMMY_PASSWORD_HASH = '$2b$10$PSYytLzRuphaANMsomVtoeDEA6h2rM8oAmCeA8xKwnAbmbEE6OkXO'
 
@@ -80,6 +81,8 @@ export interface AuthRoutesContext {
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
   /** Cookies are marked secure when this address uses HTTPS. */
   readonly publicOrigin: string
+  /** Where this OpenID provider sends browsers back to, or undefined for another kind. */
+  readonly oidcRedirectUri: (providerId: string) => string | undefined
 }
 
 export const createAuthRoutes = ({
@@ -89,6 +92,7 @@ export const createAuthRoutes = ({
   enforceCredentialLimit,
   publishAutomation,
   publicOrigin,
+  oidcRedirectUri,
 }: AuthRoutesContext) => {
   const { signAuthToken, completePasswordSignIn } = createSessions(authPolicy, logger)
 
@@ -135,7 +139,16 @@ export const createAuthRoutes = ({
     params: AuthProviderCallbackParams,
     services: Services,
     jwt: JwtSigner,
+    request: Request,
   ): Promise<Response> => {
+    const redirectUri = oidcRedirectUri(providerId)
+    const secure = secureOrigin(redirectUri ?? publicOrigin)
+    // Only the browser that began may finish. Otherwise somebody could begin,
+    // and have another person open the way back to be signed in to their account.
+    if (redirectUri && params.state && !startedState(request, secure, params.state)) {
+      audit(logger, 'auth.oidc.failed', { userId: null, provider: providerId, reason: 'other-browser' })
+      return redirectResponse('/_login?ssoError=failed', 302)
+    }
     // These callbacks carry a code in the address; the other protocols have their own.
     const result = unwrap(await services.authProviders.callback(providerId, params, 'oidc'))
     const token = await signAuthToken(jwt, result.user)
@@ -151,7 +164,7 @@ export const createAuthRoutes = ({
         data: { user: publicUser(result.user) },
       })
     }
-    return Response.redirect(`/_login#token=${encodeURIComponent(token)}`, 302)
+    return redirectResponse(`/_login#token=${encodeURIComponent(token)}`, 302, handOverCookie(secure, token))
   }
 
   return (app: BaseApp) =>
@@ -389,7 +402,7 @@ export const createAuthRoutes = ({
         async ({ params, query, services, request, server }) => {
           enforceCredentialLimit(request, server, `auth-provider-start:${params.provider}`)
           const started = unwrap(await services.authProviders.start(params.provider, query.redirect))
-          return providerRedirect(started, publicOrigin)
+          return providerRedirect(started, { request, publicOrigin, oidcRedirectUri: oidcRedirectUri(params.provider) })
         },
         { params: t.Object({ provider: t.String() }), query: t.Object({ redirect: t.Optional(t.String()) }) },
       )
@@ -397,7 +410,7 @@ export const createAuthRoutes = ({
         '/api/auth/:provider/callback',
         async ({ params, query, services, jwt, request, server }) => {
           enforceCredentialLimit(request, server, `auth-provider-callback:${params.provider}`)
-          return completeAuthProviderLogin(params.provider, authProviderCallbackParams(query), services, jwt)
+          return completeAuthProviderLogin(params.provider, authProviderCallbackParams(query), services, jwt, request)
         },
         { params: t.Object({ provider: t.String() }), query: providerCallbackQuery },
       )
@@ -406,7 +419,7 @@ export const createAuthRoutes = ({
         async ({ params, query, services, request, server }) => {
           enforceCredentialLimit(request, server, `oidc-start:${params.provider}`)
           const started = unwrap(await services.authProviders.start(params.provider, query.redirect))
-          return providerRedirect(started, publicOrigin)
+          return providerRedirect(started, { request, publicOrigin, oidcRedirectUri: oidcRedirectUri(params.provider) })
         },
         { params: t.Object({ provider: t.String() }), query: t.Object({ redirect: t.Optional(t.String()) }) },
       )
@@ -414,7 +427,7 @@ export const createAuthRoutes = ({
         '/api/auth/oidc/:provider/callback',
         async ({ params, query, services, jwt, request, server }) => {
           enforceCredentialLimit(request, server, `oidc-callback:${params.provider}`)
-          return completeAuthProviderLogin(params.provider, query, services, jwt)
+          return completeAuthProviderLogin(params.provider, query, services, jwt, request)
         },
         {
           params: t.Object({ provider: t.String() }),

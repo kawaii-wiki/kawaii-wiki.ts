@@ -112,6 +112,7 @@ export interface IdentityRepository {
   unlinkAccounts(userId: string, provider: string): Promise<void>
 
   findProvisioned(userId: string): Promise<ProvisionedUserRecord | undefined>
+  listProvisioned(): Promise<ProvisionedUserRecord[]>
   saveProvisioned(record: ProvisionedUserRecord): Promise<void>
 
   /** Also ends sessions. Never leaves the wiki without an active administrator, also when two ask at once. */
