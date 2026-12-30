@@ -453,6 +453,7 @@ export interface SearchHit {
   /** Set when the match is in the text or name of a file. The other fields describe a page that uses it. */
   attachment?: { id: string; filename: string; mime: string; url: string }
 }
+import type { BaseTemplate, PressedRow } from '@kawaii-wiki/server/contracts'
 export type {
   BaseDetail, BaseOfPage, BaseQueryAnswer, BaseReferences, BaseRowGroup, BaseRowView, BaseSummary, BaseTemplate, BaseView, PressedRow, PropertyChange,
 } from '@kawaii-wiki/server/contracts'

@@ -92,6 +92,8 @@ const setDefault = (template: Template): Promise<void> => run(async () => {
   const defaultTemplate = base.value.defaultTemplate === template.id ? null : template.id
   await props.state.acceptBase(await Api.bases.update(base.value.id, { defaultTemplate }))
 })
+/** A template holds no buttons. */
+const noPress = (): Promise<void> => Promise.resolve()
 const addRow = async (template: Template): Promise<void> => {
   busy.value = true
   const row = await props.state.addRow(template.title || template.name, {}, undefined, template.id)
@@ -144,7 +146,7 @@ const addRow = async (template: Template): Promise<void> => {
       </FormField>
       <fieldset v-if="fillable.length" class="grid gap-1">
         <legend class="mb-1.5 text-sm font-medium">{{ t('baseProperties') }}</legend>
-        <BaseRowProperties :base-id="base.id" :properties="fillable" :row="asRow" :references="references" :save="setValue" :press="() => Promise.resolve()" />
+        <BaseRowProperties :base-id="base.id" :properties="fillable" :row="asRow" :references="references" :save="setValue" :press="noPress" />
       </fieldset>
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <div class="flex justify-end gap-2">

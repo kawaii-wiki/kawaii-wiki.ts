@@ -3,7 +3,7 @@
  * timeline and chart views.
  */
 import { afterEach, expect, test } from 'bun:test'
-import { type AppError, type BaseProperty, type Principal, type Result, dayOf } from '@kawaii-wiki/core'
+import { type AppError, type BaseProperty, type Principal, type Result, type ViewConfig, dayOf } from '@kawaii-wiki/core'
 import { value } from '../db/base-service-contract.ts'
 import { createDb, type DB } from '../db/client.ts'
 import { createServices } from '../db/services.ts'
@@ -300,7 +300,7 @@ test('a view keeps the settings of its layout, also when someone saves it who se
   const vault = await base('vault/secret')
   const hidden = await property(tasks.id, 'Vault', 'relation', { relation: { base: vault.id } })
   const due = await id(tasks.id, 'Due')
-  const config = { date: due, endDate: await id(tasks.id, 'End'), cover: await id(tasks.id, 'Attachment'), chart: 'line', groupDates: 'week', columns: [{ property: hidden.id, hidden: true }] }
+  const config: ViewConfig = { date: due, endDate: await id(tasks.id, 'End'), cover: await id(tasks.id, 'Attachment'), chart: 'line', groupDates: 'week', columns: [{ property: hidden.id, hidden: true }] }
   const view = value(await bases.addView(editor, tasks.id, { name: 'Plan', type: 'timeline', config }))
   const shown = value(await bases.view(outsider, view.id)).view.config
   expect(shown.columns).toBeUndefined()
