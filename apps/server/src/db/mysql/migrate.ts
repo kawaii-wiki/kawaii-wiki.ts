@@ -44,6 +44,7 @@ const EXACT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   page_shares: ['token', 'path'],
   page_share_options: ['token'],
   page_share_exclusions: ['token'],
+  base_forms: ['token'],
   page_restrictions: ['path'],
   review_policies: ['path_prefix'],
   wiki_events: ['path', 'from_path'],

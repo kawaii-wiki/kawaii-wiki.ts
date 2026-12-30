@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { baseCells, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
+import { baseAutomationRuns, baseAutomations, baseCells, baseForms, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
 import {
   type BaseCell, type BaseExtras, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../../repositories/bases.ts'
@@ -72,6 +72,12 @@ const removeBase = async (tx: PostgresTx, baseId: string, keepIncoming = false):
   await tx.delete(baseViews).where(eq(baseViews.baseId, baseId))
   await tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId))
   await tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId))
+  // What happens around the rows stays with a Base that is written again.
+  if (!keepIncoming) {
+    await tx.delete(baseForms).where(eq(baseForms.baseId, baseId))
+    await tx.delete(baseAutomationRuns).where(eq(baseAutomationRuns.baseId, baseId))
+    await tx.delete(baseAutomations).where(eq(baseAutomations.baseId, baseId))
+  }
   await tx.delete(baseProperties).where(eq(baseProperties.baseId, baseId))
   await tx.delete(bases).where(eq(bases.id, baseId))
 }

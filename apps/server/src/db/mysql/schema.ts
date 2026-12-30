@@ -862,6 +862,64 @@ export const baseTemplates = mysqlTable(
   (t) => [index('base_templates_base_idx').on(t.baseId)],
 )
 
+export const baseForms = mysqlTable(
+  'base_forms',
+  {
+    viewId: varchar('view_id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    token: varchar('token', { length: 255 }).notNull().unique(),
+    audience: varchar('audience', { length: 32 }).notNull(),
+    ownerId: varchar('owner_id', { length: 255 }).notNull(),
+    approved: varchar('approved', { length: 255 }).notNull(),
+    submissions: millis('submissions').notNull(),
+    maxSubmissions: millis('max_submissions').notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_forms_base_idx').on(t.baseId)],
+)
+
+export const baseAutomations = mysqlTable(
+  'base_automations',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    name: text('name').notNull(),
+    enabled: boolean('enabled').notNull(),
+    config: longtext('config').notNull(),
+    ownerId: varchar('owner_id', { length: 255 }).notNull(),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [index('base_automations_base_idx').on(t.baseId)],
+)
+
+export const baseAutomationRuns = mysqlTable(
+  'base_automation_runs',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    automationId: varchar('automation_id', { length: 255 }).notNull(),
+    baseId: varchar('base_id', { length: 255 }).notNull(),
+    rowId: varchar('row_id', { length: 255 }).notNull(),
+    actorId: varchar('actor_id', { length: 255 }),
+    originId: varchar('origin_id', { length: 255 }).notNull(),
+    chain: text('chain').notNull(),
+    status: varchar('status', { length: 32 }).notNull(),
+    attempts: millis('attempts').notNull(),
+    done: millis('done').notNull(),
+    nextAttemptAt: millis('next_attempt_at'),
+    errorKind: varchar('error_kind', { length: 32 }),
+    error: text('error'),
+    createdAt: millis('created_at').notNull(),
+    updatedAt: millis('updated_at').notNull(),
+  },
+  (t) => [
+    index('base_automation_runs_base_idx').on(t.baseId, t.createdAt),
+    index('base_automation_runs_due_idx').on(t.nextAttemptAt),
+    index('base_automation_runs_origin_idx').on(t.originId),
+  ],
+)
+
 export const searchOutbox = mysqlTable(
   'search_outbox',
   {

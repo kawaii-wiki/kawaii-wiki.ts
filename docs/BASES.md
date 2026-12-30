@@ -91,7 +91,7 @@ editor saves the view. A link to a view carries settings that are not saved.
 
 ## Views
 
-Every layout reads its rows through the same query, so the same filters, the same
+Every layout but the form reads its rows through the same query, so the same filters, the same
 permissions and the same limits hold for all of them. A view has a `type` and its
 settings (`config`):
 
@@ -104,6 +104,7 @@ settings (`config`):
 | `calendar` | A month. A narrow window lists the days that have rows | `date`: a date, created or edited property |
 | `timeline` | Bars over a month, a quarter or a year, with what each row waits for | `date`, and `endDate` if a row lasts to another property |
 | `chart` | One number for each group, as bars or a line, and written out | `chart` (`bar`, `column` or `line`), `groupBy`, and the first of `aggregates`; without one, the rows are counted |
+| `form` | Questions whose answers become rows; see [Forms](#forms) | `form` |
 
 `groupDates` says whether a group by a date is a `day` (the default), a `week`
 that begins on Monday, a `month` or a `year`. A calendar and a timeline ask for
@@ -174,12 +175,128 @@ and names only what the person may still see.
 Presses are limited to 120 a minute for each person, and are in the audit log as
 `base.button.run`, next to the changes that they made.
 
+## Forms
+
+A view of the type `form` asks for some properties of a Base, and each answer
+becomes a row. Its settings are `{"form": {"title"?, "description"?, "thanks"?,
+"fields": [{"property": ID, "label"?, "help"?, "required"?}], "respondent"?: ID}}`.
+The property `title` is the title of the row, which every form asks for. A form
+is a view of the Base itself, not of a page. Making the view takes no answers
+yet: someone who may edit the page of the Base has to open it.
+
+| Who can answer | What it needs |
+| --- | --- |
+| `members`: signed-in people who can see the page of the Base, also those who may only view it | |
+| `public`: anyone with the link, without signing in | Public links turned on for the site and the space, a page of the Base that has no restriction and is in no personal space, and no question for files |
+
+An open form has an address, `/_form/<token>`. Changing who can answer gives it
+a new one, and closing it ends the address.
+
+**Each answer is added with the rights that the person who opened the form has
+when it arrives.** The form takes no answers once that person can no longer sign
+in, see or edit the Base, or create the row; when the Base is archived; when
+public links are turned off or the page gets a restriction; and when someone who
+could not open it changes the view. If someone who could open it saves the view,
+they stand behind it from then on. Restored backups carry the view and leave the
+form closed.
+
+A form can ask for text, long text, numbers, select, status, multi-select,
+dates, checkboxes, URLs, email addresses, phone numbers and, from signed-in
+people only, files. It cannot ask for people, pages, relations or computed
+properties. `respondent` is a person property that a form for signed-in people
+fills in with whoever answers.
+
+Whoever fills a form in learns its texts, its questions and their options, and
+nothing else: no rows, no views, no other properties. The answer is confirmed
+without showing the row. A form that does not exist and one that takes no
+answers are not told apart.
+
+**Files.** A public form takes none. On a form for signed-in people a file is
+uploaded first, which needs the right to upload, and only files uploaded by the
+one who answers are accepted.
+
+**Against misuse.**
+
+- An answer is JSON of at most 512 KB, and is refused from pages of other sites.
+- It carries a ticket that the server signed when the form was loaded. It is
+  taken no sooner than 2 seconds and no later than 24 hours after that, and one
+  ticket makes one row.
+- A field that people do not see catches scripts that fill in everything.
+- A visitor can load a form 60 times and send 5 answers a minute, and one form
+  takes 30 answers a minute from everyone together.
+- A form closes after 500 answers, or after another number up to 10,000 that is
+  given when it is opened.
+- A long text holds 10,000 characters in a form, and a title 200.
+- The token is left out of the request log, and search engines are asked not to
+  index the page.
+
+What an answer sets off is bounded like any other change: see
+[Automations](#automations).
+
+## Automations
+
+An automation does something by itself when a row is added or changed. Whoever
+may edit the page of the Base manages them, under **Automations** in the menu of
+the Base or over the API:
+
+```json
+{
+  "name": "Note when it was done",
+  "trigger": { "type": "row_changed", "property": "STATUS_ID", "value": "OPTION_ID" },
+  "actions": [{ "type": "set", "property": "DONE_ON_ID", "token": "today" }, { "type": "webhook" }]
+}
+```
+
+| Trigger | Sets off when |
+| --- | --- |
+| `{"type": "row_added"}` | A row is added: by hand, by a form, a button or another automation, or a page is made a row |
+| `{"type": "row_changed", "property": ID, "value"?: …}` | The property of a row changes. With `value`, when it gets this text, number, option or checkbox state |
+
+A CSV import and a restore of a backup set off none. A change that arrives from
+the other side of a two-way relation, and a computed value that follows from
+another row, set off none either.
+
+The actions are those of a [button](#buttons), at most 10 and in order, and
+`{"type": "webhook"}`. `"me"` stands for whoever made the change that set the
+automation off; after an answer to a public form it stands for nobody, and
+nothing is written for it.
+
+**An automation acts with the rights that the person who saved it last has when
+it runs**, and does nothing that they could not do by hand. Saving it, also just
+switching it on, makes you that person; switching it off does not.
+
+**Webhooks.** The webhook action sends the event `base.automation.notify` to
+the webhooks that an administrator has set up for it. An automation holds no
+address of its own, so it can reach nothing that the webhooks of the site cannot,
+and those refuse private and internal hosts. The event names the automation, the
+Base and the row, but none of their values. Nothing is sent from a personal
+space.
+
+**Runs.** A run is noted before it starts, so that a change sets it off once. It
+is not part of the change that set it off. A run that fails because something
+changed at the same moment or because the server was busy is tried again, as
+often as webhook deliveries are (`KAWAII_WIKI_WEBHOOK_MAX_ATTEMPTS`, 3 unless
+set), and goes on after the actions that are done; an added row is not added
+twice. Actions are not one transaction: those before a failure stay.
+
+**Loops.** One automation never runs twice in a chain of automations that set one
+another off, a chain has at most 5, and one change by a person leads to at most
+50 runs. What is left out is listed as not run.
+
+Whoever may edit the Base sees the runs of the last 30 days, the latest 50, for
+rows that they can see; the words of an error only for the person with whose
+rights it ran. They do not see an automation that uses a property or a Base that
+they are not shown. Every run is in the audit log as `base.automation.run`.
+
+A Base has at most 20 automations. In a locked Base they can be switched off,
+and nothing else about them can be changed.
+
 ## Locking a Base
 
 Whoever may edit the page of a Base can lock it (`PATCH /api/bases/:id` with
 `{"locked": true}`), and unlock it again. While it is locked, the server refuses
-to add, change or delete properties and shared views, to rename or delete the
-Base, and to make a two-way relation into it or take one apart from the other
+to add, change or delete properties, shared views and automations, to rename or
+delete the Base, and to make a two-way relation into it or take one apart from the other
 side, over the API as much as in the web interface. Rows, their values, templates
 and views on other pages stay open. A restore of one space leaves a locked Base
 as it is, also the relations of other Bases with it; the restore of the whole
@@ -446,6 +563,10 @@ views, options and rows never change; the id of a row is the id of its page.
 | `GET`, `POST /api/bases/:id/templates` | List or make templates: `{name, title?, content?, values?}` |
 | `PATCH`, `DELETE /api/bases/:id/templates/:templateId` | Change or delete one |
 | `POST /api/bases/:id/rows/:rowId/buttons/:propertyId` | Press a button: `{requestId?}` |
+| `GET`, `PUT`, `DELETE /api/base-views/:viewId/form` | Whether the form of a view is open; open or change it with `{audience, maxAnswers?}`; close it |
+| `GET`, `POST /api/forms/:token` | What a form asks, without any other rights; send an answer as `{ticket, values}` |
+| `GET`, `POST /api/bases/:id/automations` | List automations and their runs; make one: `{name, enabled?, trigger, actions}` |
+| `PATCH`, `DELETE /api/bases/:id/automations/:automationId` | Change, switch or delete one |
 | `POST /api/bases/:id/rows/adopt` | Make an existing page a row: `{path}` |
 | `GET`, `PATCH`, `DELETE /api/bases/:id/rows/:rowId` | Read a row, change its values or place (`after` or `before` another row), or take it out of the Base |
 | `GET /api/pages?rows=exclude` | The pages that are not rows |
@@ -465,7 +586,7 @@ to those who may see it. It carries no values; read the rows again.
 **Audit.** Every change is in the audit log as `base.*`, changes of cells with the
 value before and after.
 
-**Webhooks and automation.** Webhooks get the same changes, with the event types
+**Webhooks and automation rules.** Webhooks get the same changes, with the event types
 of the audit log (`base.row.create`, `base.row.update`, `base.property.update`
 and so on) and `{base: {id, page}, page?: {id, path}, changes}`; `page` is the
 row. Automation rules can start on `base.row.create` and `base.row.update`, and
@@ -491,7 +612,8 @@ new property, and a check says what would happen before anything changes. A cell
 that does not fit stays empty and is listed; a row without a title is left out.
 A locked Base gets no new options, and the check lists the cells that would need
 one.
-The rows are sent in parts of 100. A part that is sent again, because its answer
+Imported rows set off no [automations](#automations). The rows are sent in parts
+of 100. A part that is sent again, because its answer
 was lost, creates nothing twice.
 
 | Limit | Value |
@@ -543,5 +665,10 @@ one space changes no more than whoever imports may change. It also keeps:
 When one side of a two-way relation was removed after the backup, the links went
 over to the other side. Restoring that side alone leaves them there; restoring
 both Bases makes the relation two-way again.
+
+Automations are exported with their Base by those who may add rows to it. A
+restore switches them off, unless the automation that is there is the same, and
+makes whoever imports the person they act for. Which forms are open is not in a
+backup: restored forms are closed.
 
 The [export of one space](SPACES.md) contains the Bases of its pages in the same way.

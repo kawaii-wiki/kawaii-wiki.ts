@@ -136,8 +136,9 @@ export const createStaticRoutes = ({
     const seo = seoForPage(page, env.auth.publicOrigin, env.auth.siteName, pathname, Boolean(shared?.ok))
     // Whoever reads through a link gets the pictures through it as well.
     const image = link && seo.image?.replace('/assets/', `/api/shared/${encodeURIComponent(link.token)}/assets/`)
-    // Search engines stay away from public links unless somebody has asked for them.
-    const isHiddenFromSearch = Boolean(link) && !(shared?.ok && shared.value.share.allowIndexing)
+    // Search engines stay away from forms, and from public links unless somebody has asked for them.
+    const isForm = /^(?:\/ui)?\/_form\//.test(pathname)
+    const isHiddenFromSearch = isForm || (Boolean(link) && !(shared?.ok && shared.value.share.allowIndexing))
     const html = injectSeoIntoHtml(await webIndexHtml(), link ? { ...seo, image } : seo)
     const policy = shellSecurityPolicy(services.settings.public())
     return new Response(isHiddenFromSearch ? html.replace('</head>', '    <meta name="robots" content="noindex" />\n  </head>') : html, {

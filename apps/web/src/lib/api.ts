@@ -474,10 +474,17 @@ export interface SearchHit {
   /** Set when the match is in the text or name of a file. The other fields describe a page that uses it. */
   attachment?: { id: string; filename: string; mime: string; url: string }
 }
-import type { BaseTemplate, PressedRow } from '@kawaii-wiki/server/contracts'
+import type { AutomationRunView, AutomationView, BaseTemplate, FormPublication, FormToFill, PressedRow } from '@kawaii-wiki/server/contracts'
 export type {
-  BaseDetail, BaseOfPage, BaseQueryAnswer, BaseReferences, BaseRowGroup, BaseRowView, BaseSummary, BaseTemplate, BaseView, PressedRow, PropertyChange,
+  AutomationRunView, AutomationView, BaseDetail, BaseOfPage, BaseQueryAnswer, BaseReferences, BaseRowGroup, BaseRowView, BaseSummary, BaseTemplate, BaseView,
+  FormPublication, FormQuestion, FormToFill, PressedRow, PropertyChange,
 } from '@kawaii-wiki/server/contracts'
+export interface AutomationBody {
+  name?: string
+  enabled?: boolean
+  trigger?: unknown
+  actions?: unknown
+}
 export interface BaseRowAnswer {
   row: BaseRowView
   references: BaseReferences
@@ -1548,6 +1555,25 @@ export const Api = {
       return await response.blob()
     },
     importCsv: (id: string, body: CsvImportBody) => call<CsvImportAnswer>(client().api.bases({ id }).import.post(body)),
+
+    form: (viewId: string) => call<{ form: FormPublication }>(client().api['base-views']({ viewId }).form.get()).then((d) => d.form),
+    openForm: (viewId: string, body: { audience: string; maxAnswers?: number }) =>
+      call<{ form: FormPublication }>(client().api['base-views']({ viewId }).form.put(body)).then((d) => d.form),
+    closeForm: (viewId: string) => call<{ form: FormPublication }>(client().api['base-views']({ viewId }).form.delete()).then((d) => d.form),
+
+    automations: (id: string) => call<{ automations: AutomationView[]; runs: AutomationRunView[] }>(client().api.bases({ id }).automations.get()),
+    addAutomation: (id: string, body: AutomationBody) =>
+      call<{ automation: AutomationView }>(client().api.bases({ id }).automations.post(body)).then((d) => d.automation),
+    updateAutomation: (id: string, automationId: string, body: AutomationBody) =>
+      call<{ automation: AutomationView }>(client().api.bases({ id }).automations({ automationId }).patch(body)).then((d) => d.automation),
+    removeAutomation: (id: string, automationId: string) => call<{ id: string }>(client().api.bases({ id }).automations({ automationId }).delete()),
+  },
+
+  /** Answering a form, with whatever sign-in there is, which may be none. */
+  forms: {
+    read: (token: string) => call<{ form: FormToFill }>(client().api.forms({ token }).get()).then((d) => d.form),
+    submit: (token: string, body: { ticket: string; values: Record<string, unknown>; website?: string }) =>
+      call<{ received: boolean }>(client().api.forms({ token }).post(body)),
   },
 
   // Search

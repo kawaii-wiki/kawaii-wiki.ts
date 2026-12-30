@@ -7,6 +7,7 @@
  */
 import {
   type AppError,
+  type ButtonAction,
   type BaseProperty,
   type CellErrors,
   type FormulaDiagnostic,
@@ -93,7 +94,7 @@ import {
   valuesByRow,
 } from './base-query.ts'
 import { areSides, canBeRowOf, canRelate, shownProperties } from './base-rows.ts'
-import { type ButtonDependencies, configureButton, planPress } from './base-buttons.ts'
+import { type ButtonDependencies, type PressedButton, configureButton, planPress } from './base-buttons.ts'
 import { type LinkChange, closesLoop, linksAfter } from './base-loops.ts'
 import { TEMPLATE_LIMITS, canFill, keepUnread, namesPages } from './base-templates.ts'
 import type { PageAccessService } from './page-access.ts'
@@ -303,7 +304,38 @@ export interface BaseChange {
   readonly related?: readonly string[]
 }
 
+/** A row that was added, or whose values changed. Automations wait for these. */
+export interface RowWritten {
+  readonly baseId: string
+  readonly rowId: string
+  readonly kind: 'added' | 'changed'
+  /** The new values of what changed, by property id. */
+  readonly changed: Readonly<Record<string, Json>>
+  readonly version: number
+  readonly at: number
+  /** Who did it. Null for an answer to a form of somebody who is not signed in. */
+  readonly actorId: string | null
+}
+
+/** Where a new row comes from, when a person did not add it to the Base themselves. */
+export interface RowOrigin {
+  readonly source: 'csv' | 'form' | 'automation'
+  readonly importId?: string
+  readonly formView?: string
+  /** Who answered the form. */
+  readonly submittedBy?: string | null
+  readonly automation?: string
+}
+
 export interface BaseService {
+  /** A Base as this person has it open, for what is built on it: forms and automations. */
+  openBase(principal: Principal | null, id: string): Promise<Result<OpenBase, AppError>>
+  /** The actions of an automation, checked against what the one who saves them may see. */
+  checkActions(principal: Principal | null, id: string, actions: readonly ButtonAction[]): Promise<Result<readonly ButtonAction[], AppError>>
+  /** What the actions of an automation would do to a row now, with the rights of the one behind it. */
+  planActions(
+    principal: Principal, id: string, rowId: string, name: string, actions: readonly ButtonAction[], me: string | null,
+  ): Promise<Result<PressedButton & { readonly path: string }, AppError>>
   list(principal: Principal | null): Promise<Result<BaseSummary[], AppError>>
   get(principal: Principal | null, id: string): Promise<Result<BaseDetail, AppError>>
   /** The paths of the pages that are a row of a Base the reader can see. */
@@ -328,7 +360,7 @@ export interface BaseService {
   query(principal: Principal | null, id: string, input: BaseQueryInput): Promise<Result<BaseQueryAnswer, AppError>>
   row(principal: Principal | null, id: string, rowId: string): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
   /** Creates a page below the page of the Base, and makes it a row. */
-  addRow(principal: Principal | null, id: string, input: RowInput): Promise<Result<{ page: PageRecord; row: BaseRowView; references: BaseReferences }, AppError>>
+  addRow(principal: Principal | null, id: string, input: RowInput, origin?: RowOrigin): Promise<Result<{ page: PageRecord; row: BaseRowView; references: BaseReferences }, AppError>>
   /** Makes a page that exists already a row. */
   adoptPage(principal: Principal | null, id: string, path: string): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
   updateRow(principal: Principal | null, id: string, rowId: string, patch: RowPatch): Promise<Result<{ row: BaseRowView; references: BaseReferences }, AppError>>
@@ -364,6 +396,11 @@ export interface BaseServiceOptions {
   readonly users: () => Promise<readonly { readonly id: string; readonly name: string; readonly disabledAt: number | null }[]>
   readonly timeZone: () => string
   readonly onChange?: (change: BaseChange) => void
+  /** Waited for, so that what has to follow a write is noted before the write is answered. */
+  readonly onRowWritten?: (written: RowWritten) => Promise<void>
+  /** A view of the Base's own was saved, or removed: a form among them may have to follow. */
+  readonly onViewSaved?: (principal: Principal | null, view: BaseViewRecord) => Promise<void>
+  readonly onViewRemoved?: (viewId: string) => Promise<void>
   readonly queryLimits?: Partial<Record<keyof typeof BASE_QUERY_LIMITS, number>>
   readonly computeLimits?: ComputeLimits
 }
@@ -448,6 +485,7 @@ export interface OpenBase {
 
 export const createBaseService = ({
   repository, pages, access, assets, users, timeZone, onChange = () => undefined, queryLimits = {}, computeLimits = {},
+  onRowWritten = async () => undefined, onViewSaved = async () => undefined, onViewRemoved = async () => undefined,
 }: BaseServiceOptions): BaseService => {
   const engine = createBaseQueryEngine(repository, access, queryLimits)
   const newId = (): string => crypto.randomUUID()
@@ -1186,8 +1224,8 @@ export const createBaseService = ({
     refuse: (error) => refuse(error),
   }
 
-  /** `origin` says in the audit log where the row came from. */
-  const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin: Readonly<Record<string, unknown>> = {}) => {
+  /** `origin` says in the audit log where the row came from. Rows of an import set off no automation. */
+  const createRow = async (principal: Principal | null, opened: OpenBase, input: RowInput, origin?: RowOrigin) => {
     const { base, home, properties } = opened
     const given = input.values ?? {}
     const template = await templateFor(opened, input.template)
@@ -1232,15 +1270,21 @@ export const createBaseService = ({
       if (!created.ok && created.error.kind === 'conflict' && number < 25) continue
       const row = need(created)
       await report(principal, opened, 'base.row.create', { ...origin, values: Object.fromEntries(set.map(({ property, value }) => [property.name, brief(value)])) }, row)
+      if (origin?.source !== 'csv') {
+        await onRowWritten({
+          baseId: base.id, rowId: row.id, kind: 'added', changed: Object.fromEntries(set.map(({ property, value }) => [property.id, value])),
+          version: 1, at: row.createdAt, actorId: origin?.source === 'form' ? origin.submittedBy ?? null : principal?.id ?? null,
+        })
+      }
       return { page: row, ...await showRow(principal, opened, row.id) }
     }
   }
 
   /** Creates a row, and checks its values again if the properties change while it is being written. */
-  const addRowTo = async (principal: Principal | null, id: string, input: RowInput) => {
+  const addRowTo = async (principal: Principal | null, id: string, input: RowInput, origin?: RowOrigin) => {
     for (let round = 0; ; round += 1) {
       try {
-        return await takesTurns(id, async () => await createRow(principal, await openForEditing(principal, id), input))
+        return await takesTurns(id, async () => await createRow(principal, await openForEditing(principal, id), input, origin))
       } catch (error) {
         if (!(error instanceof BaseChangedError)) throw error
         if (round >= 5) refuse(propertiesChanged)
@@ -1276,6 +1320,23 @@ export const createBaseService = ({
   }
 
   const service: BaseService = {
+    openBase: (principal, id) => attempt(() => open(principal, id)),
+
+    checkActions: (principal, id, actions) => attempt(async () => {
+      const opened = await openForEditing(principal, id)
+      const draft = { id: 'automation', name: 'actions', type: 'button' }
+      return (await configureButton(buttons, principal, opened, draft, { button: { actions } }, 'automation')).config.button!.actions
+    }),
+
+    planActions: (principal, id, rowId, name, actions, me) => attempt(async () => {
+      const opened = await openForEditing(principal, id)
+      const entry = await openRow(principal, opened, rowId)
+      const plan = actions.length
+        ? await planPress(buttons, principal, opened, entry, { id: 'automation', name, type: 'button', config: { button: { actions } } }, timeZone(), { kind: 'automation', me })
+        : { values: {}, rows: [] }
+      return { ...plan, path: entry.path }
+    }),
+
     list: (principal) => attempt(async () => {
       need(await access.requireRead(principal))
       const all = await repository.list()
@@ -1503,6 +1564,8 @@ export const createBaseService = ({
       const source = input.copyOf === undefined ? null : views.find((view) => view.id === input.copyOf) ?? refuse(notFound('View not found'))
       const type = input.type ?? source?.type ?? 'table'
       if (!isViewType(type)) refuse(validationError('This type of view is not known', 'type'))
+      // A form adds rows to the Base, so only those who may change the Base make one.
+      if (page && type === 'form') refuse(validationError('A form is a view of the Base itself, not of a page', 'type'))
       const sent = need(parseViewConfig(input.config ?? (source ? toView(source, opened.properties).config : {}), opened.properties))
       // A copy takes along what its source says about properties that the one who copies is not shown.
       const config = source ? need(savedConfig(source.config, sent, opened)) : sent
@@ -1520,6 +1583,7 @@ export const createBaseService = ({
     updateView: (principal, viewId, patch) => attempt(async () => {
       const { opened, view } = await openViewForEditing(principal, viewId)
       if (patch.type !== undefined && patch.type !== view.type && !isViewType(patch.type)) refuse(validationError('This type of view is not known', 'type'))
+      if (view.pageId !== null && patch.type === 'form') refuse(validationError('A form is a view of the Base itself, not of a page', 'type'))
       const siblings = (await repository.listViews(view.baseId)).filter(({ pageId }) => pageId === view.pageId)
       const changes = {
         ...(patch.name === undefined ? {} : { name: cleanName(patch.name, 'name') }),
@@ -1532,6 +1596,7 @@ export const createBaseService = ({
       if (!await repository.updateView(viewId, patch.expectedVersion, { ...changes, updatedAt: Date.now() })) refuse(viewChanged)
       const shown = ({ name, type, config }: BaseViewRecord) => ({ name, type, config: brief(toView({ ...view, config }, opened.properties).config as Json) })
       const after = { ...view, ...changes }
+      await onViewSaved(principal, after)
       await report(principal, opened, 'base.view.update', { viewId, before: shown(view), after: shown(after) })
       return toView({ ...after, version: patch.expectedVersion + 1 }, opened.properties)
     }),
@@ -1539,6 +1604,7 @@ export const createBaseService = ({
     removeView: (principal, viewId) => attempt(async () => {
       const { opened, view } = await openViewForEditing(principal, viewId)
       if (!await repository.removeView(viewId)) refuse(conflict('A Base keeps at least one view'))
+      await onViewRemoved(viewId)
       await report(principal, opened, 'base.view.delete', { viewId, name: view.name })
       return { id: viewId }
     }),
@@ -1573,7 +1639,7 @@ export const createBaseService = ({
       return await showRow(principal, opened, (await openRow(principal, opened, rowId)).id)
     }),
 
-    addRow: (principal, id, input) => attempt(async () => await addRowTo(principal, id, input)),
+    addRow: (principal, id, input, origin) => attempt(async () => await addRowTo(principal, id, input, origin)),
 
     adoptPage: (principal, id, path) => attempt(async () => {
       const opened = await openForEditing(principal, id)
@@ -1590,6 +1656,7 @@ export const createBaseService = ({
       }])
       if (!added) refuse(propertiesChanged)
       await report(principal, opened, 'base.row.adopt', {}, page)
+      await onRowWritten({ baseId: id, rowId: page.id, kind: 'added', changed: {}, version: 1, at: Date.now(), actorId: principal?.id ?? null })
       return await showRow(principal, opened, page.id)
     }),
 
@@ -1643,6 +1710,12 @@ export const createBaseService = ({
           after: Object.fromEntries(changed.map(({ property, value }) => [property.name, brief(value)])),
           ...(position === undefined ? {} : { moved: true }),
         }, entry)
+        if (changed.length) {
+          await onRowWritten({
+            baseId: id, rowId, kind: 'changed', changed: Object.fromEntries(changed.map(({ property, value }) => [property.id, value])),
+            version, at: Date.now(), actorId: principal?.id ?? null,
+          })
+        }
         return await showRow(principal, opened, rowId)
       }
     })),
@@ -1761,7 +1834,7 @@ export const createBaseService = ({
 
     importCsv: (principal, id, input) => attempt(async () => {
       const opened = await openForEditing(principal, id)
-      const origin = { source: 'csv', ...(input.importId ? { importId: input.importId } : {}) }
+      const origin = { source: 'csv' as const, ...(input.importId ? { importId: input.importId } : {}) }
       const result = need(await importBaseCsv(
         { name: opened.base.name, properties: opened.properties, timeZone: timeZone(), locked: opened.settings.locked },
         input,

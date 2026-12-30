@@ -17,9 +17,11 @@ import FormField from '@/components/FormField.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import BaseBoard from './BaseBoard.vue'
 import BaseCalendar from './BaseCalendar.vue'
+import BaseAutomationsDialog from './BaseAutomationsDialog.vue'
 import BaseCards from './BaseCards.vue'
 import BaseChart from './BaseChart.vue'
 import BaseExportDialog from './BaseExportDialog.vue'
+import BaseFormView from './BaseFormView.vue'
 import BaseImportDialog from './BaseImportDialog.vue'
 import BasePropertyDialog from './BasePropertyDialog.vue'
 import BaseRowPanel from './BaseRowPanel.vue'
@@ -192,6 +194,7 @@ const addSubItem = async (row: BaseRowView): Promise<void> => {
 
 // ── Lock, templates and tasks ────────────────────────────────────────────────
 const templatesOpen = ref(false)
+const automationsOpen = ref(false)
 const addedFromTemplate = (rowId: string): void => {
   templatesOpen.value = false
   if (state.findRow(rowId)) openRow.value = rowId
@@ -331,7 +334,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
       </nav>
 
       <p v-if="locked && canEditView" class="rounded-md border border-[var(--c-border)] bg-[var(--c-surface-muted)] px-3 py-2">{{ t('baseLockedNotice') }}</p>
-      <BaseToolbar :state="state" @add-property="propertyDialog = { property: null }" />
+      <BaseToolbar v-if="view.type !== 'form'" :state="state" @add-property="propertyDialog = { property: null }" />
       <div v-if="state.dirty.value" class="flex flex-wrap items-center gap-2 rounded-md bg-[var(--c-surface-muted)] px-3 py-1.5" role="status">
         <span class="mr-auto">{{ canKeepView ? t('baseUnsavedView') : t('baseUnsavedViewReader') }}</span>
         <button class="btn-ghost" type="button" @click="state.discardConfig()">{{ t('baseResetView') }}</button>
@@ -346,7 +349,8 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
       </div>
       <p v-if="state.error.value" class="text-red-700 dark:text-red-400" role="alert">{{ state.error.value }}</p>
 
-      <Skeleton v-if="!state.answer.value" :label="t('loading')" :lines="4" />
+      <BaseFormView v-if="view.type === 'form'" :key="view.id" :state="state" :editable="canEditSchema" />
+      <Skeleton v-else-if="!state.answer.value" :label="t('loading')" :lines="4" />
       <BaseBoard v-else-if="view.type === 'board'" :state="state" @open="openRow = $event.id" @row-menu="(row, anchor) => menu = { kind: 'row', row, anchor }" />
       <BaseCards
         v-else-if="view.type === 'list' || view.type === 'gallery'" :state="state" :layout="view.type" @open="openRow = $event.id" @row-menu="(row, anchor) => menu = { kind: 'row', row, anchor }"
@@ -361,6 +365,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
 
       <BaseRowPanel :state="state" :row-id="openRow" @close="openRow = null" />
       <BaseTemplatesDialog :open="templatesOpen" :state="state" @close="templatesOpen = false" @added="addedFromTemplate" />
+      <BaseAutomationsDialog :open="automationsOpen" :base="base" :references="state.references.value" @close="automationsOpen = false" />
       <BasePropertyDialog
         :open="Boolean(propertyDialog)" :base="base" :property="propertyDialog?.property ?? null" :references="state.references.value"
         @close="propertyDialog = null" @changed="(next) => { propertyDialog = null; void state.acceptBase(next) }" @stale="state.reload()"
@@ -375,6 +380,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
         <template v-if="canEditView">
           <button v-if="base.canEdit" class="menu-item" type="button" @click="openTransfer('import')">{{ t('baseImport') }}</button>
           <button class="menu-item" type="button" @click="closeMenu(); templatesOpen = true">{{ t('baseTemplates') }}</button>
+          <button v-if="base.canEdit" class="menu-item" type="button" @click="closeMenu(); automationsOpen = true">{{ t('baseAutomations') }}</button>
           <button v-if="!locked && missingRoles.length" class="menu-item" type="button" @click="setUpTasks">{{ t('baseSetUpTasks') }}</button>
           <button v-if="embedded" class="menu-item" type="button" @click="renameView(view!)">{{ t('baseRenameView') }}</button>
           <button v-if="!locked" class="menu-item" type="button" @click="renameBase">{{ t('baseRename') }}</button>

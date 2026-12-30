@@ -46,13 +46,14 @@ import {
 import { createBaseApp, type JwtVerifier } from './base.ts'
 import { wasLiftedAt } from '../repositories/page-restrictions.ts'
 import { pageSnapshot } from './representations.ts'
-import { sharedPageWrite, type PageChangedAction, type PageWriteEffectsInput, type SharedPageWrite } from './page-write.ts'
+import { runPageWrite, sharedPageWrite, type PageChangedAction, type PageWriteEffectsInput, type SharedPageWrite } from './page-write.ts'
 import { createPageCommands } from './page-commands.ts'
 import { announceReviewReminder } from './review-events.ts'
 import { unrefTimer } from '../utils/timers.ts'
 import { createAdminRoutes } from './routes/admin.ts'
 import { createAssetRoutes } from './routes/assets.ts'
 import { createAuthRoutes } from './routes/auth.ts'
+import { type BaseFlowRoutesContext, createBaseFlowRoutes } from './routes/base-flows.ts'
 import { type BaseRoutesContext, createBaseRoutes } from './routes/bases.ts'
 import { createExportImportRoutes } from './routes/export-import.ts'
 import { createGitRoutes } from './routes/git.ts'
@@ -114,6 +115,8 @@ const COMMENT_RATE_LIMIT_ATTEMPTS = 10
 const SHARE_RATE_LIMITS = { read: 600, write: 30 } as const
 /** Each can keep the server busy for seconds. The web app asks again after changes, so queries come often. */
 const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240, button: 120 } as const
+/** `read` and `submit` are per visitor and form, `total` is what one form takes from everyone together. */
+const FORM_RATE_LIMITS = { read: 60, submit: 5, total: 30 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
 const REALTIME_TICKET_TTL_MS = 30_000
 const API_KEY_ACTOR = /^api-key:(.+)$/
@@ -180,6 +183,12 @@ export const createApp = ({
       maxResponseBytes: env.webhooks.maxResponseBytes,
       maxErrorBytes: env.webhooks.maxErrorBytes,
     },
+    formSecret: env.jwtSecret,
+    automationRetry: { maxAttempts: env.webhooks.maxAttempts, backoffMs: env.webhooks.backoffMs },
+    // Both are defined further down, and only used once rows are written.
+    onAutomationPage: (page, principal, baseId) => runPageWrite(pageWriteEffects, {
+      action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'automation', base: baseId }, automationType: 'page.created',
+    }),
     onBaseChange: ({ action, actorId, baseId, home, row, related = [], data }) => {
       const isPersonal = [home, row?.path, data?.page].some((path) => typeof path === 'string' && isPersonalPath(path))
       if (!isPersonal) audit(logger, action, { userId: actorId, path: row?.path ?? home, baseId, ...(row ? { rowId: row.id } : {}), ...data })
@@ -221,6 +230,11 @@ export const createApp = ({
     import: createAppRateLimiter(BASE_RATE_LIMITS.import),
     button: createAppRateLimiter(BASE_RATE_LIMITS.button),
   }
+  const formLimiters = {
+    read: createAppRateLimiter(FORM_RATE_LIMITS.read),
+    submit: createAppRateLimiter(FORM_RATE_LIMITS.submit),
+    total: createAppRateLimiter(FORM_RATE_LIMITS.total),
+  }
   const webIndex = join(env.webDistDir, 'index.html')
   const hasWebDist = existsSync(webIndex)
   const requestStartedAt = new WeakMap<Request, number>()
@@ -235,7 +249,11 @@ export const createApp = ({
   ): void => {
     const startedAt = requestStartedAt.get(request) ?? Date.now()
     const url = new URL(request.url)
-    const safePath = withoutPersonalPaths(url.pathname.replace(/^\/api\/shared\/[^/]+/, '/api/shared/[redacted]'))
+    // The addresses of public links and forms are secrets.
+    const safePath = withoutPersonalPaths(url.pathname
+      .replace(/^\/api\/shared\/[^/]+/, '/api/shared/[redacted]')
+      .replace(/^\/api\/forms\/[^/]+/, '/api/forms/[redacted]')
+      .replace(/^((?:\/ui)?\/_form\/)[^/]+/, '$1[redacted]'))
     requestLog(logger, {
       method: request.method,
       path: safePath,
@@ -429,6 +447,13 @@ export const createApp = ({
   const enforceBaseLimit: BaseRoutesContext['enforceBaseLimit'] = (kind, request, server, principal) =>
     enforceRateLimit(baseLimiters[kind], request, server, `base:${kind}`, principal, 'Too many requests to this Base; try again later')
 
+  const enforceFormLimit: BaseFlowRoutesContext['enforceFormLimit'] = (kind, token, request, server, principal) => {
+    const message = 'Too many requests to this form; try again later'
+    enforceRateLimit(formLimiters[kind], request, server, `form:${kind}:${token}`, principal, message)
+    // Counted after the visitor's own limit, so that one visitor cannot use up what the form takes.
+    if (kind === 'submit' && !formLimiters.total.check(`form:total:${token}`)) throw new HttpError(rateLimitError(message))
+  }
+
   const privateAnonymousReadPaths = new Set([
     '/api/pages',
     '/api/page',
@@ -487,6 +512,14 @@ export const createApp = ({
     })
   }, 60_000)
   unrefTimer(webhookRetryTimer)
+
+  // Runs are started as soon as they are noted; this takes up those that are to be tried again.
+  const automationTimer = setInterval(() => {
+    void services.baseAutomations.processDue().catch((error) => {
+      logger.warn({ type: 'bases', action: 'automation_retry_failed', error: error instanceof Error ? error.message : String(error) })
+    })
+  }, 60_000)
+  unrefTimer(automationTimer)
 
   const reviewReminderTimer = setInterval(() => {
     void services.reviewReminders
@@ -745,6 +778,12 @@ export const createApp = ({
       enforceCommentLimit,
     }))
     .use(createBaseRoutes({ logger, pageWriteEffects, enforceBaseLimit }))
+    .use(createBaseFlowRoutes({
+      pageWriteEffects,
+      enforceFormLimit,
+      trustedOrigins: [new URL(env.auth.publicOrigin).origin, ...env.cors.origins ?? []],
+      trustProxyHeaders: env.trustProxyHeaders,
+    }))
     .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
     .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))
