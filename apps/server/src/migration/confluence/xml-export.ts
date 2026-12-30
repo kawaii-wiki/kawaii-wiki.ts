@@ -8,7 +8,7 @@
  */
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
-import { type Comment, type ContentNode, type ContentType, lookup, type Space } from './model.ts'
+import { type Comment, type ContentNode, type ContentType, lookup, type Restriction, type Space } from './model.ts'
 import { type ExportObject, readObjects } from './xml-objects.ts'
 
 const DESCRIPTOR = 'exportDescriptor.properties'
@@ -34,22 +34,48 @@ export interface ExportAttachment {
   readonly createdAt?: string
 }
 
+/** A comment, and where its text is. */
+export type ExportComment = Omit<Comment, 'body'> & { readonly bodyId?: string }
+
+export interface ExportVersion {
+  readonly version: number
+  readonly title: string
+  readonly bodyId?: string
+  readonly authorId?: string
+  readonly createdAt?: string
+}
+
 export interface ExportPage {
   readonly node: ContentNode
   readonly bodyId?: string
   readonly authorId?: string
+  readonly editorId?: string
   readonly createdAt?: string
   readonly updatedAt?: string
   readonly version: number
+  /** Earlier versions that the export holds, oldest first. */
+  readonly history: readonly ExportVersion[]
+  readonly restriction?: Restriction
   readonly labels: readonly string[]
-  readonly comments: readonly Comment[]
+  readonly comments: readonly ExportComment[]
   readonly attachments: readonly ExportAttachment[]
+}
+
+/** Who may see a space, as far as the export says. */
+export interface ExportReaders {
+  readonly spaceKey: string
+  readonly groups: readonly string[]
+  readonly users: number
+  readonly anonymous: boolean
 }
 
 export interface ExportIndex {
   readonly spaces: readonly Space[]
   readonly pages: ReadonlyMap<string, ExportPage>
   userName(key: string): string | undefined
+  isDeactivated(key: string): boolean
+  readonly readers: readonly ExportReaders[]
+  readonly templates: number
   readonly drafts: number
   readonly trashed: number
   /** Objects of apps, such as inline tasks and reactions. */
@@ -88,6 +114,9 @@ const numberOf = (object: ExportObject, name: string): number | undefined => {
 const isHistory = (object: ExportObject): boolean =>
   object.references.has('originalVersion') || valueOf(object, 'originalVersionId') !== undefined
 
+/** Not a draft, and not deleted. */
+const isPublished = (object: ExportObject): boolean => (valueOf(object, 'contentStatus') ?? 'current') === 'current'
+
 interface RawPage {
   readonly id: string
   readonly object: ExportObject
@@ -100,6 +129,8 @@ interface RawComment {
   readonly parentId?: string
   readonly authorId?: string
   readonly createdAt?: string
+  readonly updatedAt?: string
+  readonly bodyId?: string
   readonly properties: readonly string[]
 }
 
@@ -116,10 +147,23 @@ interface Collected {
   readonly labellings: Array<readonly [contentId: string, labelId: string]>
   readonly restricted: Set<string>
   readonly restrictionSets: Set<string>
+  /** Page of each set of view restrictions, and the permissions in it. */
+  readonly setOwners: Map<string, string>
+  readonly setEntries: Map<string, readonly string[]>
+  readonly permissions: Map<string, { readonly user?: string; readonly group?: string; readonly set?: string }>
+  readonly spaceReaders: Array<{ readonly spaceId: string; readonly user?: string; readonly group?: string }>
   readonly users: Map<string, string>
   readonly displayNames: Map<string, string>
+  readonly inactive: Set<string>
   readonly versions: Map<string, number>
+  /** Earlier versions by the id of the current page, each with the id of its own object. */
+  readonly history: Map<string, Array<ExportVersion & { readonly id: string }>>
+  /** The text of an object that names no page with it, such as a comment or an earlier version. */
+  readonly bodyOwners: Map<string, string>
   appObjects: number
+  templates: number
+  /** Drafts that stand beside the earlier versions of a page. */
+  drafts: number
 }
 
 const PAGE_CLASSES: Readonly<Record<string, ContentType>> = {
@@ -131,8 +175,26 @@ const collect = (into: Collected, object: ExportObject): void => {
   const type = lookup(PAGE_CLASSES, object.class)
   if (type) {
     if (isHistory(object)) {
+      // The unpublished draft of a page stands there too, with the number of one of its versions.
+      if (!isPublished(object)) {
+        if (valueOf(object, 'contentStatus') === 'draft') into.drafts += 1
+        return
+      }
       const original = idOf(object, 'originalVersion') ?? valueOf(object, 'originalVersionId')!
       into.versions.set(original, (into.versions.get(original) ?? 0) + 1)
+      const version = numberOf(object, 'version')
+      if (version === undefined) return
+      const list = into.history.get(original)
+      const earlier = {
+        id,
+        version,
+        title: valueOf(object, 'title') ?? '',
+        bodyId: object.collections.get('bodyContents')?.[0],
+        authorId: idOf(object, 'lastModifier') ?? idOf(object, 'creator'),
+        createdAt: valueOf(object, 'lastModificationDate'),
+      }
+      if (list) list.push(earlier)
+      else into.history.set(original, [earlier])
       return
     }
     into.pages.push({ id, object, type: valueOf(object, 'isFolder') === 'true' ? 'folder' : valueOf(object, 'isEmbed') === 'true' ? 'embed' : type })
@@ -144,15 +206,17 @@ const collect = (into: Collected, object: ExportObject): void => {
     case 'BodyContent': {
       const page = object.references.get('content')
       if (page && lookup(PAGE_CLASSES, page.class)) into.bodyPages.set(id, page.id)
+      if (page) into.bodyOwners.set(page.id, id)
       into.bodyTypes.set(id, valueOf(object, 'bodyType') ?? '2')
       break
     }
     case 'Comment': {
       const pageId = idOf(object, 'containerContent') ?? idOf(object, 'content')
-      if (!pageId || isHistory(object)) break
+      if (!pageId || isHistory(object) || !isPublished(object)) break
       into.comments.push({
         id, pageId, parentId: idOf(object, 'parent'), authorId: idOf(object, 'creator'),
-        createdAt: valueOf(object, 'creationDate'), properties: object.collections.get('contentProperties') ?? [],
+        createdAt: valueOf(object, 'creationDate'), updatedAt: valueOf(object, 'lastModificationDate'),
+        bodyId: object.collections.get('bodyContents')?.[0], properties: object.collections.get('contentProperties') ?? [],
       })
       break
     }
@@ -177,14 +241,30 @@ const collect = (into: Collected, object: ExportObject): void => {
       if (valueOf(object, 'type') !== 'View') break
       into.restrictionSets.add(id)
       const owner = idOf(object, 'owningContent')
-      if (owner) into.restricted.add(owner)
+      if (owner) {
+        into.restricted.add(owner)
+        into.setOwners.set(id, owner)
+      }
+      into.setEntries.set(id, object.collections.get('contentPermissions') ?? [])
       break
     }
+    case 'ContentPermission':
+      into.permissions.set(id, { user: idOf(object, 'userSubject'), group: valueOf(object, 'groupName'), set: idOf(object, 'owningSet') })
+      break
+    case 'SpacePermission': {
+      const spaceId = idOf(object, 'space')
+      if (spaceId && valueOf(object, 'type') === 'VIEWSPACE') {
+        into.spaceReaders.push({ spaceId, user: idOf(object, 'userSubject'), group: valueOf(object, 'group') })
+      }
+      break
+    }
+    case 'PageTemplate': into.templates += 1; break
     case 'ConfluenceUserImpl': into.users.set(id, valueOf(object, 'name') ?? ''); break
     case 'InternalUser': {
       const name = valueOf(object, 'lowerName') ?? valueOf(object, 'name')
       const shown = valueOf(object, 'displayName')
       if (name && shown) into.displayNames.set(name.toLowerCase(), shown)
+      if (name && ['false', 'F', '0'].includes(valueOf(object, 'active') ?? '')) into.inactive.add(name.toLowerCase())
       break
     }
     case 'CustomContentEntityObject': into.appObjects += 1; break
@@ -195,8 +275,9 @@ const collect = (into: Collected, object: ExportObject): void => {
 export const readExportIndex = async (archive: MigrationArchive, signal: AbortSignal, maxItems: number): Promise<ExportIndex> => {
   const into: Collected = {
     spaces: [], pages: [], comments: [], attachments: [], bodyPages: new Map(), bodyTypes: new Map(), properties: new Map(),
-    labels: new Map(), labellings: [], restricted: new Set(), restrictionSets: new Set(), users: new Map(),
-    displayNames: new Map(), versions: new Map(), appObjects: 0,
+    labels: new Map(), labellings: [], restricted: new Set(), restrictionSets: new Set(), setOwners: new Map(),
+    setEntries: new Map(), permissions: new Map(), spaceReaders: [], users: new Map(), displayNames: new Map(),
+    inactive: new Set(), versions: new Map(), history: new Map(), bodyOwners: new Map(), appObjects: 0, templates: 0, drafts: 0,
   }
   for await (const object of readObjects(archive.stream(ENTITIES), signal)) {
     collect(into, object)
@@ -224,7 +305,7 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     if (list) list.push(name)
     else labels.set(contentId, [name])
   }
-  const comments = new Map<string, Comment[]>()
+  const comments = new Map<string, ExportComment[]>()
   for (const comment of into.comments) {
     const properties = new Map(comment.properties.flatMap((id) => {
       const property = into.properties.get(id)
@@ -237,6 +318,8 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
       parentId: comment.parentId,
       authorId: comment.authorId,
       createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+      bodyId: comment.bodyId ?? into.bodyOwners.get(comment.id),
       resolved: properties.get('status') === 'resolved',
       markerRef: properties.get('inline-marker-ref'),
       originalSelection: properties.get('inline-original-selection'),
@@ -267,7 +350,37 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     attachments.set(pageId, list)
   }
 
-  let drafts = 0
+  /** As people read it: names of groups, and the names of people where the export has them. */
+  const nameOf = (key: string): string | undefined => {
+    const name = into.users.get(key)
+    if (name === undefined) return undefined
+    // Exports of Cloud name people by their mail address, which does not belong into pages.
+    return into.displayNames.get(name.toLowerCase()) ?? (name && name !== key && !name.includes('@') ? name : undefined)
+  }
+  const restrictionOf = new Map<string, { users: Set<string>; groups: Set<string> }>()
+  const allow = (setId: string, permissionId: string): void => {
+    const page = into.setOwners.get(setId)
+    const permission = into.permissions.get(permissionId)
+    if (!page || !permission) return
+    const known = restrictionOf.get(page) ?? { users: new Set(), groups: new Set() }
+    if (permission.user) known.users.add(nameOf(permission.user) ?? permission.user)
+    if (permission.group) known.groups.add(permission.group)
+    restrictionOf.set(page, known)
+  }
+  for (const [setId, entries] of into.setEntries) for (const entry of entries) allow(setId, entry)
+  for (const [id, { set }] of into.permissions) if (set) allow(set, id)
+
+  const readers = into.spaces.map((space, index): ExportReaders => {
+    const found = into.spaceReaders.filter(({ spaceId }) => spaceId === space.id)
+    return {
+      spaceKey: spaces[index]!.key,
+      groups: [...new Set(found.flatMap(({ group }) => group ?? []))].sort(),
+      users: new Set(found.flatMap(({ user }) => user ?? [])).size,
+      anonymous: found.some(({ user, group }) => !user && !group),
+    }
+  }).filter(({ groups, users, anonymous }) => groups.length > 0 || users > 0 || anonymous)
+
+  let { drafts } = into
   let trashed = 0
   const pages = new Map<string, ExportPage>()
   for (const { id, object, type } of into.pages) {
@@ -294,9 +407,17 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
       },
       bodyId: bodies.get(id),
       authorId: idOf(object, 'creator'),
+      editorId: idOf(object, 'lastModifier'),
       createdAt,
       updatedAt: valueOf(object, 'lastModificationDate'),
       version: numberOf(object, 'version') ?? (into.versions.get(id) ?? 0) + 1,
+      // A text may stand before or after the version that it belongs to.
+      history: (into.history.get(id) ?? [])
+        .map(({ id: earlier, bodyId, ...version }) => ({ ...version, bodyId: bodyId ?? into.bodyOwners.get(earlier) }))
+        .sort((a, b) => a.version - b.version),
+      ...(restrictionOf.has(id)
+        ? { restriction: { users: [...restrictionOf.get(id)!.users].sort(), groups: [...restrictionOf.get(id)!.groups].sort() } }
+        : {}),
       labels: labels.get(id) ?? [],
       comments: comments.get(id) ?? [],
       attachments: attachments.get(id) ?? [],
@@ -306,14 +427,12 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
   return {
     spaces,
     pages,
+    readers,
+    templates: into.templates,
     drafts,
     trashed,
     appObjects: into.appObjects,
-    userName(key) {
-      const name = into.users.get(key)
-      if (name === undefined) return undefined
-      // Exports of Cloud name people by their mail address, which does not belong into pages.
-      return into.displayNames.get(name.toLowerCase()) ?? (name && name !== key && !name.includes('@') ? name : undefined)
-    },
+    userName: nameOf,
+    isDeactivated: (key) => into.inactive.has((into.users.get(key) ?? '').toLowerCase()),
   }
 }

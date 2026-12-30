@@ -58,6 +58,14 @@ const download = ({ filename, parts }: MigrationReport, type: keyof typeof REPOR
 export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) => (app: BaseApp) =>
   app
     .get('/api/admin/migration-sources', async () => ({ sources: migrations.adapters(), imported: await migrations.imported() }))
+    .get('/api/admin/migration-identities', ({ query }) =>
+      migrations.identities({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
+      query: t.Object({ limit: limitSchema, offset: offsetSchema }),
+    })
+    .put('/api/admin/migration-identities/:id', async ({ params, body, principal }) =>
+      unwrap(await migrations.mapIdentity(params.id, body.userId, administrator(principal))), {
+      body: t.Object({ userId: t.Union([t.String({ minLength: 1, maxLength: 200 }), t.Null()]) }),
+    })
     .get('/api/admin/migrations', ({ query }) =>
       migrations.list({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
       query: t.Object({ limit: limitSchema, offset: offsetSchema }),
@@ -71,6 +79,7 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
           pathPrefix: t.Optional(t.String({ maxLength: 500 })),
           conflicts: t.Optional(t.Union([t.Literal('keep'), t.Literal('replace')])),
           defaultStatus: t.Optional(pageStatusSchema),
+          restrictedSpace: t.Optional(t.String({ maxLength: 200 })),
         })),
         continues: t.Optional(t.String({ maxLength: 100 })),
         options: t.Optional(t.Record(t.String(), t.Union([t.String(), t.Boolean()]))),

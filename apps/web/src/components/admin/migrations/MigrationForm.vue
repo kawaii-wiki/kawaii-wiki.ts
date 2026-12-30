@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { Api, ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type Page } from '@/lib/api'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Api, ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type Page, type SpaceView } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
@@ -19,6 +19,16 @@ const form = reactive({
   pathPrefix: '',
   conflicts: 'keep' as 'keep' | 'replace',
   defaultStatus: 'draft' as Page['status'],
+  restrictedSpace: '',
+})
+/** Spaces for members only. The server says whether only administrators are in one. */
+const privateSpaces = ref<SpaceView[]>([])
+onMounted(async () => {
+  try {
+    privateSpaces.value = (await Api.spaces()).filter(({ type, access, state }) => type === 'team' && access === 'members' && state === 'active')
+  } catch (e) {
+    failure.value = { message: friendlyError(e) }
+  }
 })
 const values = ref<Record<string, string | boolean>>({})
 const saving = ref(false)
@@ -28,7 +38,9 @@ const source = computed(() => props.sources.find(({ id }) => id === form.adapter
 /** Only for an archive. What is behind a connection is known by its address. */
 const earlier = computed(() => (source.value?.input === 'archive' ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
-const hasOwnField = computed(() => ['pathPrefix', ...(earlier.value.length ? ['continues'] : []), ...(source.value?.fields.map(({ name }) => name) ?? [])].includes(failure.value?.field ?? ''))
+/** Only what comes from Confluence says who may see it. */
+const hasRestrictions = computed(() => form.adapter.startsWith('confluence-'))
+const hasOwnField = computed(() => ['pathPrefix', ...(hasRestrictions.value ? ['restrictedSpace'] : []), ...(earlier.value.length ? ['continues'] : []), ...(source.value?.fields.map(({ name }) => name) ?? [])].includes(failure.value?.field ?? ''))
 
 watch(source, (next) => {
   values.value = Object.fromEntries((next?.fields ?? []).map(({ name, kind, choices }) => [name, kind === 'flag' ? false : choices?.[0] ?? '']))
@@ -49,11 +61,11 @@ async function create(): Promise<void> {
   saving.value = true
   failure.value = null
   try {
-    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus } = form
+    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace } = form
     const job = await Api.adminCreateMigration({
       adapter,
       name: name || migrationSourceLabel(adapter),
-      target: { pathPrefix, conflicts, defaultStatus },
+      target: { pathPrefix, conflicts, defaultStatus, ...(hasRestrictions.value && restrictedSpace ? { restrictedSpace } : {}) },
       ...(continues ? { continues } : {}),
       options: entered(false),
       secrets: entered(true) as Record<string, string>,
@@ -80,7 +92,7 @@ async function create(): Promise<void> {
         </FormField>
         <template v-for="field in source?.fields" :key="`${form.adapter}:${field.name}`">
           <label v-if="field.kind === 'flag'" class="flex items-start gap-2 text-sm">
-            <input v-model="values[field.name]" class="mt-1" type="checkbox" />
+            <input v-model="values[field.name]" class="mt-1 shrink-0" type="checkbox" />
             <span>{{ migrationFieldLabel(form.adapter, field.name) }}</span>
           </label>
           <FormField
@@ -117,6 +129,18 @@ async function create(): Promise<void> {
         </FormField>
         <FormField :label="t('migrationFolder')" for-id="migration-folder" :hint="t('migrationFolderHint')" :error="errorFor('pathPrefix')">
           <input id="migration-folder" v-model.trim="form.pathPrefix" class="input" maxlength="200" />
+        </FormField>
+        <FormField
+          v-if="hasRestrictions"
+          :label="t('migrationRestrictedSpace')"
+          for-id="migration-restricted-space"
+          :hint="t('migrationRestrictedSpaceHint')"
+          :error="errorFor('restrictedSpace')"
+        >
+          <select id="migration-restricted-space" v-model="form.restrictedSpace" class="input">
+            <option value="">{{ t('migrationRestrictedSpaceNone') }}</option>
+            <option v-for="space in privateSpaces" :key="space.key" :value="space.key">{{ space.name }} ({{ space.key }})</option>
+          </select>
         </FormField>
         <FormField :label="t('migrationConflicts')" for-id="migration-conflicts" :hint="t('migrationConflictsHint')">
           <select id="migration-conflicts" v-model="form.conflicts" class="input">

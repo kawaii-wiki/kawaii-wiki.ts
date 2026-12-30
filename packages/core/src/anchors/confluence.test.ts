@@ -57,3 +57,23 @@ describe('inline comments of Confluence', () => {
     expect(confluenceCommentAnchors('<p>broken <ac:inline-comment-marker ac:ref="x">text', blocks).size).toBe(1)
   })
 })
+
+describe('a storage format that is made to be slow', () => {
+  const quickly = (storage: string): number => {
+    const started = performance.now()
+    readInlineCommentMarkers(storage)
+    return performance.now() - started
+  }
+
+  test('thousands of markers in one long paragraph are read in one pass', () => {
+    const marks = Array.from({ length: 2_000 }, (_, at) => `<ac:inline-comment-marker ac:ref="r${at}">x</ac:inline-comment-marker>`).join('')
+    const storage = `<p>${'word '.repeat(100_000)}${marks}</p>`
+    expect(quickly(storage)).toBeLessThan(5_000)
+    expect(readInlineCommentMarkers(storage).at(-1)!.anchor).toMatchObject({ exact: 'x' })
+  })
+
+  test('openings that nobody ends, and ends without a beginning, are read in one pass', () => {
+    for (const piece of ['<!--', '<![CDATA[', '<p x="', '<a ']) expect(quickly(piece.repeat(50_000))).toBeLessThan(5_000)
+    expect(quickly('<x>'.repeat(30_000) + '</y>'.repeat(30_000))).toBeLessThan(5_000)
+  })
+})

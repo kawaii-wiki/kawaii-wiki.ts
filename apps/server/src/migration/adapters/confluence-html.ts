@@ -9,7 +9,7 @@ import { ok } from '@kawaii-wiki/core'
 import type { ArchiveAdapter, ArchiveContext, MigrationBatch, MigrationInventory, MigrationItem } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
-import { contentItems, uniqueAttachments, unreadableItem, type EmitSettings } from '../confluence/emit.ts'
+import { contentItems, namedAttachments, unreadableItem, type EmitSettings } from '../confluence/emit.ts'
 import { exportedFile } from '../confluence/export-html.ts'
 import type { Attachment, ContentNode, PageData, Space } from '../confluence/model.ts'
 import { capabilities, countFinding, countNodes, inventory, parseJiraUrl } from '../confluence/shared.ts'
@@ -18,6 +18,8 @@ import { childOf, elementsOf, find, hasClass, isElement, parseXml, textOf, type 
 
 interface Options {
   readonly jiraUrl?: string
+  /** The administrator says that nothing in the export is restricted. */
+  readonly allPagesOpen: boolean
 }
 
 type Context = ArchiveContext<Options>
@@ -30,6 +32,8 @@ interface PageFile {
   readonly node: ContentNode
   readonly author?: string
   readonly editor?: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
   readonly comments: number
   readonly attachments: readonly Attachment[]
   /** Why the page cannot be read. */
@@ -141,6 +145,21 @@ const commentCount = (root: XmlElement): number => {
   return count
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * The day on the line below the title, such as “Created by Aoi, last modified on
+ * Dec 02, 2026”. Only the English form of it is read. The time of day is not
+ * there; noon keeps the day in most time zones.
+ */
+const datesOf = (line: string): { createdAt?: string; updatedAt?: string } => {
+  const found = /\bon (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}), (\d{4})/.exec(line)
+  if (!found) return {}
+  const month = String(MONTHS.indexOf(found[1]!) + 1).padStart(2, '0')
+  const date = `${found[3]}-${month}-${found[2]!.padStart(2, '0')}T12:00:00Z`
+  return line.slice(0, found.index).includes('last modified') ? { updatedAt: date } : { createdAt: date }
+}
+
 const roots = (names: readonly string[]): string[] => {
   const found = names.filter((name) => INDEX.test(name))
   const depth = Math.min(...found.map((name) => name.split('/').length))
@@ -243,7 +262,7 @@ const readExport = async (context: Context): Promise<Export> => {
         if (!known.has(path)) known.set(path, { path, title: names_.get(path) ?? path.split('/').at(-1)! })
       }
       own.delete(id)
-      const attachments = uniqueAttachments([...known.values()].map((file) => ({
+      const attachments = namedAttachments([...known.values()].map((file) => ({
         pageId: id,
         title: file.title || file.path.split('/').at(-1)!,
         mediaType: file.mediaType,
@@ -261,7 +280,9 @@ const readExport = async (context: Context): Promise<Export> => {
         name,
         node,
         author: person('author') || undefined,
-        editor: person('editor') || undefined,
+        // Without a name beside "last modified" the export does not say who wrote the text as it is now.
+        editor: person('editor') || (words(metadata).includes('modified') ? undefined : person('author') || undefined),
+        ...datesOf(words(metadata)),
         comments: page ? commentCount(page.root) : 0,
         attachments,
         problem,
@@ -277,24 +298,31 @@ const readExport = async (context: Context): Promise<Export> => {
 
 const preflight = async (context: Context): Promise<MigrationInventory> => {
   const source = await readExport(context)
-  const { pages, unsupported, restricted } = countNodes(source.tree)
+  const { allPagesOpen } = context.options
+  const { pages, standIns } = countNodes(source.tree)
   const attachments = [...source.pages.values()].flatMap((page) => page.attachments)
   const comments = [...source.pages.values()].reduce((sum, page) => sum + page.comments, 0)
-  const missing = [...source.pages.values()].flatMap((page) => page.attachments)
-    .filter((file) => file.size === undefined).length
+  const missing = attachments.filter((file) => file.size === undefined).length
   return inventory(
-    { pages, assets: attachments.length, unsupported, bytes: attachments.reduce((sum, file) => sum + (file.size ?? 0), 0) },
+    { pages, standIns, assets: attachments.length, bytes: attachments.reduce((sum, file) => sum + (file.size ?? 0), 0) },
     context.limits,
     [
       {
         severity: 'warning', code: 'html-export-limits',
-        message: 'An HTML export holds what the person who made it could see. It does not say who else could see it, and has no version history or labels. Exports of Confluence Cloud also leave out comments and blog posts.',
+        message: 'An HTML export holds what the person who made it could see. It has no labels, and says only on which day a page was written or changed. Exports of Confluence Cloud also leave out comments and blog posts.',
       },
-      ...countFinding('warning', 'comments-skipped', 'Comments are counted in the report and not imported.', comments),
+      {
+        severity: 'warning', code: allPagesOpen ? 'restrictions-assumed-open' : 'restrictions-unavailable',
+        message: allPagesOpen
+          ? 'An HTML export does not say who may see its pages. You confirmed that everyone who can read where they go may read all of them.'
+          : 'An HTML export does not say who may see its pages, so every page counts as restricted.',
+      },
+      { severity: 'warning', code: 'history-unavailable', message: 'An HTML export has no version history: only the pages as they were exported are imported.' },
+      ...countFinding('warning', 'comments-unavailable', 'Comments of an HTML export are counted in the report and not imported.', comments),
       ...countFinding('warning', 'files-missing', 'Some files are listed in the export but their content is not in it.', missing),
       ...countFinding('warning', 'files-orphaned', 'Some files belong to pages that the export does not contain.', source.orphans),
     ],
-    restricted,
+    allPagesOpen ? 0 : pages,
     { sourceVersion: 'Confluence HTML export' },
   )
 }
@@ -303,6 +331,7 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   const source = await readExport(context)
   const settings: EmitSettings = {
     tree: source.tree, limits: context.limits, jiraUrl: context.options.jiraUrl, file: (path) => source.files.get(path),
+    restrictAll: !context.options.allPagesOpen,
   }
   const done = Number(cursor || 0)
   let position = 0
@@ -317,7 +346,9 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     const data: PageData = {
       body: page && content ? { format: 'html', page, content } : null,
       author: file.author,
-      updatedAt: undefined,
+      editor: file.editor,
+      createdAt: file.createdAt,
+      updatedAt: file.updatedAt,
       commentCount: file.comments,
       attachments: file.attachments,
     }
@@ -327,7 +358,7 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
         problem = new MigrationSourceError('page-content', 'The file of the page does not have the content that Confluence writes.')
       }
       if (!problem) return items
-      return [unreadableItem(file.node, problem.code, problem.message), ...items.slice(1)]
+      return [unreadableItem(file.node, problem.code, problem.message, settings.restrictAll), ...items.slice(1)]
     }
     yield { items: build, size: page?.source.length ?? 0, cursor: String(position) }
   }
@@ -339,15 +370,15 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
 
 export const confluenceHtmlAdapter: ArchiveAdapter<Options> = {
   id: 'confluence-html',
-  version: 1,
+  version: 2,
   input: 'archive',
-  fields: [{ name: 'jiraUrl', kind: 'url' }],
+  fields: [{ name: 'jiraUrl', kind: 'url' }, { name: 'allPagesOpen', kind: 'flag' }],
   capabilities: capabilities({
     text: 'partial', labels: 'none', blogs: 'partial', restrictions: 'none', details: 'partial', 'comment-count': 'partial',
   }),
   parseOptions: (values) => {
     const jiraUrl = parseJiraUrl(values.jiraUrl)
-    return jiraUrl.ok ? ok({ jiraUrl: jiraUrl.value }) : jiraUrl
+    return jiraUrl.ok ? ok({ jiraUrl: jiraUrl.value, allPagesOpen: values.allPagesOpen === true }) : jiraUrl
   },
   preflight,
   read,

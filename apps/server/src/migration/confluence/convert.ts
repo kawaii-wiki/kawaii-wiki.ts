@@ -7,6 +7,7 @@ import { contentWithTocFrontmatter } from '@kawaii-wiki/core'
 import type { MigrationIssue } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { readAdf } from './adf.ts'
+import { commentText } from './comment-text.ts'
 import { createNotes, type Context, type PageEnvironment } from './context.ts'
 import { readExportHtml } from './export-html.ts'
 import { type Node, toBlocks } from './ir.ts'
@@ -14,7 +15,7 @@ import { type Simplification, writeMarkdown } from './markdown.ts'
 import { readStorage } from './storage.ts'
 import type { ParsedXml, XmlElement } from './xml.ts'
 
-export const CONVERTER_VERSION = 2
+export const CONVERTER_VERSION = 3
 
 export type PageBody =
   | { readonly format: 'storage'; readonly value: string }
@@ -59,5 +60,20 @@ export const convertBody = (body: PageBody, environment: PageEnvironment, maxByt
     issues,
     mentions,
     inlineComments,
+  }
+}
+
+/** The longest text of a comment that is read. A comment of this wiki holds far less. */
+export const MAX_COMMENT_SOURCE = 200_000
+
+/** The text of a comment, or null when it cannot be read. */
+export const convertComment = (body: PageBody, environment: PageEnvironment): string | null => {
+  if (body.format !== 'html' && body.value.length > MAX_COMMENT_SOURCE) return null
+  try {
+    const { notes } = createNotes(environment.pageId)
+    return commentText(toBlocks(read(body, { ...environment, notes })))
+  } catch (error) {
+    if (!(error instanceof MigrationSourceError)) throw error
+    return null
   }
 }

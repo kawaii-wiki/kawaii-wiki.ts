@@ -54,10 +54,11 @@ describe('a job from a Confluence source', () => {
   test('brings pages with their links and files, and holds back what is restricted', async () => {
     const server = await setup()
     const id = await cloudJob(server)
-    expect(await run(server, id, 'check')).toMatchObject({ status: 'waiting', inventory: { pages: 6, assets: 1, unsupported: 1 } })
+    expect(await run(server, id, 'check')).toMatchObject({ status: 'waiting', inventory: { pages: 7, assets: 1, unsupported: 0 } })
     await run(server, id, 'prepare')
     const done = await run(server, id, 'apply')
-    expect(done).toMatchObject({ status: 'done', summary: { pages: { created: 4 }, assets: { created: 1 } } })
+    expect(done).toMatchObject({ status: 'done', summary: { pages: { created: 5 }, assets: { created: 1 } } })
+    expect(await contentOf(server, 'docs/board')).toContain('This was a whiteboard in Confluence.')
 
     expect(await contentOf(server, 'docs')).toBe('Welcome. See [Guide](/docs/guide).')
     expect(await contentOf(server, 'docs/guide')).toMatch(/^Back \[Home\]\(\/docs\), ask @Aoi\.\n\n!\[diagram\.png\]\(\/[^)]+\)$/)

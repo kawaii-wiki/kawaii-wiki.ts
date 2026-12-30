@@ -70,6 +70,11 @@ not for everybody.
   belongs to the space that its own folder in the archive names, and otherwise to
   the space of the page that uses it, once that page is written.
 - **Archived and deleted spaces:** nothing is written there. The preview says so.
+- **A space for restricted content** (`target.restrictedSpace`, for sources that
+  say who may see what): a team space for members only, where every member is an
+  administrator. What only some people may see in the source is imported there,
+  with the folder of the import below it, instead of being held back. See
+  [Confluence](CONFLUENCE.md#restricted-content).
 - **Personal spaces:** no import goes there, not even into your own, because every
   administrator can read a job with the text of its pages. A page that somebody
   moved into their personal space after an import counts as gone: a newer version
@@ -122,12 +127,13 @@ A rollback takes back what the job brought, and nothing else.
 | Created a page | Deletes it for good |
 | Updated a page | Restores what it was before, as a new revision |
 | Added a file | Moves it to the trash of the files |
+| Added earlier versions and comments | Removes them; a version that a review is about, and a comment that someone edited or answered, stay |
 
 It leaves these alone and names them in the report:
 
 - pages that people changed, moved or deleted after the import
-- new pages that have a comment, a review, a share link, a redirect, or that
-  have become part of a Base
+- new pages that have a comment somebody wrote, edited or answered here, a
+  review, a share link, a redirect, or that have become part of a Base
 - pages that a later job imported again; roll that job back first
 - files that were renamed, or moved to another folder
 - files that are still in use: in a page or its cover, also when that page is in
@@ -157,6 +163,15 @@ Deleting a job does not change the pages it brought. See
 The staged files are in `DATA_DIR/migrations`, or below `migrations/` in the R2
 bucket. They cannot be reached through the address of a file.
 
+## People and their names
+
+A source that says who wrote something gives the person an id of its own.
+Nothing is matched to an account of this wiki by name or address: an
+administrator connects each person to one, under **People in imports** or with
+`PUT /api/admin/migration-identities/{id}`. Until then, imported pages, versions
+and comments have no author here and show the name of the source. Site exports
+do not carry these names and connections; backups of the database do.
+
 ## Security
 
 - **Archives are not trusted.** The job stops when a file name leads out of the
@@ -172,8 +187,12 @@ bucket. They cannot be reached through the address of a file.
   `JWT_SECRET`. They are removed from messages, logs, reports, audit entries and
   imported text, and no route returns them.
 - **Pages that only some people may see in the source** are held back until an
-  administrator includes them one by one. The wiki does not copy permissions, so
-  set page rules for the folder first.
+  administrator includes them one by one, or go to the space for restricted
+  content of the job, which only administrators can open. Their files, comments
+  and versions go with them. The wiki does not copy permissions, so set page
+  rules for the folder first.
+- **Names from a source** give nobody access and are never taken to be an
+  account.
 - **Connections** only read. They do not reach addresses in private networks
   unless an operator allows it, and keep to a rate limit.
 - **The audit log** has an entry for every step and for the end of a job, with the
@@ -192,7 +211,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | --- | --- |
 | `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues` |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
-| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`), `continues`, `options`, `secrets` |
+| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`, `restrictedSpace`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
 | `DELETE /api/admin/migrations/{id}` | Delete the job and its files; the pages stay |
 | `PUT /api/admin/migrations/{id}/source?offset=` | One part of the archive as the raw body. All parts except the last have `partSize` bytes; continue at `sourceSize` |
@@ -205,7 +224,9 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues` |
 | `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, or `path` of a page; only before the job is applied |
 | `GET /api/admin/migrations/{id}/log` | Log; `after`, `limit`, `format` (`json` or `text`) |
-| `GET /api/admin/migrations/{id}/report` | Report; `format` (`json`, `csv` or `html`), `lang` (`en` or `ja`) |
+| `GET /api/admin/migrations/{id}/report` | Report; `format` (`json`, `csv` or `html`), `lang` (`en` or `ja`). Items name their id in the source and here, the id of their parent in the source and their order, while the job keeps its content |
+| `GET /api/admin/migration-identities` | People that imports know by name; `limit`, `offset` |
+| `PUT /api/admin/migration-identities/{id}` | `{"userId": …}` connects a person to an account, `{"userId": null}` takes that back |
 
 A job is described by three values:
 
@@ -335,7 +356,17 @@ other system or of the export format.
 - **`restricted`** must be set when the source shows an item to some people only,
   also when you cannot find out whether it does.
 - **`load`** is called once, right after the batch was received. An address that
-  expires after a few minutes therefore still works.
+  expires after a few minutes therefore still works. A job that is interrupted
+  does not call it again for a file that it has and that the source describes the
+  same way. Give `expectedSize` when the source says how large a file is, and
+  `pageExternalId` for the page that holds it: the file then has the readers of
+  that page.
+- **`parent`** names the page that a page stands below, with the rest of the path
+  after it, so that it stays below it when that one gets another path.
+- **`provenance`**, **`history`** and **`comments`** say who wrote a page and
+  when, what it said before and what was said about it. People are named by a
+  `key` that stays the same in the source. Leave out what the source does not
+  say: nothing is made up, and no key is matched to an account.
 
 ### Links
 
@@ -445,6 +476,11 @@ page or file by then. A new page or file gets an id that nothing in the wiki has
 After a crash the next attempt looks at the wiki to see whether the write had
 happened. Webhooks may be called again, with the same event id. Notifications are
 sent at most once.
+
+`external_identities` holds the people of sources, and `content_attributions`
+which of them wrote which page, version or comment, with the time the source
+gave and the job that brought it. This is how a mapping reaches what was imported
+before, and how a rollback tells imported comments from those people wrote.
 
 `content_origins` connects a page or file with its source, its id there, the hash
 of its content there, and the version that the import wrote. This is how a second

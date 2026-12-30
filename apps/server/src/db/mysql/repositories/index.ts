@@ -30,9 +30,11 @@ import { createMysqlBaseRepository } from './bases.ts'
 import { createMysqlPageReadRepository } from './pages.ts'
 import { createMysqlReviewRepository } from './reviews.ts'
 import { createMysqlSpaceRepository } from './spaces.ts'
+import { createMysqlImportedContentRepository } from './imported-content.ts'
 
 /** MySQL composition of the driver-neutral repository surface. */
 export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositories => ({
+  importedContent: createMysqlImportedContentRepository(db),
   userPreferences: createMysqlUserPreferenceRepository(db),
   pageTemplates: createMysqlPageTemplateRepository(db),
   users: createMysqlUserRepository(db),

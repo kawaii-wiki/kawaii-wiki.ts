@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPostgresDatabaseAdapter } from '../../http/postgres-adapter.ts'
-import { checkMigrationJobs, checkMigrationRepositories } from '../migrations-contract.ts'
+import { checkImportedContent, checkMigrationJobs, checkMigrationRepositories } from '../migrations-contract.ts'
 import { createPostgresContractDb, testPostgresUrl, type PostgresContractDb } from './test-support.ts'
 
 describe.skipIf(!testPostgresUrl)('postgres import jobs', () => {
@@ -26,5 +26,9 @@ describe.skipIf(!testPostgresUrl)('postgres import jobs', () => {
 
   test('run a whole import with two processes', async () => {
     await checkMigrationJobs(createPostgresDatabaseAdapter(harness.client), dir)
+  }, 60_000)
+
+  test('keep who wrote imported pages, versions and comments', async () => {
+    await checkImportedContent(createPostgresDatabaseAdapter(harness.client), dir)
   }, 60_000)
 })

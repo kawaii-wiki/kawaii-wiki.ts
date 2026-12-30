@@ -43,6 +43,7 @@ import type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  MigrationIdentityList,
   MigrationImportedView,
   MigrationItemView,
   MigrationJobDetails,
@@ -95,6 +96,7 @@ export type {
   MigrationAdapterView,
   MigrationCapability,
   MigrationField,
+  MigrationIdentityList,
   MigrationImportedView,
   MigrationItemView,
   MigrationJobAction,
@@ -152,7 +154,7 @@ export const forgetToken = (refused: string): void => {
 export interface MigrationJobInput {
   adapter: string
   name?: string
-  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status'] }
+  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status']; restrictedSpace?: string }
   /** Id of the earlier import that the source is a newer version of. */
   continues?: string
   options?: Record<string, string | boolean>
@@ -636,6 +638,8 @@ export interface PopularPage extends PageSummary {
 export interface PageInsightContributor {
   authorId: string | null
   authorName: string
+  /** As in `PageRevision`. */
+  imported?: boolean
   revisions: number
   lastContributionAt: number
 }
@@ -659,6 +663,8 @@ export interface PageRevision {
   content: string
   authorId: string | null
   authorName: string | null
+  /** The name is the one the source of an import gave. No account here stands behind it. */
+  imported?: boolean
   action: 'created' | 'updated' | 'moved' | 'deleted' | 'archived' | 'restored' | 'purged' | 'submitted'
   createdAt: number
 }
@@ -1728,6 +1734,10 @@ export const Api = {
   adminUpdateSettings: (body: SettingsPatch) =>
     call<{ settings: SiteSettings }>(client().api.admin.settings.put(body)).then((d) => d.settings),
 
+  adminMigrationIdentities: (query: { limit?: number; offset?: number } = {}) =>
+    call<MigrationIdentityList>(client().api.admin['migration-identities'].get({ query })),
+  adminMapMigrationIdentity: (id: string, userId: string | null) =>
+    call<{ id: string; userId: string | null }>(client().api.admin['migration-identities']({ id }).put({ userId })),
   adminMigrationSources: () =>
     call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
   adminMigrations: (query: { limit?: number; offset?: number } = {}) =>
