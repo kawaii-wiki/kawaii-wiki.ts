@@ -6,6 +6,7 @@
 import type { Principal } from '@kawaii-wiki/core'
 import type { StructuredLogger } from '../observability/logging.ts'
 import { audit } from '../observability/logging.ts'
+import type { ImportedContentRepository } from '../repositories/imported-content.ts'
 import type { ContentOriginRepository, MigrationJobChanges, MigrationJobRecord, MigrationRepository } from '../repositories/migrations.ts'
 import { unrefTimer } from '../utils/timers.ts'
 import type { MigrationAdapter, MigrationLimits } from './adapter.ts'
@@ -18,7 +19,7 @@ import { rollBackJob } from './rollback.ts'
 import { createJobRun, RunStopped, type JobRun } from './run.ts'
 import { openSource, sourcePartsOf, type OpenedSource, type SourceDeps } from './source.ts'
 import { cleanInventory, stageJob } from './stage.ts'
-import { parseJson, sourceOf, stableJson, type JobOptions } from './staged.ts'
+import { historyFileOf, parseJson, sourceOf, stableJson, type JobOptions, type StagedPage } from './staged.ts'
 import { outcomeOf, summarize } from './summary.ts'
 import type { MigrationTarget } from './target.ts'
 
@@ -35,6 +36,7 @@ const DAY_MS = 24 * 60 * 60_000
 export interface MigrationRunnerDeps extends SourceDeps {
   readonly jobs: MigrationRepository
   readonly origins: ContentOriginRepository
+  readonly content: ImportedContentRepository
   readonly adapters: readonly MigrationAdapter[]
   readonly target: MigrationTarget
   readonly credentials: CredentialBox | null
@@ -60,7 +62,7 @@ export interface MigrationRunner {
 }
 
 export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunner => {
-  const { jobs, origins, target, files, logger } = deps
+  const { jobs, origins, content, target, files, logger } = deps
   const stopping = new AbortController()
   const running = new Map<string, AbortController>()
   let timer: ReturnType<typeof setInterval> | undefined
@@ -106,7 +108,11 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
 
   const stage = async (run: JobRun, secrets: MigrationSecrets): Promise<MigrationJobChanges> => {
     const limits = { ...deps.limits, assetBytes: target.assetMaxBytes() }
-    await stageJob(run, { jobs, files, limits }, createPlanner({ jobs, origins, target }, run.job), () => open(run, secrets), limits.assetBytes)
+    const strictSizes = deps.adapters.find(({ id }) => id === run.job.adapter)?.input === 'connection'
+    await stageJob(
+      run, { jobs, origins, content, files, limits, strictSizes }, createPlanner({ jobs, origins, target }, run.job),
+      () => open(run, secrets), limits.assetBytes,
+    )
     return { status: 'waiting' }
   }
 
@@ -225,9 +231,14 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
   const discard = async (job: MigrationJobRecord): Promise<void> => {
     await files.removeSource(sourcePartsOf(job))
     for (let after = -1; ;) {
-      const assets = await jobs.listItems(job.id, { kind: 'asset' }, { after, limit: 200 })
-      for (const { id } of assets) await files.removeFile(job.sourceKey, id)
-      const last = assets.at(-1)
+      const items = await jobs.listItems(job.id, {}, { after, limit: 200 })
+      for (const { id, kind } of items) {
+        if (kind === 'asset') await files.removeFile(job.sourceKey, id)
+        else if (kind === 'page' && parseJson<StagedPage>((await jobs.findItem(id))?.data || '{}').revisions) {
+          await files.removeFile(job.sourceKey, historyFileOf(id))
+        }
+      }
+      const last = items.at(-1)
       if (!last) return
       after = last.position
     }

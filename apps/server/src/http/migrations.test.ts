@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { userMention } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../db/client.ts'
+import { xmlExport } from '../migration/confluence/test-space.ts'
 import { PNG, zipOf } from '../migration/test-support.ts'
 import type { MigrationImportedView, MigrationItemView, MigrationJobDetails } from '../migration/views.ts'
 import { createApp, type App, type AppDeps } from './app.ts'
@@ -257,6 +258,7 @@ describe('import jobs', () => {
       ['POST', `${base}/apply`, { backupConfirmed: true }], ['POST', `${base}/cancel`], ['POST', `${base}/resume`], ['POST', `${base}/roll-back`],
       ['GET', `${base}/items`], ['PATCH', `${base}/items/${item!.id}`, { included: false }], ['GET', `${base}/log`], ['GET', `${base}/log?format=text`],
       ['GET', `${base}/report`], ['GET', `${base}/report?format=html`],
+      ['GET', '/api/admin/migration-identities'], ['PUT', '/api/admin/migration-identities/anyone', { userId: null }],
     ]
     for (const [method, path, body] of routes) {
       for (const token of [undefined, editor]) expect([path, (await request(app, method, path, token, body)).status]).toEqual([path, 403])
@@ -279,6 +281,46 @@ describe('import jobs', () => {
     }
     const details = JSON.stringify([await send(app, 'GET', base, admin), await send(app, 'GET', '/api/admin/migrations', admin)])
     for (const name of names) expect(details).not.toContain(name.split('.')[0]!)
+  }, TIMEOUT_MS)
+
+  test('brought pages whose comments, history and names a later restriction closes', async () => {
+    const fixture = await createFixture()
+    const { app, admin } = fixture
+    const join_ = (name: string) => send<{ token: string; user: { id: string } }>(
+      app, 'POST', '/api/auth/register', undefined, { email: `${name}@example.com`, name, password: 'password' },
+    )
+    const named = await join_('named')
+    const other = await join_('other')
+    const { id } = await jobOf(send(app, 'POST', '/api/admin/migrations', admin, {
+      adapter: 'confluence-xml', options: { history: true }, target: { defaultStatus: 'verified' },
+    }))
+    await send(app, 'PUT', `/api/admin/migrations/${id}/source?offset=0`, admin, xmlExport())
+    await act(fixture, id, 'check')
+    await act(fixture, id, 'prepare')
+    await act(fixture, id, 'apply', { backupConfirmed: true })
+
+    const ask = async (token: string, path: string): Promise<{ status: number; text: string }> => {
+      const response = await request(app, 'GET', path, token)
+      return { status: response.status, text: await response.text() }
+    }
+    const ofThePage = ['/api/page?path=docs/guide', '/api/page/comments?path=docs/guide', '/api/page/history?path=docs/guide']
+    const statuses = async (token: string) => await Promise.all(ofThePage.map(async (path) => (await ask(token, path)).status))
+    // What the comments of the source say, which only the page's readers may find.
+    const found = async (token: string) => (await ask(token, '/api/search?q=knows')).text.includes('docs/guide')
+    expect(await statuses(other.token)).toEqual([200, 200, 200])
+    expect(await found(other.token)).toBe(true)
+
+    await send(app, 'PUT', '/api/page/access', admin, {
+      path: 'docs/guide', scope: 'page', members: [{ subjectType: 'user', subjectId: named.user.id, role: 'viewer' }],
+    })
+    expect(await statuses(other.token)).toEqual([404, 404, 404])
+    expect(await found(other.token)).toBe(false)
+    expect(await statuses(named.token)).toEqual([200, 200, 200])
+    expect((await ask(named.token, ofThePage[1]!)).text).toContain('Aoi')
+    // What the job itself tells, with the titles and names of the source, stays with administrators.
+    for (const path of [`/api/admin/migrations/${id}/items`, `/api/admin/migrations/${id}/report`, '/api/admin/migration-identities']) {
+      expect((await ask(named.token, path)).status).toBe(403)
+    }
   }, TIMEOUT_MS)
 
   test('send their report and log as downloads that run nothing', async () => {
@@ -440,7 +482,7 @@ describe('import jobs and spaces', () => {
 
     // An archive without the page cannot link to it any more.
     const without = await applyJob(fixture, zipOf({ 'guide/start.md': '# Start 1\n\nBack [home](../home.md).\n' }), { conflicts: 'replace' }, source!.id)
-    expect((await itemsOf(fixture, without.id)).map(({ path, issues }) => [path, issues.map(({ code }) => code)])).toEqual([['guide/start', ['broken-link']]])
+    expect((await itemsOf(fixture, without.id)).map(({ path, issues }) => [path, issues.map(({ code }) => code)])).toEqual([['guide/start', ['link-removed']]])
     expect(await contentOf(fixture, 'guide/start')).toContain('[home](../home.md)')
 
     const second = await act(fixture, staged.id, 'apply', { backupConfirmed: true })

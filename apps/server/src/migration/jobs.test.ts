@@ -263,7 +263,7 @@ describe('the plan', () => {
     const applied = await run(server, job.id, 'apply')
     expect(applied).toMatchObject({ outcome: 'partial', summary: { pages: { created: 2, leftOut: 1, lossy: 1 } } })
     expect(await contentOf(server, 'a')).toBe('[B](/moved-here/b) [C](c.md)')
-    expect((await itemsOf(server, job.id))[0]?.issues).toMatchObject([{ code: 'broken-link', position: 'c.md' }])
+    expect((await itemsOf(server, job.id))[0]?.issues).toMatchObject([{ code: 'link-excluded', position: 'c.md' }])
     expect(await service.decide(job.id, b!.id, { path: 'x' }, wiki.admin)).toMatchObject({ ok: false, error: { kind: 'conflict' } })
   }, TIMEOUT_MS)
 

@@ -13,6 +13,7 @@ import { createMysqlAssetTextRepository } from '../db/mysql/repositories/asset-t
 import { createMysqlAuditLogRepository } from '../db/mysql/repositories/audit-log.ts'
 import { createMysqlCollabStore } from '../db/mysql/repositories/collab.ts'
 import { createMysqlContentOriginRepository, createMysqlMigrationRepository } from '../db/mysql/repositories/migrations.ts'
+import { createMysqlImportedContentRepository } from '../db/mysql/repositories/imported-content.ts'
 import { createMysqlRealtimeTicketRepository } from '../db/mysql/repositories/realtime-tickets.ts'
 import { createMysqlElasticsearchDataSource } from '../db/mysql/repositories/elasticsearch.ts'
 import { createEventBus } from '../realtime/bus.ts'
@@ -35,6 +36,7 @@ export const createMysqlDatabaseAdapter = (client: MysqlClient): DatabaseAdapter
   realtimeTicketRepo: createMysqlRealtimeTicketRepository(client.db),
   migrations: createMysqlMigrationRepository(client.db),
   contentOrigins: createMysqlContentOriginRepository(client.db),
+  importedContent: createMysqlImportedContentRepository(client.db),
   elasticsearch: createMysqlElasticsearchDataSource(client.db),
   rateLimitDatabase: null,
   close: () => client.close(),

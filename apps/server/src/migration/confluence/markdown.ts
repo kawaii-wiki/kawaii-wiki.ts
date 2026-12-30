@@ -39,6 +39,10 @@ const assertFits = (written: string | number, writing: Writing): void => {
 /** Only the platform writes placeholders for links; text of a source must not look like one. */
 const PLACEHOLDER_LOOKALIKE = /kwref:/g
 
+/** Marks a placeholder that the converter wrote itself. No text of the source keeps a zero byte. */
+const OWN = '\u0000'
+const own = (address: string): string => (address.startsWith('kwref:') ? `${OWN}${address}` : address)
+
 /** Databases refuse the zero byte, and taking it out later could make a placeholder of what surrounds it. */
 const withoutZeros = (value: string): string => value.replaceAll('\u0000', '')
 
@@ -103,13 +107,13 @@ const inlinesOf = (inlines: readonly Inline[], isInLink = false): string => {
     else if (inline.t === 'break') add('\\\n')
     else if (inline.t === 'status') add(statusMarkdown({ text: literal(inline.v), color: inline.color }))
     else if (inline.t === 'date') add(dateMarkdown(inline.v) || escapeText(inline.v))
-    else if (inline.t === 'image') add(`![${escapeText(inline.alt).replace(/\s+/g, ' ')}](${inline.src})`)
+    else if (inline.t === 'image') add(`![${escapeText(inline.alt).replace(/\s+/g, ' ')}](${own(inline.src)})`)
     else if (inline.t === 'link') {
       // A link cannot contain another one.
       if (isInLink) add(inlinesOf(inline.c, true))
       else {
         const label = inlinesOf(inline.c, true).replace(/\\\n/g, ' ').trim()
-        add(`[${label || escapeText(inline.href.startsWith('kwref:') ? 'link' : inline.href)}](${inline.href})`)
+        add(`[${label || escapeText(inline.href.startsWith('kwref:') ? 'link' : inline.href)}](${own(inline.href)})`)
       }
     } else if (inline.m === 'code') add(codeSpan(plainOf(inline.c)))
     else {
@@ -320,3 +324,5 @@ const blocksOf = (blocks: readonly Block[], writing: Writing, separator = '\n\n'
 /** Throws `MigrationSourceError` when the text would become longer than `limit`. */
 export const writeMarkdown = (blocks: readonly Block[], note: Note = () => {}, limit = Number.POSITIVE_INFINITY): string =>
   blocksOf(blocks, { note, limit, depth: 0 })
+    // Words of the source that look like a placeholder only once their pieces stand together never become one.
+    .replace(/(\u0000?)kwref:/g, (_match, mine: string) => (mine ? 'kwref:' : 'kwref\u2060:'))

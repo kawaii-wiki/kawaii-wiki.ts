@@ -9,10 +9,12 @@
 import { isPageStatus, normalizeLabels, parseJsonStringArray, type AppError, type Principal } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import { sha256Hex } from './files.ts'
+import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { PageContent, PageDecision, Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
-import { fidelityOf, parseJson, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import { fidelityOf, historyFileOf, parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 
 /** How often a page is planned again because someone was faster. */
@@ -76,13 +78,16 @@ export const findWrittenPage = async (
 }
 
 /** The version that this job gave the page, as far as that can still be told. */
-export const writtenVersion = (item: MigrationItemRecord, page: PageRecord, content: PageContent): number =>
-  item.action === 'create' ? page.createdAt : hasText(page, content) ? page.updatedAt : UNKNOWN_VERSION
+export const writtenVersion = (item: MigrationItemRecord, page: PageRecord, content: PageContent): number => {
+  if (item.action !== 'create') return hasText(page, content) ? page.updatedAt : UNKNOWN_VERSION
+  // A new page has the dates of the source, so the version it began with is not the time it was made.
+  return parseJson<StagedPage>(item.data).times?.updatedAt ?? page.createdAt
+}
 
 export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
   const { target } = deps
   const work = createItemWork(run, deps)
-  const { pathPrefix } = parseJson<JobOptions>(run.job.options).target
+  const imported = createImportedWork(run, deps, planner)
 
   const findWritten = async (item: MigrationItemRecord): Promise<PageRecord | null> =>
     await findWrittenPage(target, item, await planner.contentOf(item))
@@ -93,9 +98,12 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     const previous = existing && previousOf(existing, await work.originOf(item))
     const writing = await work.change(item, { ...changes, state: 'writing', previous: previous && JSON.stringify(previous) })
     const { path: _path, ...patch } = input
+    const authorship = await imported.authorshipOf(writing, writing.targetId)
     const page = existing
-      ? await target.updatePage(existing, patch, principal)
-      : await target.createPage(writing.targetId, input, principal)
+      ? await target.updatePage(existing, patch, principal, authorship?.page.updatedAt)
+      : await target.createPage(
+        writing.targetId, { ...input, ownerId: authorship?.ownerId ?? input.ownerId }, principal, authorship?.page,
+      )
     return page.ok ? { item: await work.change(writing, { state: 'written' }), error: null } : { item: writing, error: page.error }
   }
 
@@ -133,8 +141,22 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
         if (reviews?.length) await target.addReviews(page, reviews, principal)
       }
       if (page.updatedAt === version) await noteFinalVersion(item, content)
+      if (page.lifecycle === 'active') await imported.add(item, page, principal, true)
     }
     await work.change(item, { state: 'applied' })
+    if (parseJson<StagedPage>(item.data).revisions) await deps.files.removeFile(run.job.sourceKey, historyFileOf(item.id))
+  }
+
+  /** A page that is as the source has it can still lack the comments and versions that an import now reads. */
+  const addToUnchanged = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.reason !== 'unchanged' || !item.data) return
+    const staged = parseJson<StagedPage>(item.data)
+    const { comments, revisions, brought } = staged
+    const page = !brought && (comments?.length || revisions) ? await target.pageById(item.targetId) : undefined
+    if (page?.lifecycle !== 'active') return
+    await imported.add(item, page, principal, false)
+    // A later attempt of the job would add again what somebody has deleted in the meantime.
+    await work.change(item, { data: JSON.stringify({ ...staged, brought: true }) })
   }
 
   const applyPage = async (start: MigrationItemRecord): Promise<void> => {
@@ -148,6 +170,10 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   const applyAsset = async (start: MigrationItemRecord): Promise<void> => {
     let item = start
+    // Nothing was stored yet, so where it goes is checked again: the space may have been opened since.
+    if (item.state === 'writing' && !await target.assetById(item.targetId) && !await target.trashedAssetById(item.targetId)) {
+      item = await work.change(item, { state: 'staged' })
+    }
     if (item.state === 'staged') {
       const changes = await planner.decideAsset(item)
       item = await work.change(item, changes.action === 'none' ? leaveOut(changes) : { ...changes, state: 'writing' })
@@ -158,8 +184,13 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
       const { filename, folder, mime } = parseJson<StagedAsset>(item.data)
       const bytes = await deps.files.getFile(run.job.sourceKey, item.id)
       if (!bytes) return void await work.change(item, { state: 'failed', reason: 'missing-file', message: 'The staged file is gone.' })
+      const { sha256 } = parseJson<StagedAsset>(item.data).metadata ?? {}
+      if (sha256 && sha256 !== sha256Hex(bytes)) {
+        return void await work.change(item, { state: 'failed', reason: 'file-changed', message: 'The staged file is not the one that was read.' })
+      }
       const storageName = item.targetPath ?? target.storageNameFor(item.targetId, filename, mime)
-      const created = await target.createAsset({ id: item.targetId, filename, storageName, folder, path: pathPrefix, mime, bytes }, principal)
+      const path = await planner.folderPathOf(item)
+      const created = await target.createAsset({ id: item.targetId, filename, storageName, folder, path, mime, bytes }, principal)
       if (!created.ok) return void await work.change(item, failureOf(created.error))
       asset = created.value
     }
@@ -205,4 +236,5 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
   await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
   await work.each({ kind: 'page', states: UNFINISHED }, applyPage, giveUp)
   await work.each({ kind: 'page', states: ['applied'], withIssues: true }, mendLinks, () => LINKS_PENDING)
+  await work.each({ kind: 'page', states: ['skipped'] }, addToUnchanged, () => ({ message: 'Its comments or earlier versions could not be added.' }))
 }

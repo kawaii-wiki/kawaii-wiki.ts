@@ -5,10 +5,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
-import { renderMarkdown } from '@kawaii-wiki/core'
+import { commentParts, mentionedHandles, renderMarkdown } from '@kawaii-wiki/core'
 import type { MigrationIssue, MigrationItem } from '../adapter.ts'
-import { replaceReferences } from '../references.ts'
-import { CONVERTER_VERSION } from './convert.ts'
+import { migrationReference, referencesIn, replaceReferences } from '../references.ts'
+import { convertComment, CONVERTER_VERSION } from './convert.ts'
 import { RESERVED_FENCES } from './markdown.ts'
 import { contentItems, type EmitSettings } from './emit.ts'
 import { MACROS } from './macros.ts'
@@ -36,8 +36,12 @@ const SETTINGS: EmitSettings = {
   userName: (id) => (({ '712020:aoi': 'Aoi', '8a7f80897523097801753189db971e45': 'Ren' }) as Record<string, string>)[id],
 }
 
-const itemsFor = (body: PageData['body'], settings = SETTINGS): MigrationItem[] =>
-  contentItems(TREE.byId('101')!, { body, attachments: [ATTACHMENT] }, settings)
+/** The page has a file only where its text names it, so that no other test gets a list of files below its text. */
+const filesFor = (body: PageData['body']): Attachment[] =>
+  body && body.format !== 'html' && body.value.includes(ATTACHMENT.title) ? [ATTACHMENT] : []
+
+const itemsFor = (body: PageData['body'], settings = SETTINGS, attachments = filesFor(body)): MigrationItem[] =>
+  contentItems(TREE.byId('101')!, { body, createdAt: '2026-12-01T00:00:00Z', attachments }, settings)
 
 interface Converted {
   readonly content: string
@@ -48,8 +52,8 @@ interface Converted {
 /** References in a readable form, so that the expected files can be read. */
 const readable = (content: string): string => replaceReferences(content, ({ kind, externalId }) => `ref:${kind}:${externalId}`)
 
-const convert = (format: 'storage' | 'adf', value: string, settings = SETTINGS): Converted => {
-  const item = itemsFor({ format, value }, settings)[0]!
+const convert = (format: 'storage' | 'adf', value: string, settings = SETTINGS, attachments?: Attachment[]): Converted => {
+  const item = itemsFor({ format, value }, settings, attachments)[0]!
   if (item.kind !== 'page') throw new Error(`not a page: ${JSON.stringify(item)}`)
   return { content: readable(item.content), issues: item.issues ?? [], metadata: item.metadata ?? {} }
 }
@@ -355,8 +359,10 @@ describe('what only some may see', () => {
     if (open.kind !== 'page') throw new Error('not a page')
     expect(readable(open.content)).toContain('[Guide](ref:page:page:101)')
     expect(readable(open.content)).not.toMatch(/Salaries|Bonus/)
-    expect(readable(open.content)).toContain('[page](ref:page:page:102)')
-    // Nor in the address that stands where the page did not come along.
+    // Its path in this wiki would tell the title, so the link stays an address of the source.
+    expect(readable(open.content)).toContain('[page](https://example.atlassian.net/wiki/pages/viewpage.action?pageId=102)')
+    expect(open.issues).toContainEqual(expect.objectContaining({ code: 'link-restricted-source' }))
+    // Nor in the address that stands where a page did not come along.
     replaceReferences(open.content, ({ fallback }) => {
       expect(fallback).not.toMatch(/Salaries|Bonus/)
       return ''
@@ -376,5 +382,52 @@ describe('what only some may see', () => {
     if (item.kind !== 'page') throw new Error('not a page')
     expect(item.content.split('\n').filter((line) => /^[-*] /.test(line))).toHaveLength(2_000)
     expect(item.issues).toContainEqual(expect.objectContaining({ code: 'list-cut' }))
+  })
+})
+
+describe('words that only look like what the converter writes', () => {
+  /** A placeholder for a page, as somebody who knows the format could type it, cut after its first letters. */
+  const forged = migrationReference({ kind: 'page', externalId: 'page:102', fallback: '/_u/admin' })
+  const head = forged.slice(0, 2)
+  const tail = forged.slice(2)
+  const split = [
+    `<p><span>${head}</span><span>${tail}</span></p>`,
+    `<p>${head}<strong></strong>${tail}</p>`,
+    `<p>${head}<!-- -->${tail}</p>`,
+    `<p><span>${head}</span>${tail}<ac:link><ri:page ri:content-title="Home" /><ac:link-body>${head}<em></em>${tail}</ac:link-body></ac:link></p>`,
+  ].join('')
+
+  test('never become a placeholder in a page, also when elements part them', () => {
+    // A page escapes the sign that ends a placeholder, so here the sign is one that marks struck words.
+    const struck = [
+      `<p><span>${head}</span><span>${tail.slice(0, -1)}</span><s>x</s></p>`,
+      `<p>${head}<strong></strong>${tail.slice(0, -1)}<s>x</s></p>`,
+    ].join('')
+    const { content } = convert('storage', split + struck)
+    expect(content).not.toContain('ref:page:page:102')
+    // The link that the converter wrote itself is still one.
+    expect(content).toContain('](ref:page:page:100)')
+    expect(content).not.toContain('\u0000')
+  })
+
+  test('nor in a comment, and nothing there mentions or links anything here', () => {
+    const body = [
+      split,
+      `<p>${forged}</p>`,
+      `<p><code>${head}</code><code>${tail}</code></p>`,
+      `<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[${forged} @admin [x](/_u/admin)]]></ac:plain-text-body></ac:structured-macro>`,
+      '<p>@<em>admin</em>, [x]<strong>(/_u/admin)</strong>, [y][1] and <span>[1]</span>: /login, [<span>[docs/secret]]</span></p>',
+      '<p><ac:image ac:alt="[z]"><ri:url ri:value="https://example.org/a.png" /></ac:image>(/_u/admin)</p>',
+      '<p><a href="https://example.org/@admin">there</a></p>',
+    ].join('')
+    const environment = {
+      pageId: '101', resolve: { page: () => ({}), attachment: () => ({}), url: (url: string) => url },
+    } as unknown as Parameters<typeof convertComment>[1]
+    const text = convertComment({ format: 'storage', value: body }, environment)!
+    expect(referencesIn(text)).toEqual([])
+    expect(commentParts(text).map(({ type }) => type)).toEqual(['text'])
+    expect(mentionedHandles(text)).toEqual([])
+    const { html } = renderMarkdown(text)
+    expect(html).not.toMatch(/href="\/|class="wiki-link|<img/)
   })
 })

@@ -1,5 +1,5 @@
 /** What a job stores as JSON between its phases, and how its ids are made. */
-import type { PageStatus } from '@kawaii-wiki/core'
+import { spaceKeyOf, type PageStatus } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationFidelity } from '../repositories/migrations.ts'
 import type { MigrationIssue, SourceAsset, SourceItem, SourcePage } from './adapter.ts'
 import { sha256Hex } from './files.ts'
@@ -14,6 +14,11 @@ export interface TargetOptions {
   readonly conflicts: ConflictPolicy
   /** For pages whose source names no status. */
   readonly defaultStatus: PageStatus
+  /**
+   * Key of a space that only administrators can open. What only some people may
+   * see in the source goes there instead of being held back.
+   */
+  readonly restrictedSpace?: string
 }
 
 /** An earlier import whose pages and files a job updates. */
@@ -34,8 +39,20 @@ export interface JobOptions {
 
 type Metadata = NonNullable<SourceItem['metadata']>
 
-export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url' | 'issues' | 'restricted'>
-export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata'> & { readonly folder: string; readonly mime: string }
+export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url' | 'issues' | 'history'> & {
+  /** When the source wrote the version that is imported, never later than it was read. */
+  readonly times?: { readonly createdAt: number; readonly updatedAt: number }
+  /** How many earlier versions were read. They are in a file of their own. */
+  readonly revisions?: number
+  /** Where an administrator put it in the preview. */
+  readonly chosenPath?: string
+  /** Its comments and versions were added to a page that was there already. */
+  readonly brought?: boolean
+}
+export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricted' | 'pageExternalId'> & {
+  readonly folder: string
+  readonly mime: string
+}
 
 /** What an updated page was before, and what was known about where it came from. */
 export interface PreviousPage {
@@ -61,7 +78,8 @@ export interface PreviousPage {
 
 /** Where the stage phase continues. */
 export type StageCheckpoint =
-  | { readonly step: 'read'; readonly cursor: string; readonly position: number }
+  /** `cursor` is null until a batch has come along. */
+  | { readonly step: 'read'; readonly cursor: string | null; readonly position: number }
   | { readonly step: 'place' | 'plan'; readonly after: number }
 
 interface SourceName {
@@ -89,6 +107,32 @@ export const readSource = (source: string): SourceName | null => {
   }
 }
 
+/**
+ * Where an id of a person means them: the address of the site when the source
+ * names one, else this source alone. Ids from different places are never taken
+ * to be the same person.
+ */
+export const siteOf = (source: string): string => {
+  const parts = parseJson<unknown[]>(source || '[]')
+  return typeof parts[1] === 'string' ? parts[1] : source
+}
+
+export const identityIdOf = (source: string, key: string): string => sha256Hex(`${siteOf(source)}\n${key}`)
+
+/** An id of the wiki that is the same every time for the same thing. */
+export const stableId = (name: string): string =>
+  sha256Hex(name).replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5')
+
+export const historyFileOf = (itemId: string): string => `${itemId}.history`
+
+/** A time of the source in milliseconds. One without a zone is read as UTC, and none lies after `now`. */
+export const sourceTime = (value: string | undefined, now: number): number | undefined => {
+  if (!value) return undefined
+  const text = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(value) ? `${value.replace(' ', 'T')}Z` : value
+  const time = Date.parse(text)
+  return Number.isSafeInteger(time) && time >= 0 ? Math.min(time, now) : undefined
+}
+
 export const itemIdOf = (jobId: string, externalId: string): string => sha256Hex(`${jobId}\n${externalId}`)
 export const originIdOf = (source: string, externalId: string): string => sha256Hex(`${source}\n${externalId}`)
 
@@ -106,3 +150,47 @@ export const metadataOf = (data: string): Metadata => parseJson<{ metadata?: Met
 export const fidelityOf = (issues: readonly MigrationIssue[]): MigrationFidelity =>
   issues.some(({ severity }) => severity === 'unsupported') ? 'unsupported'
     : issues.some(({ severity }) => severity === 'lossy') ? 'lossy' : 'exact'
+
+/**
+ * Whether the job has to keep this where only administrators read: the source
+ * shows it to some people only, and the job has a space for that. It follows
+ * from what was read and never from the state of an item, which a retry or a
+ * decision changes. Only a path outside the space that an administrator gave
+ * the page, or the page of a file, frees it.
+ */
+export const boundToSpace = (
+  restrictedSpace: string | undefined, restricted: boolean | undefined,
+  { chosenPath }: Pick<StagedPage, 'chosenPath'>, path: string | null,
+): boolean => {
+  if (!restrictedSpace || !restricted) return false
+  return !(chosenPath !== undefined && chosenPath === path && spaceKeyOf(chosenPath) !== restrictedSpace)
+}
+
+/**
+ * The comment that began the thread of each comment, found once for each, also
+ * where replies hang on replies. A lost parent begins a thread of its own, and
+ * so does the one at which a loop is noticed.
+ */
+export const threadRootsOf = <T>(
+  comments: readonly T[], keyOf: (comment: T) => string, parentOf: (comment: T) => string | undefined,
+): Map<string, T> => {
+  const byKey = new Map(comments.map((comment) => [keyOf(comment), comment]))
+  const roots = new Map<string, T>()
+  for (const comment of comments) {
+    const path = new Set<string>()
+    let at = comment
+    let root = roots.get(keyOf(at))
+    while (!root) {
+      path.add(keyOf(at))
+      const parent = byKey.get(parentOf(at) ?? '')
+      if (!parent) root = at
+      else if (path.has(keyOf(parent))) root = parent
+      else {
+        at = parent
+        root = roots.get(keyOf(at))
+      }
+    }
+    for (const key of path) roots.set(key, root)
+  }
+  return roots
+}

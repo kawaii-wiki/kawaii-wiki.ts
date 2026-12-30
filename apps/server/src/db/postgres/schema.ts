@@ -56,6 +56,7 @@ import {
   MIGRATION_ITEM_ACTIONS,
   MIGRATION_FIDELITIES,
   MIGRATION_LOG_LEVELS,
+  ATTRIBUTION_KINDS,
   CONTENT_ORIGIN_KINDS,
   BLOCK_KINDS,
 } from '../schema-enums'
@@ -1081,6 +1082,47 @@ export const contentOrigins = pgTable(
   },
   (t) => [
     index('content_origins_target_idx').on(t.targetId),
+  ],
+)
+
+/** People of another system whose work was imported. `userId` is set only by an administrator. */
+export const externalIdentities = pgTable(
+  'external_identities',
+  {
+    id: text('id').primaryKey(),
+    /** Where the id means this person, such as the address of a site. */
+    site: text('site').notNull(),
+    externalId: text('external_id').notNull(),
+    name: text('name').notNull(),
+    deactivated: boolean('deactivated').notNull(),
+    userId: text('user_id'),
+    mappedBy: text('mapped_by'),
+    mappedAt: millis('mapped_at'),
+    createdAt: millis('created_at').notNull(),
+  },
+)
+
+/** Who wrote what of an imported page, as the source says it. */
+export const contentAttributions = pgTable(
+  'content_attributions',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind', { enum: ATTRIBUTION_KINDS }).notNull(),
+    /** The page, the version or the comment. */
+    refId: text('ref_id').notNull(),
+    pageId: text('page_id').notNull(),
+    identityId: text('identity_id'),
+    authorName: text('author_name'),
+    sourceCreatedAt: millis('source_created_at'),
+    /** A comment as it was imported, to tell whether a person has changed it since. */
+    stateHash: text('state_hash'),
+    jobId: text('job_id'),
+    createdAt: millis('created_at').notNull(),
+  },
+  (t) => [
+    index('content_attributions_page_idx').on(t.pageId),
+    index('content_attributions_identity_idx').on(t.identityId),
+    index('content_attributions_job_idx').on(t.jobId),
   ],
 )
 

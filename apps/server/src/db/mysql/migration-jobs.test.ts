@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMysqlDatabaseAdapter } from '../../http/mysql-adapter.ts'
-import { checkMigrationJobs, checkMigrationRepositories } from '../migrations-contract.ts'
+import { checkImportedContent, checkMigrationJobs, checkMigrationRepositories } from '../migrations-contract.ts'
 import { createMysqlContractDb, testMysqlUrl, type MysqlContractDb } from './test-support.ts'
 
 describe.skipIf(!testMysqlUrl)('mysql import jobs', () => {
@@ -26,5 +26,9 @@ describe.skipIf(!testMysqlUrl)('mysql import jobs', () => {
 
   test('run a whole import with two processes', async () => {
     await checkMigrationJobs(createMysqlDatabaseAdapter(harness.client), dir)
+  }, 60_000)
+
+  test('keep who wrote imported pages, versions and comments', async () => {
+    await checkImportedContent(createMysqlDatabaseAdapter(harness.client), dir)
   }, 60_000)
 })
