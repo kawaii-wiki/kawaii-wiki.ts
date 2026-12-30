@@ -319,7 +319,9 @@ export const createAssetRoutes = ({
         // The bucket also holds what migration jobs have read but not yet published.
         if (!storageName || storageName.startsWith(MIGRATION_OBJECT_PREFIX)) return new Response('Not found', { status: 404 })
         const stored = await services.assets.stored(principal, storageName)
-        if (stored?.withheld) {
+        // A thumbnail lies beside its file without a record of its own, so nothing
+        // below could tell who may see it. It is only reached through the file.
+        if (stored?.withheld || (!stored && /(?:^|\/|\.)thumb\.webp$/i.test(storageName))) {
           return new Response('Not found', { status: 404 })
         }
         const accessPaths = await services.assets.accessPaths(storageName)
