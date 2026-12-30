@@ -3,8 +3,8 @@ import { annotateBlocks } from '../anchors/blocks.ts'
 import { createRenderer, renderMarkdown } from '../markdown.ts'
 import { columnsMarkdown } from './columns.ts'
 import { nearestRichColor } from './colors.ts'
-import { diagramKindOfPng, diagramMarkdown, isDiagramAssetName } from './diagram.ts'
-import { cleanFrameHost, embedMarkdown, frameTargetOf, isFrameHostAllowed } from './embed.ts'
+import { diagramKindOfPng, diagramMarkdown, diagramsIn, isDiagramAssetName } from './diagram.ts'
+import { cleanFrameHost, embedMarkdown, frameTargetOf, isFrameHostAllowed, readEmbedMarkdown, updateEmbedMarkdown } from './embed.ts'
 import { searchEmoji } from './emoji.ts'
 import { dateMarkdown, matchStatus, statusMarkdown } from './inline.ts'
 import { gridFromRows, parseTableDirective, serializeTableGrid, splitTableRow, tableMarkdown } from './table.ts'
@@ -206,6 +206,7 @@ describe('diagrams and embeds', () => {
     expect(isDiagramAssetName('1-net.drawio.png')).toBe(true)
     expect(isDiagramAssetName('photo.png')).toBe(false)
     expect(html('![x](javascript:alert(1) "kw:drawio v=1")')).not.toContain('<img')
+    expect(diagramsIn(`before ${source} after`)).toEqual([{ from: 7, to: 7 + source.length, kind: 'drawio', url: '/assets/1-net.drawio.png', title: 'Net [core]' }])
   })
 
   test('a card asks for a frame but never holds one', () => {
@@ -239,5 +240,15 @@ describe('diagrams and embeds', () => {
     expect([nearestRichColor('#fffae6'), nearestRichColor('#deebff'), nearestRichColor('#f4f5f7'), nearestRichColor('#ffffff'), nearestRichColor('red')])
       .toEqual(['yellow', 'blue', 'gray', null, null])
     expect(searchEmoji(':smile:')[0]).toEqual({ name: 'smile', emoji: '😄' })
+  })
+})
+
+describe('editing a card', () => {
+  test('keeps what the editor does not show', () => {
+    const source = '```embed\nid: talk\nurl: https://vimeo.com/76979871\ntitle: Old\nimage: https://example.com/a.png\n```'
+    expect(readEmbedMarkdown(source)).toEqual({ url: 'https://vimeo.com/76979871', title: 'Old', description: '', frame: false })
+    expect(updateEmbedMarkdown(source, { url: 'https://vimeo.com/76979871', title: 'New', frame: true }))
+      .toBe('```embed\nurl: https://vimeo.com/76979871\ntitle: New\nid: talk\nimage: https://example.com/a.png\ndisplay: frame\n```')
+    expect(updateEmbedMarkdown(source, { url: 'https://example.com/b' })).toBe('```embed\nurl: https://example.com/b\n```')
   })
 })

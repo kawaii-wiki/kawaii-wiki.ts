@@ -60,13 +60,6 @@ export const linksSnippet = (): string => `\`\`\`links
 \`\`\`
 `
 
-export const embedSnippet = (): string => `\`\`\`embed
-url: https://example.com
-title:
-description:
-\`\`\`
-`
-
 export const youtubeSnippet = (): string => `\`\`\`youtube
 url: https://www.youtube.com/watch?v=dQw4w9WgXcQ
 title:

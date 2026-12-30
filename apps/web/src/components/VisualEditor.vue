@@ -1,22 +1,42 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Api } from '@/lib/api'
 import { clipboardHttpUrl, linkPreviewToEmbedFence } from '@/lib/linkPreview'
-import { useI18n } from '@/lib/i18n'
+import { useI18n, type MessageKey } from '@/lib/i18n'
 import AssetPicker from '@/components/AssetPicker.vue'
+import BlockToolbar, { type BlockTool } from '@/components/BlockToolbar.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
+import RichBlockDialogs from '@/components/RichBlockDialogs.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { baseActions, blockActions, matchesEditorAction, mediaActions, type EditorAction } from '@/lib/editorActions'
 import EditorToolbar from '@/components/EditorToolbar.vue'
-import { editableDomToMarkdown, escapeAttr, escapeHtml, markdownToEditableHtml } from '@/lib/visualMarkdown'
+import { editableDomToMarkdown, escapeAttr, escapeHtml, inlineEditableHtml, markdownToEditableHtml, sourceFallbacks } from '@/lib/visualMarkdown'
+import { caretPathOf, createEditHistory, restoreCaret, type Snapshot } from '@/lib/editHistory'
+import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
+import {
+  cellBelow,
+  changeColumns,
+  changeTable,
+  closestIn,
+  elementOf,
+  enterBlock,
+  insertBlocks,
+  neighbourCell,
+  placeCaret,
+  removeBlock,
+  type ColumnAction,
+  type TableAction,
+} from '@/lib/visualEditing'
+import { cellElementAt, cellPositions } from '@/lib/visualTable'
 import { useImageUpload } from '@/composables/useImageUpload'
 import MentionList from '@/components/MentionList.vue'
 import { useMentionSuggestions, type MentionOption } from '@/composables/useMentionSuggestions'
 import { useQuoteHighlight } from '@/composables/useQuoteHighlight'
+import { columnsSnippet, dateRequest, statusRequest, useRichBlocks, cardRequest } from '@/composables/useRichBlocks'
 import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { mentionQueryAt } from '@/lib/mentionDraft'
 import { markRanges, placeInEditor } from '@/lib/visualComments'
-import { userMention } from '@kawaii-wiki/core'
+import { DIAGRAM_KINDS, isRichColor, RICH_COLORS, userMention, type DiagramKind, type RichColor } from '@kawaii-wiki/core'
 
 const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -26,10 +46,19 @@ const uploadInput = ref<HTMLInputElement | null>(null)
 const showAssets = ref(false)
 const slashMenuOpen = ref(false)
 const slashQuery = ref('')
+const slashActive = ref(0)
+const menuId = `slash-${Math.random().toString(36).slice(2)}`
+/** How many parts are shown as source, because the editor would change them. */
+const sourceParts = ref(0)
+/** What could not be done, or what a paste left behind. */
+const notice = ref('')
+/** What a tool did, for screen readers. */
+const announcement = ref('')
 let lastEmitted = ''
 let savedImageInsertRange: Range | null = null
 const { t } = useI18n()
 const dialogs = useDialogs()
+const history = createEditHistory()
 const {
   uploading,
   uploadError,
@@ -44,21 +73,68 @@ const {
   beforePrepare: saveImageInsertRange,
   afterCancel: () => { savedImageInsertRange = null },
   insert: (asset, alt) => insertImage(asset.url, alt),
+  diagram: (markdown) => insertMarkdownSnippet(markdown),
 })
+
+const rich = useRichBlocks({
+  block: () => {
+    const range = selectionRangeInEditor()
+    return (markdown) => insertMarkdownSnippet(markdown, range)
+  },
+  inline: () => {
+    const range = selectionRangeInEditor()
+    return (markdown) => insertInline(markdown, range)
+  },
+  mention: insertMentionTrigger,
+  columns: insertColumns,
+  diagram: (kind) => {
+    const image = context.value.image
+    if (image && image.dataset.kwDiagram === kind) editDiagram(image)
+    else newDiagram(kind)
+  },
+})
+const features = (): typeof rich.markdownFeatures.value => rich.markdownFeatures.value
 
 const currentMarkdown = (): string => {
   return editor.value ? editableDomToMarkdown(editor.value) : ''
 }
 
+/** The editor's content without the marks that only show where the tools act. */
+const snapshot = (): Snapshot => ({
+  html: (editor.value?.innerHTML ?? '').replace(/ data-kw-selected=""/g, ''),
+  caret: editor.value ? caretPathOf(editor.value) : null,
+})
+
 function renderFromMarkdown(markdown: string): void {
   if (!editor.value) return
-  editor.value.innerHTML = markdownToEditableHtml(markdown)
+  editor.value.innerHTML = markdownToEditableHtml(markdown, features())
+  sourceParts.value = sourceFallbacks(editor.value)
+  context.value = NO_CONTEXT
+  notice.value = ''
+  history.reset(snapshot())
 }
 
-function syncFromDom(): void {
+function publish(): void {
   const markdown = currentMarkdown()
   lastEmitted = markdown
   emit('update:modelValue', markdown)
+  sourceParts.value = editor.value ? sourceFallbacks(editor.value) : 0
+}
+
+function syncFromDom(typing = false): void {
+  history.record(snapshot(), typing)
+  publish()
+}
+
+function step(back: boolean): void {
+  const state = back ? history.undo() : history.redo()
+  if (!state || !editor.value) return
+  editor.value.innerHTML = state.html
+  editor.value.focus()
+  restoreCaret(editor.value, state.caret)
+  publish()
+  updateContext()
+  paintComments()
 }
 
 function ensureSelection(): void {
@@ -92,6 +168,14 @@ function insertHtml(html: string): void {
   syncFromDom()
 }
 
+/** Something that stands in a line, where the cursor was. */
+function insertInline(markdown: string, range: Range | null = null): void {
+  if (!editor.value) return
+  editor.value.focus()
+  restoreSelectionRange(range)
+  insertHtml(inlineEditableHtml(markdown, features()))
+}
+
 const wrapSelection = (tag: 'strong' | 'em' | 'a', attributes: Record<string, string> = {}): void => {
   ensureSelection()
   const selection = window.getSelection()
@@ -109,18 +193,28 @@ const wrapSelection = (tag: 'strong' | 'em' | 'a', attributes: Record<string, st
   syncFromDom()
 }
 
-const replaceCurrentBlock = (tag: 'p' | 'h1' | 'h2' | 'h3'): void => {
+/** The line that holds the cursor, unless the cursor is where lines cannot become headings or lists. */
+function currentLine(selector: string): HTMLElement | null | 'refused' {
   ensureSelection()
   const root = editor.value
-  const selection = window.getSelection()
-  const origin = selection?.anchorNode instanceof Element
-    ? selection.anchorNode
-    : selection?.anchorNode?.parentElement
-  const current = origin?.closest('p,h1,h2,h3,div')
-  if (!root || !current || current === root || !root.contains(current)) {
+  const origin = elementOf(window.getSelection()?.anchorNode)
+  if (!root || !origin) return null
+  if (closestIn(root, origin, 'td, th, pre, [data-md-block="embed"], [data-callout-title]')) {
+    notice.value = t('tableCannotChange')
+    return 'refused'
+  }
+  const current = origin.closest<HTMLElement>(selector)
+  return current && current !== root && root.contains(current) && !current.matches('.kw-columns, .kw-column') ? current : null
+}
+
+const replaceCurrentBlock = (tag: 'p' | 'h1' | 'h2' | 'h3'): void => {
+  const current = currentLine('p,h1,h2,h3,div')
+  if (current === 'refused') return
+  if (!current) {
     insertHtml(`<${tag}><br></${tag}>`)
     return
   }
+  const selection = window.getSelection()
   const replacement = document.createElement(tag)
   replacement.innerHTML = current.innerHTML
   current.replaceWith(replacement)
@@ -133,14 +227,9 @@ const replaceCurrentBlock = (tag: 'p' | 'h1' | 'h2' | 'h3'): void => {
 }
 
 const replaceCurrentBlockWithList = (ordered: boolean): void => {
-  ensureSelection()
-  const root = editor.value
+  const current = currentLine('p,h1,h2,h3,div,li')
+  if (!current || current === 'refused') return
   const selection = window.getSelection()
-  const origin = selection?.anchorNode instanceof Element
-    ? selection.anchorNode
-    : selection?.anchorNode?.parentElement
-  const current = origin?.closest('p,h1,h2,h3,div,li')
-  if (!root || !current || current === root || !root.contains(current)) return
   const list = document.createElement(ordered ? 'ol' : 'ul')
   const item = document.createElement('li')
   item.innerHTML = current.innerHTML
@@ -193,16 +282,34 @@ function inlineCode(): void {
   insertHtml(`<code>${escapeHtml(selected)}</code>`)
 }
 
-function insertMarkdownSnippet(markdown: string): void {
-  insertHtml(markdownToEditableHtml(markdown) + '<p><br></p>')
+/** Puts blocks of Markdown after the block with the cursor. */
+function insertMarkdownSnippet(markdown: string, range: Range | null = null): void {
+  const root = editor.value
+  if (!root) return
+  restoreSelectionRange(range)
+  const block = insertBlocks(root, selectionRangeInEditor(), markdownToEditableHtml(markdown, features()))
+  if (!block) return
+  root.focus()
+  enterBlock(block)
+  syncFromDom()
+  updateContext()
+}
+
+function insertColumns(): void {
+  const root = editor.value
+  if (!root) return
+  if (closestIn(root, window.getSelection()?.anchorNode, '.kw-column, td, th, pre, [data-md-block="callout"]')) {
+    notice.value = t('columnsNotHere')
+    return
+  }
+  insertMarkdownSnippet(columnsSnippet())
 }
 
 async function insertPendingLinkPreview(url: string): Promise<void> {
   const range = selectionRangeInEditor()
   try {
     const preview = await Api.unfurl(url)
-    restoreSelectionRange(range)
-    insertMarkdownSnippet(linkPreviewToEmbedFence(preview))
+    insertMarkdownSnippet(linkPreviewToEmbedFence(preview).trimEnd(), range)
   } catch {
     restoreSelectionRange(range)
     insertHtml(`<a href="${escapeAttr(url)}">${escapeHtml(url)}</a>`)
@@ -213,7 +320,9 @@ function chooseImage(): void {
   uploadInput.value?.click()
 }
 
-const visualActions: readonly EditorAction[] = [
+const baseEditorActions = baseActions((markdown) => insertMarkdownSnippet(markdown))
+
+const visualActions = computed<readonly EditorAction[]>(() => [
   { id: 'paragraph', group: 'text', label: 'toolbarParagraph', icon: 'P', detail: 'toolbarParagraphDetail', keywords: ['paragraph', '本文'], run: () => formatBlock('p') },
   { id: 'heading', group: 'text', label: 'toolbarHeading', icon: 'H2', detail: 'toolbarHeadingDetail', keywords: ['heading', '見出し'], run: () => formatBlock('h2') },
   { id: 'bold', group: 'text', label: 'toolbarBold', icon: 'B', detail: 'toolbarBoldDetail', keywords: ['bold', '太字'], run: () => wrapSelection('strong') },
@@ -222,13 +331,15 @@ const visualActions: readonly EditorAction[] = [
   { id: 'link', group: 'text', label: 'toolbarLink', icon: '[]', detail: 'toolbarVisualLinkDetail', keywords: ['link', 'url', 'リンク'], run: createLink },
   { id: 'bullets', group: 'text', label: 'toolbarUnorderedList', icon: '-', detail: 'toolbarUnorderedListDetail', keywords: ['list', '箇条書き'], run: () => replaceCurrentBlockWithList(false) },
   { id: 'numbers', group: 'text', label: 'toolbarOrderedList', icon: '1.', detail: 'toolbarOrderedListDetail', keywords: ['numbered', '番号'], run: () => replaceCurrentBlockWithList(true) },
-  ...blockActions(insertMarkdownSnippet),
-  ...baseActions(insertMarkdownSnippet),
+  ...blockActions((markdown) => insertMarkdownSnippet(markdown)),
+  ...rich.actions.value,
+  ...baseEditorActions,
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
-]
+])
 
-const visibleSlashActions = (): EditorAction[] =>
-  visualActions.filter((action) => matchesEditorAction(action, slashQuery.value))
+// ----- the "/" menu -----
+
+const slashActions = computed(() => visualActions.value.filter((action) => matchesEditorAction(action, slashQuery.value)))
 
 function removeSlashTrigger(): void {
   const selection = window.getSelection()
@@ -249,17 +360,14 @@ function removeSlashTrigger(): void {
 function updateSlashMenu(): void {
   const root = editor.value
   const selection = window.getSelection()
-  if (!root || !selection?.rangeCount || !root.contains(selection.anchorNode)) {
-    slashMenuOpen.value = false
-    return
-  }
-  const node = selection.anchorNode
-  if (!node || node.nodeType !== Node.TEXT_NODE) {
+  const node = selection?.anchorNode
+  if (!root || !selection?.rangeCount || !node || !root.contains(node) || node.nodeType !== Node.TEXT_NODE) {
     slashMenuOpen.value = false
     return
   }
   const before = (node.textContent ?? '').slice(0, selection.anchorOffset)
   const match = before.match(/(?:^|\n)\s*\/([\p{L}\p{N}_-]*)$/u)
+  if ((match?.[1] ?? '') !== slashQuery.value || !slashMenuOpen.value) slashActive.value = 0
   slashMenuOpen.value = Boolean(match)
   slashQuery.value = match?.[1] ?? ''
 }
@@ -267,12 +375,38 @@ function updateSlashMenu(): void {
 function runSlashAction(action: EditorAction): void {
   removeSlashTrigger()
   slashMenuOpen.value = false
-  action.run()
+  void action.run()
 }
 
-function onEditorInput(): void {
-  syncFromDom()
+/** Keys of the open menu, while the cursor stays in the text. Returns whether it took the key. */
+function onSlashKey(event: KeyboardEvent): boolean {
+  const actions = slashActions.value
+  if (!slashMenuOpen.value || !actions.length || event.isComposing) return false
+  if (event.key === 'ArrowDown') slashActive.value = (slashActive.value + 1) % actions.length
+  else if (event.key === 'ArrowUp') slashActive.value = (slashActive.value - 1 + actions.length) % actions.length
+  else if (event.key === 'Enter') runSlashAction(actions[slashActive.value] ?? actions[0]!)
+  else if (event.key === 'Escape') slashMenuOpen.value = false
+  else return false
+  event.preventDefault()
+  void nextTick(() => document.getElementById(`${menuId}-${slashActive.value}`)?.scrollIntoView({ block: 'nearest' }))
+  return true
+}
+
+function onEditorInput(event: Event): void {
+  notice.value = ''
+  syncFromDom(/^(?:insertText|insertCompositionText|delete)/.test((event as InputEvent).inputType ?? ''))
   updateMenus()
+}
+
+function onBeforeInput(event: Event): void {
+  const { inputType } = event as InputEvent
+  if (inputType === 'historyUndo' || inputType === 'historyRedo') {
+    event.preventDefault()
+    step(inputType === 'historyUndo')
+  } else if ((inputType === 'insertParagraph' || inputType === 'insertLineBreak') && closestIn(editor.value!, window.getSelection()?.anchorNode, 'td, th')) {
+    // A cell of a Markdown table is one line.
+    event.preventDefault()
+  }
 }
 
 // ----- mentions -----
@@ -313,6 +447,25 @@ function updateMentions(): void {
   lookForMention(typed.query)
 }
 
+/** Types the `@` that begins a mention, for those who look for it in the toolbar. */
+function insertMentionTrigger(): void {
+  ensureSelection()
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  range.deleteContents()
+  const before = range.startContainer instanceof Text ? range.startContainer.data.slice(0, range.startOffset) : ''
+  const at = document.createTextNode(before && !/\s$/.test(before) ? ' @' : '@')
+  range.insertNode(at)
+  const caret = document.createRange()
+  caret.setStart(at, at.length)
+  caret.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(caret)
+  syncFromDom()
+  updateMentions()
+}
+
 function chooseMention(option: MentionOption): void {
   const typed = typedMention()
   closeMentions()
@@ -322,28 +475,367 @@ function chooseMention(option: MentionOption): void {
   typed.range.deleteContents()
   typed.range.collapse(true)
   restoreSelectionRange(typed.range)
-  const link = markdownToEditableHtml(option.kind === 'user' ? userMention(option.user) : option.insert).replace(/^<p>|<\/p>$/g, '')
+  const link = inlineEditableHtml(option.kind === 'user' ? userMention(option.user) : option.insert, features())
   insertHtml(spaced ? link : `${link} `)
 }
 
-function onMentionKey(event: KeyboardEvent): void {
-  if (!mentions.value.length || event.isComposing) return
+function onMentionKey(event: KeyboardEvent): boolean {
+  if (!mentions.value.length || event.isComposing) return false
   if (event.key === 'ArrowDown') stepMention(1)
   else if (event.key === 'ArrowUp') stepMention(-1)
   else if (event.key === 'Enter' || event.key === 'Tab') chooseMention(mentions.value[activeMention.value]!)
   else if (event.key === 'Escape') closeMentions()
-  else return
+  else return false
   event.preventDefault()
+  return true
 }
 
 function updateMenus(): void {
   updateSlashMenu()
   updateMentions()
 }
-/** Keys that move the cursor. Letters come with an `input` event, and the list has its own keys. */
+/** Keys that move the cursor. Letters come with an `input` event, and the lists have their own keys. */
 function onKeyup(event: KeyboardEvent): void {
   if (/^(?:Arrow(?:Left|Right)|Home|End|Backspace|Delete)$/.test(event.key)) updateMenus()
-  else updateSlashMenu()
+}
+
+// ----- labels, cards and diagrams -----
+
+/** Puts the new element where the old one was, with the cursor after it. */
+function replaceElement(old: Element, html: string): void {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const next = template.content.firstElementChild
+  if (!next || !editor.value?.contains(old)) return
+  old.replaceWith(next)
+  editor.value.focus()
+  const range = document.createRange()
+  range.setStartAfter(next)
+  range.collapse(true)
+  restoreSelectionRange(range)
+  syncFromDom()
+  updateContext()
+}
+
+function editChip(chip: HTMLElement): void {
+  const apply = (markdown: string): void => replaceElement(chip, inlineEditableHtml(markdown, features()))
+  if (chip.dataset.mdInline === 'date') rich.open(dateRequest(apply, chip.getAttribute('datetime') ?? ''))
+  else {
+    const color = chip.dataset.color
+    rich.open(statusRequest(apply, { text: chip.textContent ?? '', color: isRichColor(color) ? color : 'gray' }))
+  }
+}
+
+const editCard = (card: HTMLElement): void =>
+  rich.open(cardRequest(card.dataset.mdSource ?? '', (markdown) => replaceElement(card, markdownToEditableHtml(markdown, features()))))
+
+function editDiagram(image: HTMLImageElement): void {
+  const kind = DIAGRAM_KINDS.find((candidate) => candidate === image.dataset.kwDiagram)
+  if (!kind) return
+  rich.open({
+    kind: 'diagram',
+    diagram: kind,
+    url: image.getAttribute('src') ?? '',
+    title: image.getAttribute('alt') ?? '',
+    apply: (markdown) => replaceElement(image, inlineEditableHtml(markdown, features())),
+  })
+}
+
+function newDiagram(kind: DiagramKind): void {
+  const range = selectionRangeInEditor()
+  rich.open({ kind: 'diagram', diagram: kind, url: '', title: '', apply: (markdown) => insertMarkdownSnippet(markdown, range) })
+}
+
+/** A label, card or diagram that has the focus: Enter changes it, Delete takes it away. */
+function onObjectKey(event: KeyboardEvent): boolean {
+  const target = event.target as HTMLElement
+  if (target === editor.value || !target.matches('[data-md-inline], [data-md-block="embed"], img[data-kw-diagram]')) return false
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    if (target instanceof HTMLImageElement) editDiagram(target)
+    else if (target.dataset.mdInline) editChip(target)
+    else editCard(target)
+  } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    editor.value!.focus()
+    if (target.dataset.mdBlock) removeBlock(target)
+    else {
+      const range = document.createRange()
+      range.setStartBefore(target)
+      range.collapse(true)
+      target.remove()
+      restoreSelectionRange(range)
+    }
+    syncFromDom()
+  } else return false
+  return true
+}
+
+function onClick(event: MouseEvent): void {
+  const root = editor.value!
+  const target = event.target as Element
+  leavingCells = false
+  // A link in the page being written is text to change, not a way out of the editor.
+  if (target.closest('a')) event.preventDefault()
+  const chip = closestIn(root, target, '[data-md-inline]')
+  const card = closestIn(root, target, '[data-md-block="embed"]')
+  if (chip) editChip(chip)
+  else if (card) editCard(card)
+  else if (target instanceof HTMLImageElement && target.dataset.kwDiagram) {
+    context.value = { ...NO_CONTEXT, image: target }
+    target.focus()
+  }
+}
+
+function onDoubleClick(event: MouseEvent): void {
+  const target = event.target
+  if (target instanceof HTMLImageElement && target.dataset.kwDiagram) editDiagram(target)
+}
+
+// ----- the tools of tables, columns and diagrams -----
+
+interface BlockContext {
+  readonly table: HTMLTableElement | null
+  /** The cells the tools act on, the one with the cursor first. */
+  readonly cells: readonly HTMLTableCellElement[]
+  readonly column: HTMLElement | null
+  readonly image: HTMLImageElement | null
+}
+
+const NO_CONTEXT: BlockContext = { table: null, cells: [], column: null, image: null }
+const context = ref<BlockContext>(NO_CONTEXT)
+const tools = ref<HTMLElement | null>(null)
+const tableBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
+const columnBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
+const diagramBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
+let leavingCells = false
+
+/** The cells of the rectangle between the two ends of a selection. */
+function selectedCells(table: HTMLTableElement, first: HTMLTableCellElement, last: HTMLTableCellElement): HTMLTableCellElement[] {
+  if (first === last) return [first]
+  const positions = cellPositions(table)
+  const [a, b] = [positions.get(first)!, positions.get(last)!]
+  const between = [...positions].filter(([, { row, column }]) =>
+    row >= Math.min(a.row, b.row) && row <= Math.max(a.row, b.row) && column >= Math.min(a.column, b.column) && column <= Math.max(a.column, b.column))
+  return [first, ...between.map(([cell]) => cell).filter((cell) => cell !== first)]
+}
+
+function updateContext(): void {
+  const root = editor.value
+  const selection = window.getSelection()
+  const node = selection?.anchorNode
+  if (!root || !node || !root.contains(node)) return
+  const cell = closestIn<HTMLTableCellElement>(root, node, 'td, th')
+  const table = cell?.closest('table') ?? null
+  const end = closestIn<HTMLTableCellElement>(root, selection.focusNode, 'td, th')
+  const cells = table && cell ? selectedCells(table, cell, end && end.closest('table') === table ? end : cell) : []
+  const column = closestIn(root, node, '.kw-column')
+  const focused = document.activeElement
+  const image = focused instanceof HTMLImageElement && root.contains(focused) && focused.dataset.kwDiagram ? focused : null
+  context.value = { table, cells, column, image }
+}
+
+/** The tools stay at the bottom of the window: what they act on is kept above them. */
+watch(
+  () => context.value.cells[0] ?? context.value.column ?? context.value.image,
+  async (target) => {
+    if (!target) return
+    await nextTick()
+    const panel = tools.value?.getBoundingClientRect()
+    const line = window.getSelection()?.anchorNode
+    const place = (context.value.column && !context.value.cells.length ? elementOf(line) : target)?.getBoundingClientRect()
+    if (!panel?.height || !place) return
+    if (place.bottom > panel.top && place.top < panel.bottom) window.scrollBy({ top: place.bottom - panel.top + 8 })
+  },
+)
+
+/** Keeps the tools while the focus is on them or in the text. */
+function onFocusOut(event: FocusEvent): void {
+  const next = event.relatedTarget as Node | null
+  if (next && (editor.value?.contains(next) || tools.value?.contains(next))) return
+  if (next) context.value = NO_CONTEXT
+}
+
+/** While the focus is on the tools, the cells they act on are marked. */
+function markCells(marked: boolean): void {
+  for (const cell of context.value.cells) {
+    if (marked) cell.setAttribute('data-kw-selected', '')
+    else cell.removeAttribute('data-kw-selected')
+  }
+}
+
+function leaveTools(): void {
+  const { cells, column, image } = context.value
+  markCells(false)
+  editor.value?.focus()
+  if (image) image.focus()
+  else if (cells[0]) placeCaret(cells[0], true)
+  else if (column?.firstElementChild) placeCaret(column.firstElementChild, true)
+}
+
+const tool = (id: string, label: MessageKey, pressed?: boolean): BlockTool => ({ id, label: t(label), ...(pressed === undefined ? {} : { pressed }) })
+
+const tableTools = computed<BlockTool[]>(() => {
+  const { table, cells } = context.value
+  if (!table) return []
+  const header = table.getAttribute('data-header')
+  const [cell] = cells
+  return [
+    tool('row-above', 'tableRowAbove'),
+    tool('row-below', 'tableRowBelow'),
+    tool('row-delete', 'tableDeleteRow'),
+    tool('column-left', 'tableColumnLeft'),
+    tool('column-right', 'tableColumnRight'),
+    tool('column-delete', 'tableDeleteColumn'),
+    ...(cells.length > 1 ? [tool('merge', 'tableMergeSelected')] : [tool('merge-right', 'tableMergeRight'), tool('merge-down', 'tableMergeDown')]),
+    ...(cell && (cell.colSpan > 1 || cell.rowSpan > 1) ? [tool('split', 'tableSplit')] : []),
+    tool('header-row', 'tableHeaderRow', header === null || header.includes('row')),
+    tool('header-column', 'tableHeaderColumn', header?.includes('column') ?? false),
+    tool('wider', 'tableWider'),
+    tool('narrower', 'tableNarrower'),
+    ...(table.hasAttribute('data-widths') ? [tool('auto-width', 'tableAutoWidth')] : []),
+    tool('delete', 'tableDelete'),
+  ]
+})
+
+const cellColor = computed(() => context.value.cells[0]?.getAttribute('data-color') ?? '')
+
+const columnTools = computed<BlockTool[]>(() => (context.value.column ? [
+  tool('add', 'columnAdd'),
+  tool('wider', 'columnWider'),
+  tool('narrower', 'columnNarrower'),
+  tool('remove', 'columnRemove'),
+  tool('unwrap', 'columnsRemove'),
+] : []))
+
+const columnLabel = computed(() => {
+  const column = context.value.column
+  const columns = [...column?.parentElement?.children ?? []].filter((child) => child.classList.contains('kw-column'))
+  return column ? `${t('columnTools')}: ${t('columnPosition', { number: columns.indexOf(column) + 1, count: columns.length })}` : ''
+})
+
+const diagramTools = computed<BlockTool[]>(() => (context.value.image ? [tool('edit', 'diagramEdit'), tool('remove', 'diagramRemove')] : []))
+
+const COLOR_NAMES: Readonly<Record<RichColor, MessageKey>> = {
+  gray: 'colorGray', blue: 'colorBlue', green: 'colorGreen', yellow: 'colorYellow', red: 'colorRed', purple: 'colorPurple',
+}
+
+async function runTableTool(id: string, color: RichColor | null = null): Promise<void> {
+  const { table, cells } = context.value
+  const root = editor.value
+  if (!table || !root) return
+  const action = id as TableAction
+  const label = tableTools.value.find((entry) => entry.id === id)?.label ?? t('tableCellColor')
+  const fromBar = tools.value?.contains(document.activeElement) ?? false
+  notice.value = ''
+  if (action === 'delete') {
+    root.focus()
+    removeBlock(table)
+    context.value = NO_CONTEXT
+    syncFromDom()
+    announcement.value = label
+    return
+  }
+  const change = changeTable(table, action, cells, features(), color)
+  if (!change) {
+    notice.value = t('tableCannotChange')
+    return
+  }
+  context.value = { ...context.value, table: change.table, cells: [change.cell] }
+  if (!fromBar) root.focus()
+  placeCaret(change.cell, true)
+  syncFromDom()
+  paintComments()
+  announcement.value = t('blockChangedAt', { action: label, row: change.row, column: change.column })
+  if (fromBar) {
+    await nextTick()
+    markCells(true)
+    // A tool that is gone, such as "Split cell", leaves the focus on its neighbour.
+    if (!tools.value?.contains(document.activeElement)) tableBar.value?.focus()
+  }
+}
+
+function runColumnTool(id: string): void {
+  const { column } = context.value
+  const root = editor.value
+  if (!column || !root) return
+  notice.value = ''
+  const label = columnTools.value.find((entry) => entry.id === id)?.label ?? ''
+  const target = changeColumns(column, id as ColumnAction)
+  if (!target) {
+    notice.value = t('tableCannotChange')
+    return
+  }
+  const fromBar = tools.value?.contains(document.activeElement) ?? false
+  if (!fromBar) root.focus()
+  placeCaret(target, true)
+  updateContext()
+  syncFromDom()
+  announcement.value = label
+}
+
+function runDiagramTool(id: string): void {
+  const { image } = context.value
+  if (!image) return
+  if (id === 'edit') editDiagram(image)
+  else {
+    const block = image.closest('p')
+    editor.value?.focus()
+    if (block && !block.textContent?.trim() && block.querySelectorAll('img').length === 1) removeBlock(block)
+    else image.remove()
+    context.value = NO_CONTEXT
+    syncFromDom()
+    announcement.value = t('diagramRemove')
+  }
+}
+
+/** Tab moves between the cells of a table, and Enter goes down instead of breaking the line. */
+function onCellKey(event: KeyboardEvent): boolean {
+  const root = editor.value!
+  if (event.target !== root || event.isComposing) return false
+  const cell = closestIn<HTMLTableCellElement>(root, window.getSelection()?.anchorNode, 'td, th')
+  const table = cell?.closest('table')
+  if (!cell || !table) return false
+  if (event.key === 'Escape') {
+    // The next Tab leaves the editor, as it does outside of tables.
+    leavingCells = true
+    return false
+  }
+  if (event.key === 'Enter') {
+    const below = cellBelow(table, cell)
+    if (below) placeCaret(below, true)
+  } else if (event.key === 'Tab' && !leavingCells && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const next = neighbourCell(table, cell, event.shiftKey ? -1 : 1)
+    const outside = event.shiftKey ? table.previousElementSibling : table.nextElementSibling
+    if (next) placeCaret(next, true)
+    else if (outside) placeCaret(outside, event.shiftKey)
+    else return false
+  } else {
+    leavingCells = false
+    return false
+  }
+  event.preventDefault()
+  updateContext()
+  return true
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (onMentionKey(event) || onSlashKey(event) || onObjectKey(event)) return
+  const key = event.key.toLowerCase()
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
+    event.preventDefault()
+    step(key === 'z' && !event.shiftKey)
+    return
+  }
+  if (event.altKey && event.key === 'F10') {
+    const bar = tableBar.value ?? columnBar.value ?? diagramBar.value
+    if (!bar) return
+    event.preventDefault()
+    bar.focus()
+    markCells(true)
+    return
+  }
+  onCellKey(event)
 }
 
 // ----- comments -----
@@ -351,13 +843,13 @@ function onKeyup(event: KeyboardEvent): void {
 const paintQuotes = useQuoteHighlight('comment-quote')
 const paintComments = (): void => {
   const { marks, blocks } = props.comments ?? NO_MARKS
-  if (editor.value) paintQuotes(markRanges(editor.value, marks, blocks))
+  if (editor.value) paintQuotes(markRanges(editor.value, marks, blocks, features()))
 }
 watch(() => props.comments, () => void nextTick(paintComments), { flush: 'post' })
 defineExpose<CommentableEditor>({
-  currentPlace: () => (editor.value ? placeInEditor(editor.value, props.comments ?? NO_MARKS) : null),
+  currentPlace: () => (editor.value ? placeInEditor(editor.value, props.comments ?? NO_MARKS, features()) : null),
   showMark: (mark) => {
-    const [range] = editor.value ? markRanges(editor.value, [mark], (props.comments ?? NO_MARKS).blocks) : []
+    const [range] = editor.value ? markRanges(editor.value, [mark], (props.comments ?? NO_MARKS).blocks, features()) : []
     if (!range || !editor.value) return
     range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
     editor.value.focus({ preventScroll: true })
@@ -366,35 +858,68 @@ defineExpose<CommentableEditor>({
   },
 })
 
+// ----- images, files and pasting -----
+
 function saveImageInsertRange(): void {
-  const root = editor.value
-  const selection = window.getSelection()
-  if (!root || !selection?.rangeCount || !root.contains(selection.anchorNode)) {
-    savedImageInsertRange = null
-    return
-  }
-  savedImageInsertRange = selection.getRangeAt(0).cloneRange()
+  savedImageInsertRange = selectionRangeInEditor()
 }
 
 function restoreImageInsertRange(): void {
   if (!savedImageInsertRange || !editor.value?.contains(savedImageInsertRange.commonAncestorContainer)) return
-  const selection = window.getSelection()
-  selection?.removeAllRanges()
-  selection?.addRange(savedImageInsertRange)
+  restoreSelectionRange(savedImageInsertRange)
   savedImageInsertRange = null
 }
 
 function insertImage(url: string, alt: string): void {
   restoreImageInsertRange()
-  insertHtml(`<p><img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}" /></p><p><br></p>`)
+  insertHtml(`<img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}" />`)
+}
+
+const PASTE_LOSSES: Readonly<Record<PasteLoss, MessageKey>> = {
+  styles: 'pasteStyles', 'nested-tables': 'pasteNestedTables', images: 'pasteImages', 'cell-blocks': 'pasteCellBlocks', other: 'pasteOther',
+}
+
+/** Markdown that stands for more than words in a line. */
+const BLOCK_MARKDOWN = /\n|^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|~~~|<!--|---$)/
+
+function insertPasted(markdown: string, lost: readonly PasteLoss[]): void {
+  const root = editor.value!
+  const inCell = closestIn(root, window.getSelection()?.anchorNode, 'td, th')
+  const losses = new Set(lost)
+  if (inCell && BLOCK_MARKDOWN.test(markdown)) losses.add('cell-blocks')
+  if (inCell) insertInline(markdown.replace(/\n+/g, ' '))
+  else if (BLOCK_MARKDOWN.test(markdown)) insertMarkdownSnippet(markdown)
+  else insertInline(markdown)
+  notice.value = losses.size ? t('pastedWithout', { what: [...losses].map((loss) => t(PASTE_LOSSES[loss])).join(', ') }) : ''
 }
 
 function onPaste(event: ClipboardEvent): void {
   if (handleImagePaste(event)) return
-  const url = clipboardHttpUrl(event.clipboardData)
-  if (!url) return
+  const root = editor.value!
+  const data = event.clipboardData
+  // Source and titles take text only.
+  if (closestIn(root, window.getSelection()?.anchorNode, 'pre, [data-callout-title]')) {
+    event.preventDefault()
+    const selection = window.getSelection()!
+    const range = selection.getRangeAt(0)
+    range.deleteContents()
+    range.insertNode(document.createTextNode(data?.getData('text/plain') ?? ''))
+    range.collapse(false)
+    syncFromDom()
+    return
+  }
+  const url = clipboardHttpUrl(data)
+  if (url) {
+    event.preventDefault()
+    void insertPendingLinkPreview(url)
+    return
+  }
+  const html = data?.getData('text/html')
+  if (!html) return
+  const { markdown, lost } = htmlToMarkdown(html)
+  if (!markdown) return
   event.preventDefault()
-  void insertPendingLinkPreview(url)
+  insertPasted(markdown, lost)
 }
 
 function onDrop(event: DragEvent): void {
@@ -402,14 +927,17 @@ function onDrop(event: DragEvent): void {
 }
 
 function insertAsset(markdown: string): void {
-  insertHtml(markdownToEditableHtml(markdown))
+  if (BLOCK_MARKDOWN.test(markdown.trim())) insertMarkdownSnippet(markdown.trim())
+  else insertInline(markdown.trim())
   showAssets.value = false
 }
 
 onMounted(() => {
   renderFromMarkdown(props.modelValue)
   paintComments()
+  document.addEventListener('selectionchange', updateContext)
 })
+onBeforeUnmount(() => document.removeEventListener('selectionchange', updateContext))
 
 watch(
   () => props.modelValue,
@@ -420,6 +948,14 @@ watch(
     paintComments()
   },
 )
+
+// Dates are shown as the site writes them, which is known only after the settings have come.
+watch(rich.markdownFeatures, () => {
+  if (editor.value?.querySelector('time.kw-date') && currentMarkdown() === props.modelValue) {
+    renderFromMarkdown(props.modelValue)
+    paintComments()
+  }
+})
 </script>
 
 <template>
@@ -431,52 +967,79 @@ watch(
     >
       <input ref="uploadInput" class="hidden" type="file" accept="image/*" multiple :aria-label="t('uploadImageFiles')" @change="onImageInput" />
     </EditorToolbar>
-    <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }}</p>
+    <p class="text-xs text-[var(--c-text-muted)]">{{ t('insertMenuHint') }} {{ t('visualBlockKeys') }}</p>
     <p v-if="uploadError" class="text-sm text-red-700 dark:text-red-400">{{ uploadError }}</p>
-    <div v-if="slashMenuOpen" class="slash-menu">
-      <button
-        v-for="action in visibleSlashActions()"
+    <p v-if="sourceParts" class="text-sm text-[var(--c-text-muted)]" role="status">{{ t('visualSourceParts', { count: sourceParts }) }}</p>
+    <p v-if="notice" class="text-sm text-[var(--c-text)]" role="alert">{{ notice }}</p>
+    <p class="sr-only" role="status">{{ announcement }}</p>
+    <div v-if="slashMenuOpen" :id="menuId" class="slash-menu max-h-80 overflow-auto" role="listbox" :aria-label="t('slashMenuLabel')">
+      <div
+        v-for="(action, index) in slashActions"
+        :id="`${menuId}-${index}`"
         :key="action.id"
-        class="slash-menu-button"
-        type="button"
+        class="slash-menu-button cursor-pointer"
+        role="option"
+        :aria-selected="index === slashActive"
         @mousedown.prevent
         @click="runSlashAction(action)"
       >
         <span>
-          <span class="mr-2 font-semibold">{{ action.icon }}</span>
+          <span class="mr-2 font-semibold" aria-hidden="true">{{ action.icon }}</span>
           {{ t(action.label) }}
         </span>
         <span class="text-xs text-[var(--c-text-muted)]">{{ t(action.detail) }}</span>
-      </button>
+      </div>
     </div>
-    <div class="relative">
-    <div
-      ref="editor"
-      class="visual-editor prose dark:prose-invert max-w-none min-h-[60vh] rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 outline-none"
-      role="textbox"
-      aria-multiline="true"
-      :aria-label="t('contentEditor')"
-      contenteditable="true"
-      spellcheck="true"
-      :aria-controls="mentions.length ? mentionList : undefined"
-      :aria-activedescendant="mentions.length ? `${mentionList}-${activeMention}` : undefined"
-      @input="onEditorInput"
-      @keydown="onMentionKey"
-      @keyup="onKeyup"
-      @blur="closeMentions"
-      @paste="onPaste"
-      @drop="onDrop"
-    ></div>
-    <MentionList
-      v-if="mentions.length"
-      :id="mentionList"
-      class="absolute z-20 w-72 shadow-lg"
-      :style="mentionPlace"
-      :options="mentions"
-      :active="activeMention"
-      @choose="chooseMention"
-    />
+    <div class="relative" @focusout="onFocusOut">
+      <div
+        ref="editor"
+        class="visual-editor prose dark:prose-invert max-w-none min-h-[60vh] rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 outline-none"
+        role="textbox"
+        aria-multiline="true"
+        :aria-label="t('contentEditor')"
+        contenteditable="true"
+        spellcheck="true"
+        :aria-controls="mentions.length ? mentionList : slashMenuOpen ? menuId : undefined"
+        :aria-activedescendant="mentions.length ? `${mentionList}-${activeMention}` : slashMenuOpen && slashActions.length ? `${menuId}-${slashActive}` : undefined"
+        @input="onEditorInput"
+        @beforeinput="onBeforeInput"
+        @keydown="onKeydown"
+        @keyup="onKeyup"
+        @click="onClick"
+        @dblclick="onDoubleClick"
+        @blur="closeMentions"
+        @paste="onPaste"
+        @drop="onDrop"
+      ></div>
+      <MentionList
+        v-if="mentions.length"
+        :id="mentionList"
+        class="absolute z-20 w-72 shadow-lg"
+        :style="mentionPlace"
+        :options="mentions"
+        :active="activeMention"
+        @choose="chooseMention"
+      />
+      <div v-if="context.table || context.column || context.image" ref="tools" class="block-tools" @focusout="markCells(false)" @focusin="markCells(true)">
+        <BlockToolbar v-if="context.table" ref="tableBar" :label="t('tableTools')" :tools="tableTools" @run="runTableTool" @leave="leaveTools">
+          <label class="flex items-center gap-1">
+            <span>{{ t('tableCellColor') }}</span>
+            <select
+              class="input w-auto py-1"
+              tabindex="-1"
+              :value="cellColor"
+              @change="runTableTool('color', (($event.target as HTMLSelectElement).value || null) as RichColor | null)"
+            >
+              <option value="">{{ t('colorNone') }}</option>
+              <option v-for="color in RICH_COLORS" :key="color" :value="color">{{ t(COLOR_NAMES[color]) }}</option>
+            </select>
+          </label>
+        </BlockToolbar>
+        <BlockToolbar v-if="context.column" ref="columnBar" :label="columnLabel" :tools="columnTools" @run="runColumnTool" @leave="leaveTools" />
+        <BlockToolbar v-if="context.image" ref="diagramBar" :label="t('diagramTools')" :tools="diagramTools" @run="runDiagramTool" @leave="leaveTools" />
+      </div>
     </div>
+    <RichBlockDialogs :request="rich.request.value" :folder="props.assetFolder" :drawio-url="rich.markdownFeatures.value.drawioUrl" @close="rich.request.value = null" />
     <AssetPicker :open="showAssets" :folder="props.assetFolder" @close="showAssets = false" @insert="insertAsset" />
     <ImageUploadDialog
       :open="pendingImageFiles.length > 0"

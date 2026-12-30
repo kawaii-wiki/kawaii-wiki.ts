@@ -30,6 +30,23 @@ export const isDiagramAssetName = (name: string): boolean => new RegExp(`\\.(?:$
 export const diagramMarkdown = ({ kind, url, title }: { readonly kind: DiagramKind; readonly url: string; readonly title: string }): string =>
   `![${title.replace(/\s+/g, ' ').trim().replace(/[\\[\]*_`<>]/g, '\\$&')}](${url.replace(/[\s()"<>]/g, (character) => encodeURIComponent(character).replace(/\(/g, '%28').replace(/\)/g, '%29'))} "${diagramTitle(kind)}")`
 
+export interface PlacedDiagram {
+  /** Where its Markdown begins and ends in the line. */
+  readonly from: number
+  readonly to: number
+  readonly kind: DiagramKind
+  readonly url: string
+  readonly title: string
+}
+
+/** The diagrams written in a line of Markdown. */
+export const diagramsIn = (line: string): PlacedDiagram[] =>
+  [...line.matchAll(/!\[((?:\\[\s\S]|[^\]\\])*)\]\(([^\s()]+) "([^"]*)"\)/g)].flatMap((match) => {
+    const kind = diagramKindOfTitle(match[3])
+    const title = match[1]!.replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    return kind ? [{ from: match.index, to: match.index + match[0].length, kind, url: match[2]!, title }] : []
+  })
+
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const TEXT_CHUNKS = new Set(['tEXt', 'zTXt', 'iTXt'])
 

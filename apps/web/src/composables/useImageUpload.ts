@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { diagramFilename, diagramKindOfPng, diagramMarkdown, type DiagramKind } from '@kawaii-wiki/core'
 import { Api, type AssetUpload } from '@/lib/api'
 import { clipboardImageFiles, imageFiles } from '@/lib/imageUpload'
 
@@ -7,6 +8,8 @@ export interface ImageUploadOptions {
   readonly insert: (asset: AssetUpload, alt: string) => void | Promise<void>
   readonly beforePrepare?: () => void
   readonly afterCancel?: () => void
+  /** A picture that carries a diagram is uploaded as it is: cropping or compressing it would lose the diagram. */
+  readonly diagram?: (markdown: string) => void | Promise<void>
 }
 
 export const useImageUpload = (options: ImageUploadOptions) => {
@@ -14,11 +17,34 @@ export const useImageUpload = (options: ImageUploadOptions) => {
   const uploadError = ref<string | null>(null)
   const pendingImageFiles = ref<File[]>([])
 
+  const uploadDiagram = async (file: File, kind: DiagramKind, insert: (markdown: string) => void | Promise<void>): Promise<void> => {
+    uploading.value = true
+    try {
+      const title = file.name.replace(/(?:\.(?:drawio|excalidraw))?\.png$/i, '') || kind
+      const asset = await Api.uploadAsset(new File([file], diagramFilename(kind, title), { type: 'image/png' }), options.folder?.())
+      await insert(diagramMarkdown({ kind, url: asset.url, title }))
+    } catch (error) {
+      uploadError.value = error instanceof Error ? error.message : String(error)
+    } finally {
+      uploading.value = false
+    }
+  }
+
   const prepareImageUpload = (files: readonly File[]): void => {
     if (!files.length || uploading.value) return
     uploadError.value = null
     options.beforePrepare?.()
-    pendingImageFiles.value = [...files]
+    const [first] = files
+    const insert = options.diagram
+    if (!insert || files.length > 1 || first!.type !== 'image/png') {
+      pendingImageFiles.value = [...files]
+      return
+    }
+    void first!.arrayBuffer().then((buffer) => {
+      const kind = diagramKindOfPng(new Uint8Array(buffer))
+      if (kind) return uploadDiagram(first!, kind, insert)
+      pendingImageFiles.value = [first!]
+    })
   }
 
   const cancelImageUpload = (): void => {

@@ -29,10 +29,12 @@ vi.mock('@codemirror/view', () => ({
     destroy() {}
     focus() {}
   },
+  keymap: { of: vi.fn(() => []) },
 }))
 
 vi.mock('@codemirror/state', () => ({
   EditorState: { create: vi.fn(() => ({})) },
+  Prec: { high: vi.fn((extension: unknown) => extension) },
 }))
 
 vi.mock('@codemirror/lang-markdown', () => ({ markdown: vi.fn(() => []) }))
@@ -43,7 +45,7 @@ vi.mock('@/lib/sourceComments', () => ({
   scrollToMark: vi.fn(),
   showMarks: vi.fn(),
 }))
-vi.mock('y-codemirror.next', () => ({ yCollab: vi.fn(() => []) }))
+vi.mock('y-codemirror.next', () => ({ yCollab: vi.fn(() => []), yUndoManagerKeymap: [] }))
 vi.mock('y-websocket', () => ({
   WebsocketProvider: class {
     awareness = { setLocalStateField: vi.fn() }

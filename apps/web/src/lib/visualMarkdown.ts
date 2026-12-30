@@ -551,7 +551,14 @@ const childrenMarkdown = (root: ParentNode): string =>
     .filter((block) => block.trim().length > 0)
     .join('\n\n')
 
-export const editableDomToMarkdown = (root: Element): string => {
+/** The Markdown of what stands in a line, such as in a cell of a table. */
+export const inlineDomToMarkdown = (element: Element): string => inlineMarkdown(element.childNodes)
+
+/** The editor's HTML for Markdown that stands in a line. */
+export const inlineEditableHtml = (markdown: string, features: MarkdownFeatureSettings = defaultMarkdownFeatureSettings): string =>
+  inlineToHtml(markdown, features)
+
+export const editableDomToMarkdown = (root: ParentNode): string => {
   const markdown = childrenMarkdown(root).trimEnd()
   return markdown ? `${markdown}\n` : ''
 }

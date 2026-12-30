@@ -1,9 +1,11 @@
 import { basicSetup } from 'codemirror'
 import { markdown } from '@codemirror/lang-markdown'
-import { autocompletion, type CompletionSource } from '@codemirror/autocomplete'
+import { autocompletion, startCompletion, type CompletionSource } from '@codemirror/autocomplete'
 import type { Extension } from '@codemirror/state'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { EditorView } from '@codemirror/view'
+import { diagramsIn, type DiagramKind } from '@kawaii-wiki/core'
+import { useRichBlocks } from './useRichBlocks'
 import { Api } from '@/lib/api'
 import { linkPreviewToEmbedFence, markdownLinkForUrl } from '@/lib/linkPreview'
 
@@ -73,6 +75,52 @@ export const useCodeMirrorCommands = (currentView: () => EditorView | null) => {
   }
 
   return { replaceSelection, insertSnippet, insertPendingLinkPreview, surround, insertLinePrefix }
+}
+
+/** The blocks of the dialogs, for an editor of Markdown source. */
+export const useCodeMirrorRichBlocks = (
+  currentView: () => EditorView | null,
+  commands: Pick<ReturnType<typeof useCodeMirrorCommands>, 'insertSnippet' | 'replaceSelection'>,
+) => {
+  const mention = (): void => {
+    const view = currentView()
+    if (!view) return
+    const { from } = view.state.selection.main
+    const space = from > 0 && !/\s/.test(view.state.sliceDoc(from - 1, from)) ? ' ' : ''
+    commands.replaceSelection(`${space}@`)
+    startCompletion(view)
+  }
+  /** Changes the diagram on the line of the cursor, or draws a new one. */
+  const diagram = (kind: DiagramKind): void => {
+    const view = currentView()
+    if (!view) return
+    const { head } = view.state.selection.main
+    const line = view.state.doc.lineAt(head)
+    const here = diagramsIn(line.text).filter((found) => found.kind === kind)
+    const found = here.find(({ from, to }) => head >= line.from + from && head <= line.from + to) ?? here[0]
+    if (!found) {
+      rich.open({ kind: 'diagram', diagram: kind, url: '', title: '', apply: (markdown) => commands.insertSnippet(`${markdown}\n`) })
+      return
+    }
+    const [from, to] = [line.from + found.from, line.from + found.to]
+    const written = view.state.sliceDoc(from, to)
+    rich.open({
+      kind: 'diagram',
+      diagram: kind,
+      url: found.url,
+      title: found.title,
+      apply: (markdown) => {
+        const active = currentView()
+        // Others may have edited while the diagram was drawn: find it again.
+        const at = active?.state.doc.toString().indexOf(written) ?? -1
+        if (!active) return
+        if (at < 0) commands.insertSnippet(`${markdown}\n`)
+        else active.dispatch({ changes: { from: at, to: at + written.length, insert: markdown }, selection: { anchor: at + markdown.length } })
+      },
+    })
+  }
+  const rich = useRichBlocks({ block: () => (markdown) => commands.insertSnippet(`${markdown.trimEnd()}\n`), inline: () => commands.replaceSelection, mention, diagram })
+  return rich
 }
 
 export interface MarkdownEditorExtensionOptions {

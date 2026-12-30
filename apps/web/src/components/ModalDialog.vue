@@ -6,9 +6,12 @@ const props = withDefaults(defineProps<{
   title: string
   containerClass?: string
   panelClass?: string
+  /** Off for a dialog whose content needs Escape for itself, such as a drawing editor. */
+  closeOnEscape?: boolean
 }>(), {
   containerClass: 'items-center justify-center p-4',
   panelClass: 'card w-full max-w-lg p-4',
+  closeOnEscape: true,
 })
 
 const emit = defineEmits<{
@@ -26,6 +29,7 @@ const focusableSelector = [
   'textarea',
   'input',
   'select',
+  'iframe',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
 
@@ -40,6 +44,7 @@ function close(): void {
 function onKeydown(event: KeyboardEvent): void {
   if (!props.open) return
   if (event.key === 'Escape') {
+    if (!props.closeOnEscape) return
     event.preventDefault()
     close()
     return

@@ -1,12 +1,42 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
+import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
 import unoConfig from './uno.config.ts'
 
+/** Excalidraw's fonts, served by the wiki itself so that drawing does not ask another service for them. */
+const excalidrawFonts = (): Plugin => {
+  const root = join(dirname(createRequire(import.meta.url).resolve('@excalidraw/excalidraw')), 'fonts')
+  const files = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name)
+    return entry.isDirectory() ? files(path) : [path]
+  })
+  return {
+    name: 'excalidraw-fonts',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const name = /\/excalidraw\/fonts\/([\w./-]+\.woff2)(?:$|\?)/.exec(request.url ?? '')?.[1]
+        const file = name && join(root, name)
+        if (!file || !file.startsWith(root + sep) || !existsSync(file)) return next()
+        response.setHeader('content-type', 'font/woff2')
+        response.end(readFileSync(file))
+      })
+    },
+    generateBundle() {
+      for (const file of files(root)) {
+        this.emitFile({ type: 'asset', fileName: `excalidraw/fonts/${relative(root, file).split(sep).join('/')}`, source: readFileSync(file) })
+      }
+    },
+  }
+}
+
 export default defineConfig({
   base: '/ui/',
-  plugins: [vue(), UnoCSS({ ...unoConfig, configFile: false })],
+  plugins: [vue(), UnoCSS({ ...unoConfig, configFile: false }), excalidrawFonts()],
   resolve: {
     dedupe: [
       '@codemirror/state',

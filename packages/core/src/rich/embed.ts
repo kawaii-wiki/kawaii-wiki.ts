@@ -88,3 +88,36 @@ export const embedMarkdown = ({ url, title, description, frame }: EmbedInput): s
     '```',
   ].join('\n')
 }
+
+export interface EmbedSource {
+  readonly url: string
+  readonly title: string
+  readonly description: string
+  readonly frame: boolean
+}
+
+const EDITED = /^(url|title|description|display):\s*(.*)$/i
+
+/** The fields that the editors change, of the source of a card. */
+export const readEmbedMarkdown = (source: string): EmbedSource => {
+  const fields = new Map<string, string>()
+  for (const line of source.split('\n').slice(1, -1)) {
+    const match = EDITED.exec(line)
+    if (match) fields.set(match[1]!.toLowerCase(), match[2]!.trim())
+  }
+  return {
+    url: fields.get('url') ?? '',
+    title: fields.get('title') ?? '',
+    description: fields.get('description') ?? '',
+    frame: fields.get('display') === 'frame',
+  }
+}
+
+/** A card with these fields changed. What else it says, such as its picture, stays while it shows the same address. */
+export const updateEmbedMarkdown = (source: string, input: EmbedInput): string => {
+  if (readEmbedMarkdown(source).url !== input.url.trim()) return embedMarkdown(input)
+  const built = embedMarkdown(input).split('\n').slice(1, -1)
+  const lines = source.split('\n')
+  const kept = lines.slice(1, -1).filter((line) => !EDITED.test(line))
+  return [lines[0]!, ...built.filter((line) => !line.startsWith('display:')), ...kept, ...built.filter((line) => line.startsWith('display:')), lines.at(-1)!].join('\n')
+}
