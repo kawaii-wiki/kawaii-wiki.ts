@@ -18,6 +18,7 @@ const toast = useToast()
 const { formatDate, t } = useI18n()
 
 const personalSpaces = ref(false)
+const publicSharing = ref(true)
 const busy = ref(false)
 const failure = ref<string | null>(null)
 const { data: abandoned, loading, error, reload } = useAsyncData(Api.abandonedSpaces, { initial: [], toastErrors: false })
@@ -38,6 +39,11 @@ async function run(change: () => Promise<string>): Promise<void> {
 
 const savePersonalSpaces = (): Promise<void> => run(async () => {
   personalSpaces.value = (await Api.adminUpdateSettings({ personalSpaces: personalSpaces.value })).personalSpaces
+  return t('sitePolicySaved')
+})
+
+const savePublicSharing = (): Promise<void> => run(async () => {
+  publicSharing.value = (await Api.adminUpdateSettings({ publicSharing: publicSharing.value })).publicSharing
   return t('sitePolicySaved')
 })
 
@@ -72,7 +78,9 @@ async function remove(space: AbandonedSpace): Promise<void> {
 }
 
 onMounted(async () => {
-  personalSpaces.value = await Api.publicSettings().then((settings) => settings.personalSpaces).catch(() => false)
+  const settings = await Api.publicSettings().catch(() => null)
+  personalSpaces.value = settings?.personalSpaces ?? false
+  publicSharing.value = settings?.publicSharing ?? true
 })
 </script>
 
@@ -89,6 +97,18 @@ onMounted(async () => {
         <span>
           <span class="block font-medium">{{ t('allowPersonalSpaces') }}</span>
           <span class="block text-[var(--c-text-muted)]">{{ t('allowPersonalSpacesHint') }}</span>
+        </span>
+      </label>
+      <button class="btn-primary" type="submit" :disabled="busy">{{ t('save') }}</button>
+    </form>
+
+    <form class="card mb-6 max-w-3xl space-y-3 p-4" @submit.prevent="savePublicSharing">
+      <h3 class="font-semibold">{{ t('publicLink') }}</h3>
+      <label class="flex items-start gap-2 text-sm">
+        <input v-model="publicSharing" class="mt-1 shrink-0" type="checkbox" />
+        <span>
+          <span class="block font-medium">{{ t('allowPublicSharing') }}</span>
+          <span class="block text-[var(--c-text-muted)]">{{ t('allowPublicSharingHint') }}</span>
         </span>
       </label>
       <button class="btn-primary" type="submit" :disabled="busy">{{ t('save') }}</button>

@@ -5,7 +5,7 @@
  * job, so that a rollback can tell it from what people wrote.
  */
 import {
-  anchorAt, findAnchor, listBlocks, spaceKeyOf, type AnchorPlace, type CommentAnchor, type ContentBlock, type Principal,
+  anchorAt, findAnchor, listBlocks, type AnchorPlace, type CommentAnchor, type ContentBlock, type Principal,
 } from '@kawaii-wiki/core'
 import type { AttributionKind, ContentAttributionRecord } from '../repositories/imported-content.ts'
 import type { MigrationItemRecord } from '../repositories/migrations.ts'
@@ -246,7 +246,7 @@ export const createImportedWork = (
       const staged = parseJson<StagedPage>(item.data)
       // Only an administrator puts what some people may see where others can read it, and then it is written.
       // Asked again here: the space may have been opened, or the page moved, since its text was written.
-      if (staged.restricted && !await target.isPrivateSpace(spaceKeyOf(page.path))
+      if (staged.restricted && !await target.isPrivatePlace(page.path)
         && (!written || boundToSpace(restrictedSpace, staged.restricted, staged, page.path))) return
       if (written) await addAuthors(item, staged, page)
       await addHistory(item, staged, page)

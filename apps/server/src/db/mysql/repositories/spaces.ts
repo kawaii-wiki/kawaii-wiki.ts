@@ -6,7 +6,8 @@ import { ACCESS_REVISION_KEY, type SpaceMemberRecord, type SpaceRepository } fro
 
 type Writer = Pick<MysqlDb, 'insert' | 'delete'>
 
-const newRevision = async (tx: Writer): Promise<void> => {
+/** Makes every process read the rules of access again. */
+export const newRevision = async (tx: Writer): Promise<void> => {
   const revision = { value: crypto.randomUUID(), updatedAt: Date.now() }
   await tx.insert(siteSettings).values({ key: ACCESS_REVISION_KEY, ...revision })
     .onDuplicateKeyUpdate({ set: revision })

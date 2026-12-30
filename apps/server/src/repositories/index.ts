@@ -15,6 +15,7 @@ import type { LinkPreviewRepository } from './link-previews.ts'
 import type { NotificationRepository } from './notifications.ts'
 import type { OidcStateRepository } from './oidc-states.ts'
 import type { PageReadRepository, PageWriteRepository } from './pages.ts'
+import type { PageRestrictionRepository } from './page-restrictions.ts'
 import type { PageShareRepository } from './page-shares.ts'
 import type { PageTemplateRepository } from './page-templates.ts'
 import type { PasskeyRepository } from './passkeys.ts'
@@ -44,6 +45,7 @@ export interface ServiceRepositories {
   readonly personalApiKeys: PersonalApiKeyRepository
   readonly idempotencyKeys: IdempotencyKeyRepository
   readonly pageShares: PageShareRepository
+  readonly pageRestrictions: PageRestrictionRepository
   readonly analytics: AnalyticsRepository
   readonly linkPreviews: LinkPreviewRepository
   readonly notifications: NotificationRepository

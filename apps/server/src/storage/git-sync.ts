@@ -42,6 +42,8 @@ export const createGitSyncHandlers = ({
   onPageWrite,
   authoritative = false,
 }: GitSyncRuntimeDeps): GitSyncHandlers => {
+  /** Paths that a renamed file is about to come to. */
+  const arriving = new Set<string>()
   /** What an archived or deleted space holds stays as it is, whatever the repository says. */
   const system = async (): Promise<Principal> => suppliedPrincipal ?? await services.authz.systemPrincipal('git-sync')
 
@@ -69,14 +71,22 @@ export const createGitSyncHandlers = ({
       // A file that comes back with another text may be about something else, which nobody has shared.
       if (isBack) await services.shares.endLinksTo(path)
       const result = await services.pages.upsertFromFile(path, file, options, systemPrincipal)
+      // A link with subpages was not made for a page that has come here from somewhere else.
+      if (result.ok && arriving.delete(result.value.page.path)) await services.shares.leaveOut(result.value.page.path)
       if (result.ok) {
         const action = result.value.created ? 'created' : 'updated'
         if (onPageWrite) onPageWrite({ action, page: result.value.page, path: result.value.page.path, principal: systemPrincipal })
         else bus.emit({ type: 'page:changed', action, path: result.value.page.path })
       }
     },
-    remove: async (path, isRenamed = false) => {
+    remove: async (path, isRenamed = false, renamedTo) => {
       const systemPrincipal = await system()
+      // Who could not read the page under its old name must not read it under the new one. This
+      // comes before the page does, so that it is never open there.
+      if (renamedTo) {
+        arriving.add(renamedTo)
+        await services.restrictions.keep(path, renamedTo)
+      }
       if ((await services.pages.remove(path, systemPrincipal)).ok) {
         if (isRenamed) await services.shares.endLinksTo(path)
         if (onPageWrite) onPageWrite({ action: 'deleted', path, principal: systemPrincipal })

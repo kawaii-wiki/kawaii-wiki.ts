@@ -55,6 +55,8 @@ const share = (overrides: Partial<PageShareRecord> = {}): PageShareRecord => ({
   expiresAt: null,
   revokedAt: null,
   createdAt: 20,
+  includeSubpages: false,
+  allowIndexing: false,
   ...overrides,
 })
 
@@ -66,6 +68,10 @@ describe.each(drivers)('%s page-share repository contract', (_driver, create) =>
     const repository = createSqlitePageShareRepository(db)
 
     expect(await repository.findActivePage(page.path)).toEqual(page)
+    // What stands below is listed without its text: each file request through a link reads this list.
+    db.insert(pages).values({ ...page, id: 'page-2', path: `${page.path}/below` }).run()
+    const [below] = await repository.listActivePagesBelow(page.path)
+    expect([below!.path, 'content' in below!, 'renderedHtml' in below!]).toEqual([`${page.path}/below`, false, false])
     await repository.insert(share({ token: 'expired', expiresAt: 30 }))
     await repository.insert(share({ token: 'active', expiresAt: 50, createdAt: 21 }))
     expect(await repository.findActiveForPath(page.path, 30)).toMatchObject({ token: 'active' })

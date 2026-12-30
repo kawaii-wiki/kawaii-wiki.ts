@@ -44,6 +44,7 @@ import {
   type RequestIpServer,
 } from './rate-limit.ts'
 import { createBaseApp, type JwtVerifier } from './base.ts'
+import { wasLiftedAt } from '../repositories/page-restrictions.ts'
 import { pageSnapshot } from './representations.ts'
 import { sharedPageWrite, type PageChangedAction, type PageWriteEffectsInput, type SharedPageWrite } from './page-write.ts'
 import { createPageCommands } from './page-commands.ts'
@@ -109,6 +110,8 @@ const ASSET_UPLOAD_RATE_LIMIT_ATTEMPTS = 20
 const UNFURL_RATE_LIMIT_ATTEMPTS = 30
 const PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS = 120
 const COMMENT_RATE_LIMIT_ATTEMPTS = 10
+/** A shared page asks for itself and then for each of its pictures. */
+const SHARE_RATE_LIMITS = { read: 600, write: 30 } as const
 /** Each can keep the server busy for seconds. The web app asks again after changes, so queries come often. */
 const BASE_RATE_LIMITS = { query: 600, export: 20, import: 240 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
@@ -208,6 +211,10 @@ export const createApp = ({
   const unfurlLimiter = createAppRateLimiter(UNFURL_RATE_LIMIT_ATTEMPTS)
   const privateAnonReadLimiter = createAppRateLimiter(PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS)
   const commentLimiter = createAppRateLimiter(COMMENT_RATE_LIMIT_ATTEMPTS)
+  const shareLimiters = {
+    read: createAppRateLimiter(SHARE_RATE_LIMITS.read),
+    write: createAppRateLimiter(SHARE_RATE_LIMITS.write),
+  }
   const baseLimiters = {
     query: createAppRateLimiter(BASE_RATE_LIMITS.query),
     export: createAppRateLimiter(BASE_RATE_LIMITS.export),
@@ -409,6 +416,15 @@ export const createApp = ({
     enforceRateLimit(commentLimiter, request, server, scope, principal, 'Too many comments; try again later')
   }
 
+  const enforceShareLimit = (
+    kind: keyof typeof SHARE_RATE_LIMITS,
+    request: Request,
+    server: RequestIpServer | null | undefined,
+    principal: Principal | null,
+  ): void => {
+    enforceRateLimit(shareLimiters[kind], request, server, `share:${kind}`, principal, 'Too many requests to public links; try again later')
+  }
+
   const enforceBaseLimit: BaseRoutesContext['enforceBaseLimit'] = (kind, request, server, principal) =>
     enforceRateLimit(baseLimiters[kind], request, server, `base:${kind}`, principal, 'Too many requests to this Base; try again later')
 
@@ -425,7 +441,9 @@ export const createApp = ({
   ])
 
   const isPrivateAnonymousReadPath = (pathname: string): boolean =>
-    privateAnonymousReadPaths.has(pathname) || ['/api/spaces/', '/api/bases', '/assets/', '/api/shared/'].some((prefix) => pathname.startsWith(prefix))
+    // The files of a public link count as reads of that link, which have their own limit.
+    !/^\/api\/shared\/[^/]+\/assets\//.test(pathname)
+    && (privateAnonymousReadPaths.has(pathname) || ['/api/spaces/', '/api/bases', '/assets/', '/api/shared/'].some((prefix) => pathname.startsWith(prefix)))
 
   const enforcePrivateAnonymousReadLimit = (
     request: Request,
@@ -538,13 +556,18 @@ export const createApp = ({
     const path = input.path ?? page?.path
     if (!path) return
     feedCache.clear()
+    // A move took a restriction along, or a purge dropped it. An event cannot tell apart the readers
+    // whom it left out, so none hears of the old path. The others look again when access changes.
+    const isLifted = input.held !== undefined && wasLiftedAt(input.held, (await services.authz.policy()).restrictions, from ?? path)
     // Each reader gets the event as they may see it, also about a personal space.
-    if (!input.unseen) emitPageChanged(action, path, from)
+    if (!input.unseen && !(isLifted && action === 'deleted')) {
+      emitPageChanged(isLifted ? 'created' : action, path, isLifted ? undefined : from)
+    }
     if (page?.lifecycle === 'active') await services.assets.settle(page)
     const shared = sharedPageWrite(input)
     const told = shared ?? { action, path, from }
     if (!input.repeated) {
-      await services.notifications.pageChanged(told.action, told.path, told.from, principal?.id ?? null)
+      await services.notifications.pageChanged(told.action, told.path, told.from, principal?.id ?? null, input.held)
       if (page && action !== 'deleted' && input.mentionsSince !== undefined) {
         await services.notifications.notifyPageMentions({ page, previous: input.mentionsSince, actorId: principal?.id ?? null })
       }
@@ -711,6 +734,7 @@ export const createApp = ({
       logger,
       commands: commandsFor(),
       pageWriteEffects,
+      enforceShareLimit,
     }))
     .use(createCommentRoutes({
       logger,
@@ -775,6 +799,7 @@ export const createApp = ({
       assetPolicy,
       requireAssetRead,
       enforceAssetUploadLimit,
+      enforceShareLimit,
       publishAutomation,
     }))
     .use(createSpaceRoutes({

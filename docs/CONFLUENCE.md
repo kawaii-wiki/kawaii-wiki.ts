@@ -31,7 +31,12 @@ backups there. This wiki does not read CSV backups.
   that folder first. The check names the groups that could view each space in
   Confluence, where the source says.
 - Restricted pages, the pages below them and their files are held back, unless
-  you give the job a [space for restricted content](#restricted-content).
+  you give the job a [space for restricted content](#restricted-content). A page
+  that comes gets no [restriction](PAGE_ACCESS.md) here; restrict it where it
+  needs one. A restriction then covers its comments, its history and the files
+  that its text shows. A file of the page that no text links to is an ordinary
+  unused file: link it from the page, or delete it, if the restriction has to
+  hold for it too.
 - New pages are drafts unless you choose another status. Until a page is
   published, its pictures do not load in the browser.
 - Tick **Also import earlier versions of pages** if you want them. Over REST it
@@ -219,6 +224,10 @@ nothing restricted goes there. That also holds when a write is tried again, and
 when an item was left out and taken in again in the preview. There is one way out
 of the space: give a restricted page a path outside it in the preview, and the
 page and its files go there, for everyone who reads that path.
+
+A [public link](PAGE_ACCESS.md#public-links) counts as well. Nothing restricted
+is written where a link opens the path, or where a link with its subpages would
+take the page in, also while public links are turned off there.
 
 A page that is not restricted never links to the
 title or address in this wiki of one that is. Pages that an earlier import made

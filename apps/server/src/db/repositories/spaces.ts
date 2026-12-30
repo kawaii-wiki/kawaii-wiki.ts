@@ -6,7 +6,8 @@ import { ACCESS_REVISION_KEY, type SpaceMemberRecord, type SpaceRepository } fro
 
 type Writer = Pick<DB, 'insert' | 'delete'>
 
-const newRevision = (tx: Writer): void => {
+/** Makes every process read the rules of access again. */
+export const newRevision = (tx: Writer): void => {
   const revision = { value: crypto.randomUUID(), updatedAt: Date.now() }
   tx.insert(siteSettings).values({ key: ACCESS_REVISION_KEY, ...revision })
     .onConflictDoUpdate({ target: siteSettings.key, set: revision }).run()

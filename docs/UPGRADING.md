@@ -56,6 +56,26 @@ get the first part of their path.
   moment, once such a space exists. Restore the backup instead, as described under
   [Rollback](#rollback).
 
+### Page restrictions and public links with subpages
+
+The version with [page restrictions](PAGE_ACCESS.md) adds three empty tables at
+startup. Who can read what stays as it is, and the public links that exist keep
+opening their one page, without the pages below.
+
+- The pages behind public links now tell search engines not to list them. Turn
+  **Let search engines list it** on for a link that should be found.
+- Requests through links are limited for each address; see
+  [public links](PAGE_ACCESS.md#public-links). Behind a reverse proxy, check that
+  `KAWAII_WIKI_TRUST_PROXY_HEADERS` is set as [configuration](CONFIGURATION.md) describes, or
+  all readers count as one.
+- A small preview of an uploaded image is no longer served from an address of its
+  own that nothing in the wiki points to.
+- An older version does not know about restrictions: it would show restricted
+  pages to everybody who can read their space. Do not start one on the upgraded
+  database, not even together with the new version for a moment, once a page is
+  restricted. Restore the backup instead, as described under
+  [Rollback](#rollback).
+
 ## Backup and restore matrix
 
 Keep database and asset backups from the same maintenance window. A Git content

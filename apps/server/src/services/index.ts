@@ -8,7 +8,7 @@ import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
 import { createPageService, type PageService } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
-import { createUserService, type UserService } from './users.ts'
+import { createUserService, isUserActive, type UserService } from './users.ts'
 import { createAssetService, defaultAssetUrl, type AssetService } from './assets.ts'
 import { createAttachmentSearch } from './attachment-search.ts'
 import { createAttachmentTextService, type AttachmentTextService } from './attachment-texts.ts'
@@ -25,6 +25,7 @@ import { createAuthProviderService, type AuthProviderService } from './auth-prov
 import { createOidcAuthProviders, createOidcService, type OidcService } from './oidc.ts'
 import { createPasskeyService, type PasskeyService } from './passkeys.ts'
 import { createPageShareService, type PageShareService } from './shares.ts'
+import { createRestrictionService, type RestrictionService } from './restrictions.ts'
 import { createPageTemplateService, type PageTemplateService } from './templates.ts'
 import { createUserPreferenceService, type UserPreferenceService } from './preferences.ts'
 import { createLinkPreviewService, type LinkPreviewService } from './link-previews.ts'
@@ -87,6 +88,7 @@ export interface Services {
   readonly oidc: OidcService
   readonly passkeys: PasskeyService
   readonly shares: PageShareService
+  readonly restrictions: RestrictionService
   readonly templates: PageTemplateService
   readonly preferences: UserPreferenceService
   readonly linkPreviews: LinkPreviewService
@@ -147,7 +149,7 @@ export const createServiceLayer = (
   options: ServiceOptions = {},
 ): Services => {
   const { repositories, pageWrites, searchIndexer } = data
-  const authz = createAuthzService(repositories.authz, repositories.spaces)
+  const authz = createAuthzService(repositories.authz, repositories.spaces, repositories.pageRestrictions)
   const auth = options.auth ?? defaultAuth
   const assetUpload = options.assetUpload ?? defaultAssetUpload
   const readsAttachments = options.attachmentText?.enabled ?? true
@@ -243,7 +245,26 @@ export const createServiceLayer = (
     authz,
   })
   const users = createUserService(repositories.users)
-  const shares = createPageShareService(repositories.pageShares, spaces)
+  const apiKeys = createApiKeyService(repositories.apiKeys, authz)
+  const shares = createPageShareService(repositories.pageShares, {
+    siteAllowsSharing: () => settings.public().publicSharing,
+    spaceAllowsSharing: spaces.allowsSharing,
+    policy: authz.policy,
+    principalOf: async (actorId) => {
+      if (actorId.startsWith('api-key:')) return apiKeys.principalFor(actorId.slice('api-key:'.length))
+      const user = await users.findById(actorId)
+      return isUserActive(user) ? authz.principalForUser(user) : null
+    },
+  })
+  const restrictions = createRestrictionService({
+    repository: repositories.pageRestrictions,
+    users: repositories.admin,
+    groups: repositories.authz,
+    authz,
+    pages: pageService,
+    access: pageAccess,
+    shares,
+  })
   return {
     pages: pageService,
     pageAccess,
@@ -281,6 +302,7 @@ export const createServiceLayer = (
     oidc: createOidcService(repositories.oidcStates, repositories.authAccounts, repositories.users, auth, authz),
     passkeys: createPasskeyService(repositories.passkeys, repositories.users, auth),
     shares,
+    restrictions,
     templates: createPageTemplateService(repositories.pageTemplates),
     preferences: createUserPreferenceService(repositories.userPreferences),
     linkPreviews: createLinkPreviewService(repositories.linkPreviews, {
@@ -289,7 +311,7 @@ export const createServiceLayer = (
     }),
     mail,
     recovery: createAuthRecoveryService(repositories.authRecovery, auth, mail),
-    apiKeys: createApiKeyService(repositories.apiKeys, authz),
+    apiKeys,
     personalApiKeys: createPersonalApiKeyService(repositories.personalApiKeys, users, authz),
     idempotency: createIdempotencyService(repositories.idempotencyKeys),
     totp: createTotpService(repositories.totp, auth.siteName),
@@ -327,4 +349,4 @@ export const createServiceLayer = (
   }
 }
 
-export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver, MentionService }
+export type { PageService, PageAccessService, SearchService, UserService, AssetService, AttachmentTextService, AdminService, BaseService, BaseChange, CommentService, AnalyticsService, SettingsService, AuthzService, AuthProviderService, OidcService, PasskeyService, PageShareService, RestrictionService, PageTemplateService, UserPreferenceService, LinkPreviewService, MailService, MailSender, AuthRecoveryService, ApiKeyService, PersonalApiKeyService, IdempotencyService, TotpService, NotificationService, ReviewService, ReviewReminderService, SpaceService, PageMoveService, WebhookService, WebhookFetcher, WebhookHostnameResolver, MentionService }

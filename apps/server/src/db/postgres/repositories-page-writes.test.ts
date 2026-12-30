@@ -121,6 +121,7 @@ describe.skipIf(!testPostgresUrl)('postgres page-write contracts', () => {
     spy.indexed.length = 0
 
     const [moved] = await write.move({
+      root: { from: 'docs/a', to: 'docs/b' },
       leaveRedirects: true,
       endedRows: [],
       pages: [{

@@ -8,6 +8,7 @@ import { can, isClosedSpace, isPersonalPath, spaceKeyOf } from '@kawaii-wiki/cor
 import type { PageWriteEffects } from '../http/page-write.ts'
 import { pageAutomation, removedPagePayload } from '../http/page-write.ts'
 import { assetSnapshot } from '../http/representations.ts'
+import { isAtOrBelow } from '../repositories/page-restrictions.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { normalizeAssetFolder, thumbnailStorageName, type AssetView } from '../services/assets.ts'
 import type { Services } from '../services/index.ts'
@@ -60,6 +61,11 @@ export interface MigrationTarget {
   isAccount(userId: string): Promise<boolean>
   /** Whether only administrators of the site can open anything in the space of this key. */
   isPrivateSpace(key: string): Promise<boolean>
+  /**
+   * The same for what is written at a path: its space is theirs alone, and no public link opens the
+   * path, or would open a page that comes below a shared one.
+   */
+  isPrivatePlace(path: string): Promise<boolean>
   createPage(id: string, input: PageInput, principal: Principal, authorship?: ImportedAuthorship): Promise<Result<PageRecord, AppError>>
   /** Only while the page is as it was passed in. `updatedAt` is that of the imported text. */
   updatePage(page: PageRecord, patch: UpdatePagePatch, principal: Principal, updatedAt?: number): Promise<Result<PageRecord, AppError>>
@@ -115,6 +121,13 @@ export const createMigrationTarget = ({
     return Boolean(user) && can(await services.authz.principalForUser(user!), 'admin:access')
   }
 
+  const isPrivateSpace = async (key: string): Promise<boolean> => {
+    const space = (await services.authz.policy()).spaces?.get(key)
+    if (space?.type !== 'team' || space.access !== 'members' || space.state !== 'active') return false
+    // A group or everybody does not count: who is in them can change without anybody looking at this space.
+    return (await Promise.all(space.members.map(isAdministrator))).every(Boolean)
+  }
+
   return {
     async principalFor(actorId) {
       const principal = actorId ? await principalForActor(actorId) : null
@@ -126,11 +139,11 @@ export const createMigrationTarget = ({
     hides: async (path) => await services.pageAccess.hides(await services.authz.systemPrincipal(READER.id), path),
     accepts: async (path) => can(await services.authz.systemPrincipal(READER.id), 'page:create', { path }),
     isAccount: async (userId) => await services.users.findById(userId) !== undefined,
-    async isPrivateSpace(key) {
-      const space = (await services.authz.policy()).spaces?.get(key)
-      if (space?.type !== 'team' || space.access !== 'members' || space.state !== 'active') return false
-      // A group or everybody does not count: who is in them can change without anybody looking at this space.
-      return (await Promise.all(space.members.map(isAdministrator))).every(Boolean)
+    isPrivateSpace,
+    async isPrivatePlace(path) {
+      // Also a link that is turned off for now: turning public links on again opens it.
+      const linked = await services.shares.activeLinkPaths()
+      return !linked.some((root) => isAtOrBelow(path, root)) && await isPrivateSpace(spaceKeyOf(path))
     },
     createPage: (id, input, principal, authorship) => services.pages.create(input, principal, undefined, id, authorship),
     updatePage: (page, patch, principal, updatedAt) =>

@@ -16,6 +16,7 @@ export type AppIconName =
   | 'history'
   | 'home'
   | 'link'
+  | 'lock'
   | 'menu'
   | 'monitor'
   | 'moon'
@@ -46,6 +47,10 @@ withDefaults(defineProps<{ name: AppIconName; size?: number }>(), { size: 20 })
   >
     <template v-if="name === 'menu'">
       <path d="M4 6h16M4 12h16M4 18h16" />
+    </template>
+    <template v-else-if="name === 'lock'">
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
     </template>
     <template v-else-if="name === 'link'">
       <path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3" />

@@ -42,7 +42,7 @@ const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken', 'duplica
 export const STAGED_RESTRICTED = 'restricted-staging'
 /** It would go there, but that space is not open to administrators alone. */
 const SPACE_OPEN = 'restricted-space-open'
-/** An earlier import put it where more than administrators may read. */
+/** More than administrators may read where it would go: an earlier import put it there, or a public link opens it. */
 const TARGET_OPEN = 'restricted-target-open'
 
 /** Why a link to something of the source leads nowhere in the wiki. */
@@ -93,7 +93,7 @@ export interface PlannerDeps {
   readonly origins: Pick<ContentOriginRepository, 'find'>
   readonly target: Pick<
     MigrationTarget,
-    'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
+    'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'isPrivatePlace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
   >
 }
 
@@ -279,7 +279,7 @@ export const createPlanner = (
   const isImportedInTheOpen = async (item: MigrationItemRecord): Promise<boolean> => {
     const origin = await originOf(item.externalId)
     const page = origin && await target.pageById(origin.targetId)
-    return Boolean(page) && !await target.isPrivateSpace(spaceKeyOf(page!.path))
+    return Boolean(page) && !await target.isPrivatePlace(page!.path)
   }
 
   /**
@@ -356,10 +356,10 @@ export const createPlanner = (
       const known = await findPlace(item, content)
       const place = !isPage(known) || await target.accepts(known?.path ?? item.targetPath ?? '') ? known : leave(SPACE_CLOSED)
       if (!isPage(place)) return stay(place)
-      // An earlier import, or somebody here, may have put the page where others read it.
+      // An earlier import, or somebody here, may have put the page where others read it, or linked to it.
       const spot = place?.path ?? item.targetPath ?? ''
       const isBound = isBoundAt(spot)
-      if (isBound && !await target.isPrivateSpace(spaceKeyOf(spot))) return stay({ ...leave(TARGET_OPEN), targetPath: spot })
+      if (isBound && !await target.isPrivatePlace(spot)) return stay({ ...leave(TARGET_OPEN), targetPath: spot })
       const goal: MigrationItemChanges = place
         ? { action: 'update', targetId: place.id, targetPath: place.path }
         : { action: 'create', targetId: await newPageId(item) }
@@ -386,6 +386,8 @@ export const createPlanner = (
       if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
       // Its page is where an earlier import put it, which more than administrators may read.
       if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
+      // Or a public link opens its page, and with it the files that the page shows.
+      if (isBound && !await target.isPrivatePlace(holder ?? restrictedSpace!)) return { ...included, ...leave(TARGET_OPEN) }
       const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
       if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
       const first = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))

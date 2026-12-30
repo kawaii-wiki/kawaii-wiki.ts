@@ -544,6 +544,38 @@ describe('what is restricted stays so when a step is repeated or decided again',
     // The other restricted page was not spoken of, and is where it was bound for.
     expect(await exists(server, 'vault/docs/secret')).toBe(true)
   }, TIMEOUT_MS)
+
+  test('a public link that takes in pages of the space keeps restricted pages and files out of it', async () => {
+    const server = await setup()
+    const vault = await privateSpace(server)
+    const { pages, shares, spaces } = server.wiki.services
+    // A space for members only has public links turned off until somebody turns them on.
+    valueOf(await spaces.update(server.wiki.admin, vault, { publicSharing: true }))
+    valueOf(await pages.create({ path: vault, title: 'Vault', content: 'Home.', status: 'verified' }, server.wiki.admin))
+    valueOf(await shares.create({ path: vault, includeSubpages: true }, server.wiki.admin))
+    const done = await imported(server, { target: { restrictedSpace: vault, defaultStatus: 'verified' } }, withSecretFile())
+    for (const id of ['page:102', 'page:103', SECRET_FILE]) {
+      expect(await itemOf(server, done.id, id)).toMatchObject({ state: 'skipped', reason: 'restricted-target-open' })
+    }
+    expect(await exists(server, 'vault/docs/secret')).toBe(false)
+    expect(storedSecrets(server)).toEqual([])
+    // What is open in the source is not held back by it.
+    expect(await exists(server, 'docs/guide')).toBe(true)
+  }, TIMEOUT_MS)
+
+  test('a page with a public link gets no new restricted text, also while public links are turned off', async () => {
+    const server = await setup()
+    const vault = await privateSpace(server)
+    await imported(server, { target: { restrictedSpace: vault } })
+    const { shares, spaces } = server.wiki.services
+    valueOf(await spaces.update(server.wiki.admin, vault, { publicSharing: true }))
+    valueOf(await shares.create({ path: 'vault/docs/secret' }, server.wiki.admin))
+    valueOf(await spaces.update(server.wiki.admin, vault, { publicSharing: false }))
+    const newer = xmlExport({ 'entities.xml': entitiesXml().replace('<p>Salaries.</p>', '<p>New salary table.</p>') })
+    const done = await imported(server, { target: { restrictedSpace: vault, conflicts: 'replace' }, continues: await lastImport(server) }, newer)
+    expect(await itemOf(server, done.id, 'page:102')).toMatchObject({ state: 'skipped', reason: 'restricted-target-open' })
+    expect((await page(server, 'vault/docs/secret')).content).not.toContain('New salary table.')
+  }, TIMEOUT_MS)
 })
 
 describe('a source that changes while it is read', () => {
@@ -699,7 +731,7 @@ describe('much in a small upload', () => {
         content: { findIdentities: async () => [], listByPage: async () => [], saveAttributions: async () => undefined },
         files: {},
         target: {
-          accepts: async () => true, commentsOf: async () => [], isPrivateSpace: async () => false,
+          accepts: async () => true, commentsOf: async () => [], isPrivateSpace: async () => false, isPrivatePlace: async () => false,
           addComments: async (_page: unknown, values: readonly unknown[]) => { added = values.length },
         },
       } as unknown as Parameters<typeof createImportedWork>[1],
