@@ -486,7 +486,8 @@ export const requirePermission = (
 ): Result<true, AppError> => {
   if (can(principal, action, resource)) return ok(true)
   // A restricted page answers like one that is not there: a refusal would say that it is.
-  return resource.path !== undefined && principal && isHiddenByRestriction(principal, resource.path)
+  // `space:manage` asks about the space, which is not hidden with its pages.
+  return action !== 'space:manage' && resource.path !== undefined && principal && isHiddenByRestriction(principal, resource.path)
     ? err(notFound(`No page at "${resource.path}"`))
     : err(forbidden())
 }

@@ -454,8 +454,9 @@ export const createSpaceService = ({
       if (!name.ok) return name
       const key = slugifySegment(input.key?.trim() || name.value).slice(0, MAX_KEY_LENGTH)
       if (!key) return err(validationError('A space needs a key of letters or numbers', 'key'))
-      const allowed = requirePermission(await current(principal), 'page:create', { path: key })
-      if (!allowed.ok || !principal) return allowed.ok ? err(forbidden()) : allowed
+      const reader = await current(principal)
+      // The question is about a space, so the answer is not the one for a restricted page.
+      if (!principal || !can(reader, 'page:create', { path: key })) return err(forbidden())
       if (RESERVED_KEYS.includes(key)) return err(validationError('This key is reserved', 'key'))
       const wantedAccess = cleanAccess(input.access ?? 'site')
       if (!wantedAccess.ok) return wantedAccess
