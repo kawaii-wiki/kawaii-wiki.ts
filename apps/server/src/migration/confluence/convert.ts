@@ -15,7 +15,7 @@ import { type Simplification, writeMarkdown } from './markdown.ts'
 import { readStorage } from './storage.ts'
 import type { ParsedXml, XmlElement } from './xml.ts'
 
-export const CONVERTER_VERSION = 2
+export const CONVERTER_VERSION = 3
 
 export type PageBody =
   | { readonly format: 'storage'; readonly value: string }
@@ -34,6 +34,7 @@ export interface Conversion {
 
 const SIMPLIFIED: Readonly<Record<Simplification, string>> = {
   'table-cells-merged': 'Merged table cells were split; their text is in the first one.',
+  'table-header-cells': 'Heading cells outside the first row and column became ordinary cells.',
   'table-cell-flattened': 'Lists, code and line breaks inside table cells were put on one line.',
   'layout-flattened': 'Columns follow one another.',
   'too-deep': 'Content that is nested very deeply was flattened.',

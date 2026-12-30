@@ -6,9 +6,9 @@
  */
 import { slugifyHeading } from '@kawaii-wiki/core'
 import type { Context } from './context.ts'
-import { type Block, type Cell, code, link, type ListItem, type Mark, type Node, paragraph, text, toBlocks, toInlines } from './ir.ts'
+import { type Block, type Cell, code, link, type ListItem, type Mark, type Node, paragraph, status, text, toBlocks, toInlines } from './ir.ts'
 import { emoticonOf, languageOf } from './macros.ts'
-import { collapseSpace, rowsOf } from './storage.ts'
+import { cellColourOf, collapseSpace, rowsOf } from './storage.ts'
 import { childOf, elementsOf, find, hasClass, isElement, positionsIn, textOf, type ParsedXml, type XmlElement, type XmlNode } from './xml.ts'
 
 interface Reading {
@@ -127,13 +127,25 @@ const listItems = (element: XmlElement, reading: Reading, tasks: boolean): ListI
   return items
 }
 
+/** Green and red are what their classes say in every release; other colour classes changed their look. */
+const statusLabel = (element: XmlElement, reading: Reading): Node[] => {
+  const colour = hasClass(element, 'aui-lozenge-success')
+    ? 'green'
+    : hasClass(element, 'aui-lozenge-error') || hasClass(element, 'aui-lozenge-removed') ? 'red' : null
+  if (!colour && /aui-lozenge-(?:current|complete|inprogress|progress|new|moved)\b/.test(element.attributes.class ?? '')) {
+    reading.context.notes.issue('info', 'status-colour', 'The colour of some status labels could not be told from the export.', reading.at(element))
+  }
+  return [status(textOf(element).trim(), colour)]
+}
+
 const table = (element: XmlElement, reading: Reading): Node[] => {
   const span = (cell: XmlElement, name: string) => {
     const value = Number.parseInt(cell.attributes[name] ?? '1', 10)
     return Number.isInteger(value) && value > 0 ? Math.min(value, 1_000) : 1
   }
   const rows = rowsOf(element).map((row) => elementsOf(row).filter(({ name }) => name === 'th' || name === 'td').map((cell): Cell => ({
-    header: cell.name === 'th', colspan: span(cell, 'colspan'), rowspan: span(cell, 'rowspan'), blocks: toBlocks(walk(cell, reading)),
+    header: cell.name === 'th', colspan: span(cell, 'colspan'), rowspan: span(cell, 'rowspan'), color: cellColourOf(cell),
+    blocks: toBlocks(walk(cell, reading)),
   })))
   const caption = childOf(element, 'caption')
   return [...(caption ? toBlocks(walk(caption, reading)) : []), { t: 'table', rows }]
@@ -195,7 +207,7 @@ const convert = (element: XmlElement, reading: Reading): Node[] => {
     case 'blockquote': return [{ t: 'quote', c: toBlocks(walk(element, reading)) }]
     case 'a': return anchor(element, reading)
     case 'img': return image(element, reading)
-    case 'time': return [text(element.attributes.datetime ?? textOf(element))]
+    case 'time': return [element.attributes.datetime ? { t: 'date', v: element.attributes.datetime } : text(textOf(element))]
     case 'ul':
     case 'ol': {
       const start = Number.parseInt(element.attributes.start ?? '1', 10)
@@ -206,8 +218,7 @@ const convert = (element: XmlElement, reading: Reading): Node[] => {
     }
     case 'table': return table(element, reading)
     case 'span':
-      if (hasClass(element, 'status-macro')) return [code(textOf(element).trim())]
-      return walk(element, reading)
+      return hasClass(element, 'status-macro') ? statusLabel(element, reading) : walk(element, reading)
     default: return walk(element, reading)
   }
 }

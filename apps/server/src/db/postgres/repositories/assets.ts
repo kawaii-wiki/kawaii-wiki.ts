@@ -1,4 +1,4 @@
-import { spaceKeyOf } from '@kawaii-wiki/core'
+import { DIAGRAM_KINDS, spaceKeyOf } from '@kawaii-wiki/core'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
 import {
@@ -69,6 +69,10 @@ export const createPostgresAssetRepository = (db: PostgresDb): AssetRepository =
       .from(pages)
       .where(eq(pages.lifecycle, 'active'))
       .orderBy(asc(pages.path))
+  },
+  async listDiagramRevisions() {
+    return (await db.select({ content: pageRevisions.content }).from(pageRevisions)
+      .where(or(...DIAGRAM_KINDS.map((kind) => like(pageRevisions.content, `%.${kind}.png%`))))).map((row) => row.content)
   },
   async listReferences(pageIds) {
     if (!pageIds.length) return []

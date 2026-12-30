@@ -1,0 +1,196 @@
+[
+  {
+    "type": "table",
+    "table": {
+      "table_width": 3,
+      "has_column_header": true,
+      "has_row_header": true
+    },
+    "children": [
+      {
+        "type": "table_row",
+        "table_row": {
+          "cells": [
+            [
+              {
+                "type": "text",
+                "plain_text": "Task"
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "plain_text": "Owner"
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "plain_text": "Due | note"
+              }
+            ]
+          ]
+        }
+      },
+      {
+        "type": "table_row",
+        "table_row": {
+          "cells": [
+            [
+              {
+                "type": "text",
+                "plain_text": "Release",
+                "annotations": {
+                  "bold": true
+                }
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "plain_text": "*not emphasis*"
+              }
+            ],
+            [
+              {
+                "type": "mention",
+                "plain_text": "2026-12-30T09:00:00+09:00",
+                "mention": {
+                  "type": "date",
+                  "date": {
+                    "start": "2026-12-30T09:00:00+09:00",
+                    "end": "2026-12-31"
+                  }
+                }
+              }
+            ]
+          ]
+        }
+      },
+      {
+        "type": "table_row",
+        "table_row": {
+          "cells": [
+            [
+              {
+                "type": "text",
+                "plain_text": "Docs",
+                "annotations": {
+                  "color": "yellow_background"
+                }
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "plain_text": "<",
+                "href": null
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "plain_text": "done",
+                "annotations": {
+                  "underline": true,
+                  "color": "red"
+                }
+              }
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "type": "column_list",
+    "column_list": {},
+    "children": [
+      {
+        "type": "column",
+        "column": {
+          "width_ratio": 0.66
+        },
+        "children": [
+          {
+            "type": "paragraph",
+            "paragraph": {
+              "rich_text": [
+                {
+                  "type": "text",
+                  "plain_text": "Left side"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "type": "column",
+        "column": {
+          "width_ratio": 0.34
+        },
+        "children": [
+          {
+            "type": "paragraph",
+            "paragraph": {
+              "rich_text": [
+                {
+                  "type": "text",
+                  "plain_text": "Right side"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "bookmark",
+    "bookmark": {
+      "url": "https://example.com/guide",
+      "caption": [
+        {
+          "type": "text",
+          "plain_text": "The guide"
+        }
+      ]
+    }
+  },
+  {
+    "type": "link_preview",
+    "link_preview": {
+      "url": "https://github.com/kawaii-wiki/kawaii-wiki.ts"
+    }
+  },
+  {
+    "type": "embed",
+    "embed": {
+      "url": "https://vimeo.com/76979871",
+      "caption": []
+    }
+  },
+  {
+    "type": "video",
+    "video": {
+      "type": "external",
+      "external": {
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+      },
+      "caption": [
+        {
+          "type": "text",
+          "plain_text": "Talk"
+        }
+      ]
+    }
+  },
+  {
+    "type": "embed",
+    "embed": {
+      "url": "javascript:alert(1)",
+      "caption": []
+    }
+  }
+]

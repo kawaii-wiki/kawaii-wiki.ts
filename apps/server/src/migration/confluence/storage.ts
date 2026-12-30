@@ -2,9 +2,9 @@
  * Reads the storage format of Confluence: XHTML with elements in the `ac:`
  * namespace (macros, links, images, layouts) and `ri:` (what they point to).
  */
-import { slugifyHeading } from '@kawaii-wiki/core'
+import { type RichColor, slugifyHeading } from '@kawaii-wiki/core'
 import type { Context, Link, PageTarget } from './context.ts'
-import { type Block, type Cell, code, link, type ListItem, type Mark, type Node, paragraph, text, toBlocks, toInlines } from './ir.ts'
+import { type Block, type Cell, code, colourOf, link, type ListItem, type Mark, type Node, paragraph, text, toBlocks, toInlines } from './ir.ts'
 import { convertMacro, emoticonOf, type Macro, type MacroParam } from './macros.ts'
 import { lookup } from './model.ts'
 import { childOf, elementsOf, find, isElement, parseXml, positionsIn, textOf, type XmlElement, type XmlNode } from './xml.ts'
@@ -182,11 +182,16 @@ export const rowsOf = (table: XmlElement): XmlElement[] =>
   elementsOf(table).flatMap((child) =>
     child.name === 'tr' ? [child] : child.name === 'thead' || child.name === 'tbody' || child.name === 'tfoot' ? elementsOf(child, 'tr') : [])
 
+/** The colour that Confluence puts behind a table cell, as a value of its own or as a class. */
+export const cellColourOf = ({ attributes }: XmlElement): RichColor | null =>
+  colourOf(attributes['data-highlight-colour'] ?? /(?:^|\s)highlight-(\w+)/.exec(attributes.class ?? '')?.[1])
+
 const tableOf = (element: XmlElement, reading: Reading): Node[] => {
   const rows = rowsOf(element).map((row) => elementsOf(row).filter(({ name }) => name === 'th' || name === 'td').map((cell): Cell => ({
     header: cell.name === 'th',
     colspan: spanOf(cell, 'colspan'),
     rowspan: spanOf(cell, 'rowspan'),
+    color: cellColourOf(cell),
     blocks: toBlocks(walk(cell, reading, false)),
   })))
   const caption = childOf(element, 'caption')
@@ -297,7 +302,7 @@ const convert = (element: XmlElement, reading: Reading, inLine: boolean): Node[]
     case 'td':
     case 'th':
     case 'caption': return toBlocks(inside(false))
-    case 'time': return [text(element.attributes.datetime ?? textOf(element))]
+    case 'time': return [element.attributes.datetime ? { t: 'date', v: element.attributes.datetime } : text(textOf(element))]
     case 'ac:structured-macro':
     case 'ac:macro': return convertMacro(macroOf(element, reading, inLine), context)
     case 'ac:link': return confluenceLink(element, reading)

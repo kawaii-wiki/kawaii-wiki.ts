@@ -35,6 +35,44 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - Links to Confluence blog posts that name the day lead to the imported post.
 
+## [1.8.0] - 2026-12-30
+
+### Added
+
+- Tables with merged cells, header rows and columns, column widths and cell
+  colours; columns; status labels and dates; emoji and mention tools; link cards
+  that readers can load into a frame; Draw.io and Excalidraw diagrams. All are
+  Markdown, described in `docs/BLOCKS.md`, and the visual editor changes them
+  with the keyboard as well as the pointer.
+- The visual editor keeps headings, lists, links and tables of what is pasted
+  from web pages, documents and spreadsheets, and says what it left out. It can
+  undo and redo its own changes.
+- Settings for the Draw.io editor (off by default) and for the sites that pages
+  may show in a frame (none by default).
+- The licences of the fonts of the Excalidraw editor, served with them as
+  `excalidraw/fonts/LICENSE.txt`. Liberation Sans is left out, since the version
+  that Excalidraw ships is not under the SIL Open Font License; Assistant takes
+  its place.
+
+### Changed
+
+- The server limits what the pages of the web app may frame with a
+  `Content-Security-Policy` header. It is not sent while custom head HTML is in
+  use.
+- The visual editor shows a part that it cannot write back unchanged as its
+  Markdown source, and says so.
+- Unused-file clean-up keeps diagram files that the history of a page shows.
+- The Confluence import writes merged and coloured cells, columns, status
+  labels and dates as the wiki's own syntax instead of simplifying them.
+
+### Fixed
+
+- In shared editing, undo takes back your own changes only, not what others
+  typed.
+- With KaTeX math turned on, saving a page from the visual editor no longer
+  rewrites the math. When the site's settings cannot be loaded, the visual
+  editor does not let the page be changed, and says why.
+
 ## [1.7.0] - 2026-12-30
 
 ### Added

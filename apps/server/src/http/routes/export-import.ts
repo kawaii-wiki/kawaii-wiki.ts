@@ -22,6 +22,7 @@ import { unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import { runPageWrite, type PageWriteEffectsInput } from '../page-write.ts'
 import type { BaseApp } from '../base.ts'
+import { EXPORT_SECURITY_POLICY, EXPORT_STYLES } from '../security-policy.ts'
 import type { PageRecord } from '../../repositories/pages.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import type { AssetView } from '../../services/assets.ts'
@@ -244,11 +245,12 @@ export const createExportImportRoutes = ({
         const htmlFormat = query.format === 'html' || query.format === 'print'
         const filename = `${page.path.split('/').at(-1) || 'page'}.${htmlFormat ? 'html' : 'md'}`
         if (htmlFormat) {
+          const styles = `<meta http-equiv="Content-Security-Policy" content="${EXPORT_SECURITY_POLICY}"><style>${EXPORT_STYLES}</style>`
           const printCss = query.format === 'print' ? `<style>
             @page{margin:18mm}body{font:16px/1.6 system-ui,sans-serif;max-width:75ch;margin:auto;color:#111}h1,h2,h3{break-after:avoid}pre,table,blockquote{break-inside:avoid}pre{white-space:pre-wrap;border:1px solid #ddd;padding:1rem}img{max-width:100%}a{color:inherit}header{border-bottom:1px solid #ddd;margin-bottom:2rem}footer{border-top:1px solid #ddd;margin-top:3rem;font-size:.8rem;color:#555}
           </style>` : ''
           const lang = [page.locale, services.settings.public().defaultLocale].find((locale) => locale && locale !== 'und')
-          return new Response(`<!doctype html><html${lang ? ` lang="${htmlText(lang)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p></header>${page.renderedHtml}<footer>/${htmlText(page.path)}</footer></body></html>`, {
+          return new Response(`<!doctype html><html${lang ? ` lang="${htmlText(lang)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${styles}${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p></header>${page.renderedHtml}<footer>/${htmlText(page.path)}</footer></body></html>`, {
             headers: {
               'content-type': 'text/html; charset=utf-8',
               'content-disposition': contentDisposition(query.format === 'print' ? 'inline' : 'attachment', filename),

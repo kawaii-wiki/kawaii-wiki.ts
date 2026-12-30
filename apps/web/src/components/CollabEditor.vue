@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
-import { yCollab } from 'y-codemirror.next'
+import { collabExtensions } from '@/lib/collabExtensions'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { Api, getToken } from '@/lib/api'
@@ -20,7 +20,8 @@ import EditorToolbar from '@/components/EditorToolbar.vue'
 import AssetPicker from '@/components/AssetPicker.vue'
 import ImageUploadDialog from '@/components/ImageUploadDialog.vue'
 import { useImageUpload } from '@/composables/useImageUpload'
-import { markdownEditorExtensions, useCodeMirrorCommands } from '@/composables/useCodeMirrorEditor'
+import { markdownEditorExtensions, useCodeMirrorCommands, useCodeMirrorRichBlocks } from '@/composables/useCodeMirrorEditor'
+import RichBlockDialogs from '@/components/RichBlockDialogs.vue'
 
 const props = defineProps<{ room: string; modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{
@@ -64,11 +65,13 @@ const {
 } = useImageUpload({
   folder: () => props.assetFolder,
   insert: (asset, alt) => insertSnippet(`![${alt}](${asset.url})\n`),
+  diagram: (markdown) => insertSnippet(`${markdown}\n`),
 })
 
 let view: EditorView | null = null
 const { replaceSelection, insertSnippet, insertPendingLinkPreview, surround, insertLinePrefix } =
   useCodeMirrorCommands(() => view)
+const rich = useCodeMirrorRichBlocks(() => view, { insertSnippet, replaceSelection })
 let provider: WebsocketProvider | null = null
 let ydoc: Y.Doc | null = null
 let disposed = false
@@ -116,14 +119,16 @@ function chooseImage(): void {
   uploadInput.value?.click()
 }
 
-const editorActions: readonly EditorAction[] = [
+const baseEditorActions = baseActions(insertSnippet)
+const editorActions = computed<readonly EditorAction[]>(() => [
   ...markdownTextActions({ insertSnippet, surround, insertLinePrefix }),
   ...blockActions(insertSnippet),
-  ...baseActions(insertSnippet),
+  ...rich.actions.value,
+  ...baseEditorActions,
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
-]
+])
 
-const slashCompletions = slashCompletionSource(() => editorActions)
+const slashCompletions = slashCompletionSource(() => editorActions.value)
 
 function insertAsset(markdown: string): void {
   insertSnippet(markdown)
@@ -213,7 +218,7 @@ onMounted(async () => {
             insertPendingLinkPreview(url)
             return true
         },
-        extra: [yCollab(ytext, provider.awareness), commentMarks((threadId) => emit('openThread', threadId))],
+        extra: [collabExtensions(ytext, provider.awareness), commentMarks((threadId) => emit('openThread', threadId))],
       }),
     }),
   })
@@ -276,6 +281,7 @@ onBeforeUnmount(() => {
         v-html="preview"
       ></div>
     </div>
+    <RichBlockDialogs :request="rich.request.value" :folder="props.assetFolder" :drawio-url="rich.markdownFeatures.value.drawioUrl" @close="rich.request.value = null" />
     <AssetPicker :open="showAssets" :folder="props.assetFolder" @close="showAssets = false" @insert="insertAsset" />
     <ImageUploadDialog
       :open="pendingImageFiles.length > 0"

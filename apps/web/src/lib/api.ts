@@ -1069,6 +1069,14 @@ const allPages = async (options: { withoutBaseRows?: boolean } = {}): Promise<Pa
 export const Api = {
   health: () => call<{ ok: true; name: string; version: string }>(client().api.health.get()),
   publicSettings: () => call<PublicSettings>(client().api.settings.public.get(), isPublicSettings),
+  /** The bytes of a file of this wiki, with the rights of who is signed in. Other hosts are not told who asks. */
+  assetBlob: async (url: string): Promise<Blob> => {
+    const target = new URL(url, API_BASE_URL)
+    const own = target.origin === new URL(API_BASE_URL).origin
+    const response = own ? await send(url) : await fetch(target, { credentials: 'omit' })
+    if (!response.ok) throw errorOf({ status: response.status, value: null })
+    return response.blob()
+  },
   unfurl: (url: string) =>
     call<{ preview: LinkPreviewView }>(client().api.unfurl.get({ query: { url } })).then((d) => d.preview),
   youtubeLatest: (channelId: string, limit?: number) =>

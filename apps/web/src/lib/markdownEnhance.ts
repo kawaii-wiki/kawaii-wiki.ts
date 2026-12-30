@@ -1,5 +1,5 @@
 import type { Directive } from 'vue'
-import { BLOCK_ID_ATTRIBUTE, createRenderer, type MarkdownRenderer } from '@kawaii-wiki/core'
+import { BLOCK_ID_ATTRIBUTE, createRenderer, isFrameHostAllowed, type MarkdownRenderer } from '@kawaii-wiki/core'
 import { Api, type PageSummary, type PopularPage, type PublicSettings, type RecentChange, type YoutubeLatestVideo } from './api'
 import { localizeBlocks } from './blockText'
 import { enhanceCodeBlocks } from './codeCopy'
@@ -8,7 +8,7 @@ import { revisionActionLabel } from './labels'
 
 export type MarkdownFeatureSettings = Pick<
   PublicSettings,
-  'enableMath' | 'enableEmoji' | 'enableMermaid' | 'defaultLocale' | 'timezone' | 'dateFormat'
+  'enableMath' | 'enableEmoji' | 'enableMermaid' | 'defaultLocale' | 'timezone' | 'dateFormat' | 'drawioUrl' | 'embedFrameHosts'
 >
 
 export const defaultMarkdownFeatureSettings: MarkdownFeatureSettings = {
@@ -18,10 +18,12 @@ export const defaultMarkdownFeatureSettings: MarkdownFeatureSettings = {
   defaultLocale: 'und',
   timezone: 'UTC',
   dateFormat: 'medium',
+  drawioUrl: '',
+  embedFrameHosts: [],
 }
 
 let cachedSettings: MarkdownFeatureSettings | null = null
-let pendingSettings: Promise<MarkdownFeatureSettings> | null = null
+let pendingSettings: Promise<MarkdownFeatureSettings | null> | null = null
 const rendererCache = new Map<string, MarkdownRenderer>()
 let mermaidCounter = 0
 
@@ -32,32 +34,35 @@ interface MermaidApi {
 
 let mermaidPromise: Promise<MermaidApi> | null = null
 
-export const markdownFeaturesFromSettings = (settings: PublicSettings): MarkdownFeatureSettings => ({
+export const markdownFeaturesFromSettings = (settings: PublicSettings | MarkdownFeatureSettings): MarkdownFeatureSettings => ({
   enableMath: settings.enableMath,
   enableEmoji: settings.enableEmoji,
   enableMermaid: settings.enableMermaid,
   defaultLocale: settings.defaultLocale,
   timezone: settings.timezone,
   dateFormat: settings.dateFormat,
+  drawioUrl: settings.drawioUrl ?? '',
+  embedFrameHosts: settings.embedFrameHosts ?? [],
 })
 
 export const setMarkdownFeatureSettings = (settings: PublicSettings | MarkdownFeatureSettings): MarkdownFeatureSettings => {
-  cachedSettings = {
-    enableMath: settings.enableMath,
-    enableEmoji: settings.enableEmoji,
-    enableMermaid: settings.enableMermaid,
-    defaultLocale: settings.defaultLocale,
-    timezone: settings.timezone,
-    dateFormat: settings.dateFormat,
-  }
+  cachedSettings = markdownFeaturesFromSettings(settings)
   pendingSettings = null
   return cachedSettings
 }
 
-export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSettings> => {
+/** The settings that are already here, or null before the first answer of the server. */
+export const cachedMarkdownFeatureSettings = (): MarkdownFeatureSettings | null => cachedSettings
+
+/** The site's settings, or null when the server could not be asked. */
+export const loadMarkdownFeatureSettings = async (): Promise<MarkdownFeatureSettings | null> => {
   if (cachedSettings) return cachedSettings
   if (import.meta.env.MODE === 'test') return defaultMarkdownFeatureSettings
-  pendingSettings ??= Api.publicSettings().then(setMarkdownFeatureSettings).catch(() => defaultMarkdownFeatureSettings)
+  pendingSettings ??= Api.publicSettings().then(setMarkdownFeatureSettings).catch(() => {
+    // Asked again the next time. Another request may have brought them meanwhile.
+    pendingSettings = null
+    return cachedSettings
+  })
   return pendingSettings
 }
 
@@ -218,6 +223,54 @@ const enhanceMediaCards = (root: HTMLElement): void => {
     const button = card.querySelector<HTMLButtonElement>('[data-wiki-media-load]')
     button?.addEventListener('click', () => activateMediaCard(card))
     card.dataset.mediaEnhanced = '1'
+  }
+}
+
+/** The address of the frame a card asks for, when it may be shown here. */
+const frameAddress = (address: string | undefined, allowed: readonly string[]): URL | null => {
+  try {
+    const url = new URL(address ?? '')
+    // The wiki's own pages are never framed: a frame of the same origin could act as the reader.
+    return url.protocol === 'https:' && !url.port && url.origin !== window.location.origin && isFrameHostAllowed(url.hostname, allowed) ? url : null
+  } catch {
+    return null
+  }
+}
+
+const frameOf = (address: URL, title: string): HTMLIFrameElement => {
+  const frame = document.createElement('iframe')
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation')
+  frame.referrerPolicy = iframeAttrs.referrerPolicy
+  frame.allow = 'fullscreen; picture-in-picture'
+  frame.allowFullscreen = true
+  frame.loading = 'lazy'
+  frame.title = title
+  frame.src = address.href
+  return frame
+}
+
+/** Offers to show a card's page in a frame, for the hosts an administrator allowed. Nothing loads before that. */
+const enhanceFrames = (root: HTMLElement, settings: MarkdownFeatureSettings): void => {
+  for (const wrapper of Array.from(root.querySelectorAll<HTMLElement>('[data-kw-frame]'))) {
+    if (wrapper.dataset.kwFrameEnhanced === '1') continue
+    const address = frameAddress(wrapper.dataset.kwFrame, settings.embedFrameHosts)
+    if (!address) continue
+    wrapper.dataset.kwFrameEnhanced = '1'
+    const bar = document.createElement('div')
+    bar.className = 'kw-frame-bar'
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'btn-ghost border border-[var(--c-border)]'
+    button.textContent = t('frameLoad', { host: address.hostname })
+    const notice = document.createElement('span')
+    notice.textContent = t('frameNotice', { host: address.hostname })
+    button.addEventListener('click', () => {
+      const frame = frameOf(address, wrapper.dataset.kwFrameTitle || address.hostname)
+      bar.replaceWith(frame)
+      frame.focus()
+    })
+    bar.append(button, notice)
+    wrapper.prepend(bar)
   }
 }
 
@@ -436,6 +489,7 @@ export const enhanceRenderedMarkdown = (root: HTMLElement, settings: MarkdownFea
   enhanceCodeBlocks(root)
   enhanceTabs(root)
   enhanceMediaCards(root)
+  enhanceFrames(root, settings)
   enhanceYoutubeLatest(root)
   enhancePageWidgets(root)
   enhanceRecentWidgets(root)

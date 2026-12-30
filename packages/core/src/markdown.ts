@@ -42,6 +42,7 @@ import { extractMentionedUserIdsWith } from './mentions.ts'
 import { extractPageLinksWith, installWikiLinkRule, type PageLink } from './links.ts'
 import { explicitFenceId, renderBuiltInBlock } from './blocks.ts'
 import { BLOCK_ID_ATTRIBUTE, blockIdFrom, SOURCE_LINE_ATTRIBUTE } from './anchors/blocks.ts'
+import { installRichSyntax } from './rich/index.ts'
 
 export {
   calendarEventToFence,
@@ -187,6 +188,7 @@ const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): Markdo
   }
 
   installWikiLinkRule(renderer)
+  installRichSyntax(renderer, { dateTime: rendererOptions.dateTime })
   return renderer
 }
 

@@ -5,16 +5,22 @@ tocDepth: 3
 
 ## Release plan
 
-Ask @Aoi before 2027-01-15. Status: `In progress` 🚀
+Ask @Aoi before :date[2027-01-15]. Status: :status[In progress]{color=yellow} 🚀
 
 **Bold** *italic* struck `a*b` x2 commented words
 
 - [x] Write the notes
 - [ ] Send them
 
+<!-- kw:columns v=1 -->
+
 Left column
 
+<!-- kw:column -->
+
 Right column
+
+<!-- /kw:columns -->
 
 ```callout
 type: info
@@ -36,10 +42,11 @@ const fence = "```"
 deploy(fence)
 ````
 
+<!-- kw:table v=1 -->
 | **Step** | **Owner** |
 | --- | --- |
 | Build \| test | Aoi |
-| • tag • publish |  |
+| • tag • publish | ^ |
 
 ```callout
 type: expand

@@ -225,6 +225,7 @@ const remarks: Texts = {
   'decisions-listed': 'migrationWhyDecisions',
   'synced-copied': 'migrationWhySynced',
   'table-cells-merged': 'migrationWhyCellsMerged',
+  'table-header-cells': 'migrationWhyHeaderCells',
   'table-cell-flattened': 'migrationWhyCellFlattened',
   'layout-flattened': 'migrationWhyLayoutFlattened',
   'too-deep': 'migrationWhyTooDeep',

@@ -10,5 +10,5 @@
       "@kawaii-wiki/server/app": ["../server/src/http/app.ts"]
     }
   },
-  "include": ["src", "vite.config.ts", "uno.config.ts", "env.d.ts"]
+  "include": ["src", "plugins", "vite.config.ts", "uno.config.ts", "env.d.ts"]
 }

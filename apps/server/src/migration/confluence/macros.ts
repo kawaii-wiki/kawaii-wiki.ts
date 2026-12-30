@@ -5,7 +5,7 @@
  * nothing is dropped silently, and nothing of it is run.
  */
 import type { Context, FileLink, PageTarget, PageTree } from './context.ts'
-import { type Block, code, link, type ListItem, type Node, paragraph, strong, text, toBlocks, toInlines } from './ir.ts'
+import { type Block, code, link, type ListItem, type Node, paragraph, status, strong, text, toBlocks, toInlines } from './ir.ts'
 import { lookup } from './model.ts'
 import { safeUrl } from './urls.ts'
 
@@ -91,7 +91,8 @@ export const languageOf = (name: string): string => lookup(LANGUAGES, name.toLow
 
 const codeMacro: Handler = (macro, context) => {
   const title = value(macro, 'title')
-  const content = macro.plain ?? toInlines(macro.rich?.() ?? []).map((part) => (part.t === 'text' ? part.v : '')).join('')
+  const content = macro.plain ?? toInlines(macro.rich?.() ?? [])
+    .map((part) => (part.t === 'text' || part.t === 'status' || part.t === 'date' ? part.v : '')).join('')
   if (macro.inLine) return [code(content)]
   if (value(macro, 'linenumbers') === 'true' || value(macro, 'collapse') === 'true') {
     context.notes.issue('info', 'code-options-dropped', 'Line numbers and folding of code blocks are not kept.', macro.at)
@@ -108,12 +109,8 @@ const included: Handler = (macro, context) => {
   return [paragraph([text('→ '), found.href ? link(found.href, [text(found.title)]) : text(found.title)])]
 }
 
-export const STATUS_WORD = (title: string): Node => code(title)
-
-const status: Handler = (macro, context) => {
-  context.notes.issue('info', 'status-colour', 'The colour of status labels is not kept.', macro.at)
-  return [STATUS_WORD(value(macro, 'title') || value(macro, 'colour') || 'status')]
-}
+const statusMacro: Handler = (macro) =>
+  [status(value(macro, 'title') || value(macro, 'colour') || 'status', value(macro, 'colour'))]
 
 const tocMacro: Handler = (macro, context) => {
   const depth = Number.parseInt(value(macro, 'maxLevel'), 10)
@@ -281,7 +278,7 @@ export const MACROS: Readonly<Record<string, Handler>> = {
     return result
   },
   column: (macro) => [{ t: 'columns', columns: [toBlocks(body(macro))] }],
-  status,
+  status: statusMacro,
   anchor: (macro, context) => {
     context.notes.issue('info', 'anchor-dropped', 'Anchors are dropped. Links to headings keep working.', macro.at)
     return []

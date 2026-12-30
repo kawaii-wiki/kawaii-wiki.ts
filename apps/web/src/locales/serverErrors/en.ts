@@ -109,6 +109,8 @@ export const en = [
   'Accent color must be a hex color like #c2185b',
   'At least one event type is required',
   'Default editor must be Markdown or visual',
+  'The Draw.io address must be an http or https URL without a user name, query or fragment',
+  'Frame hosts must be host names, such as player.vimeo.com or *.example.com, at most 100',
   'Expiration must be a timestamp',
   'Expiration must be in the future',
   'Group already exists',

@@ -103,6 +103,8 @@ export const ja: LocaleServerErrors = {
   'Accent color must be a hex color like #c2185b': 'アクセントカラーは #c2185b のような16進数で指定してください。',
   'At least one event type is required': 'イベントの種類を1つ以上選んでください。',
   'Default editor must be Markdown or visual': '標準のエディターには、Markdownかビジュアルを選んでください。',
+  'The Draw.io address must be an http or https URL without a user name, query or fragment': 'Draw.io のアドレスは、ユーザー名・クエリ・フラグメントを含まない http か https の URL で指定してください。',
+  'Frame hosts must be host names, such as player.vimeo.com or *.example.com, at most 100': '枠に表示するサイトは、player.vimeo.com や *.example.com のようなホスト名で、100 件まで指定してください。',
   'Expiration must be a timestamp': '期限の形式が正しくありません。',
   'Expiration must be in the future': '期限には、これからの日時を指定してください。',
   'Group already exists': '同じグループがすでにあります。',

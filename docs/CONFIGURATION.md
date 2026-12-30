@@ -152,6 +152,14 @@ Appearance bootstrap variables are `KAWAII_WIKI_SITE_TITLE`,
 `KAWAII_WIKI_ALLOW_HEAD_INJECTION`, `KAWAII_WIKI_DEFAULT_LOCALE`,
 `KAWAII_WIKI_TIMEZONE`, and `KAWAII_WIKI_DATE_FORMAT`.
 
+The Draw.io editor and the sites that pages may show in a frame are settings in
+**Admin → Appearance**, both empty by default; see
+[Tables, columns, labels, cards and diagrams](BLOCKS.md). The server sends a
+`Content-Security-Policy` header with the pages of the web app that limits frames
+to the video players, the Draw.io editor and the listed hosts. It is not sent
+while custom head HTML is in use, whose scripts may need other frames. A reverse
+proxy that sets its own policy must allow the same frames.
+
 Audit retention uses `KAWAII_WIKI_AUDIT_DB`,
 `KAWAII_WIKI_AUDIT_RETENTION_DAYS`, and `KAWAII_WIKI_AUDIT_MAX_ROWS`.
 Multi-instance realtime, including shared editing, uses `KAWAII_WIKI_EVENT_BUS`,
