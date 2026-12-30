@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-30
+
 ### Added
 
 - Sign-in with SAML 2.0 and with LDAP or LDAPS, beside OIDC and local passwords,
