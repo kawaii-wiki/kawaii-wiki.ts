@@ -227,7 +227,7 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
   }
 
   const fetcher: WebhookFetcher = async (input, init) => {
-    const url = new URL(String(input instanceof Request ? input.url : input))
+    const url = new URL(input)
     const method = init?.method ?? 'GET'
     const headers = Object.fromEntries(new Headers(init?.headers).entries())
     requests.push({ method, url, headers })
