@@ -316,7 +316,7 @@ export const createExportImportRoutes = ({
             },
           })
         }
-        const content = synced && query.synced === 'expand' ? await services.syncedBlocks.writeOut(reader, page.content) : page.content
+        const content = synced && query.synced === 'expand' ? await services.syncedBlocks.writer(reader)(page.content) : page.content
         const mode = synced ? syncedModeOf(content, query.synced === 'expand') : undefined
         return new Response(
           serializePageFile({

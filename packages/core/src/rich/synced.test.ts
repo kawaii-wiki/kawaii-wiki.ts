@@ -123,6 +123,38 @@ describe('rewriting references', () => {
     expect(writeOutSynced(list, () => 'first\nsecond')).toBe('text\n\n- first\n  second\n\nafter')
   })
 
+  test('asks for room for all that a place adds, before it writes it', () => {
+    const code = '``````text\nrun\n``````'
+    const texts = ['one', `one\n${'\n'.repeat(40)}two`, code]
+    const places = [
+      reference,
+      `${'>    '.repeat(6)}${reference.replace(/\n/g, `\n${'>    '.repeat(6)}`)}`,
+      `123456789. ${reference.replace(/\n/g, '\n           ')}`,
+      `\`\`\`\`callout\n${reference}\n\`\`\`\``,
+    ]
+    for (const place of places) {
+      for (const text of texts) {
+        const asked: number[] = []
+        const written = writeOutSynced(place, () => text, (characters) => { asked.push(characters); return true })
+        expect(written.length).toBeLessThanOrEqual(place.length + asked[0]!)
+        // Refused, the text stays as it was, the fences around the place included.
+        expect(writeOutSynced(place, () => text, () => false)).toBe(place)
+      }
+    }
+    const quoted: number[] = []
+    writeOutSynced(places[1]!, () => texts[1]!, (characters) => { quoted.push(characters); return false })
+    expect(quoted[0]).toBeGreaterThan(42 * 30)
+  })
+
+  test('goes through a long run of empty lines once', () => {
+    const markdown = `x\n${'\n'.repeat(100_000)}y`
+    const started = performance.now()
+    const text = syncedSourceMarkdown('steps-1', `${markdown}\n\n`)
+    expect(renderMarkdown(text).html).toContain('<p>y</p>')
+    // Looking through the run once for each of its lines takes many seconds.
+    expect(performance.now() - started).toBeLessThan(3_000)
+  })
+
   test('counts lines below the settings at the head of a text', () => {
     const headed = `---\ntoc: false\n---\n\n${reference}`
     expect(writeOutSynced(headed, () => 'here')).toBe('---\ntoc: false\n---\n\nhere')

@@ -249,9 +249,12 @@ export const extractSyncedContent = (content: string): SyncedContent => readSync
 export const remapSyncedReferences = (content: string, newPageOf: (page: string) => string | undefined): string =>
   remapSyncedPages(md, content, fenceBodies, newPageOf)
 
-/** The text with blocks written where they are referred to, for those that `markdownOf` answers for. */
-export const writeOutSynced = (content: string, markdownOf: (use: SyncedUse) => string | null): string =>
-  writeOutSyncedReferences(md, content, fenceBodies, markdownOf)
+/**
+ * The text with blocks written where they are referred to, for those that `markdownOf`
+ * answers for and that `takes` has room for.
+ */
+export const writeOutSynced = (content: string, markdownOf: (use: SyncedUse) => string | null, takes?: (characters: number) => boolean): string =>
+  writeOutSyncedReferences(md, content, fenceBodies, markdownOf, takes)
 
 export const extractMentionedUserIds = (content: string): string[] => extractMentionedUserIdsWith(md, content)
 

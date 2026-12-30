@@ -74,8 +74,12 @@ export interface SyncedBlockService {
   inline(reader: Principal | null, html: string): Promise<string>
   /** The same for a public link, which shows a block only when the link opens its source page too. */
   inlineOpen(open: ReadonlySet<string>, html: string): Promise<string>
-  /** Markdown with blocks written where they are referred to. What this reader may not read stays a reference. */
-  writeOut(reader: Principal | null, content: string): Promise<string>
+  /**
+   * Writes blocks where Markdown refers to them. What this reader may not read, or
+   * what there is no room left for, stays a reference. All that one writer writes
+   * is bounded together, so an answer made of several texts takes one writer.
+   */
+  writer(reader: Principal | null): (content: string) => Promise<string>
   /** The blocks that a page offers to other places. */
   blocksOf(reader: Principal | null, path: string): Promise<Result<PageSyncedBlocks, AppError>>
   /**
@@ -219,11 +223,10 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
         answers.set(key, await writeOut(text, above))
         above.delete(key)
       }
-      return writeOutSynced(content, (ref) => {
-        const answer = answers.get(syncedRefKey(ref)) ?? null
-        if (answer === null || written + answer.length > MAX_SYNCED_OUTPUT) return null
-        written += answer.length
-        return answer
+      return writeOutSynced(content, (ref) => answers.get(syncedRefKey(ref)) ?? null, (characters) => {
+        if (written + characters > MAX_SYNCED_OUTPUT) return false
+        written += characters
+        return true
       })
     }
 
@@ -285,7 +288,10 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
 
     inlineOpen: (open, html) => session(async (page) => open.has(page.id)).fill(html),
 
-    writeOut: (reader, content) => readingAs(reader).writeOut(content, new Set()),
+    writer(reader) {
+      const writing = readingAs(reader)
+      return (content) => writing.writeOut(content, new Set())
+    },
 
     async blocksOf(reader, path) {
       const found = await access.read(reader, path)

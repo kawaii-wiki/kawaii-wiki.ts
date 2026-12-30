@@ -33,14 +33,17 @@ const syncedBlocksOf = async (content: string, { services, principal }: ToolCont
   if (!uses.length) return {}
   let room = MAX_PAGE_CHARACTERS
   const blocks = []
+  // One for all of them: what they write is bounded together, however many there are.
+  const writeOut = services.syncedBlocks.writer(principal)
   for (const answer of await services.syncedBlocks.resolve(principal, uses)) {
     const { page, block, state } = answer
     if (answer.state !== 'shown') {
       blocks.push({ page, block, state })
       continue
     }
-    const markdown = await services.syncedBlocks.writeOut(principal, answer.markdown)
-    if (markdown.length > room) {
+    // A block that does not fit as it is written is not written out first.
+    const markdown = answer.markdown.length > room ? null : await writeOut(answer.markdown)
+    if (markdown === null || markdown.length > room) {
       blocks.push({ page, block, state: 'limit' as const })
       continue
     }

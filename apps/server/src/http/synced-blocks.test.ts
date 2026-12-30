@@ -327,6 +327,22 @@ describe('blocks that show blocks', () => {
     expect(await resolve(editor, ref(source, 'huge'))).toEqual([{ ...ref(source, 'huge'), state: 'limit' }])
   }, TIMEOUT_MS)
 
+  test('counts what stands before each line of a block that it writes out', async () => {
+    const { wiki, admin, editor, addPage, exported } = await setUp()
+    const source = await addPage('docs/source', block(`x${'\n'.repeat(5_000)}y`))
+    const marks = '>    '.repeat(18)
+    const quoted = reference(source, 'recipe').split('\n').map((line) => marks + line).join('\n')
+    const view = await addPage('docs/view', Array.from({ length: 50 }, () => quoted).join('\n\n'))
+
+    const file = await exported('path=docs/view&format=markdown&synced=expand', editor)
+    // Every one of the 5,000 lines gets 90 characters before it, in each of the 50 places.
+    expect(file.text.length).toBeLessThan(2_000_000 + (view.content as string).length + 1_000)
+    expect(count(file.text, `${marks}x`)).toBe(4)
+    expect(count(file.text, 'block: recipe')).toBe(46)
+    const got = await callTool(wiki, await wiki.key(admin), 'get_page', { path: 'docs/view' })
+    expect(JSON.stringify(got.data).length).toBeLessThan(250_000)
+  }, TIMEOUT_MS)
+
   test('counts the Markdown of the blocks that an answer holds', async () => {
     const { admin, addPage, resolve } = await setUp()
     const text = 'long text '.repeat(70_000)

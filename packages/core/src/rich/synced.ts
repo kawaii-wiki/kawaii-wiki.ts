@@ -56,8 +56,14 @@ export const newSyncedBlockId = (): string =>
 export const syncedReferenceMarkdown = ({ page, block }: SyncedRef): string =>
   `\`\`\`${SYNCED_FENCE}\npage: ${page}\nblock: ${block}\n\`\`\``
 
+/**
+ * Without the empty lines before it and the space after it. A pattern such as
+ * `\s+$` would go through a long run of space once for each of its characters.
+ */
+const withoutBlankEnds = (markdown: string): string => markdown.trimEnd().replace(/^\s*\n/, '')
+
 export const syncedSourceMarkdown = (id: string, markdown: string): string =>
-  [`<!-- kw:synced v=${SYNCED_SYNTAX_VERSION} id=${id} -->`, markdown.replace(/^\s*\n|\s+$/g, ''), '<!-- /kw:synced -->'].filter(Boolean).join('\n\n')
+  [`<!-- kw:synced v=${SYNCED_SYNTAX_VERSION} id=${id} -->`, withoutBlankEnds(markdown), '<!-- /kw:synced -->'].filter(Boolean).join('\n\n')
 
 /** What a fence names, or null when it says anything else than one page and one block. */
 export const parseSyncedReference = (content: string): SyncedRef | null => {
@@ -267,48 +273,83 @@ const FENCE_START = /^(.*?)(?:`{3,}|~{3,})/
 const FENCE_RUN = /^[ \t>]*(`{3,}|~{3,})/
 const HEADING = /^#{1,6}\s+\S/
 
+/** What of a block decides how much writing it adds, wherever it is written. */
+interface BlockShape {
+  readonly lines: number
+  readonly heading: boolean
+  /** The longest run of each fence character that begins one of its lines. */
+  readonly runs: Readonly<Record<string, number>>
+}
+
+const shapeOf = (markdown: string): BlockShape => {
+  const lines = markdown.split('\n')
+  const runs: Record<string, number> = { '`': 0, '~': 0 }
+  for (const line of lines) {
+    const run = FENCE_RUN.exec(line)?.[1]
+    if (run) runs[run[0]!] = Math.max(runs[run[0]!]!, run.length)
+  }
+  return { lines: lines.length, heading: lines.some((line) => HEADING.test(line)), runs }
+}
+
+type FenceLengths = Map<number, { readonly fence: SyncedFence; readonly length: number }>
+
 /**
  * How long the fences around a written block have to be, so that no fence in it
- * closes one of them. `lengths` holds them by their opening line.
+ * closes one of them, and how many characters that adds. `lengths` holds those
+ * that other blocks asked for, by their opening line, and is left as it is.
  */
-const lengthenAround = (
-  around: readonly SyncedFence[],
-  block: readonly string[],
-  lengths: Map<number, { readonly fence: SyncedFence; readonly length: number }>,
-): void => {
-  const longest: Record<string, number> = { '`': 0, '~': 0 }
-  for (const line of block) {
-    const run = FENCE_RUN.exec(line)?.[1]
-    if (run) longest[run[0]!] = Math.max(longest[run[0]!]!, run.length)
-  }
+const lengthenAround = (around: readonly SyncedFence[], runs: BlockShape['runs'], lengths: FenceLengths) => {
+  const longest = { ...runs }
+  const changes: FenceLengths = new Map()
+  let added = 0
   for (const fence of [...around].reverse()) {
     const mark = fence.marker[0]!
-    const length = Math.max(lengths.get(fence.open)?.length ?? fence.marker.length, longest[mark]! + 1)
-    lengths.set(fence.open, { fence, length })
+    const current = lengths.get(fence.open)?.length ?? fence.marker.length
+    const length = Math.max(current, longest[mark]! + 1)
+    changes.set(fence.open, { fence, length })
+    added += (length - current) * (fence.close === null ? 1 : 2)
     longest[mark] = length
   }
+  return { changes, added }
 }
 
 /**
  * The same text with references replaced by what they name, for those that
  * `markdownOf` answers for. List markers and quote marks stay around the block.
+ *
+ * Writing a block can add far more than its own length: every line of it gets
+ * what stands before the reference. `takes` is asked with all that one place adds,
+ * before any of it is put together, and false leaves the reference as it is.
  */
-export const writeOutSyncedReferences = (md: MarkdownIt, content: string, bodiesOf: FenceBodies, markdownOf: (use: SyncedUse) => string | null): string => {
+export const writeOutSyncedReferences = (
+  md: MarkdownIt,
+  content: string,
+  bodiesOf: FenceBodies,
+  markdownOf: (use: SyncedUse) => string | null,
+  takes: (characters: number) => boolean = () => true,
+): string => {
   const lines = content.split('\n')
   const written: Array<{ readonly lines: readonly [number, number]; readonly block: readonly string[]; readonly blank: string }> = []
-  const lengths = new Map<number, { readonly fence: SyncedFence; readonly length: number }>()
+  const lengths: FenceLengths = new Map()
+  // One block can be named in any number of places and is looked through once.
+  const shapes = new Map<string, BlockShape>()
 
   for (const use of readSyncedContent(md, content, bodiesOf).uses) {
     const markdown = markdownOf(use)
     if (markdown === null) continue
+    const shape = shapes.get(markdown) ?? shapeOf(markdown)
+    shapes.set(markdown, shape)
     const prefix = FENCE_START.exec(lines[use.lines[0]]!)?.[1] ?? ''
+    // Tabs are cut at every heading line, so a block with one cannot be written into them.
+    if (!prefix && shape.heading && use.around?.some((fence) => fence.info === 'tabs')) continue
+    const fences = lengthenAround(use.around ?? [], shape.runs, lengths)
+    // An empty line may also be put before the block and after it.
+    if (!takes(markdown.length + shape.lines * prefix.length + 2 * (prefix.length + 1) + fences.added)) continue
+    for (const [open, fence] of fences.changes) lengths.set(open, fence)
     // Below its first line, a list item goes on with spaces where its marker was.
     const next = prefix.replace(/[-*+]|\d{1,9}[.)]/g, (marker) => ' '.repeat(marker.length))
     const blank = next.trimEnd()
     const block = markdown.split('\n').map((line, index) => line ? `${index ? next : prefix}${line}` : blank)
-    // Tabs are cut at every heading line, so a block with one cannot be written into them.
-    if (use.around?.some((fence) => fence.info === 'tabs') && block.some((line) => HEADING.test(line))) continue
-    if (use.around) lengthenAround(use.around, block, lengths)
     written.push({ lines: use.lines, block, blank })
   }
 
@@ -358,7 +399,7 @@ export const installSyncedSyntax = (md: MarkdownIt): void => {
     open.attrSet('class', 'kw-synced-source')
     open.attrSet('data-kw-synced-id', region.id)
     open.map = [startLine, region.end]
-    open.meta = { id: region.id, markdown: state.getLines(startLine + 1, region.end - 1, state.blkIndent, false).replace(/^\s*\n|\s+$/g, '') }
+    open.meta = { id: region.id, markdown: withoutBlankEnds(state.getLines(startLine + 1, region.end - 1, state.blkIndent, false)) }
     state.lineMax = region.end - 1
     state.md.block.tokenize(state, startLine + 1, region.end - 1)
     state.push('kw_synced_close', 'div', -1)
