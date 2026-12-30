@@ -204,7 +204,102 @@ describe('SCIM users', () => {
   }, TIMEOUT_MS)
 })
 
+describe('SCIM and what else happens to an account', () => {
+  const disabledAt = async (wiki: Awaited<ReturnType<typeof start>>, email: string) => (await wiki.userByEmail(email))!.disabledAt
+  const active = (value: boolean) => [{ op: 'replace', path: 'active', value }]
+
+  test('keeps somebody off when a change of something else arrives at the same moment', async () => {
+    const wiki = await start()
+    // The second request is sent a few steps later each time, so that they overlap differently.
+    for (let offset = 0; offset < 8; offset += 1) {
+      for (const way of ['patch', 'delete'] as const) {
+        const name = `${way}${offset}`
+        const id = await wiki.created(name)
+        const off = way === 'patch' ? wiki.patch(`/Users/${id}`, active(false)) : wiki.scim('DELETE', `/Users/${id}`)
+        for (let step = 0; step < offset; step += 1) await Promise.resolve()
+        const rename = wiki.patch(`/Users/${id}`, [{ op: 'replace', path: 'displayName', value: 'New Name' }])
+        const [first] = await Promise.all([off, rename])
+        expect([name, first.status < 300, await disabledAt(wiki, `${name}@example.com`) !== null]).toEqual([name, true, true])
+      }
+    }
+  }, TIMEOUT_MS)
+
+  test('switches somebody off even when the rest of the request is refused', async () => {
+    const wiki = await start()
+    const id = await wiki.created('ann')
+    const answer = await wiki.patch(`/Users/${id}`, [
+      { op: 'replace', value: { active: false, emails: [{ value: 'ann@alumni.example.org', type: 'work', primary: true }] } },
+    ])
+    expect(answer.status).toBe(400)
+    expect(await disabledAt(wiki, 'ann@example.com')).not.toBeNull()
+  }, TIMEOUT_MS)
+
+  test('gives a user who comes back none of the role that a group gave before', async () => {
+    const wiki = await start({ SCIM_ROLE_MAP: 'Wiki admins=admin' })
+    const id = await wiki.created('ann')
+    await wiki.group('Wiki admins', [id])
+    expect((await wiki.userByEmail('ann@example.com'))!.role).toBe('admin')
+    expect((await wiki.scim('DELETE', `/Users/${id}`)).status).toBe(204)
+    expect((await wiki.create('ann')).status).toBe(201)
+    expect(await wiki.userByEmail('ann@example.com')).toMatchObject({ id, role: 'viewer', groups: ['viewers'], disabledAt: null })
+    const token = await wiki.signIn(id, 'ann@example.com')
+    expect((await wiki.send('GET', '/api/admin/users', { token })).status).toBe(403)
+  }, TIMEOUT_MS)
+
+  test('treats a member of the administrators group as an administrator', async () => {
+    const wiki = await start({ SCIM_ADOPT_EXISTING: 'true' })
+    const promote = (userId: string) =>
+      wiki.must('POST', '/api/admin/groups/members', { token: wiki.admin.token, body: { userId, groupKey: 'admins' } })
+    const ops = await wiki.register('ops')
+    await promote(ops.id)
+    expect((await wiki.create('ops')).status).toBe(409)
+
+    const bea = await wiki.register('bea')
+    expect((await wiki.create('bea')).status).toBe(201)
+    await promote(bea.id)
+    const moved = await wiki.patch(`/Users/${bea.id}`, [{ op: 'replace', path: 'emails[type eq "work"].value', value: 'other@example.com' }])
+    expect(moved.status).toBe(409)
+    expect(await wiki.userByEmail('bea@example.com')).toMatchObject({ id: bea.id })
+  }, TIMEOUT_MS)
+})
+
 describe('SCIM groups', () => {
+  test('do not give back a member that another request removes at the same moment', async () => {
+    const wiki = await start()
+    const x = await wiki.created('x')
+    const z = await wiki.created('z')
+    for (let offset = 0; offset < 4; offset += 1) {
+      const id = (await wiki.group(`Team ${offset}`, [x])).body.id as string
+      const add = wiki.patch(`/Groups/${id}`, [{ op: 'add', path: 'members', value: [{ value: z }] }])
+      for (let step = 0; step < offset; step += 1) await Promise.resolve()
+      const remove = wiki.patch(`/Groups/${id}`, [{ op: 'remove', path: `members[value eq "${x}"]` }])
+      await Promise.all([add, remove])
+      expect([offset, (await wiki.groupsOf('x@example.com')).includes(`team-${offset}`)]).toEqual([offset, false])
+      expect([offset, (await wiki.groupsOf('z@example.com')).includes(`team-${offset}`)]).toEqual([offset, true])
+    }
+  }, TIMEOUT_MS)
+
+  test('add again what was removed by hand only when a request names the member', async () => {
+    const wiki = await start()
+    const ann = await wiki.created('ann')
+    const bea = await wiki.created('bea')
+    const id = (await wiki.group('Finance', [ann])).body.id as string
+    await wiki.must('DELETE', `/api/admin/groups/members?userId=${ann}&groupKey=finance`, { token: wiki.admin.token })
+    await wiki.patch(`/Groups/${id}`, [{ op: 'add', path: 'members', value: [{ value: bea }] }])
+    expect(await wiki.groupsOf('ann@example.com')).toEqual(['viewers'])
+    await wiki.patch(`/Groups/${id}`, [{ op: 'add', path: 'members', value: [{ value: ann }] }])
+    expect(await wiki.groupsOf('ann@example.com')).toEqual(['finance', 'viewers'])
+  }, TIMEOUT_MS)
+
+  test('do not take a name that the comment setting of a page gives to a group', async () => {
+    const wiki = await start()
+    await wiki.must('POST', '/api/pages', {
+      token: wiki.admin.token,
+      body: { path: 'talk', title: 'Talk', content: 'x', status: 'verified', labels: ['kawaii-wiki-comments-group-board'] },
+    })
+    expect((await wiki.group('Board')).status).toBe(409)
+  }, TIMEOUT_MS)
+
   test('keep the wiki group in step with their members', async () => {
     const wiki = await start({ SCIM_ROLE_MAP: 'Finance=editor' })
     const ann = await wiki.created('ann')

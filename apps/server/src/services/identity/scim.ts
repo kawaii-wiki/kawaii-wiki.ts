@@ -15,7 +15,7 @@ import {
   type ScimUserRecord,
   type ScimUserWithAccount,
 } from '../../repositories/identity.ts'
-import type { UserRecord, UserRepository } from '../../repositories/users.ts'
+import type { UserRepository } from '../../repositories/users.ts'
 import type { AuthzService } from '../authz.ts'
 import {
   type AccountService,
@@ -233,10 +233,24 @@ interface GroupState {
   displayName: string
   externalId: string | null
   members: Set<string>
+  /** The members that the request itself lists. Only they are given the membership again. */
+  named: Set<string>
 }
 
 const patchedGroup = (current: GroupState, body: unknown): GroupState => {
-  const state = { ...current, members: new Set(current.members) }
+  const state = { ...current, members: new Set(current.members), named: new Set(current.named) }
+  const add = (ids: readonly string[]): void => {
+    for (const id of ids) {
+      state.members.add(id)
+      state.named.add(id)
+    }
+  }
+  const remove = (ids: Iterable<string>): void => {
+    for (const id of ids) {
+      state.members.delete(id)
+      state.named.delete(id)
+    }
+  }
   const apply = (op: PatchOperation['op'], path: string, value: unknown): void => {
     const parts = pathParts(path, GROUP_SCHEMA)
     if (!parts) return
@@ -247,16 +261,18 @@ const patchedGroup = (current: GroupState, body: unknown): GroupState => {
       state.externalId = op === 'remove' ? null : optionalString(value, 'externalId')
     } else if (parts.attribute === 'members') {
       if (op === 'add') {
-        for (const id of memberIds(value)) state.members.add(id)
+        add(memberIds(value))
       } else if (op === 'replace') {
         if (parts.filter) throw new ScimError(400, 'A member is added or removed, not replaced', 'invalidPath')
-        state.members = new Set(memberIds(value))
+        remove([...state.members])
+        add(memberIds(value))
       } else if (parts.filter) {
-        for (const id of state.members) if (matches({ value: id }, parts.filter)) state.members.delete(id)
+        const filter = parts.filter
+        remove([...state.members].filter((id) => matches({ value: id }, filter)))
       } else if (value === undefined) {
-        state.members.clear()
+        remove([...state.members])
       } else {
-        for (const id of memberIds(value)) state.members.delete(id)
+        remove(memberIds(value))
       }
     }
   }
@@ -276,6 +292,14 @@ export const createScimService = (
   { identity, users, groups, groupKeyInUse, authz, accounts, logger }: ScimDeps,
 ): ScimService => {
   const baseUrl = `${publicOrigin}/scim/v2`
+  // A write reads, decides and then stores. Two at once could undo one another,
+  // such as a change of name that switches a deactivated user on again.
+  let queue: Promise<unknown> = Promise.resolve()
+  const inTurn = <T>(write: () => Promise<T>): Promise<T> => {
+    const result = queue.then(write)
+    queue = result.catch(() => undefined)
+    return result
+  }
   const record = (action: string, fields: Record<string, unknown>): void => {
     if (logger) audit(logger, action, { userId: null, ...fields })
   }
@@ -345,12 +369,14 @@ export const createScimService = (
     if (state.externalId && others.some((row) => row.externalId === state.externalId)) throw uniqueness('externalId is taken')
   }
 
-  const setActive = async (user: UserRecord, active: boolean): Promise<void> => {
-    if (!active && user.disabledAt === null) {
-      if (await accounts.deactivate(user.id, SCIM_SOURCE) === 'last-admin') {
-        throw new ScimError(409, 'The last active administrator cannot be deactivated', 'mutability')
-      }
-    } else if (active && user.disabledAt !== null && !await accounts.reactivate(user.id, SCIM_SOURCE)) {
+  /** Also for an account that is off already: then only SCIM may switch it on again. */
+  const switchOff = async (userId: string): Promise<void> => {
+    if (await accounts.deactivate(userId, SCIM_SOURCE) === 'last-admin') {
+      throw new ScimError(409, 'The last active administrator cannot be deactivated', 'mutability')
+    }
+  }
+  const switchOn = async (userId: string): Promise<void> => {
+    if (!await accounts.reactivate(userId, SCIM_SOURCE)) {
       throw new ScimError(409, 'The account was deactivated in the wiki and stays so', 'mutability')
     }
   }
@@ -365,21 +391,25 @@ export const createScimService = (
       active: row.disabledAt === null,
     }
     const state = next(current)
-    const email = state.email?.toLowerCase() === row.email ? row.email : allowedEmail(state.email)
-    await refuseTaken(state, id)
     const user = await users.findById(id)
     if (!user) throw scimNotFound()
+    // Before the rest of the request is checked: whatever else is wrong with it,
+    // somebody who is to be switched off is switched off.
+    if (!state.active) await switchOff(id)
+    const email = state.email?.toLowerCase() === row.email ? row.email : allowedEmail(state.email)
+    await refuseTaken(state, id)
     const provisioned = await identity.findProvisioned(id)
     const linkChanged = linkValue(state) !== linkValue(current)
     // Whoever holds the token could otherwise take over an administrator who was here before.
-    if (user.role === 'admin' && provisioned?.createdBy !== SCIM_SOURCE && (email !== row.email || linkChanged)) {
+    if (provisioned?.createdBy !== SCIM_SOURCE && (email !== row.email || linkChanged) && await accounts.administers(user)) {
       throw new ScimError(409, 'The address and sign-in of this administrator are managed in the wiki', 'mutability')
     }
     const holder = email === row.email ? undefined : await findByExactEmail(users, email)
     if (holder && holder.id !== id) throw uniqueness('An account has this email address already')
 
-    // First, because it may be refused, and nothing else should have changed then.
-    await setActive(user, state.active)
+    // Only when the request changes it: one about something else does not switch anybody on.
+    // It may be refused, and then nothing else changes.
+    if (state.active && !current.active) await switchOn(id)
     const name = accountName(state, user.name)
     try {
       await identity.updateUser(id, { ...(name === user.name ? {} : { name }), ...(email === user.email ? {} : { email }) })
@@ -462,9 +492,14 @@ export const createScimService = (
     }
   }
 
-  const setMembers = async (group: ScimGroupRecord, wanted: ReadonlySet<string>): Promise<void> => {
+  /**
+   * `named` are given the membership, also again after it was taken away by hand.
+   * Those the request does not name are left as they are, so that one request
+   * cannot bring back a member that another one has just removed.
+   */
+  const setMembers = async (group: ScimGroupRecord, wanted: ReadonlySet<string>, named: ReadonlySet<string>): Promise<void> => {
     const current = await membersOf(group.groupKey)
-    for (const userId of wanted) await accounts.claimMembership(SCIM_SOURCE, userId, group.groupKey)
+    for (const userId of named) await accounts.claimMembership(SCIM_SOURCE, userId, group.groupKey)
     for (const userId of current) {
       if (!wanted.has(userId)) await accounts.releaseMembership(SCIM_SOURCE, userId, group.groupKey)
     }
@@ -477,6 +512,7 @@ export const createScimService = (
       displayName: group.displayName,
       externalId: group.externalId,
       members: new Set(await membersOf(group.groupKey)),
+      named: new Set(),
     }
     const state = next(current)
     await refuseTakenGroup(state, id)
@@ -496,7 +532,7 @@ export const createScimService = (
       if (error instanceof DuplicateIdentityError) throw uniqueness('displayName or externalId is taken')
       throw error
     }
-    await setMembers(renamed, state.members)
+    await setMembers(renamed, state.members, state.named)
     record('scim.group.update', { targetId: id, groupKey: group.groupKey, members: state.members.size })
     return (await groupResources([renamed], true))[0]!
   }
@@ -517,7 +553,7 @@ export const createScimService = (
     },
     getUser: userResource,
 
-    async createUser(body) {
+    createUser: (body) => inTurn(async () => {
       const state = resourceState(body, null)
       const email = allowedEmail(state.email)
       await refuseTaken(state, null)
@@ -540,7 +576,7 @@ export const createScimService = (
           // not say so: whoever was given it later would get what the account has.
           const returning = held !== undefined && state.externalId !== null
             && storedOf(held).deletedExternalId === state.externalId
-          if (!returning && !(config.adoptExisting && existing.role !== 'admin')) {
+          if (!returning && !(config.adoptExisting && !await accounts.administers(existing))) {
             throw uniqueness('An account has this email address already, and SCIM may not take it over')
           }
           const provisioned = await identity.findProvisioned(existing.id)
@@ -548,11 +584,11 @@ export const createScimService = (
             throw new ScimError(409, 'The account was deactivated in the wiki and stays so', 'mutability')
           }
           // Switching off comes first: when it is refused, nothing has changed yet.
-          if (!state.active) await setActive(existing, false)
+          if (!state.active) await switchOff(existing.id)
           const account = signInLink(existing.id, email, linkValue(state))
           if (held) await identity.updateScimUser(resource(existing.id), account)
           else await identity.createScimUser({ record: resource(existing.id), account })
-          if (state.active) await setActive(existing, true)
+          if (state.active) await switchOn(existing.id)
           const name = accountName(state, existing.name)
           if (name !== existing.name) await identity.updateUser(existing.id, { name })
           record('scim.user.adopt', { targetId: existing.id, active: state.active })
@@ -578,19 +614,19 @@ export const createScimService = (
         if (error instanceof DuplicateIdentityError) throw uniqueness('The account, userName or externalId is taken')
         throw error
       }
-    },
+    }),
 
-    replaceUser: (id, body) => update(id, (current) => resourceState(body, current)),
-    patchUser: (id, body) => update(id, (current) => patchedState(current, body)),
+    replaceUser: (id, body) => inTurn(() => update(id, (current) => resourceState(body, current))),
+    patchUser: (id, body) => inTurn(() => update(id, (current) => patchedState(current, body))),
 
-    async deleteUser(id) {
+    deleteUser: (id) => inTurn(async () => {
       const row = await findUser(id)
-      if (await accounts.deactivate(id, SCIM_SOURCE) === 'last-admin') {
-        throw new ScimError(409, 'The last active administrator cannot be deactivated', 'mutability')
-      }
+      await switchOff(id)
       for (const { groupKey } of await identity.listClaims({ source: SCIM_SOURCE, userId: id })) {
         await accounts.releaseMembership(SCIM_SOURCE, id, groupKey)
       }
+      // The role that the groups gave goes with them, should the account come back.
+      await applyRoles([id])
       // The userName and externalId are free again.
       await identity.updateScimUser({
         userId: id,
@@ -602,7 +638,7 @@ export const createScimService = (
         updatedAt: Date.now(),
       })
       record('scim.user.delete', { targetId: id })
-    },
+    }),
 
     async listGroups(query, withMembers) {
       // Filtering may name members, so they are left out only afterwards.
@@ -614,12 +650,14 @@ export const createScimService = (
       return (await groupResources([await findGroup(id)], withMembers))[0]!
     },
 
-    async createGroup(body) {
+    createGroup: (body) => inTurn(async () => {
       const resource = attributesOf(body)
+      const members = new Set(memberIds(resource.get('members')))
       const state: GroupState = {
         displayName: requiredString(resource.get('displayname'), 'displayName', 200),
         externalId: optionalString(resource.get('externalid'), 'externalId'),
-        members: new Set(memberIds(resource.get('members'))),
+        members,
+        named: members,
       }
       await refuseTakenGroup(state, null)
       await requireUsers(state.members)
@@ -667,28 +705,30 @@ export const createScimService = (
         if (error instanceof DuplicateIdentityError) throw uniqueness('displayName or externalId is taken')
         throw error
       }
-      await setMembers(group, state.members)
+      await setMembers(group, state.members, state.named)
       record('scim.group.create', { targetId: group.id, groupKey, members: state.members.size })
       return (await groupResources([group], true))[0]!
-    },
+    }),
 
-    replaceGroup: (id, body) => updateGroup(id, (current) => {
+    replaceGroup: (id, body) => inTurn(() => updateGroup(id, (current) => {
       const resource = attributesOf(body)
+      const listed = resource.has('members') ? new Set(memberIds(resource.get('members'))) : null
       return {
         displayName: requiredString(resource.get('displayname'), 'displayName', 200),
         externalId: optionalString(resource.get('externalid'), 'externalId'),
-        members: resource.has('members') ? new Set(memberIds(resource.get('members'))) : current.members,
+        members: listed ?? current.members,
+        named: listed ?? current.named,
       }
-    }),
-    patchGroup: (id, body) => updateGroup(id, (current) => patchedGroup(current, body)),
+    })),
+    patchGroup: (id, body) => inTurn(() => updateGroup(id, (current) => patchedGroup(current, body))),
 
-    async deleteGroup(id) {
+    deleteGroup: (id) => inTurn(async () => {
       const group = await findGroup(id)
-      await setMembers(group, new Set())
+      await setMembers(group, new Set(), new Set())
       // The wiki group and the rules that name it stay. The name is free again.
       // The externalId stays, to tell whether the same group comes back.
       await identity.updateScimGroup({ ...group, displayKey: `\u0001${group.id}`, updatedAt: Date.now(), deletedAt: Date.now() })
       record('scim.group.delete', { targetId: id, groupKey: group.groupKey })
-    },
+    }),
   }
 }

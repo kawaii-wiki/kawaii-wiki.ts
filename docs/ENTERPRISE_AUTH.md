@@ -32,8 +32,9 @@ The wiki also protects itself:
   administrator, a directory sync or SCIM. A sync reports such an account as
   kept.
 - SAML and LDAP sign-ins never take over an administrator account by its
-  address, and SCIM never adopts one. (OIDC links a verified address as before,
-  administrators included.)
+  address, and SCIM never adopts one. That covers everybody who can administer
+  the site, by role, through a group or by a grant. (OIDC links a verified
+  address as before, administrators included.)
 - Turning a provider off does not touch local passwords.
 
 ## Accounts, addresses and linking
@@ -54,10 +55,17 @@ address. When somebody signs in for the first time:
 
 `..._LINK_BY_EMAIL=true` links such accounts without asking, but only when the
 account is not an administrator, is not linked to another identity of the same
-provider, and its address can be trusted: SCIM created it, the site requires
-email verification and the address is verified, or registration is off.
-Otherwise somebody could register with another person's address and wait for
-them to sign in.
+provider, and its address can be trusted: SCIM created it, or the site requires
+email verification and the person followed a link sent to that address (to
+verify it, or to reset the password). Otherwise somebody could register with
+another person's address and wait for them to sign in. Turning registration off,
+or verification on, does not make older accounts trusted.
+
+Linking leaves the account as it is, whether this setting does it, you approve a
+request or `SCIM_ADOPT_EXISTING` does: its password, passkeys, second factor,
+sessions and API keys keep working. If somebody else may have registered the
+account, do not link it. Turn these settings on only when nobody outside your
+organisation could have registered here.
 
 OIDC providers keep their earlier behaviour: a verified address is linked to the
 account that has it.
@@ -193,10 +201,13 @@ sign-in.
   `externalId` or address does not make a second account.
 - An account that exists and was not made by SCIM is not taken over, unless
   `SCIM_ADOPT_EXISTING=true`.
-- `active: false` and `DELETE` deactivate the account. After a `DELETE`, a
-  create with the same address revives it only when it carries the same
-  `externalId` (or with `SCIM_ADOPT_EXISTING=true`), so that a new person with a
-  reused address does not inherit it.
+- `active: false` and `DELETE` deactivate the account, also when the rest of the
+  request is refused. An LDAP sync that had switched it off already can then no
+  longer switch it on again.
+- After a `DELETE`, a create with the same address revives the account only when
+  it carries the same `externalId` (or with `SCIM_ADOPT_EXISTING=true`), so that
+  a new person with a reused address does not inherit it. With a role map, the
+  role that the groups gave is gone by then.
 - An account that an administrator deactivated stays deactivated.
 - One email address is kept, the primary or work one.
 
@@ -208,12 +219,17 @@ policies, which name groups by key, a group is refused when its key
 
 - is a built-in group (`admins`, `editors`, `viewers`, `guests`),
 - belongs to a group made in the wiki, or
-- is named by any of those rules before the group exists,
+- is named by any of those rules, or by the comment setting of a page, before the
+  group exists,
 
 unless `SCIM_GROUP_MAP` says that this is the group that is meant. Renaming a
 SCIM group keeps the wiki key. Deleting it removes the memberships it gave; the
 wiki group stays, so rules keep naming it, and only a group with the same
 `externalId` takes it up again.
+
+Changes are made one request at a time on each server, so that two cannot undo
+one another. If several servers serve the wiki, send SCIM requests to one of
+them.
 
 ## What group sync may change
 
@@ -223,7 +239,8 @@ A source adds and removes only memberships that it gave, in groups that its map
 - A membership that an administrator gave by hand stays.
 - Adding by hand a membership that a source gave makes it manual, so it stays.
 - Removing by hand a membership that a source gave does not hold: the next
-  sign-in or sync adds it again. Change it at the source or in the map.
+  sign-in or sync, or the next SCIM request that lists the member, adds it
+  again. Change it at the source or in the map.
 - A membership given by two sources stays until both stop.
 - With a role map, the role of accounts that the source created follows the
   groups, and a change made by hand is overwritten. Other accounts keep their

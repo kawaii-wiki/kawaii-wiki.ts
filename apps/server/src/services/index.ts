@@ -254,6 +254,7 @@ export const createServiceLayer = (
       spaces: repositories.spaces,
       restrictions: repositories.pageRestrictions,
       reviews: repositories.reviews,
+      pages: repositories.pageReads,
     },
     admin: repositories.admin,
     authz,

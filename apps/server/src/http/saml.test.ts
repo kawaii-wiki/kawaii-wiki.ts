@@ -288,17 +288,43 @@ describe('accounts and SAML', () => {
     expect(await signIn(wiki, { nameId: 'subject-other' })).toBe('/_login?ssoError=link')
   }, TIMEOUT_MS)
 
-  test('linking by address, when it is switched on, still leaves administrators alone', async () => {
+  test('linking by address, when it is switched on, needs a proven address and leaves administrators alone', async () => {
     const wiki = await startWiki(settings({ SAML_LINK_BY_EMAIL: 'true', SAML_EMAIL_DOMAINS: 'example.com' }))
     // Registration is open and nobody proved the address: somebody may be waiting for its owner.
-    await wiki.register('ann')
+    const ann = await wiki.register('ann')
+    const ops = await wiki.register('ops')
+    await wiki.must('POST', '/api/admin/groups/members', { token: wiki.admin.token, body: { userId: ops.id, groupKey: 'admins' } })
     expect(await signIn(wiki)).toBe('/_login?ssoError=link')
-    expect(await signIn(wiki, { nameId: 'boss', attributes: { email: ['admin@example.com'] } })).toBe('/_login?ssoError=link')
-    await wiki.must('PUT', '/api/admin/settings', { token: wiki.admin.token, body: { registration: 'off' } })
+    // Closing registration or asking for verification afterwards proves nothing about accounts that are there.
+    await wiki.must('PUT', '/api/admin/settings', { token: wiki.admin.token, body: { registration: 'off', requireEmailVerification: true } })
+    expect(await signIn(wiki)).toBe('/_login?ssoError=link')
+
+    // As following the link in the verification mail does.
+    for (const id of [ann.id, ops.id, wiki.admin.id]) {
+      wiki.db.$client.run('UPDATE users SET email_verified_at = created_at + 1000 WHERE id = ?', [id])
+    }
     expect(tokenOf(await signIn(wiki))).not.toBeNull()
+    // An administrator by role, or by group, is linked only by hand.
     expect(await signIn(wiki, { nameId: 'boss', attributes: { email: ['admin@example.com'] } })).toBe('/_login?ssoError=link')
+    expect(await signIn(wiki, { nameId: 'ops', attributes: { email: ['ops@example.com'] } })).toBe('/_login?ssoError=link')
     // With registration off, nobody new gets an account.
     expect(await signIn(wiki, { nameId: 'new', attributes: { email: ['new@example.com'] } })).toBe('/_login?ssoError=registration')
+  }, TIMEOUT_MS)
+
+  test('approving a request links the account that the request showed', async () => {
+    const wiki = await startWiki(settings())
+    const decoy = await wiki.register('decoy')
+    const victim = await wiki.register('victim')
+    const as = (email: string) => signIn(wiki, { attributes: { email: [email] } })
+    expect(await as('decoy@example.com')).toBe('/_login?ssoError=link')
+    const shown = (await wiki.must('GET', '/api/admin/identity', { token: wiki.admin.token })).linkRequests
+    // The provider now says another address for the same person, before anybody approves.
+    expect(await as('victim@example.com')).toBe('/_login?ssoError=link')
+    const approved = await wiki.must('POST', `/api/admin/identity/link-requests/${shown[0].id}/approve`, { token: wiki.admin.token })
+    expect(approved.request).toMatchObject({ userId: decoy.id })
+    const me = await wiki.must('GET', '/api/auth/me', { token: tokenOf(await as('victim@example.com'))! })
+    expect(me.user.id).toBe(decoy.id)
+    expect(me.user.id).not.toBe(victim.id)
   }, TIMEOUT_MS)
 
   test('refuses an address that only looks like another, or from another domain', async () => {

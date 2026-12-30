@@ -8,6 +8,7 @@ import {
   type AppError,
   type Result,
   type Role,
+  canOnSite,
   conflict,
   err,
   forbidden,
@@ -58,6 +59,8 @@ export interface AccountService {
   applyRole(source: string, userId: string, role: Role): Promise<void>
   /** An administrator added the membership by hand, so no source may take it away. */
   keepMembership(userId: string, groupKey: string): Promise<void>
+  /** Whether the account administers the site, by its role, a group or a grant. */
+  administers(user: UserRecord): Promise<boolean>
   /** `by` is the source that asks, or null for an administrator. Ends sessions, keys and public links. */
   deactivate(userId: string, by: string | null): Promise<GuardedResult>
   /** Switches on an account that `by` switched off. False when somebody else did. */
@@ -263,23 +266,29 @@ export const createAccountService = ({
     return true
   }
 
+  const administers = async (user: UserRecord): Promise<boolean> =>
+    canOnSite(await authz.principalForUser(user), 'admin:access')
+
   /** Why a sign-in may not take over the account that has its address. Null when it may. */
   const linkRefusal = async (user: UserRecord, source: string, policy: DirectoryPolicy): Promise<string | null> => {
     if (!policy.linkByEmail) return 'linking-off'
-    if (user.role === 'admin') return 'administrator'
+    if (await administers(user)) return 'administrator'
     if ((await identity.accountsForUser(user.id)).some(({ provider }) => provider === source)) return 'other-subject'
     // SCIM took the address from the identity provider. Otherwise somebody may have
     // registered with an address that is not theirs and be waiting for its owner.
     if ((await identity.findProvisioned(user.id))?.createdBy === SCIM_SOURCE) return null
-    if (registration() === 'off') return null
-    return requireEmailVerification() && user.emailVerifiedAt !== null ? null : 'unverified'
+    // An account has a verification time from the start when the site did not ask for
+    // one. Only following a link sent to the address makes it later than the account.
+    const proven = user.emailVerifiedAt !== null && user.emailVerifiedAt > user.createdAt
+    return proven && requireEmailVerification() ? null : 'unverified'
   }
 
   const askForLink = async (account: ExternalAccount, userId: string, reason: string): Promise<void> => {
     const now = Date.now()
     await identity.saveLinkRequest({
       id: crypto.randomUUID(),
-      requestKey: hashToken(JSON.stringify([account.source, account.subject])),
+      // One request for each account, so that what an administrator approves is what was shown.
+      requestKey: hashToken(JSON.stringify([account.source, account.subject, userId])),
       provider: account.source,
       providerSubject: account.subject,
       email: account.email,
@@ -365,6 +374,7 @@ export const createAccountService = ({
       await changed(await release(source, userId, groupKey))
     },
     applyRole,
+    administers,
     async keepMembership(userId, groupKey) {
       await identity.releaseClaims(userId, normalizePath(groupKey).replace(/\//g, '-').slice(0, 80))
     },
@@ -375,10 +385,13 @@ export const createAccountService = ({
       if (result === 'last-admin') record('account.deactivate.refused', { userId: null, targetId: userId, source: by, reason: 'last-admin' })
       if (result === 'last-admin' || result === 'missing') return result
       const previous = await identity.findProvisioned(userId)
+      // SCIM is the provider's own word: it takes over from a directory that had
+      // switched the account off already, and could otherwise switch it on again.
+      const overrules = by === SCIM_SOURCE && Boolean(previous?.deactivatedBy)
       if (by === null) {
         // What an administrator switched off stays off, whatever a source says later.
         if (previous?.deactivatedBy) await identity.saveProvisioned({ ...previous, deactivatedBy: null, updatedAt: now })
-      } else if (result === 'done') {
+      } else if (result === 'done' || overrules) {
         await identity.saveProvisioned({ userId, createdBy: previous?.createdBy ?? null, deactivatedBy: by, updatedAt: now })
       }
       // A public link somebody made still opens its page after an administrator switches them off,

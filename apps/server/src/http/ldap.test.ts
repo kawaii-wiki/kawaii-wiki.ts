@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { LdapConnector, LdapEntry } from '../services/identity/ldap-client.ts'
 import { type Wiki, closeWikis, startWiki } from './identity-test-support.ts'
+import { startScim } from './scim-test-support.ts'
 
 const TIMEOUT_MS = 60_000
 const SERVICE_DN = 'cn=svc,dc=test'
@@ -74,20 +75,24 @@ const createDirectory = () => {
 
 afterEach(closeWikis)
 
+const SETTINGS = {
+  LDAP_ENABLED: 'true',
+  LDAP_URL: 'ldaps://directory.example.com',
+  LDAP_BIND_DN: SERVICE_DN,
+  LDAP_BIND_PASSWORD: SERVICE_PASSWORD,
+  LDAP_BASE_DN: PEOPLE,
+  LDAP_EMAIL_DOMAINS: 'example.com',
+}
+
 const start = async (more: Record<string, string> = {}) => {
   const directory = createDirectory()
   const ann = directory.add('ann')
   directory.add('bea')
   directory.groups.set('Finance', new Set([ann]))
   const wiki = await startWiki({
-    LDAP_ENABLED: 'true',
-    LDAP_URL: 'ldaps://directory.example.com',
-    LDAP_BIND_DN: SERVICE_DN,
-    LDAP_BIND_PASSWORD: SERVICE_PASSWORD,
-    LDAP_BASE_DN: PEOPLE,
+    ...SETTINGS,
     LDAP_GROUP_BASE_DN: GROUPS,
     LDAP_GROUP_MAP: 'finance=finance',
-    LDAP_EMAIL_DOMAINS: 'example.com',
     LDAP_SYNC_MAX_DEACTIVATIONS: '1',
     ...more,
   }, { ldapConnector: directory.connect })
@@ -257,6 +262,38 @@ describe('LDAP sync', () => {
     wiki.directory.add('dup', { entryUUID: ['uuid-ann'] })
     expect((await wiki.sync()).status).toBe(409)
     expect([await me(wiki, ann!), await me(wiki, bea!)]).toEqual([200, 200])
+  }, TIMEOUT_MS)
+
+  test('does not switch on again whom SCIM has deprovisioned', async () => {
+    const directory = createDirectory()
+    directory.add('ann')
+    directory.add('bea')
+    const wiki = await startScim({ ...SETTINGS, SCIM_LINK_PROVIDER: 'ldap' }, { ldapConnector: directory.connect })
+    const ann = await wiki.created('ann', { externalId: 'uuid-ann' })
+    const bea = await wiki.created('bea', { externalId: 'uuid-bea' })
+    const login = (name: string) =>
+      wiki.send('POST', '/api/auth/ldap/ldap/login', { body: { username: name, password: `${name}-password` } })
+    const sync = () => wiki.must('POST', '/api/admin/identity/ldap/ldap/sync', { token: wiki.admin.token })
+    const inDirectory = (name: string, control: string) => {
+      directory.people.get(dnOf(name))!.attributes.userAccountControl = [control]
+    }
+    for (const name of ['ann', 'bea']) expect((await login(name)).status).toBe(200)
+
+    // The directory is first, so both accounts are off when SCIM says the same.
+    inDirectory('ann', '514')
+    inDirectory('bea', '514')
+    expect(await sync()).toMatchObject({ deactivated: 2 })
+    expect((await wiki.patch(`/Users/${ann}`, [{ op: 'replace', path: 'active', value: false }])).body.active).toBe(false)
+    expect((await wiki.scim('DELETE', `/Users/${bea}`)).status).toBe(204)
+
+    inDirectory('ann', '512')
+    inDirectory('bea', '512')
+    expect(await sync()).toMatchObject({ reactivated: 0 })
+    for (const name of ['ann', 'bea']) {
+      expect([name, (await login(name)).body.error.message]).toEqual([name, 'Account is deactivated'])
+    }
+    expect((await wiki.patch(`/Users/${ann}`, [{ op: 'replace', path: 'active', value: true }])).body.active).toBe(true)
+    expect((await login('ann')).status).toBe(200)
   }, TIMEOUT_MS)
 
   test('keeps the last administrator', async () => {
