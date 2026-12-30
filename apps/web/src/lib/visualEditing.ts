@@ -59,9 +59,9 @@ const blockAt = (root: HTMLElement, range: Range | null): { container: Element; 
   if (range.startContainer === container) {
     return { container, block: container.childNodes[Math.max(0, range.startOffset - 1)] ?? null }
   }
-  let block = range.startContainer as ChildNode
-  while (block.parentNode && block.parentNode !== container) block = block.parentNode as ChildNode
-  return { container, block }
+  let block: Node = range.startContainer
+  while (block.parentNode && block.parentNode !== container) block = block.parentNode
+  return { container, block: block as ChildNode }
 }
 
 /**
