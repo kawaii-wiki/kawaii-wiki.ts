@@ -37,6 +37,19 @@ describe('Api client', () => {
     expect(health).toHaveBeenCalled()
   })
 
+  test('sends the restrictions of a backup along, so that no restored page is open', async () => {
+    const site = vi.fn(() => ok({ results: [], bases: [] }))
+    const space = vi.fn(() => ok({ results: [], bases: [] }))
+    eden.setRoot({ api: { import: { site: { post: site } }, spaces: () => ({ import: { post: space } }) } })
+    const restrictions = [{ path: 'docs/a', scope: 'page' as const, members: [] }]
+
+    await Api.importSite({ pages: [], restrictions })
+    await Api.importSpace('docs', { pages: [], restrictions }, 'upsert')
+
+    expect(site).toHaveBeenCalledWith({ pages: [], restrictions, conflictPolicy: 'upsert' })
+    expect(space).toHaveBeenCalledWith({ pages: [], restrictions, conflictPolicy: 'upsert' })
+  })
+
   test('keeps page delete query options in the second Eden argument', async () => {
     const deletePage = vi.fn(() => ok({ path: 'docs/a' }))
     eden.setRoot({ api: { page: { delete: deletePage } } })

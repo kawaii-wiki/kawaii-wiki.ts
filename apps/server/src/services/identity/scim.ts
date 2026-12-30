@@ -92,6 +92,8 @@ export interface ScimDeps {
   readonly identity: IdentityRepository
   readonly users: Pick<UserRepository, 'findById' | 'findByEmail'>
   readonly groups: Pick<AuthzRepository, 'findGroup'>
+  /** Whether access rules name a group key, whether or not a group has it. */
+  readonly groupKeyInUse: (key: string) => Promise<boolean>
   readonly authz: Pick<AuthzService, 'ensureDefaults' | 'syncRoleGroup' | 'accessChanged'>
   readonly accounts: AccountService
   readonly logger?: StructuredLogger
@@ -99,8 +101,18 @@ export interface ScimDeps {
 
 const MAX_MEMBERS = 10_000
 
+interface StoredData extends Partial<UserState> {
+  /** The provider deleted the user. The record stays, to tell whether the same one comes back. */
+  readonly deleted?: boolean
+  readonly deletedExternalId?: string | null
+}
+
+const storedOf = (record: Pick<ScimUserRecord, 'data'>): StoredData => JSON.parse(record.data) as StoredData
+
+const isDeleted = (record: Pick<ScimUserRecord, 'data'>): boolean => storedOf(record).deleted === true
+
 const storedName = (record: Pick<ScimUserRecord, 'data'>): Pick<UserState, 'displayName' | 'givenName' | 'familyName' | 'formatted'> => {
-  const data = JSON.parse(record.data) as Partial<UserState>
+  const data = storedOf(record)
   return {
     displayName: data.displayName ?? null,
     givenName: data.givenName ?? null,
@@ -262,7 +274,7 @@ const patchedGroup = (current: GroupState, body: unknown): GroupState => {
 export const createScimService = (
   config: ScimEnv,
   publicOrigin: string,
-  { identity, users, groups, authz, accounts, logger }: ScimDeps,
+  { identity, users, groups, groupKeyInUse, authz, accounts, logger }: ScimDeps,
 ): ScimService => {
   const baseUrl = `${publicOrigin}/scim/v2`
   const record = (action: string, fields: Record<string, unknown>): void => {
@@ -276,6 +288,7 @@ export const createScimService = (
     location: location(`${resourceType}s`, id),
   })
   const liveGroups = async (): Promise<ScimGroupRecord[]> => (await identity.listScimGroups()).filter(({ deletedAt }) => deletedAt === null)
+  const liveUsers = async (): Promise<ScimUserWithAccount[]> => (await identity.listScimUsers()).filter((row) => !isDeleted(row))
 
   const userResources = async (rows: readonly ScimUserWithAccount[]): Promise<ScimUserResource[]> => {
     const byKey = new Map((await liveGroups()).map((group) => [group.groupKey, group]))
@@ -303,7 +316,7 @@ export const createScimService = (
 
   const findUser = async (id: string): Promise<ScimUserWithAccount> => {
     const row = await identity.findScimUser(id)
-    if (!row) throw scimNotFound()
+    if (!row || isDeleted(row)) throw scimNotFound()
     return row
   }
   const userResource = async (id: string): Promise<ScimUserResource> => (await userResources([await findUser(id)]))[0]!
@@ -430,7 +443,7 @@ export const createScimService = (
   }
 
   const requireUsers = async (ids: Iterable<string>): Promise<void> => {
-    const known = new Set((await identity.listScimUsers()).map(({ userId }) => userId))
+    const known = new Set((await liveUsers()).map(({ userId }) => userId))
     for (const id of ids) if (!known.has(id)) throw invalidValue('A member is not a user that SCIM manages')
   }
 
@@ -438,6 +451,16 @@ export const createScimService = (
     const others = (await liveGroups()).filter((group) => group.id !== id)
     if (others.some((group) => group.displayKey === caselessName(state.displayName))) throw uniqueness('displayName is taken')
     if (state.externalId && others.some((group) => group.externalId === state.externalId)) throw uniqueness('externalId is taken')
+  }
+
+  /** A deleted group that had this externalId gives it up to a group of another name. */
+  const freeExternalId = async (externalId: string | null, keep: string | undefined): Promise<void> => {
+    if (externalId === null) return
+    for (const group of await identity.listScimGroups()) {
+      if (group.deletedAt !== null && group.id !== keep && group.externalId === externalId) {
+        await identity.updateScimGroup({ ...group, externalId: null })
+      }
+    }
   }
 
   const setMembers = async (group: ScimGroupRecord, wanted: ReadonlySet<string>): Promise<void> => {
@@ -458,6 +481,7 @@ export const createScimService = (
     }
     const state = next(current)
     await refuseTakenGroup(state, id)
+    await freeExternalId(state.externalId, id)
     await requireUsers([...state.members].filter((userId) => !current.members.has(userId)))
     // A new name keeps the wiki group, so rules that name it go on working.
     const renamed = {
@@ -490,7 +514,7 @@ export const createScimService = (
     },
 
     async listUsers(query) {
-      return listResponse(await userResources(await identity.listScimUsers()), query, USER_SCHEMA)
+      return listResponse(await userResources(await liveUsers()), query, USER_SCHEMA)
     },
     getUser: userResource,
 
@@ -511,19 +535,24 @@ export const createScimService = (
       })
       try {
         if (existing) {
-          if (await identity.findScimUser(existing.id)) throw uniqueness('An account has this email address already')
-          const provisioned = await identity.findProvisioned(existing.id)
-          // One that SCIM made or switched off before may come back.
-          const ours = provisioned?.createdBy === SCIM_SOURCE || provisioned?.deactivatedBy === SCIM_SOURCE
-          if (!ours && !(config.adoptExisting && existing.role !== 'admin')) {
+          const held = await identity.findScimUser(existing.id)
+          if (held && !isDeleted(held)) throw uniqueness('An account has this email address already')
+          // The same user, deleted before and named by the provider as then. The address alone does
+          // not say so: whoever was given it later would get what the account has.
+          const returning = held !== undefined && state.externalId !== null
+            && storedOf(held).deletedExternalId === state.externalId
+          if (!returning && !(config.adoptExisting && existing.role !== 'admin')) {
             throw uniqueness('An account has this email address already, and SCIM may not take it over')
           }
+          const provisioned = await identity.findProvisioned(existing.id)
           if (state.active && !isUserActive(existing) && provisioned?.deactivatedBy !== SCIM_SOURCE) {
             throw new ScimError(409, 'The account was deactivated in the wiki and stays so', 'mutability')
           }
           // Switching off comes first: when it is refused, nothing has changed yet.
           if (!state.active) await setActive(existing, false)
-          await identity.createScimUser({ record: resource(existing.id), account: signInLink(existing.id, email, linkValue(state)) })
+          const account = signInLink(existing.id, email, linkValue(state))
+          if (held) await identity.updateScimUser(resource(existing.id), account)
+          else await identity.createScimUser({ record: resource(existing.id), account })
           if (state.active) await setActive(existing, true)
           const name = accountName(state, existing.name)
           if (name !== existing.name) await identity.updateUser(existing.id, { name })
@@ -556,14 +585,23 @@ export const createScimService = (
     patchUser: (id, body) => update(id, (current) => patchedState(current, body)),
 
     async deleteUser(id) {
-      await findUser(id)
+      const row = await findUser(id)
       if (await accounts.deactivate(id, SCIM_SOURCE) === 'last-admin') {
         throw new ScimError(409, 'The last active administrator cannot be deactivated', 'mutability')
       }
       for (const { groupKey } of await identity.listClaims({ source: SCIM_SOURCE, userId: id })) {
         await accounts.releaseMembership(SCIM_SOURCE, id, groupKey)
       }
-      await identity.deleteScimUser(id)
+      // The userName and externalId are free again.
+      await identity.updateScimUser({
+        userId: id,
+        userNameKey: `\u0001${id}`,
+        userName: row.userName,
+        externalId: null,
+        data: JSON.stringify({ ...storedName(row), deleted: true, deletedExternalId: row.externalId } satisfies StoredData),
+        createdAt: row.createdAt,
+        updatedAt: Date.now(),
+      })
       record('scim.user.delete', { targetId: id })
     },
 
@@ -593,11 +631,20 @@ export const createScimService = (
       if (isBuiltInGroup(groupKey)) throw uniqueness('The wiki keeps this group name for itself')
 
       await authz.ensureDefaults()
-      const before = (await identity.listScimGroups()).find((group) => group.groupKey === groupKey)
+      const records = await identity.listScimGroups()
+      const before = records.find((group) => group.groupKey === groupKey)
       if (before && before.deletedAt === null) throw uniqueness('Another group is mapped to this wiki group')
       const wikiGroup = await groups.findGroup(groupKey)
-      // Taking over a group that was made in the wiki would let the provider decide who has its rights.
-      if (!before && wikiGroup && !mapped) throw uniqueness('A wiki group has this name already')
+      // Unless an administrator mapped the name, a new group takes nothing over: neither a group
+      // made in the wiki nor what rules give to a key. The same group coming back keeps both.
+      const returning = before !== undefined && state.externalId !== null && before.externalId === state.externalId
+      if (!mapped && !returning) {
+        if (!before && wikiGroup) throw uniqueness('A wiki group has this name already')
+        if (await groupKeyInUse(groupKey)) {
+          throw uniqueness('Access rules name a group of this name; map it with SCIM_GROUP_MAP if this group is the one they mean')
+        }
+      }
+      await freeExternalId(state.externalId, before?.id)
 
       const now = Date.now()
       const group: ScimGroupRecord = {
@@ -640,9 +687,8 @@ export const createScimService = (
       const group = await findGroup(id)
       await setMembers(group, new Set())
       // The wiki group and the rules that name it stay. The name is free again.
-      await identity.updateScimGroup({
-        ...group, displayKey: `\u0001${group.id}`, externalId: null, updatedAt: Date.now(), deletedAt: Date.now(),
-      })
+      // The externalId stays, to tell whether the same group comes back.
+      await identity.updateScimGroup({ ...group, displayKey: `\u0001${group.id}`, updatedAt: Date.now(), deletedAt: Date.now() })
       record('scim.group.delete', { targetId: id, groupKey: group.groupKey })
     },
   }

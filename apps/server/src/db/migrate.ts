@@ -569,6 +569,28 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
     CREATE INDEX IF NOT EXISTS page_shares_path_idx ON page_shares(path);
     CREATE INDEX IF NOT EXISTS page_shares_created_by_idx ON page_shares(created_by);
 
+    CREATE TABLE IF NOT EXISTS page_restrictions (
+      id         TEXT PRIMARY KEY,
+      path       TEXT NOT NULL,
+      scope      TEXT NOT NULL,
+      members    TEXT NOT NULL,
+      created_by TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_restrictions_path_idx ON page_restrictions(path);
+
+    CREATE TABLE IF NOT EXISTS page_share_options (
+      token            TEXT PRIMARY KEY,
+      include_subpages INTEGER NOT NULL,
+      allow_indexing   INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS page_share_exclusions (
+      token   TEXT NOT NULL,
+      page_id TEXT NOT NULL,
+      PRIMARY KEY (token, page_id)
+    );
+
     CREATE TABLE IF NOT EXISTS page_templates (
       id          TEXT PRIMARY KEY,
       name        TEXT NOT NULL,

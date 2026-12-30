@@ -179,9 +179,6 @@ export const createSqliteIdentityRepository = (db: DB): IdentityRepository => {
         if (account) link(tx, account)
       })
     },
-    async deleteScimUser(userId) {
-      db.delete(scimUsers).where(eq(scimUsers.userId, userId)).run()
-    },
 
     async listScimGroups() {
       return db.select().from(scimGroups).orderBy(asc(scimGroups.createdAt), asc(scimGroups.id)).all()

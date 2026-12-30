@@ -205,7 +205,9 @@ a personal space or out of it does leave redirects.
 
 A public link is for the page that was shared, not for its address. It ends when
 the page moves, also within a space, and when the page is deleted for good. A page
-that comes back from the trash keeps its link.
+that comes back from the trash keeps its link. A link can include the pages below
+its page, and one page can be restricted to fewer people than its space lets in:
+see [page restrictions and public links](PAGE_ACCESS.md).
 
 A Base belongs to the space of its page. In a personal space, the Base and its rows
 are all in that space. A move into or out of a personal space that parts them ends

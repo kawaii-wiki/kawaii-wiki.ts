@@ -23,6 +23,7 @@ import type { SpaceService } from '../spaces.ts'
 import { type AccountService, type LinkRequestView, createAccountService, externalEmail } from './accounts.ts'
 import { type IdentityEnv, type IdentityWarning, ldapSource, samlSource } from './config.ts'
 import { createExchangeStore } from './exchanges.ts'
+import { type GroupRules, createGroupReferences } from './group-references.ts'
 import { type LdapConnector, connectLdap } from './ldap-client.ts'
 import { type LdapDirectory, type LdapSyncReport, createLdapDirectory } from './ldap.ts'
 import { type SamlServiceProvider, createSamlServiceProvider } from './saml.ts'
@@ -75,6 +76,8 @@ export interface IdentityDeps {
   readonly users: UserRepository
   readonly authAccounts: AuthAccountRepository
   readonly groups: AuthzRepository
+  /** Where access rules name groups. */
+  readonly rules: GroupRules
   readonly admin: Pick<AdminRepository, 'listUsers'>
   readonly authz: AuthzService
   readonly spaces: Pick<SpaceService, 'replaceMissingAdmins'>
@@ -97,7 +100,9 @@ export const createIdentityService = (deps: IdentityDeps): IdentityService => {
     createLdapDirectory(config, { connect: deps.connect ?? connectLdap, accounts, identity, users, logger }),
   ]))
   const scim = env.scim
-    ? createScimService(env.scim, publicOrigin, { identity, users, groups: deps.groups, authz: deps.authz, accounts, logger })
+    ? createScimService(env.scim, publicOrigin, {
+      identity, users, groups: deps.groups, groupKeyInUse: createGroupReferences(deps.rules), authz: deps.authz, accounts, logger,
+    })
     : null
 
   const asAdmin = async <T>(principal: Principal | null, work: () => Promise<Result<T, AppError>>): Promise<Result<T, AppError>> => {

@@ -13,6 +13,7 @@ import { createSqliteTotpRepository } from './totp.ts'
 import { createSqliteApiKeyRepository } from './api-keys.ts'
 import { createSqlitePersonalApiKeyRepository } from './personal-api-keys.ts'
 import { createSqliteIdempotencyKeyRepository } from './idempotency-keys.ts'
+import { createSqlitePageRestrictionRepository } from './page-restrictions.ts'
 import { createSqlitePageShareRepository } from './page-shares.ts'
 import { createSqliteAnalyticsRepository } from './analytics.ts'
 import { createSqliteLinkPreviewRepository } from './link-previews.ts'
@@ -52,6 +53,7 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   personalApiKeys: createSqlitePersonalApiKeyRepository(db),
   idempotencyKeys: createSqliteIdempotencyKeyRepository(db),
   pageShares: createSqlitePageShareRepository(db),
+  pageRestrictions: createSqlitePageRestrictionRepository(db),
   analytics: createSqliteAnalyticsRepository(db),
   linkPreviews: createSqliteLinkPreviewRepository(db),
   notifications: createSqliteNotificationRepository(db),

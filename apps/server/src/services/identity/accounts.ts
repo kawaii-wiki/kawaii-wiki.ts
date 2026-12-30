@@ -381,7 +381,9 @@ export const createAccountService = ({
       } else if (result === 'done') {
         await identity.saveProvisioned({ userId, createdBy: previous?.createdBy ?? null, deactivatedBy: by, updatedAt: now })
       }
-      await identity.revokeSharesBy(userId, now)
+      // A public link somebody made still opens its page after an administrator switches them off,
+      // as before. When the provider or directory removes them, their links end as well.
+      if (by !== null) await identity.revokeSharesBy(userId, now)
       if (result === 'done') {
         await authz.accessChanged()
         // What an administrator does is logged, and its spaces seen to, by the request that did it.

@@ -140,7 +140,6 @@ export interface IdentityRepository {
   createScimUser(input: NewScimUser): Promise<void>
   /** With `account`, the link to that provider is replaced by it. */
   updateScimUser(record: ScimUserRecord, account?: AuthAccountRecord): Promise<void>
-  deleteScimUser(userId: string): Promise<void>
 
   listScimGroups(): Promise<ScimGroupRecord[]>
   findScimGroup(id: string): Promise<ScimGroupRecord | undefined>

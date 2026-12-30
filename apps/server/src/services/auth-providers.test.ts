@@ -50,7 +50,7 @@ describe('auth provider service', () => {
         repositories.authAccounts,
         repositories.users,
         authEnv(),
-        createAuthzService(repositories.authz, repositories.spaces),
+        createAuthzService(repositories.authz, repositories.spaces, repositories.pageRestrictions),
         [fakeSamlProvider()],
       )
 
@@ -100,7 +100,7 @@ describe('auth provider service', () => {
         repositories.authAccounts,
         repositories.users,
         authEnv('off'),
-        createAuthzService(repositories.authz, repositories.spaces),
+        createAuthzService(repositories.authz, repositories.spaces, repositories.pageRestrictions),
         [fakeSamlProvider()],
       )
       const result = await service.callback('saml-main', {})

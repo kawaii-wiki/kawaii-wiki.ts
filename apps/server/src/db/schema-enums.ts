@@ -85,7 +85,7 @@ export const ASSET_TEXT_REASONS = [
 ] as const
 
 /** spaces.type, spaces.access, spaces.state, space_members.subject_type, space_members.role */
-export { SPACE_ACCESS_MODES, SPACE_ROLES, SPACE_STATES, SPACE_SUBJECT_TYPES, SPACE_TYPES } from '@kawaii-wiki/core'
+export { RESTRICTION_SCOPES, SPACE_ACCESS_MODES, SPACE_ROLES, SPACE_STATES, SPACE_SUBJECT_TYPES, SPACE_TYPES } from '@kawaii-wiki/core'
 
 /** migration_jobs.phase: what the job is at. */
 export const MIGRATION_PHASES = ['source', 'preflight', 'stage', 'apply', 'rollback'] as const

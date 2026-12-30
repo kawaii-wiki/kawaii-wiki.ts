@@ -1,4 +1,4 @@
-import type { BaseImportResult, ImportResult } from '@/lib/api'
+import type { BackupImportResult, BaseImportResult } from '@/lib/api'
 import { t } from '@/lib/i18n'
 
 export const importCounts = (results: ReadonlyArray<{ ok: boolean }>): { imported: number; total: number; failed: number } => {
@@ -13,9 +13,14 @@ const basesText = (bases: readonly BaseImportResult[]): string => {
   return [t('importedBases', { imported, total }), ...(rows + values ? [t('importedBasesSkipped', { rows, values })] : [])].join(' ')
 }
 
-/** What an import of pages and Bases did, in words. */
-export const importSummary = ({ results, bases }: { readonly results: readonly ImportResult[]; readonly bases: readonly BaseImportResult[] }): string => {
+const restrictionsText = ({ restored, skippedMembers }: NonNullable<BackupImportResult['restrictions']>): string[] => [
+  ...(restored ? [t('importedRestrictions', { count: restored })] : []),
+  ...(skippedMembers.length ? [t('importedRestrictionsSkipped', { count: skippedMembers.length })] : []),
+]
+
+/** What an import of pages, Bases and restrictions did, in words. */
+export const importSummary = ({ results, bases, restrictions }: BackupImportResult): string => {
   const { failed, ...counts } = importCounts(results)
   const pagesText = failed ? t('importedPagesPartly', { ...counts, failed }) : t('importedPages', counts)
-  return bases.length ? `${pagesText} ${basesText(bases)}` : pagesText
+  return [pagesText, ...(bases.length ? [basesText(bases)] : []), ...(restrictions ? restrictionsText(restrictions) : [])].join(' ')
 }

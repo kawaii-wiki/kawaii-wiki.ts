@@ -220,9 +220,6 @@ export const createAsyncIdentityRepository = (db: PostgresDb, tables: IdentityTa
         if (account) await link(tx, account)
       })
     },
-    async deleteScimUser(userId) {
-      await db.delete(scimUsers).where(eq(scimUsers.userId, userId))
-    },
 
     async listScimGroups() {
       return db.select().from(scimGroups).orderBy(asc(scimGroups.createdAt), asc(scimGroups.id))

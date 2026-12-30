@@ -61,6 +61,10 @@ describe.skipIf(!testMysqlUrl)('mysql migrations', () => {
     for (const spelling of ['téam/かいぎ', 'Team/かいぎ', 'team/かいき', 'team/カイギ', 'team/かいぎ ']) {
       expect([spelling, await found(spelling)]).toEqual([spelling, 0])
     }
+    const [collations] = (await pool.query(
+      "SELECT DISTINCT COLLATION_NAME AS name FROM information_schema.columns WHERE table_schema = DATABASE() AND (TABLE_NAME, COLUMN_NAME) IN (('pages', 'path'), ('page_restrictions', 'path'), ('page_shares', 'token'), ('page_share_options', 'token'), ('page_share_exclusions', 'token'))",
+    )) as [unknown[], unknown]
+    expect(collations).toHaveLength(1)
     // Columns that are compared with each other share a collation.
     await pool.query('SELECT 1 FROM `pages` p JOIN `spaces` s ON s.`key` = p.`space_key` JOIN `page_redirects` r ON r.`to_path` = p.`path` UNION SELECT 1 FROM `page_revisions` WHERE `path` IN (SELECT `from_path` FROM `page_redirects`)')
     await pool.query('DELETE FROM `pages` WHERE `id` = ?', ['exact'])

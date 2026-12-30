@@ -115,6 +115,7 @@ const remarks: Texts = {
   'owner-dropped': 'migrationWhyOwnerDropped',
   'origin-dropped': 'migrationWhyOriginDropped',
   'comments-dropped': 'migrationWhyCommentsDropped',
+  'restriction-dropped': 'migrationWhyRestrictionDropped',
   // Findings in a source
   'no-pages': 'migrationWhyNoPages',
   'files-too-large': 'migrationWhyFilesTooLarge',

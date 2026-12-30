@@ -1,0 +1,42 @@
+import { and, asc, eq, inArray, isNull, like } from 'drizzle-orm'
+import type { PostgresDb } from '../client.ts'
+import { pageRestrictions, pageShares } from '../schema.ts'
+import { newRevision } from './spaces.ts'
+import { coversPath, type PageRestrictionRecord, type PageRestrictionRepository } from '../../../repositories/page-restrictions.ts'
+
+type Tx = Parameters<Parameters<PostgresDb['transaction']>[0]>[0]
+
+/** A public link never opens a restricted page, so the links of these pages are over. */
+export const endCoveredLinks = async (tx: Tx, restriction: Pick<PageRestrictionRecord, 'path' | 'scope'>, at: number): Promise<void> => {
+  const covered = (await tx.select({ token: pageShares.token, path: pageShares.path }).from(pageShares)
+    .where(and(like(pageShares.path, `${restriction.path}%`), isNull(pageShares.revokedAt))))
+    .filter(({ path }) => coversPath(restriction, path))
+  if (covered.length) await tx.update(pageShares).set({ revokedAt: at }).where(inArray(pageShares.token, covered.map(({ token }) => token)))
+}
+
+/** PostgreSQL implementation of the driver-neutral restriction contract. */
+export const createPostgresPageRestrictionRepository = (db: PostgresDb): PageRestrictionRepository => ({
+  async list() {
+    return await db.select().from(pageRestrictions).orderBy(asc(pageRestrictions.path), asc(pageRestrictions.createdAt), asc(pageRestrictions.id))
+  },
+
+  async replace(path, restriction, at) {
+    await db.transaction(async (tx) => {
+      await tx.delete(pageRestrictions).where(eq(pageRestrictions.path, path))
+      if (restriction) {
+        await tx.insert(pageRestrictions).values(restriction)
+        await endCoveredLinks(tx, restriction, at)
+      }
+      await newRevision(tx)
+    })
+  },
+
+  async insert(restrictions, at) {
+    if (!restrictions.length) return
+    await db.transaction(async (tx) => {
+      await tx.insert(pageRestrictions).values([...restrictions])
+      for (const restriction of restrictions) await endCoveredLinks(tx, restriction, at)
+      await newRevision(tx)
+    })
+  },
+})

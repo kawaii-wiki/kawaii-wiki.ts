@@ -90,7 +90,7 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 `GET /api/spaces` の `key`、`pages`、`updatedAt` はこれまでと同じで、ほかの項目が加わりました。`pages` は呼び出した人が読めるページの数なので、`0` のこともあります。`role` は呼び出した人のロールです。一部のページだけを読める場合は `null` になります。開けないスペースへの応答は、存在しないスペースと同じ `404` です。フルアクセスを持つ最後の人を外そうとすると、`409` を返します。
 
-`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、下位のページの数（`subpages`）、妨げになるもの（`conflicts`、`refused`）、ほかのページにあるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`、同じスペースの中での移動も含む）、データベースの行ではなくなるページ（`endedRows`）が入ります。`links` には、リンクが書き換わるページ（`rewritten`）、新しいパスへ転送される古いパスのまま残るページ（`redirected`）、リンクが切れるページ（`broken`）が入ります。
+`POST /api/page/move` と `POST /api/page/copy` に `subtree: true` を付けると、下位のページも対象になり、応答の `pages` に全ページが入ります。`subtree` 付きの移動は、すべて移すか、何も移さないかのどちらかです。`POST /api/page/move/preview` と `POST /api/page/copy/preview` は同じ本文を受け取り、何も変更しません。移動のプレビューには、対象のページ（`pages`）、下位のページの数（`subpages`）、妨げになるもの（`conflicts`、`refused`）、ほかのページにあるリンク（`links`）、読める人や編集できる人の増減（`access`）、公開リンクが使えなくなるページ（`shares`、同じスペースの中での移動も含む）、データベースの行ではなくなるページ（`endedRows`）が入ります。`links` には、リンクが書き換わるページ（`rewritten`）、新しいパスへ転送される古いパスのまま残るページ（`redirected`）、リンクが切れるページ（`broken`）が入ります。どちらのプレビューにも `restrictionProblem` があります。`null` か、ページの閲覧制限が一緒に移れない理由です。`space` は、呼び出した人が管理していないスペース全体にかかることを示し、移動やコピーは `403` になります。`pages` は、移動先にすでにあるページにもかかることを示し、`422` になります。
 
 `POST /api/assets` には、ファイルを使うページの `path` を指定できます。メンバーのみのスペースと個人スペースのページには、必ず指定してください。指定すると、ファイルは最初からそのスペースのものになります。指定しない場合、どのページでもまだ使われていないファイルは、サイト全体のものとして扱われます。このアップロードには、サイトでの `asset:write` が必要です。スペースでのロールだけではできません。`GET /api/redirects` にも、同じようにサイトでの `page:update` が必要です。
 
@@ -99,6 +99,14 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 だれが何を読めるか、編集できるかが変わると、イベントストリームに `{"type":"access:changed"}` が届きます。何が変わったかは含まれません。表示中の内容を読み込み直してください。
 
 Webhookと自動化ルールには、`space.created`、`space.updated`、`space.archived`、`space.unarchived`、`space.deleted`、`space.restored`、`space.purged` が届きます。個人スペースとそのページについては、何も届きません。
+
+## ページの制限と公開リンク
+
+`/api/page/access`、`/api/page/share`、`/api/shared/{token}` の各ルートと、制限した
+ページが対象外の人にどう応答するかは、[ページの制限と公開リンク](PAGE_ACCESS.ja.md#api)
+にまとめています。`GET /api/pages` は、制限が効いているページに `restricted: true` を
+付けます。サイトとスペースのエクスポートは `restrictions` を含み、インポートで
+受け取ります。
 
 ## インポートジョブ
 

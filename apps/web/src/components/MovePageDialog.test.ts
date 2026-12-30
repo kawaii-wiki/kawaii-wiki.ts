@@ -46,7 +46,7 @@ describe('MovePageDialog', () => {
     api.listPages.mockResolvedValue([])
     api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to))
     api.previewCopy.mockImplementation(async (from: string, to: string) =>
-      ({ from, to, pages: [{ from, to, title: from }], subpages: 0, conflicts: [], refused: [], publicAfter: false }))
+      ({ from, to, pages: [{ from, to, title: from }], subpages: 0, conflicts: [], refused: [], restrictionProblem: null, publicAfter: false }))
   })
   afterEach(() => vi.useRealTimers())
 
@@ -124,6 +124,17 @@ describe('MovePageDialog', () => {
     expect(isBlocked(wrapper)).toBe(true)
     await wrapper.get('form').trigger('submit')
     expect(api.movePage).not.toHaveBeenCalled()
+  })
+
+  test('does not let restrictions take in a space or pages that are already there', async () => {
+    api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to, { restrictionProblem: 'space' }))
+    api.previewCopy.mockImplementation(async (from: string, to: string) =>
+      ({ from, to, pages: [{ from, to, title: from }], subpages: 0, conflicts: [], refused: [], restrictionProblem: 'pages', publicAfter: false }))
+    for (const [mode, message] of [['move', 'would close that whole space'], ['copy', 'would also restrict pages that are already there']] as const) {
+      const wrapper = await open('docs/setup', { mode, folder: 'help' })
+      expect(wrapper.get('section[aria-live]').text()).toContain(message)
+      expect(isBlocked(wrapper)).toBe(true)
+    }
   })
 
   test('says that the path is taken instead of blaming a newer edit', async () => {

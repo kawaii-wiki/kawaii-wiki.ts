@@ -29,6 +29,8 @@ interface TreeRow {
   icon: string
   depth: number
   isPage: boolean
+  /** A restriction holds on the page of this row. */
+  restricted: boolean
   /** Where the row leads, null for a plain folder. */
   to: string | null
   hasChildren: boolean
@@ -398,6 +400,7 @@ const rows = computed<TreeRow[]>(() => {
         icon: (isSpace && child.space?.icon) || child.page?.icon || '',
         depth,
         isPage: Boolean(child.page),
+        restricted: Boolean(child.page?.restricted),
         to: child.page ? `/${child.path}` : isSpace ? `/_spaces/${child.key}` : null,
         hasChildren: child.children.size > 0,
         collapsed: matchingPaths ? false : isCollapsed(child.path),
@@ -537,6 +540,10 @@ const rows = computed<TreeRow[]>(() => {
           <span v-if="row.icon" class="shrink-0" aria-hidden="true">{{ row.icon }}</span>
           <AppIcon v-else :name="row.isPage ? 'book' : 'folder'" :size="15" class="shrink-0 text-[var(--c-text-muted)]" />
           <span class="truncate">{{ row.label }}</span>
+          <span v-if="row.restricted" class="shrink-0 text-[var(--c-text-muted)]" :title="t('restrictedPage')">
+            <AppIcon name="lock" :size="13" />
+            <span class="sr-only">{{ t('restrictedPage') }}</span>
+          </span>
         </RouterLink>
         <span v-else class="page-tree-folder flex items-center gap-1.5">
           <AppIcon :name="row.collapsed ? 'folder' : 'folder-open'" :size="16" class="shrink-0" />

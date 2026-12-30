@@ -102,7 +102,9 @@ const BUILT_IN_GROUPS = new Set(['admins', 'editors', 'viewers', 'guests'])
 export const isBuiltInGroup = (key: string): boolean => BUILT_IN_GROUPS.has(key)
 
 /** Names of LDAP and SCIM groups are compared without case, as those protocols do. */
-export const caselessName = (name: string): string => name.normalize('NFC').toLowerCase()
+export const caselessName = (name: string): string =>
+  // The Kelvin, Angstrom and Ohm signs would turn into the letters that they look like.
+  /[\u212A\u212B\u2126]/.test(name) ? name : name.normalize('NFC').toLowerCase()
 
 export const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex')
 
