@@ -33,16 +33,13 @@ const contentOf = async ({ wiki }: TestProcess, path: string): Promise<string | 
 }
 
 /** Everything that an administrator can see of a job, and what the server logged. */
-const visibleOf = async ({ service, wiki }: TestProcess, id: string): Promise<string> => {
-  const lines: string[] = []
-  for await (const line of valueOf(await service.log(id, -1, 1_000) as never) as never ?? []) lines.push(String(line))
-  return JSON.stringify([
-    valueOf(await service.get(id)),
-    valueOf(await service.items(id, {}, { limit: 200, offset: 0 })),
-    lines,
-    wiki.logs.map(String),
-  ])
-}
+const visibleOf = async ({ service, wiki }: TestProcess, id: string): Promise<string> => JSON.stringify([
+  valueOf(await service.get(id)),
+  valueOf(await service.items(id, {}, { limit: 200, offset: 0 })),
+  valueOf(await service.log(id, -1, 1_000)),
+  // The message and the stack of an error are not among the properties that JSON writes by itself.
+  wiki.logs,
+], (_key, value: unknown) => (value instanceof Error ? { ...value, message: value.message, stack: value.stack } : value))
 
 const cloudJob = async (server: TestProcess): Promise<string> => {
   const { id } = valueOf(await server.service.create({
@@ -79,8 +76,10 @@ describe('a job from a Confluence source', () => {
     const server = await setup(async () => new Response(`bad token ${TOKEN}`, { status: 401 }))
     const id = await cloudJob(server)
     const failed = await run(server, id, 'check')
-    expect(failed.status).toBe('failed')
-    expect(await visibleOf(server, id)).not.toContain(TOKEN)
+    expect(failed).toMatchObject({ status: 'failed', reason: 'source-unauthorized' })
+    const visible = await visibleOf(server, id)
+    expect(visible).toContain('source-unauthorized')
+    expect(visible).not.toContain(TOKEN)
   }, TIMEOUT_MS)
 
   test('an XML export is uploaded, planned and applied, and a second run changes nothing', async () => {
