@@ -74,11 +74,23 @@ const captioned = (node: BlockNode, context: BlockContext): Block[] => {
   return caption.length ? [paragraphOf(caption)] : []
 }
 
-/** Whether an address is one of Notion's own for a file, which stops working after an hour. */
+/** Where Notion keeps the files that it holds: its own hosts and buckets, not any bucket of the same cloud. */
+const isNotionFileHost = ({ hostname, pathname }: URL): boolean =>
+  hostname === 'file.notion.so' || hostname === 'file.notion.com' || hostname.endsWith('.notion-static.com')
+  || /^prod-files-secure\.s3\.[a-z0-9-]+\.amazonaws\.com$/.test(hostname)
+  || (/^s3[.-]us-west-2\.amazonaws\.com$/.test(hostname)
+    && /^\/(?:secure\.notion-static\.com|public\.notion-static\.com|prod-files-secure)\//.test(pathname))
+
+/**
+ * Whether an address is one of Notion's own for a file, which stops working
+ * after an hour. Anyone who writes a page chooses the address of an embed, so
+ * only those of Notion are fetched.
+ */
 const isSigned = (address: string): boolean => {
   if (!URL.canParse(address)) return false
   const url = new URL(address)
-  return url.searchParams.has('X-Amz-Signature') || url.hostname.endsWith('.notion-static.com')
+  if (url.protocol !== 'https:' || !isNotionFileHost(url)) return false
+  return url.searchParams.has('X-Amz-Signature') || url.searchParams.has('signature') || url.hostname.endsWith('.notion-static.com')
 }
 
 const nameFromAddress = (address: string): string => {

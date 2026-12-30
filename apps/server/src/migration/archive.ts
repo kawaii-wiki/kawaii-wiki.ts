@@ -4,8 +4,14 @@
  * the sizes that the archive claims are checked while it is unpacked.
  */
 import { crc32, createInflateRaw } from 'node:zlib'
+import { randomUUID } from 'node:crypto'
+import { close, open, read, write } from 'node:fs'
+import { unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
 import type { MigrationFinding } from './adapter.ts'
 import { MigrationSourceError } from './errors.ts'
 
@@ -66,9 +72,11 @@ export interface MigrationArchive {
    * open in turn.
    */
   nested(name: string): Promise<MigrationArchive>
+  /** Gives back the disk that archives inside this one take. Reading them again unpacks them again. */
+  close(): Promise<void>
 }
 
-/** A packed archive inside an archive is unpacked into memory. One that is only stored is read where it is. */
+/** A packed archive inside an archive is unpacked into a temporary file. One that is only stored is read where it is. */
 const MAX_PACKED_INNER = 256 * 1024 * 1024
 
 interface StoredEntry extends ArchiveEntry {
@@ -280,6 +288,61 @@ async function* verified(entry: StoredEntry, content: AsyncIterable<Uint8Array>)
   if (size !== entry.size || checksum !== entry.crc) throw damaged('a file does not match its checksum')
 }
 
+/** By number: a `FileHandle` that is dropped without being closed is an error when it is collected. */
+const openFile = promisify(open)
+const readFrom = promisify(read)
+const writeTo = promisify(write)
+const closeFile = promisify(close)
+
+/**
+ * The content of a packed archive inside an archive, in a temporary file that is
+ * read a piece at a time, so that no number of them fills the memory. The file
+ * loses its name as soon as it is open, so nothing stays behind.
+ */
+const spooled = (content: () => AsyncIterable<Uint8Array>, size: number) => {
+  let opened: Promise<number> | null = null
+  const unpack = async (): Promise<number> => {
+    const path = join(tmpdir(), `kawaii-wiki-part-${randomUUID()}`)
+    const file = await openFile(path, 'wx+', 0o600)
+    try {
+      await unlink(path)
+      let at = 0
+      for await (const piece of content()) {
+        for (let done = 0; done < piece.byteLength;) {
+          const { bytesWritten } = await writeTo(file, piece, done, piece.byteLength - done, at)
+          done += bytesWritten
+          at += bytesWritten
+        }
+      }
+      return file
+    } catch (error) {
+      await closeFile(file)
+      throw error
+    }
+  }
+  return {
+    size,
+    async read(offset: number, length: number): Promise<Uint8Array> {
+      const file = await (opened ??= unpack().catch((error: unknown) => {
+        opened = null
+        throw error
+      }))
+      const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - offset)))
+      for (let done = 0; done < buffer.length;) {
+        const { bytesRead } = await readFrom(file, buffer, done, buffer.length - done, offset + done)
+        if (!bytesRead) throw damaged('it ends too early')
+        done += bytesRead
+      }
+      return buffer
+    },
+    async close(): Promise<void> {
+      const file = await opened?.catch(() => null)
+      opened = null
+      if (typeof file === 'number') await closeFile(file)
+    },
+  }
+}
+
 const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolean): Promise<MigrationArchive> => {
   const { files, findings, directoryOffset } = await listEntries(source, limits)
 
@@ -325,9 +388,11 @@ const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolea
         'A part inside the archive is too large to be unpacked here. Unpack the download, put the files of all parts into one ZIP, and upload that.',
       )
     }
-    const content = await bytes(entry.name, MAX_PACKED_INNER)
-    return { size: content.byteLength, read: async (offset, length) => content.subarray(offset, offset + length) }
+    const file = spooled(() => stream(entry.name), entry.size)
+    spools.push(file)
+    return file
   }
+  const spools: Array<ReturnType<typeof spooled>> = []
 
   // What is left of the limits for the archives inside this one.
   const left = { files: limits.files - files.size, expandedBytes: limits.expandedBytes - [...files.values()].reduce((sum, { size }) => sum + size, 0) }
@@ -351,6 +416,9 @@ const openAt = async (source: ByteSource, limits: ArchiveLimits, isInner: boolea
     bytes,
     text: async (name, maxBytes) => new TextDecoder().decode(await bytes(name, maxBytes)),
     nested,
+    close: async () => {
+      for (const file of spools) await file.close()
+    },
   }
 }
 

@@ -31,13 +31,18 @@ When everyone who can read the folder that you import into may see everything in
 the import, tick **Everyone who can read where the pages go may see every page**.
 This also copies what Notion shows on one page but keeps elsewhere:
 
-- the content of a synced block whose original is on another page,
+- the content of a synced block whose original is on another page (API),
 - the values of formulas and rollups (API and HTML export),
 - the values of rows in the table of a database.
 
-Without it, a synced block of another page becomes a link to that page, and the
-table of a database lists its rows by title only. The values stand on the page
-of each row, which is restricted on its own.
+Without it, the API writes a link for a synced block whose original is on
+another page, and the table of a database lists its rows by title only, also
+where a page of an HTML export shows that table. The values stand on the page of
+each row, which is restricted on its own.
+
+An export does not mark synced blocks. What it writes on a page is imported as
+the text of that page, also when the original stands on another one, with or
+without the tick.
 
 A page that you include one by one still shows the titles of the pages that it
 links to. A Markdown export does not say which values Notion computed, so the
@@ -81,7 +86,9 @@ In Notion, choose **•••** → **Export** on the top page (or in the worksp
 settings), then **Markdown & CSV** or **HTML**, with all content, subpages, and
 folders for subpages. Upload the ZIP file as it is. A large download is one ZIP
 that holds several; the importer opens them. When one of them is larger than 256
-MiB and compressed, unpack the download and pack all parts into one ZIP.
+MiB and compressed, unpack the download and pack all parts into one ZIP. A
+compressed part is unpacked into the temporary folder of the server (`TMPDIR`),
+which needs that much free space while the job reads it.
 
 Notion puts its ID at the end of every file name. The importer keeps it to match
 pages and to resolve links, and takes it out of the title and the path. It reads
@@ -111,7 +118,7 @@ version of**. Otherwise it counts as another source.
 | Image, file, PDF, video, audio that Notion holds | File of the wiki; types that the wiki does not allow, such as video and audio, are reported as failed |
 | Image, video or file from elsewhere | Stays where it is, shown or linked |
 | Bookmark, link preview, embed | Card with the link |
-| Synced block | A copy, or a link to the original ([who may read](#who-may-read-the-imported-pages)) |
+| Synced block | API: a copy, or a link to the original ([who may read](#who-may-read-the-imported-pages)). Export: what it writes on each page |
 | Mention of a page, link to a page | Link to the imported page |
 | Mention of a person, date | The name as text, the day |
 | Database, data source | A page with a table of its rows; the rows are pages below it |

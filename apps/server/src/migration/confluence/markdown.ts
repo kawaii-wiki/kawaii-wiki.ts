@@ -76,12 +76,16 @@ const oneSpaceForBreaks = (value: string): string => value.replace(/\s+/g, (spac
 /**
  * TeX cannot be escaped, and whatever draws no formulas, such as the search for
  * mentions, reads it as Markdown. A space keeps a link, a mention, an address in
- * angle brackets or a label from forming; TeX ignores it in a formula.
+ * angle brackets or a label from forming; TeX ignores it in a formula. A
+ * backtick or three tildes would start code, and with it a macro of the wiki.
  */
 const tex = (value: string): string =>
   literal(value)
+    // In TeX `\lq` is the quote that a backtick writes, and `\grave` the accent of `` \` ``.
+    .replace(/(?<!\\)(\\*)`/g, (_match: string, slashes: string) => (slashes.length % 2 ? `${slashes.slice(1)}\\grave ` : `${slashes}\\lq `))
+    .replace(/~{3,}/g, (tildes: string) => Array.from(tildes).join(' '))
     // A dollar sign of the formula itself would end it early.
-    .replace(/(\\*)\$/g, (dollar: string, slashes: string) => (slashes.length % 2 ? dollar : `${slashes}\\$`))
+    .replace(/(?<!\\)(\\*)\$/g, (dollar: string, slashes: string) => (slashes.length % 2 ? dollar : `${slashes}\\$`))
     .replace(/\](?=[([:])/g, '] ')
     .replace(/\[(?=\[)/g, '[ ')
     .replace(/<(?=[A-Za-z!/?])/g, '< ')

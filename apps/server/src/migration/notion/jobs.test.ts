@@ -5,22 +5,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
+import type { WebhookFetcher } from '../../services/webhooks.ts'
 import { notionApiAdapter } from '../adapters/notion-api.ts'
 import { notionExportAdapter } from '../adapters/notion-export.ts'
-import { createTestProcess, createTestWiki, lastImport, run, valueOf, type TestProcess } from '../test-support.ts'
-import { ID, markdownExport, markdownFiles, notion, plain, TOKEN, type Workspace, workspace } from './test-workspace.ts'
+import { createTestProcess, createTestWiki, lastImport, run, valueOf, workOff, type TestProcess } from '../test-support.ts'
+import { block, FILES, ID, markdownExport, markdownFiles, notion, plain, TOKEN, type Workspace, workspace } from './test-workspace.ts'
 
 const TIMEOUT_MS = 30_000
 /** The rate that Notion allows would make the tests wait; `adapters.test.ts` checks that the adapter asks for it. */
 const ADAPTERS = [{ ...notionApiAdapter, requestsPerSecond: undefined }, notionExportAdapter]
 const open: Array<{ db: DB; dir: string }> = []
 
-const setup = async (space: Workspace = workspace()): Promise<TestProcess> => {
+const setup = async (space: Workspace = workspace(), wrap: (fetcher: WebhookFetcher) => WebhookFetcher = (fetcher) => fetcher): Promise<TestProcess> => {
   const dir = mkdtempSync(join(tmpdir(), 'notion-jobs-'))
   const db = createDb(':memory:')
   open.push({ db, dir })
   const wiki = await createTestWiki(createSqliteDatabaseAdapter(db), dir)
-  return createTestProcess(wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher })
+  return createTestProcess(wiki, { adapters: ADAPTERS, fetcher: wrap(notion(space).fetcher) })
 }
 
 afterEach(() => {
@@ -100,6 +101,29 @@ describe('a job from the Notion API', () => {
     expect(again.done).toMatchObject({ status: 'done', summary: { pages: { created: 0, updated: 1 } } })
     expect(await contentOf(server, 'home/guide/boxed')).toBe('Written here.')
     expect(await contentOf(server, 'home/tasks/first-task')).toContain('Do this soon.')
+  }, TIMEOUT_MS)
+
+  test('gives up on a file that never comes, although one beside it arrives each time', async () => {
+    const space = workspace()
+    const image = (name: string) => block('image', { type: 'file', file: { url: `${FILES}/${name}` }, caption: [] })
+    space.blocks[ID.second] = [image('pic.png'), image('busy.png')]
+    const server = await setup(space, (fetcher) => async (url, init, target) =>
+      new URL(url).pathname === '/busy.png'
+        ? new Response('busy', { status: 503, headers: { 'retry-after': '3600' } })
+        : fetcher(url, init, target))
+    const { db } = open.at(-1)!
+    const { id } = valueOf(await server.service.create({
+      adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN },
+    }, server.wiki.admin))
+    await run(server, id, 'check')
+
+    let job = await run(server, id, 'prepare')
+    for (let attempt = 0; job.status === 'active' && attempt < 8; attempt += 1) {
+      db.$client.exec('update migration_jobs set next_attempt_at = 0')
+      await workOff(server)
+      job = valueOf(await server.service.get(id))
+    }
+    expect(job).toMatchObject({ status: 'failed', reason: 'source-busy' })
   }, TIMEOUT_MS)
 
   test('holds back everything until an administrator says who may read it', async () => {

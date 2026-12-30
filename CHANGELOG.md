@@ -15,6 +15,11 @@ Versioning; API compatibility details are in `docs/API.md`.
   page, everything counts as restricted unless the job says that it was open to
   everyone who can read where it goes. See `docs/NOTION.md`.
 
+### Fixed
+
+- An import job now fails after its attempts when a file of its source never
+  arrives, instead of trying forever because other files beside it had arrived.
+
 ## [1.11.0] - 2026-12-30
 
 ### Added

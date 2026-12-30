@@ -1,13 +1,15 @@
 import { describe, expect, test } from 'bun:test'
+import { createRenderer, extractMentionedUserIds, renderMarkdown } from '@kawaii-wiki/core'
 import type { MigrationItem, SourcePage } from '../adapter.ts'
 import { checkMigrationAdapter } from '../adapter-contract.ts'
 import { notionApiAdapter } from '../adapters/notion-api.ts'
 import { notionExportAdapter } from '../adapters/notion-export.ts'
 import { openArchive } from '../archive.ts'
+import { writeMarkdown } from '../confluence/markdown.ts'
 import { referencesIn, replaceReferences } from '../references.ts'
 import { createSourceHttp } from '../source-http.ts'
-import { zipOf } from '../test-support.ts'
-import { FILES, hex, htmlExport, ID, markdownExport, markdownFiles, notion, TOKEN, type FakeOptions, type Workspace, workspace } from './test-workspace.ts'
+import { PNG, zipOf } from '../test-support.ts'
+import { block, FILES, hex, htmlExport, ID, markdownExport, markdownFiles, notion, TOKEN, type FakeOptions, type Workspace, workspace } from './test-workspace.ts'
 
 const LIMITS = { items: 10_000, pageBytes: 5 * 1024 * 1024, assetBytes: 25 * 1024 * 1024 }
 const idOf = (id: string): string => `notion:${hex(id)}`
@@ -73,6 +75,52 @@ describe('the Notion API', () => {
     expect(home).toContain(`[Tasks](<${idOf(ID.tasks)}>)`)
     expect(contentOf(items, ID.guide)).toContain(`\`\`\`callout\ntype: expand\ntitle: More\n\nHidden words\n\n[Boxed](<${idOf(ID.boxed)}>)\n\`\`\``)
     expect(codesOf(items, ID.guide)).toContain('expand-open')
+  })
+
+  test('writes no formula that could turn into code, and with it into a macro, a link or a picture', () => {
+    const markdown = writeMarkdown([
+      { t: 'formula', v: 'x\n```embed\nurl: https://evil.example/page\ndisplay: frame\n```' },
+      { t: 'formula', v: 'y\n~~~~recent' },
+      { t: 'paragraph', c: [
+        { t: 'math', v: '`' }, { t: 'math', v: '\\`e' }, { t: 'text', v: ' see ' },
+        { t: 'mark', m: 'code', c: [{ t: 'text', v: '[@admin](/_u/victim) [[secret/page]] ![p](https://t.example/x.png)' }] },
+      ] },
+    ], () => {}, 10_000)
+
+    for (const render of [renderMarkdown, createRenderer({ features: { math: true } }).renderMarkdown]) {
+      expect(render(markdown).html).not.toMatch(/data-kw-frame|data-wiki-recent|<img|data-wiki-link|href="\/_u\//)
+    }
+    expect(extractMentionedUserIds(markdown)).toEqual([])
+    // The code span after the formulas is still code, and the formulas say what they said.
+    expect(renderMarkdown(markdown).html).toContain('<code>[@admin](/_u/victim)')
+    expect(markdown).toContain('$\\lq $ $\\grave e$')
+  })
+
+  test('fetches what an embed shows only where Notion keeps its files', async () => {
+    const own = 'https://prod-files-secure.s3.us-west-2.amazonaws.com/space/file/chart.png?X-Amz-Signature=1'
+    const others = [
+      'https://attacker.example/beacon.png?X-Amz-Signature=1',
+      'https://s3.us-west-2.amazonaws.com/a-bucket-of-anyone/beacon.png?X-Amz-Signature=1',
+      'http://file.notion.so/plain.png?X-Amz-Signature=1',
+    ]
+    const space = workspace()
+    space.blocks[ID.second] = [own, ...others].map((url) => block('embed', { url, caption: [] }))
+    const { fetcher } = notion(space)
+    const asked = new Set<string>()
+    const { items } = await checkMigrationAdapter({
+      adapter: notionApiAdapter, secrets: { token: TOKEN },
+      fetcher: async (url, init, target) => {
+        const { origin } = new URL(url)
+        if (origin === 'https://api.notion.com' || origin === FILES) return fetcher(url, init, target)
+        asked.add(origin)
+        return new Response(Uint8Array.from(PNG))
+      },
+    })
+
+    expect([...asked]).toEqual(['https://prod-files-secure.s3.us-west-2.amazonaws.com'])
+    const written = contentOf(items, ID.second)
+    for (const url of others) expect(written).toContain(`url: ${url}`)
+    expect(written).not.toContain('prod-files-secure')
   })
 
   test('keeps a block that it cannot read, with its source and a link to it', async () => {
@@ -320,6 +368,42 @@ describe('a Notion export', () => {
 
     const closed = await readExport(htmlExport())
     expect(contentOf(closed.items, ID.guide)).not.toContain('42')
+  })
+
+  test('in HTML, leaves the values of rows with their pages unless everyone may see every page', async () => {
+    const home = `Home ${'a'.repeat(32)}`
+    const people = `People ${'b'.repeat(32)}`
+    const alice = `Alice ${'c'.repeat(32)}`
+    const html = (title: string, body: string): string =>
+      `<html><body><article><header><h1 class="page-title">${title}</h1></header><div class="page-body">${body}</div></article></body></html>`
+    const table = (href: string): string => '<table class="collection-content">'
+      + '<thead><tr><th>Name</th><th>Salary</th><th>Total</th></tr></thead>'
+      + `<tbody><tr><td class="cell-title"><a href="${href}">Alice</a></td><td class="cell-aBcD">salary-900</td><td class="cell-eFgH">total-42</td></tr></tbody></table>`
+    const path = (...names: string[]): string => names.map(encodeURIComponent).join('/')
+    const archive = zipOf({
+      [`${home}.html`]: html('Home', table(path('Home ' + 'a'.repeat(32), people, `${alice}.html`))),
+      [`${home}/${people}.html`]: html('People', table(path(people, `${alice}.html`))),
+      [`${home}/${people}.csv`]: 'Name,Salary,Total\r\nAlice,salary-900,total-42\r\n',
+      [`${home}/${people}/${alice}.html`]: html('Alice', ''),
+    })
+    const row = `[Alice](<notion:${'c'.repeat(32)}>)`
+    const times = (content: string): number => content.split(row).length - 1
+
+    const closed = await readExport(archive)
+    for (const id of ['a', 'b']) {
+      const content = contentOf(closed.items, id.repeat(32))
+      expect(content).not.toMatch(/salary-900|total-42/)
+      expect(times(content)).toBe(1)
+    }
+    expect(codesOf(closed.items, 'a'.repeat(32))).toContain('notion-database-values-omitted')
+
+    const opened = await readExport(archive, { allPagesOpen: true })
+    for (const id of ['a', 'b']) {
+      const content = contentOf(opened.items, id.repeat(32))
+      expect(content).toContain('salary-900')
+      // The database has one table of its rows, not the one of its file and another one beside it.
+      expect(times(content)).toBe(1)
+    }
   })
 
   test('names an archive that is no export of Notion', async () => {

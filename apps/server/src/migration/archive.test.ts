@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { randomBytes } from 'node:crypto'
 import { crc32, deflateRawSync } from 'node:zlib'
+import { zipSync } from 'fflate'
 import { openArchive, type ArchiveLimits, type ByteSource } from './archive.ts'
 import { MigrationSourceError } from './errors.ts'
 import { zipOf } from './test-support.ts'
@@ -37,6 +39,29 @@ describe('an archive inside an archive', () => {
     const outer = await open(zipOf({ 'one.zip': part, 'two.zip': part }), { files: 5 })
     await outer.nested('one.zip')
     expect(await codeOf(outer.nested('two.zip'))).not.toBe('fine')
+  })
+
+  test('is read from a file when it was packed, not held in memory, and again after it was closed', async () => {
+    const size = 64 * MIB
+    // A part of a large file that is only stored, packed into the archive: small to upload, large once unpacked.
+    const upload = (): Uint8Array => {
+      const piece = randomBytes(16 * 1024)
+      const large = new Uint8Array(size)
+      for (let at = 0; at < size; at += piece.length) large.set(piece, at)
+      return zipOf({ 'part.zip': zipSync({ 'a.md': new TextEncoder().encode('A'), 'large.bin': large }, { level: 0 }) })
+    }
+    const outer = await open(upload(), { expansionRatio: 1_000 })
+    Bun.gc(true)
+    const before = process.memoryUsage().arrayBuffers
+
+    const inner = await outer.nested('part.zip')
+    expect(await inner.text('a.md', 100)).toBe('A')
+    Bun.gc(true)
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(size / 2)
+
+    await outer.close()
+    expect(await inner.text('a.md', 100)).toBe('A')
+    await outer.close()
   })
 })
 

@@ -82,24 +82,38 @@ const createReader = (context: PageFileContext) => {
 
   const line = (element: XmlElement): Block[] => toBlocks(inlines(element.children))
 
+  /** Of the table of a database, only what names each row: its other cells belong to pages of their own. */
+  const rowNames = (rows: readonly XmlElement[][]): Block[] => {
+    const cells = rows.flat().filter(({ name }) => name === 'td')
+    if (cells.some((cell) => !hasClass(cell, 'cell-title'))) {
+      note('lossy', 'notion-database-values-omitted',
+        'Who may see the rows is not known, so their values are on the rows only, not in the table of the database.')
+    }
+    const items = cells.filter((cell) => hasClass(cell, 'cell-title')).map((cell) => ({ blocks: [paragraphOf(inlines(cell.children))] }))
+    return items.length ? [{ t: 'list', ordered: false, start: 1, items }] : []
+  }
+
   const tableOf = (table: XmlElement): Block[] => {
-    const rows: Cell[][] = []
+    const found: XmlElement[][] = []
     const walk = (element: XmlElement): void => {
       for (const child of elementsOf(element)) {
-        if (child.name === 'tr') {
-          rows.push(elementsOf(child).filter(({ name }) => name === 'td' || name === 'th').map((cell) => ({
-            header: cell.name === 'th',
-            colspan: Math.max(1, Math.min(Number(cell.attributes.colspan) || 1, 100)),
-            rowspan: Math.max(1, Math.min(Number(cell.attributes.rowspan) || 1, 1_000)),
-            blocks: blocks(cell.children),
-          })))
-        } else if (['thead', 'tbody', 'tfoot'].includes(child.name)) walk(child)
+        if (child.name === 'tr') found.push(elementsOf(child).filter(({ name }) => name === 'td' || name === 'th'))
+        else if (['thead', 'tbody', 'tfoot'].includes(child.name)) walk(child)
       }
     }
     walk(table)
-    if (hasClass(table, 'collection-content')) {
+    if (hasClass(table, 'collection-content') || found.some((cells) => cells.some((cell) => hasClass(cell, 'cell-title')))) {
       note('lossy', 'notion-database', 'A database became a page that lists its rows; its views, filters and property types are not kept.')
+      // On the page of the database itself, the rows are listed from the table that the export holds beside it.
+      if (context.rowsListed) return []
+      if (!context.computed) return rowNames(found)
     }
+    const rows: Cell[][] = found.map((cells) => cells.map((cell) => ({
+      header: cell.name === 'th',
+      colspan: Math.max(1, Math.min(Number(cell.attributes.colspan) || 1, 100)),
+      rowspan: Math.max(1, Math.min(Number(cell.attributes.rowspan) || 1, 1_000)),
+      blocks: blocks(cell.children),
+    })))
     return rows.length ? [{ t: 'table', rows }] : []
   }
 

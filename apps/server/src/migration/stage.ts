@@ -288,7 +288,11 @@ const readSource = async (run: JobRun, deps: StageDeps, source: OpenedSource, as
       }
       const record = await toRecord(item, position)
       // A file that has arrived is noted at once, so that an interruption does not load it again.
-      if (record.kind === 'asset' && record.state === 'staged') await run.addItems([record], {})
+      if (record.kind === 'asset' && record.state === 'staged') {
+        // Noting once more what an earlier attempt noted gets the job no further: a batch that fails must run out.
+        if (noted.has(record.id)) await run.addItemsAgain([record])
+        else await run.addItems([record], {})
+      }
       records.push(record)
       position += 1
     }

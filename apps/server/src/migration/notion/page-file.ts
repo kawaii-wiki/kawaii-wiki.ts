@@ -10,8 +10,13 @@ export interface PageFileContext {
   image(src: string): string | null
   /** For a row of a database: the names of its properties, without the title. */
   readonly columns: readonly string[]
-  /** Whether values that Notion computes from other pages are copied. */
+  /**
+   * Whether everyone may see every page: only then are values copied that
+   * Notion computes from other pages or keeps on them, as rows of a database.
+   */
   readonly computed: boolean
+  /** The file is the page of a database whose rows are listed from elsewhere, so its own table of them is left out. */
+  readonly rowsListed?: boolean
 }
 
 export interface PageProperty {

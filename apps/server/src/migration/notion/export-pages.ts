@@ -77,7 +77,7 @@ const readingOf = (
     note('lossy', 'link-unsafe', 'A link with an address that is not allowed was left as text.')
     return null
   }
-  return { files, context: { note, link, image, columns, computed } }
+  return { files, context: { note, link, image, columns, computed, rowsListed: isTable(node) } }
 }
 
 const parsePage = async (plan: ExportPlan, node: ExportNode, context: PageFileContext): Promise<PageFile> => {
