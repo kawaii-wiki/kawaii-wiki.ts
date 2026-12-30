@@ -63,9 +63,10 @@ needs these scopes:
 `read:whiteboard:confluence`, `read:database:confluence`,
 `read:embed:confluence`, `read:attachment:confluence`,
 `readonly:content.attachment:confluence`, `read:comment:confluence`,
-`read:custom-content:confluence` (when you list app content) and
+`read:custom-content:confluence` (when you list app content),
 `read:confluence-user` or `read:content-details:confluence` (without it,
-mentions have no names).
+mentions have no names) and `read:confluence-groups` or `read:group:confluence`
+(without it, groups are listed by their ids only).
 
 The importer does not renew tokens. An OAuth 2.0 access token lasts about an
 hour, so use an API token for a large space.

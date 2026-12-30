@@ -39,7 +39,7 @@ Atlassian は Confluence Cloud の XML エクスポートの保守を終了し�
 
 アクセストークンは `https://api.atlassian.com/ex/confluence/{cloudId}` に送り、次のスコープが必要です。
 
-`read:space:confluence`、`read:page:confluence`、`read:hierarchical-content:confluence`、`read:folder:confluence`、`read:whiteboard:confluence`、`read:database:confluence`、`read:embed:confluence`、`read:attachment:confluence`、`readonly:content.attachment:confluence`、`read:comment:confluence`、`read:custom-content:confluence`（アプリのコンテンツを一覧にする場合）、`read:confluence-user` または `read:content-details:confluence`（ないとメンションに名前が入りません）。
+`read:space:confluence`、`read:page:confluence`、`read:hierarchical-content:confluence`、`read:folder:confluence`、`read:whiteboard:confluence`、`read:database:confluence`、`read:embed:confluence`、`read:attachment:confluence`、`readonly:content.attachment:confluence`、`read:comment:confluence`、`read:custom-content:confluence`（アプリのコンテンツを一覧にする場合）、`read:confluence-user` または `read:content-details:confluence`（ないとメンションに名前が入りません）、`read:confluence-groups` または `read:group:confluence`（ないとグループは ID だけで一覧に出ます）。
 
 トークンは更新しません。OAuth 2.0 のアクセストークンは約 1 時間で切れるため、大きなスペースには API トークンを使ってください。
 
