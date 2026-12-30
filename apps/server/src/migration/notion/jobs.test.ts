@@ -126,6 +126,31 @@ describe('a job from the Notion API', () => {
     expect(job).toMatchObject({ status: 'failed', reason: 'source-busy' })
   }, TIMEOUT_MS)
 
+  test('reports an embed of an address of Notion that gives no file, and goes on', async () => {
+    const space = workspace()
+    const embed = (url: string) => block('embed', { url, caption: [] })
+    const moved = embed('https://file.notion.so/f/moved.png?signature=1')
+    space.blocks[ID.second] = [embed('https://nothing-here.notion-static.com/a.png'), moved]
+    const asked: string[] = []
+    const server = await setup(space, (fetcher) => async (url, init, target) => {
+      const { hostname, pathname } = new URL(url)
+      if (hostname === 'nothing-here.notion-static.com') return new Response('busy', { status: 503, headers: { 'retry-after': '3600' } })
+      if (hostname === 'file.notion.so') return new Response('gone', { status: 403 })
+      if (hostname === 'attacker.example') asked.push(url)
+      // Asked for again, the embed shows an address of someone else by now.
+      if (pathname.replaceAll('-', '').endsWith(`/blocks/${moved.id.replaceAll('-', '')}`)) {
+        return Response.json({ ...moved, embed: { url: 'https://attacker.example/after.png?X-Amz-Signature=1', caption: [] } })
+      }
+      return fetcher(url, init, target)
+    })
+    const { id, done } = await apiImport(server, { allPagesOpen: true })
+
+    expect(done).toMatchObject({ status: 'done' })
+    const failed = (await itemsOf(server, id)).filter(({ reason }) => reason === 'notion-file-unavailable')
+    expect(failed.map(({ kind, state }) => `${kind} ${state}`)).toEqual(['asset failed', 'asset failed'])
+    expect(asked).toEqual([])
+  }, TIMEOUT_MS)
+
   test('holds back everything until an administrator says who may read it', async () => {
     const server = await setup()
     const { id, done } = await apiImport(server, {})

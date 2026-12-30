@@ -5,7 +5,9 @@
  */
 import type { Block, Cell, Inline, ListItem, Mark, Node } from '../confluence/ir.ts'
 import { toBlocks } from '../confluence/ir.ts'
-import { childOf, elementsOf, find, hasClass, isElement, parseXml, textOf as textIn, type XmlElement, type XmlNode } from '../confluence/xml.ts'
+import {
+  childOf, elementsOf, find, hasClass, isElement, MAX_DEPTH, parseXml, textOf as textIn, type XmlElement, type XmlNode,
+} from '../confluence/xml.ts'
 import { codeBlock } from './blocks.ts'
 import { linkTo, paragraphOf, textOf } from './model.ts'
 import type { PageFile, PageFileContext, PageProperty } from './page-file.ts'
@@ -32,6 +34,89 @@ const squeezed = (text: string): string => text.replace(/[\t\n\f\r ]+/g, ' ')
 const texOf = (element: XmlElement): string => {
   const annotation = find(element, (candidate) => candidate.name === 'annotation')
   return annotation ? textIn(annotation).trim() : ''
+}
+
+/** Notion writes the blocks that are indented under a block of text inside it. */
+const isIndented = (node: XmlNode): node is XmlElement => isElement(node) && hasClass(node, 'indented')
+
+const elementOf = (name: string, from: XmlElement, children: XmlNode[]): XmlElement =>
+  ({ type: 'element', name, attributes: {}, children, start: from.start, end: from.end })
+
+/** The rows of a table, without those of tables inside it. Takes no recursion, as the depth is not limited yet. */
+const rowsIn = (table: XmlElement): XmlElement[][] => {
+  const rows: XmlElement[][] = []
+  const rest = elementsOf(table).reverse()
+  while (rest.length) {
+    const child = rest.pop()!
+    if (child.name === 'tr') rows.push(elementsOf(child).filter(({ name }) => name === 'td' || name === 'th'))
+    else if (['thead', 'tbody', 'tfoot'].includes(child.name)) for (const inner of elementsOf(child).reverse()) rest.push(inner)
+  }
+  return rows
+}
+
+/** Of the table of a database, only what names each row: its other cells belong to pages of their own. */
+const namesOf = (table: XmlElement, rows: readonly XmlElement[][], context: PageFileContext): XmlElement => {
+  const cells = rows.flat().filter(({ name }) => name === 'td')
+  if (cells.some((cell) => !hasClass(cell, 'cell-title'))) {
+    context.note('lossy', 'notion-database-values-omitted',
+      'Who may see the rows is not known, so their values are on the rows only, not in the table of the database.')
+  }
+  const items = cells.filter((cell) => hasClass(cell, 'cell-title')).map((cell) => elementOf('li', cell, cell.children))
+  return items.length ? elementOf('ul', table, items) : elementOf('div', table, [])
+}
+
+/**
+ * Takes out of a page what the table of a database says beyond the names of its
+ * rows. This happens before anything is read: a table is read as one only where
+ * blocks stand, and a heading, a link or a caption around it would read every
+ * word of it.
+ */
+const trimDatabases = (root: XmlElement, context: PageFileContext): void => {
+  const rest = [root]
+  while (rest.length) {
+    const { children } = rest.pop()!
+    for (let index = 0; index < children.length; index += 1) {
+      let child = children[index]!
+      if (!isElement(child)) continue
+      if (child.name === 'table') {
+        const rows = rowsIn(child)
+        if (hasClass(child, 'collection-content') || rows.some((cells) => cells.some((cell) => hasClass(cell, 'cell-title')))) {
+          context.note('lossy', 'notion-database', 'A database became a page that lists its rows; its views, filters and property types are not kept.')
+          // On the page of the database itself, the rows are listed from the table that the export holds beside it.
+          if (context.rowsListed) child = elementOf('div', child, [])
+          else if (!context.computed) child = namesOf(child, rows, context)
+          children[index] = child
+        }
+      }
+      rest.push(child)
+    }
+  }
+}
+
+/**
+ * Brings up what is nested deeper than the reader can walk, so that it follows
+ * what held it. Says whether there was any.
+ */
+const limitDepth = (root: XmlElement): boolean => {
+  let cut = false
+  const rest: Array<readonly [XmlElement, number]> = [[root, 0]]
+  while (rest.length) {
+    const [element, depth] = rest.pop()!
+    if (depth < MAX_DEPTH) {
+      for (const child of element.children) if (isElement(child)) rest.push([child, depth + 1])
+      continue
+    }
+    const left = element.children.splice(0).reverse()
+    while (left.length) {
+      const node = left.pop()!
+      element.children.push(node)
+      if (!isElement(node) || !node.children.length) continue
+      cut = true
+      const inside = node.children.splice(0)
+      for (let index = inside.length - 1; index >= 0; index -= 1) left.push(inside[index]!)
+    }
+  }
+  return cut
 }
 
 const createReader = (context: PageFileContext) => {
@@ -82,33 +167,8 @@ const createReader = (context: PageFileContext) => {
 
   const line = (element: XmlElement): Block[] => toBlocks(inlines(element.children))
 
-  /** Of the table of a database, only what names each row: its other cells belong to pages of their own. */
-  const rowNames = (rows: readonly XmlElement[][]): Block[] => {
-    const cells = rows.flat().filter(({ name }) => name === 'td')
-    if (cells.some((cell) => !hasClass(cell, 'cell-title'))) {
-      note('lossy', 'notion-database-values-omitted',
-        'Who may see the rows is not known, so their values are on the rows only, not in the table of the database.')
-    }
-    const items = cells.filter((cell) => hasClass(cell, 'cell-title')).map((cell) => ({ blocks: [paragraphOf(inlines(cell.children))] }))
-    return items.length ? [{ t: 'list', ordered: false, start: 1, items }] : []
-  }
-
   const tableOf = (table: XmlElement): Block[] => {
-    const found: XmlElement[][] = []
-    const walk = (element: XmlElement): void => {
-      for (const child of elementsOf(element)) {
-        if (child.name === 'tr') found.push(elementsOf(child).filter(({ name }) => name === 'td' || name === 'th'))
-        else if (['thead', 'tbody', 'tfoot'].includes(child.name)) walk(child)
-      }
-    }
-    walk(table)
-    if (hasClass(table, 'collection-content') || found.some((cells) => cells.some((cell) => hasClass(cell, 'cell-title')))) {
-      note('lossy', 'notion-database', 'A database became a page that lists its rows; its views, filters and property types are not kept.')
-      // On the page of the database itself, the rows are listed from the table that the export holds beside it.
-      if (context.rowsListed) return []
-      if (!context.computed) return rowNames(found)
-    }
-    const rows: Cell[][] = found.map((cells) => cells.map((cell) => ({
+    const rows: Cell[][] = rowsIn(table).map((cells) => cells.map((cell) => ({
       header: cell.name === 'th',
       colspan: Math.max(1, Math.min(Number(cell.attributes.colspan) || 1, 100)),
       rowspan: Math.max(1, Math.min(Number(cell.attributes.rowspan) || 1, 1_000)),
@@ -175,6 +235,12 @@ const createReader = (context: PageFileContext) => {
     return [{ t: 'columns', columns: written, widths }]
   }
 
+  /** A block of text or a heading, followed by what is indented under it. */
+  const withIndented = (element: XmlElement, own: (words: Inline[]) => Block[]): Block[] => [
+    ...own(inlines(element.children.filter((child) => !isIndented(child)))),
+    ...element.children.filter(isIndented).flatMap((child) => blocks(child.children)),
+  ]
+
   /** What one element gives: blocks, or parts of a line. */
   const nodesOf = (node: XmlNode): Node[] => {
     if (!isElement(node)) return node.text.trim() || node.text.includes(' ') ? [textOf(squeezed(node.text))] : []
@@ -184,13 +250,13 @@ const createReader = (context: PageFileContext) => {
       return []
     }
     switch (name) {
-      case 'p': return line(node)
+      case 'p': return withIndented(node, toBlocks)
       case 'h1':
       case 'h2':
       case 'h3':
       case 'h4':
       case 'h5':
-      case 'h6': return [{ t: 'heading', level: Number(name[1]), c: inlines(node.children) }]
+      case 'h6': return withIndented(node, (words) => [{ t: 'heading', level: Number(name[1]), c: words }])
       case 'ul':
       case 'ol': {
         const isTask = hasClass(node, 'to-do-list')
@@ -309,8 +375,10 @@ const createReader = (context: PageFileContext) => {
 }
 
 export const parseHtmlPage = (source: string, context: PageFileContext): PageFile => {
-  const { root, tooDeep } = parseXml(source, { html: true })
-  if (tooDeep) context.note('lossy', 'too-deep', 'Content that is nested very deeply was flattened.')
+  // The depth is limited here, and not by the parser: cells that it moved out of their table would be lost to sight.
+  const { root } = parseXml(source, { html: true, maxDepth: Number.MAX_SAFE_INTEGER })
+  trimDatabases(root, context)
+  if (limitDepth(root)) context.note('lossy', 'too-deep', 'Content that is nested very deeply was flattened.')
   const reader = createReader(context)
   const byClass = (name: string): XmlElement | undefined => find(root, (element) => hasClass(element, name))
 

@@ -12,7 +12,7 @@ import type { Block, Inline } from '../confluence/ir.ts'
 import { safeUrl } from '../confluence/urls.ts'
 import { MigrationSourceError } from '../errors.ts'
 import type { MigrationHttp } from '../source-http.ts'
-import { type BlockContext, type BlockNode, blocksOf, emojiOf } from './blocks.ts'
+import { type BlockContext, type BlockNode, blocksOf, emojiOf, isSigned } from './blocks.ts'
 import { isJson, type Json, jsonOf, listOf, type NotionClient, stringOf } from './client.ts'
 import { databaseBlocks, type DatabaseRow, type DatabaseTable, TABLE_ROWS } from './databases.ts'
 import { notionAddress, notionId, unsigned } from './ids.ts'
@@ -195,25 +195,33 @@ export const createNotionReader = (
   }
 
   const fileOf = (
-    externalId: string, name: string, url: string, position: string, again: () => Promise<string>,
+    externalId: string, name: string, url: string, position: string, again: () => Promise<string>, embedded = false,
   ): NotionFile => {
     const plain = unsigned(url)
+    // Name, place and answer, without words that a translation of the sentence could not reach.
+    const unavailable = (reason: string): MigrationSourceError =>
+      new MigrationSourceError('notion-file-unavailable', `Notion did not give a file: “${name.slice(0, 200)} · ${position} · ${reason}”.`)
+    // Whoever writes a page chooses what an embed shows: an address there that does not
+    // answer is a file that did not come, and does not hold up the job.
+    const fetched = (address: string, maxBytes: number) => download(address, maxBytes).catch((error: unknown) => {
+      if (embedded && error instanceof MigrationSourceError && error.retryable) throw unavailable('URL ✕')
+      throw error
+    })
     return {
       externalId,
       filename: name,
       ...(plain ? { url: plain } : {}),
       metadata: { position },
       load: async (maxBytes) => {
-        let answer = await download(url, maxBytes)
+        let answer = await fetched(url, maxBytes)
         // The address works for an hour. The object is asked for again, for a new one.
         if (answer.status !== 200) {
           const fresh = await again()
-          if (fresh) answer = await download(fresh, maxBytes)
+          // An embed may show another address by now: it has to be one of Notion's as well.
+          if (fresh && (!embedded || isSigned(fresh))) answer = await fetched(fresh, maxBytes)
         }
         if (answer.status === 200) return answer.body
-        // Name, place and answer, without words that a translation of the sentence could not reach.
-        const reason = answer.status ? `HTTP ${answer.status}` : 'URL ✕'
-        throw new MigrationSourceError('notion-file-unavailable', `Notion did not give a file: “${name.slice(0, 200)} · ${position} · ${reason}”.`)
+        throw unavailable(answer.status ? `HTTP ${answer.status}` : 'URL ✕')
       },
     }
   }
@@ -242,9 +250,9 @@ export const createNotionReader = (
       pageId: id,
       note: notes.note,
       titleOf: (other) => titles.get(other),
-      hosted: ({ blockId, name, url }) => {
+      hosted: ({ blockId, name, url, embedded }) => {
         const externalId = `notion-file:${blockId}`
-        add(fileOf(externalId, name, url, notionAddress(id, blockId), () => blockFileUrl(blockId)))
+        add(fileOf(externalId, name, url, notionAddress(id, blockId), () => blockFileUrl(blockId), embedded))
         return fileReference(externalId, id, blockId)
       },
     }

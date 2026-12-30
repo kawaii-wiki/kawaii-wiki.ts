@@ -27,6 +27,8 @@ export interface HostedFile {
   readonly blockId: string
   readonly name: string
   readonly url: string
+  /** Its address is the one that an embed or a bookmark shows, which whoever wrote the page chose. */
+  readonly embedded?: boolean
 }
 
 export interface BlockContext {
@@ -87,7 +89,7 @@ const isNotionFileHost = ({ hostname, pathname }: URL): boolean =>
  * after an hour. Anyone who writes a page chooses the address of an embed, so
  * only those of Notion are fetched.
  */
-const isSigned = (address: string): boolean => {
+export const isSigned = (address: string): boolean => {
   if (!URL.canParse(address)) return false
   const url = new URL(address)
   if (url.protocol !== 'https:' || !isNotionFileHost(url)) return false
@@ -136,7 +138,8 @@ const cardBlock = (node: BlockNode, context: BlockContext): Block[] => {
   // An embed that shows an uploaded file, such as an HTML block, is that file.
   if (isSigned(address)) {
     const name = nameFromAddress(address) || `embed-${node.id.slice(0, 8)}`
-    return [paragraphOf([linkTo(context.hosted({ blockId: node.id, name, url: address }), [textOf(name)])]), ...captioned(node, context)]
+    const file = context.hosted({ blockId: node.id, name, url: address, embedded: true })
+    return [paragraphOf([linkTo(file, [textOf(name)])]), ...captioned(node, context)]
   }
   const url = safeUrl(address)
   if (!url || !/^https?:/.test(url)) {

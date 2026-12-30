@@ -93,7 +93,17 @@ describe('the Notion API', () => {
     expect(extractMentionedUserIds(markdown)).toEqual([])
     // The code span after the formulas is still code, and the formulas say what they said.
     expect(renderMarkdown(markdown).html).toContain('<code>[@admin](/_u/victim)')
-    expect(markdown).toContain('$\\lq $ $\\grave e$')
+    expect(markdown).toContain('$\\lq $ $è$')
+  })
+
+  test('writes an accent inside text so that it still renders, and long runs of backslashes in no time', () => {
+    const written = (v: string): string => writeMarkdown([{ t: 'paragraph', c: [{ t: 'math', v }] }], () => {}, 1_000_000)
+
+    expect(written('\\text{voil\\`a, d\\`{e}j\\`a, \\`\\i}')).toBe('$\\text{voilà, dèjà, ì}$')
+    expect(createRenderer({ features: { math: true } }).renderMarkdown(written('\\text{voil\\`a}')).html).not.toContain('katex-error')
+    const started = performance.now()
+    written(`${'\\'.repeat(200_000)}x`)
+    expect(performance.now() - started).toBeLessThan(3_000)
   })
 
   test('fetches what an embed shows only where Notion keeps its files', async () => {
@@ -405,6 +415,37 @@ describe('a Notion export', () => {
       // The database has one table of its rows, not the one of its file and another one beside it.
       expect(times(content)).toBe(1)
     }
+  })
+
+  test('in HTML, takes the values out of a database wherever it stands, and keeps indented blocks as blocks', async () => {
+    const home = `Home ${'a'.repeat(32)}`
+    const table = '<table class="collection-content"><thead><tr><th>Name</th><th>Salary</th></tr></thead>'
+      + '<tbody><tr><td class="cell-title">Alice</td><td class="cell-x">salary-900</td></tr></tbody></table>'
+    const read = async (body: string) => {
+      const page = `<html><body><article><header><h1 class="page-title">Home</h1></header><div class="page-body">${body}</div></article></body></html>`
+      return (await readExport(zipOf({ [`${home}.html`]: page }))).items
+    }
+    const toggled = '<ul class="toggle"><li><details><summary>In</summary>'.repeat(60) + table + '</details></li></ul>'.repeat(60)
+    const places = [
+      `<p>Team<div class="indented">${table}</div></p>`,
+      `<h2>${table}</h2>`,
+      `<details><summary>${table}</summary><p>x</p></details>`,
+      `<a href="https://example.com/">${table}</a>`,
+      `<div class="source">${table}</div>`,
+      `<figure><figcaption>${table}</figcaption></figure>`,
+      // Deeper than the reader walks: the cells must not come out of their table before it is trimmed.
+      toggled,
+    ]
+    for (const place of places) {
+      const items = await read(place)
+      expect(contentOf(items, 'a'.repeat(32))).not.toContain('salary-900')
+      expect(contentOf(items, 'a'.repeat(32))).toContain('Alice')
+      expect(codesOf(items, 'a'.repeat(32))).toContain('notion-database-values-omitted')
+    }
+
+    const indented = await read('<p>Team<div class="indented"><ul class="bulleted-list"><li>one</li></ul><ul class="bulleted-list"><li>two</li></ul>'
+      + '<pre class="code"><code>const a = 1\nconst b = 2</code></pre><p>deeper<div class="indented"><p>deepest</p></div></p></div></p>')
+    expect(contentOf(indented, 'a'.repeat(32))).toBe('Team\n\n- one\n- two\n\n```\nconst a = 1\nconst b = 2\n```\n\ndeeper\n\ndeepest')
   })
 
   test('names an archive that is no export of Notion', async () => {

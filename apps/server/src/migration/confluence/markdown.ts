@@ -81,8 +81,13 @@ const oneSpaceForBreaks = (value: string): string => value.replace(/\s+/g, (spac
  */
 const tex = (value: string): string =>
   literal(value)
-    // In TeX `\lq` is the quote that a backtick writes, and `\grave` the accent of `` \` ``.
-    .replace(/(?<!\\)(\\*)`/g, (_match: string, slashes: string) => (slashes.length % 2 ? `${slashes.slice(1)}\\grave ` : `${slashes}\\lq `))
+    // In TeX `\lq` is the quote that a backtick writes. `` \` `` is the grave accent, of
+    // text as of formulas once the letter carries it: `\grave` is for formulas only.
+    .replace(/(?<!\\)(\\*)`([ \t]*(?:\{\\?[ij]\}|\\[ij](?![A-Za-z])|\{[A-Za-z]\}|[A-Za-z]))?/g, (_match: string, slashes: string, next = '') => {
+      if (slashes.length % 2 === 0) return `${slashes}\\lq ${next}`
+      const letter = next.replace(/[^A-Za-z]/g, '')
+      return `${slashes.slice(1)}${letter ? `${letter}\u0300`.normalize('NFC') : '\\grave '}`
+    })
     .replace(/~{3,}/g, (tildes: string) => Array.from(tildes).join(' '))
     // A dollar sign of the formula itself would end it early.
     .replace(/(?<!\\)(\\*)\$/g, (dollar: string, slashes: string) => (slashes.length % 2 ? dollar : `${slashes}\\$`))
@@ -95,7 +100,7 @@ const inlineTex = (value: string): string => {
   const content = tex(value.replace(/\s+/g, ' ').trim())
   if (!content) return ''
   // A backslash at the end would escape the mark that closes the formula.
-  const trailing = content.length - content.replace(/\\+$/, '').length
+  const trailing = content.length - content.replace(/(?<!\\)\\+$/, '').length
   return `$${content}${trailing % 2 ? '{}' : ''}$`
 }
 
