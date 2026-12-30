@@ -1,0 +1,98 @@
+/**
+ * The content tree of the spaces of a source: where each page belongs, and what
+ * links by title or id lead to. Holds names only, never texts. The source may
+ * be hostile, so walking up is guarded against loops.
+ */
+import type { ContentNode, Space } from './model.ts'
+import { PAGE_TYPES } from './model.ts'
+
+const MAX_ANCESTORS = 100
+
+export interface ContentTree {
+  readonly spaces: readonly Space[]
+  readonly nodes: readonly ContentNode[]
+  byId(id: string): ContentNode | undefined
+  /** A page by its title, or a blog post by its title and posting date. */
+  byTitle(spaceKey: string, title: string, day?: string): ContentNode | undefined
+  childrenOf(id: string): readonly ContentNode[]
+  topOf(spaceKey: string): readonly ContentNode[]
+  home(spaceKey: string): ContentNode | undefined
+  /** Parents, the top one first. */
+  ancestors(node: ContentNode): readonly ContentNode[]
+  /** Path below the folder of the job: space, parents, title. The home page of a space is the space itself. */
+  pathOf(node: ContentNode): string
+  /** Place among its siblings. */
+  rankOf(node: ContentNode): number
+  /** Seen by some people only, by its own restrictions or those of a parent. */
+  isRestricted(node: ContentNode): boolean
+}
+
+const segment = (title: string): string => title.replaceAll('/', ' ').trim()
+
+const titleKey = (spaceKey: string, title: string, day = ''): string =>
+  `${spaceKey.toLowerCase()}\n${day}\n${title.trim().toLowerCase()}`
+
+const byPlace = (a: ContentNode, b: ContentNode): number =>
+  (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER)
+  || a.title.localeCompare(b.title, 'en') || a.id.localeCompare(b.id, 'en')
+
+export const createContentTree = (spaces: readonly Space[], nodes: readonly ContentNode[]): ContentTree => {
+  const ids = new Map(nodes.map((node) => [node.id, node]))
+  const titles = new Map<string, ContentNode>()
+  const children = new Map<string, ContentNode[]>()
+  const tops = new Map<string, ContentNode[]>()
+  const ranks = new Map<string, number>()
+  const homes = new Map(spaces.map((space) => [space.key, space.homeId]))
+
+  for (const node of nodes) {
+    if (PAGE_TYPES.has(node.type)) titles.set(titleKey(node.spaceKey, node.title, node.type === 'blogpost' ? node.day : ''), node)
+    const parent = node.parentId !== undefined && ids.has(node.parentId) ? node.parentId : undefined
+    const list = parent === undefined ? tops : children
+    const key = parent ?? node.spaceKey
+    const siblings = list.get(key)
+    if (siblings) siblings.push(node)
+    else list.set(key, [node])
+  }
+  for (const siblings of [...children.values(), ...tops.values()]) {
+    siblings.sort(byPlace).forEach((node, index) => ranks.set(node.id, index))
+  }
+
+  const ancestors = (node: ContentNode): ContentNode[] => {
+    const found: ContentNode[] = []
+    const seen = new Set([node.id])
+    for (let next = node.parentId; next !== undefined && found.length < MAX_ANCESTORS;) {
+      const parent = ids.get(next)
+      if (!parent || seen.has(parent.id)) break
+      seen.add(parent.id)
+      found.unshift(parent)
+      next = parent.parentId
+    }
+    return found
+  }
+
+  const pathOf = (node: ContentNode): string => {
+    const space = segment(node.spaceKey)
+    if (node.type === 'blogpost') return [space, 'blog', ...(node.day?.split('-') ?? []), segment(node.title)].join('/')
+    const home = homes.get(node.spaceKey)
+    if (node.id === home) return space
+    const above = ancestors(node).filter(({ id }) => id !== home)
+    return [space, ...above.map(({ title }) => segment(title)), segment(node.title)].join('/')
+  }
+
+  return {
+    spaces,
+    nodes,
+    byId: (id) => ids.get(id),
+    byTitle: (spaceKey, title, day) => titles.get(titleKey(spaceKey, title, day)),
+    childrenOf: (id) => children.get(id) ?? [],
+    topOf: (spaceKey) => tops.get(spaceKey) ?? [],
+    home: (spaceKey) => {
+      const id = homes.get(spaceKey)
+      return id === undefined ? undefined : ids.get(id)
+    },
+    ancestors,
+    pathOf,
+    rankOf: (node) => ranks.get(node.id) ?? 0,
+    isRestricted: (node) => node.restricted === true || ancestors(node).some((above) => above.restricted === true),
+  }
+}
