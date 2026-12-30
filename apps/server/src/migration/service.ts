@@ -467,16 +467,25 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       // So is the word to import what is held back for its restriction. The preview sends `included` with every
       // change, so only turning such an item on says that: not a new path, and not ticking one again that had
       // its restriction. Taking an item out takes the word back.
-      const isConsent = decision.included === true && !item.included && item.reason === 'restricted'
+      const isAsked = decision.included === true && !item.included && item.reason === 'restricted'
       const noted = {
         ...(path === undefined || path === item.targetPath ? {} : { chosenPath: path }),
-        ...(isConsent || decision.included === false ? { includedByAdmin: isConsent } : {}),
+        ...(decision.included === false ? { includedByAdmin: false } : {}),
       }
-      const data = Object.keys(noted).length ? JSON.stringify({ ...parseJson<object>(item.data), ...noted }) : item.data
-      const changed = { ...item, data, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
+      let data = Object.keys(noted).length ? JSON.stringify({ ...parseJson<object>(item.data), ...noted }) : item.data
+      const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
-      const plan = item.kind === 'page' ? (await planner.decidePage(changed)).changes : await planner.decideAsset(changed)
+      const planned = async () => item.kind === 'page'
+        ? (await planner.decidePage({ ...changed, data })).changes
+        : await planner.decideAsset({ ...changed, data })
+      let plan = await planned()
+      // The word counts only where the item is held back without it. What the administrator saw may be older
+      // than the connections: where the restriction can be set by now, nothing is kept that would outlast it.
+      if (isAsked && plan.included === false) {
+        data = JSON.stringify({ ...parseJson<object>(data), includedByAdmin: true })
+        plan = await planned()
+      }
       const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
       record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })

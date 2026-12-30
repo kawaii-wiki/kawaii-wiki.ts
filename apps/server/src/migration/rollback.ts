@@ -117,16 +117,17 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
       return void await work.change(start, start.state === 'writing' ? NEVER_WRITTEN : { ...WITHDRAWN, reason: 'already-gone' })
     }
     if (asset) {
-      const { filename, folder, restricted } = parseJson<StagedAsset>(start.data)
+      const { filename, folder, heldByPage } = parseJson<StagedAsset>(start.data)
       const isChanged = asset.filename !== filename || !await target.isInFolder(asset, folder)
-      const isUsed = await target.isAssetUsed(asset) || await jobs.isFileMentioned(asset.id)
-      // What only some could see in the source is held by the restriction of its page, which goes with the page.
-      // A file that no page uses any more and that others could then open is trashed, whatever was done to it.
-      const isExposed = Boolean(restricted) && !isUsed && !isPersonalPath(asset.folder) && !await target.isPrivatePlace(asset.folder)
+      const isShown = await target.isAssetUsed(asset)
+      const isMentioned = !isShown && await jobs.isFileMentioned(asset.id)
+      // A file that the restriction of its page kept from others loses that with the page. A mention restricts
+      // nothing, so where no page shows it and others could then open it, it is trashed, whatever was done to it.
+      const isExposed = Boolean(heldByPage) && !isShown && !isPersonalPath(asset.folder) && !await target.isPrivatePlace(asset.folder)
       if (isChanged && !isExposed) return void await work.change(start, keep('changed-here'))
-      if (isUsed) return void await work.change(start, keep('in-use'))
-      if (isChanged) {
-        await run.log('warning', 'restricted-file-trashed', `Renamed or moved here, but nothing would restrict it without its page, so it went to the trash: ${asset.filename}`)
+      if (isShown || (isMentioned && !isExposed)) return void await work.change(start, keep('in-use'))
+      if (isExposed && (isChanged || isMentioned)) {
+        await run.log('warning', 'restricted-file-trashed', `Renamed, moved or mentioned here, but nothing would restrict it without its page, so it went to the trash: ${asset.filename}`)
       }
     }
     const item = await work.change(start, { state: 'withdrawing' })

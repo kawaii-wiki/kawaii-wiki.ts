@@ -64,6 +64,8 @@ export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricte
   readonly folder: string
   readonly mime: string
   readonly includedByAdmin?: boolean
+  /** The job stored it for a restricted page: that restriction is what keeps it from others. */
+  readonly heldByPage?: boolean
 }
 
 /** What an updated page was before, and what was known about where it came from. */

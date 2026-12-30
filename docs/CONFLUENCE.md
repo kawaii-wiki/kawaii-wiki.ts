@@ -304,9 +304,11 @@ not loosen it: add them to the restriction here, or remove it. When the
 restrictions cannot be read at all, what stands here stays as it is. A
 rollback removes the restrictions that the job set and nobody changed since. A
 restriction stays while something is left that it protects, such as the history of
-a page that the job updated, or a page that somebody added below. A file of a
-restricted page that was renamed or moved here goes to the trash in a rollback
-when no page uses it, because nothing would restrict it any more.
+a page that the job updated, or a page that somebody added below. A file that the
+restriction of its page keeps from others goes to the trash in a rollback when no
+page shows it any more, also when it was renamed or moved here, or is only named
+in a comment, a template, a cover or a Base cell: without that page nothing would
+restrict it.
 
 ## People, dates and history
 

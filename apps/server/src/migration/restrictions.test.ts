@@ -319,6 +319,19 @@ describe('the word of an administrator to import what is held back', () => {
     expect(await exists(server, 'docs/secret')).toBe(false)
   }, TIMEOUT_MS)
 
+  test('is not kept when the restriction of the item can be set by the time it is ticked', async () => {
+    const server = await setup()
+    const job = await plan(server)
+    await connect(server)
+    // The list was planned before the connections, and still shows the page as held back.
+    expect(await itemOf(server, job.id, 'page:102')).toMatchObject({ included: false, reason: 'restricted' })
+    await decide(server, job.id, 'page:102', { included: true })
+    expect(await itemOf(server, job.id, 'page:102')).toMatchObject({ included: true, reason: 'restriction-mapped' })
+    await disconnect(server)
+    expect((await run(server, job.id, 'apply')).status).toBe('done')
+    expect(await exists(server, 'docs/secret')).toBe(false)
+  }, TIMEOUT_MS)
+
   for (const [when, after] of [
     ['its page is taken out', async (server: Setup, jobId: string) => void await decide(server, jobId, 'page:102', { included: false })],
     ['the connections are taken back', async (server: Setup) => await disconnect(server)],
@@ -445,15 +458,19 @@ describe('a rollback', () => {
     expect(await standing(server, 'docs/secret')).toEqual([])
   }, TIMEOUT_MS)
 
-  test('trashes a file of a restricted page that was renamed here, rather than leave it open to everyone', async () => {
-    for (const isKeptPage of [false, true]) {
+  test('trashes a file of a restricted page that was renamed here or is only mentioned, rather than leave it open', async () => {
+    for (const [change, isKeptPage] of [['rename', false], ['rename', true], ['mention', false]] as const) {
       const server = await setup()
       const job = await imported(server)
       const file = (await server.wiki.database.migrations.findItem((await itemOf(server, job.id, FILE)).id))!
-      valueOf(await server.wiki.services.assets.update(file.targetId, { filename: 'salaries-2026.png' }, server.wiki.admin))
-      if (isKeptPage) {
-        valueOf(await server.wiki.services.comments.create('docs/secret', { body: 'Kept by this.' }, server.wiki.admin))
+      const { admin } = server.wiki
+      if (change === 'rename') {
+        valueOf(await server.wiki.services.assets.update(file.targetId, { filename: 'salaries-2026.png' }, admin))
+      } else {
+        valueOf(await server.wiki.services.pages.create({ path: 'team/notes', title: 'Notes', content: 'An open page.' }, admin))
+        valueOf(await server.wiki.services.comments.create('team/notes', { body: `The sheet: /assets/${file.targetPath}` }, admin))
       }
+      if (isKeptPage) valueOf(await server.wiki.services.comments.create('docs/secret', { body: 'Kept by this.' }, admin))
       expect((await run(server, job.id, 'rollBack')).status).toBe('done')
       expect(await exists(server, 'docs/secret')).toBe(isKeptPage)
       expect(await opens(server, null, file.targetPath!)).toBe(false)
@@ -463,6 +480,18 @@ describe('a rollback', () => {
       const logged = valueOf(await server.service.log(job.id, 0, 500)).map(({ code }) => code)
       expect(logged.includes('restricted-file-trashed')).toBe(!isKeptPage)
     }
+  }, TIMEOUT_MS)
+
+  test('keeps a renamed file of a restricted page that an administrator had imported openly', async () => {
+    const server = await setup()
+    const job = await plan(server)
+    for (const externalId of ['page:102', FILE]) await decide(server, job.id, externalId, { included: true })
+    expect((await run(server, job.id, 'apply')).status).toBe('done')
+    const file = (await server.wiki.database.migrations.findItem((await itemOf(server, job.id, FILE)).id))!
+    valueOf(await server.wiki.services.assets.update(file.targetId, { filename: 'salaries-2026.png' }, server.wiki.admin))
+    expect((await run(server, job.id, 'rollBack')).status).toBe('done')
+    expect(await itemOf(server, job.id, FILE)).toMatchObject({ state: 'kept', reason: 'changed-here' })
+    expect(await opens(server, server.mia, file.targetPath!)).toBe(true)
   }, TIMEOUT_MS)
 
   test('keeps a restriction while something is left where it holds, and one that was changed here', async () => {

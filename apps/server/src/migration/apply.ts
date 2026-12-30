@@ -248,8 +248,11 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
           message: 'The page of this file is not restricted here with the file in it, so the file is held back.',
         })
       }
-      // Noted on the page first, so that the file is never there without its readers.
-      if (restricted) await target.attachAsset(item.targetId, restricted.id)
+      // Noted first, so that the file is never there without its readers, and a rollback knows what kept it.
+      if (restricted) {
+        item = await work.change(item, { data: JSON.stringify({ ...parseJson<object>(item.data), heldByPage: true }) })
+        await target.attachAsset(item.targetId, restricted.id)
+      }
       const { filename, folder, mime } = parseJson<StagedAsset>(item.data)
       const bytes = await deps.files.getFile(run.job.sourceKey, item.id)
       if (!bytes) return void await work.change(item, { state: 'failed', reason: 'missing-file', message: 'The staged file is gone.' })
