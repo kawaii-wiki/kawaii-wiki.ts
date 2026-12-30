@@ -15,10 +15,10 @@ and check the preview and the report before you rely on an import.
 
 | Source | Use it when | What it lacks |
 | --- | --- | --- |
-| Confluence Cloud (REST API) | The site is in Atlassian's cloud and you can create a token | Comments, earlier versions |
-| Confluence Data Center or Server (REST API) | You run Confluence and the wiki can reach it | Comments, earlier versions |
-| Confluence XML export | The wiki cannot reach Confluence, or you want one file that holds everything | Comments, earlier versions |
-| Confluence HTML export | You have nothing else | Also page restrictions, labels, and most details of pages |
+| Confluence Cloud (REST API) | The site is in Atlassian's cloud and you can create a token | Older versions of files |
+| Confluence Data Center or Server (REST API) | You run Confluence and the wiki can reach it | Older versions of files |
+| Confluence XML export | The wiki cannot reach Confluence, or you want one file that holds everything | Older versions of files, names of some accounts |
+| Confluence HTML export | You have nothing else | Who may see a page, comments, earlier versions, labels, times of day and most details of pages |
 
 Atlassian no longer maintains XML exports of Confluence Cloud, and offers CSV
 backups there. This wiki does not read CSV backups.
@@ -28,16 +28,14 @@ backups there. This wiki does not read CSV backups.
 - Permissions of spaces are not copied. Who may read the imported pages is
   decided by this wiki, for the folder you import into. When everyone is too
   wide, prepare a members-only [space](MIGRATION.md#spaces) or page rules for
-  that folder first.
-- Restricted pages, and the pages below them, are held back until an
-  administrator includes them one by one. So are their files. When the
-  restrictions of a page or of anything above it cannot be read, it counts as
-  restricted, and so does a page whose parent the source does not give. A list of
-  pages that a macro made leaves out what fewer people may see than the page it
-  stands on. An HTML export says nothing about restrictions: it holds what the
-  person who made it could see.
+  that folder first. The check names the groups that could view each space in
+  Confluence, where the source says.
+- Restricted pages, the pages below them and their files are held back, unless
+  you give the job a [space for restricted content](#restricted-content).
 - New pages are drafts unless you choose another status. Until a page is
   published, its pictures do not load in the browser.
+- Tick **Also import earlier versions of pages** if you want them. Over REST it
+  costs one request per version on Data Center and Server.
 
 ## Confluence Cloud
 
@@ -110,7 +108,9 @@ ZIP file as it is.
   backup of a whole site works as well; leave **Space keys** empty for all
   spaces, or name the ones you want.
 - **HTML**: `index.html`, one file per page, and `attachments/`. Exports of Cloud
-  leave out blog posts and comments.
+  leave out blog posts and comments. An HTML export does not say who may see a
+  page, so **every page counts as restricted**. Tick **Everyone who can read
+  where the pages go may see every page of this export** only when that is so.
 
 `entities.xml` is read object by object, and attachments one file at a time, so a
 large export is never in memory as a whole. An export from another version than
@@ -127,17 +127,28 @@ The limits for archives are those of [import jobs](CONFIGURATION.md#import-jobs)
 | Live docs | As pages | — | As pages | As pages |
 | Blog posts | Yes | Yes | Yes | As plain pages, if the export has them |
 | Folders | As part of paths | — | As part of paths | No |
-| Whiteboards, databases, smart links in the tree, app content | Named in the report | — | Named or counted in the report | No |
+| Whiteboards, databases, smart links in the tree, app content | A page in their place | — | A page in their place, or counted | No |
 | Attachments | Latest version | Latest version | Latest version | As exported |
 | Labels | Yes | Yes | Yes | No |
 | Page restrictions | Yes | Yes | Yes | No |
-| Authors, dates, version number | In the report | In the report | In the report | Author only |
+| Authors and dates | Yes | Yes | Yes | Days, and names where the page shows them |
 | Content properties | In the report | In the report | No | No |
-| Comments | Counted | Counted | Counted | Counted |
-| Earlier versions, drafts, pages in the trash | No | No | No | No |
+| Footer and inline comments, replies, resolved state | Yes | Yes | Yes | Counted |
+| Earlier versions (when asked for) | Yes | Yes | Yes | No |
+| Page templates, drafts, pages in the trash | No | No | No | No |
 
 The admin screen shows the same for the source you choose, under **What comes
-along**, and the check lists what was found in your source.
+along**, and the check lists what was found in your source. Whatever does not
+come is named in the check, in the preview or in the report.
+
+A **page in the place** of a whiteboard, database, smart link or app content says
+what it was and links to the original, so that the tree keeps its shape and links
+to it lead somewhere. A smart link also names the address it points to.
+
+Drafts, pages in the trash and older versions of files stay in Confluence. Pages
+that are archived there get the status "outdated". When a page is deleted in
+Confluence after an import, a later import leaves it in the wiki: nothing is
+deleted here because it is gone there.
 
 ### Where pages go
 
@@ -149,18 +160,106 @@ along**, and the check lists what was found in your source.
 | Blog post | `KEY/blog/yyyy/mm/dd/title` |
 | Attachment | The file list, in the folder `confluence/key` |
 
-The order of pages is kept. Links between imported pages and to their files point
-at the new addresses. A link to something that was not imported keeps its address
-in Confluence, where one is known. Archived pages get the status "outdated".
+The order of pages is kept. Two pages that would get the same path are told apart
+by a number (`page-2`), and the pages below each stay below it. The report lists
+for every item its id in the source, the id and path of the page or file here,
+the id of its parent in the source and its place among its siblings (CSV columns
+`source_id`, `target_id`, `path`, `source_parent_id`, `order`).
+
+### Links and files
+
+Links between imported pages, to their headings and to their files are written
+after every page has its address, by id and not by title. So renaming or moving a
+page in the preview does not break them. A link that cannot lead anywhere here
+keeps its address in Confluence, where one is known, and the report says why: the
+target did not come, is restricted, was left out, failed, or has no such
+heading. A title that several pages have is reported as ambiguous.
+
+Every file is kept under its own id, so two files of one name on a page, or on
+two pages, never overwrite each other. Files with the same name and content that
+everyone may read are stored once. The size of each file is compared with what
+the source says (a download over REST that does not match is asked for again, and
+then fails), and the SHA-256 of what was read is checked again before it is
+written. The source gives no hashes of its own. An interrupted job goes on where
+it stopped and does not read a file again that it has.
+
+Diagram files of draw.io, Gliffy and Excalidraw come along as source files
+(`name.drawio.txt`, `name.gliffy.json`, `name.excalidraw.json`), next to the
+picture that the app saved.
 
 Each page remembers its id (`page:123`) and each file its page and name
 (`attachment:123/diagram.png`). A second job from the same site with the same
 target folder updates them. For exports, choose the earlier import under **Newer
 version of**.
 
+## Restricted content
+
+A page is restricted when Confluence shows it, or a page above it, to some people
+only. It also counts as restricted when the restrictions cannot be read, or when
+the source does not give its parent. Its files, comments and earlier versions
+belong to it.
+
+The wiki does not translate the lists of people and groups into permissions of
+its own: it cannot know that an account here is the person named there. Instead:
+
+- Without further choice, restricted pages and files are **held back**. An
+  administrator can include them one by one in the preview, and then chooses who
+  can read them by where they go.
+- With a **space for restricted content**, they are imported into that space, with
+  the folder of the import below it. It must be a team space for members only, and
+  every member must be an administrator: make one under **Spaces**, keep yourself
+  as its only member, and move pages out, or add people, once you have looked at
+  who should read them. The names of the users and groups that could view each
+  page are in the report (`restrictedUsers`, `restrictedGroups`, `restrictedBy`).
+
+The job checks the space again when it writes. If it was opened in the meantime,
+nothing restricted goes there. A page that is not restricted never links to the
+title or address in this wiki of one that is. Pages that an earlier import made
+readable and that are restricted in the source now are reported; nothing is
+changed there.
+
+## People, dates and history
+
+Created and updated times are those of the source. When the source gives none,
+the time of the import is used and the report says so.
+
+**Nobody is matched to an account automatically**, neither by name nor by email
+address. Until an administrator connects a person, their pages, versions and
+comments have no account here; the history shows the name from the source and
+says that it is one. The person who runs the import is not shown as the author.
+Under **Admin → Import jobs → People in imports** you can connect each person of
+a source to an account; their pages, versions and comments then belong to it, and
+choosing **Not connected** takes that back. A person stays the same across later
+imports: from the same site over REST, and from exports when you choose the
+earlier import under **Newer version of**. Accounts that are deactivated in
+Confluence are marked, and visitors without an account have no identity.
+
+With **Also import earlier versions of pages**, each version keeps its number in
+the order, its title, text, author and time. Up to 200 versions of a page are
+read, and as much text as fits; the report says when versions are missing. The
+message of a version is not stored: the history of the wiki has no place for it.
+
+## Comments
+
+Footer comments and inline comments come with their replies, their authors'
+names, their times and whether they are resolved. The source does not say when a
+comment was resolved; the time it was last changed is used.
+
+An inline comment is placed on the words that the page marks. When they are gone
+or cannot be told apart, the comment stays with the words that it was about, as
+an orphaned comment. Mentions in comments are written as text, so that nobody
+here is notified or taken for the person that is named.
+
+A later import of the same source adds comments and versions that are new. It
+does not change comments that are in the wiki already.
+
+A rollback removes the comments and versions that the import added. A comment that
+someone edited or answered stays, with its whole thread, and so does its page.
+So does every page that a person commented on after the import.
+
 ## Conversion
 
-The converter has version `1`. The report notes it on every page (`converter`).
+The converter has version `2`. The report notes it on every page (`converter`).
 When a later version of the wiki converts differently, this number changes.
 
 The storage format (XHTML with `ac:` and `ri:` elements), ADF (version 1) and
@@ -189,7 +288,7 @@ Text is escaped, so that characters of the source do not turn into formatting.
 | Images | Images; their size is dropped |
 | Smart links: inline | A link |
 | Smart links: card and embed | An embed block |
-| Inline comment marks | Their text; the id of the mark is in the report |
+| Inline comment marks | Their text; the comment is placed on it |
 | Hints of the editor (placeholders) | Dropped, noted in the report |
 | Content that runs in the browser (`script`, `iframe`, forms, …) | Removed, noted in the report |
 
@@ -215,7 +314,7 @@ Text is escaped, so that characters of the source do not turn into formatting.
 | `widget` | An embed block of its address |
 | `iframe` | A link to its address |
 | `profile` | `@Name` |
-| `drawio`, `inc-drawio`, `gliffy` | The saved picture of the diagram, if the page has one, and a placeholder |
+| `drawio`, `inc-drawio`, `gliffy`, `excalidraw` | The saved picture of the diagram, if the page has one, a link to its source file, if there is one, and a placeholder |
 | `detailssummary`, `contentbylabel`, `content-by-label`, `blog-posts`, `tasks-report-macro`, `tasklist`, `content-report-table`, `livesearch`, `pagetreesearch` | A placeholder: Confluence works their content out when the page is viewed |
 | `html`, `html-include` | A placeholder; the code is kept as text and never run |
 | Any other macro | A placeholder |
@@ -228,7 +327,7 @@ with its JSON. Each of these is listed in the report with the id of the page and
 the line or position in the source.
 
 In the report, the details of a page also hold the ids of mentioned accounts and
-of inline comment marks, and the number of comments.
+of inline comment marks, and the number of comments by kind.
 
 ## Security
 
@@ -247,6 +346,8 @@ of inline comment marks, and the number of comments.
   errors. Private addresses need the permission of an operator. The token is
   sent only to the configured site (or `api.atlassian.com` for access tokens),
   not to the host that a download redirects to.
+- **Private content** fails closed: see [restricted content](#restricted-content).
+  Names and ids from the source are shown as text and give nobody access.
 - **Credentials** are stored encrypted and removed from logs and reports, as for
   [every import job](MIGRATION.md#security).
 
@@ -261,7 +362,11 @@ No Confluence account was available. In particular:
 - the `ac:adf-extension` element of the storage format is not documented by
   Atlassian either
 - HTML exports differ between versions; an export whose pages have no
-  `main-content` section leaves those pages out and says so
+  `main-content` section leaves those pages out and says so. Dates are read from
+  the English text of the export
+- how comments, versions, restrictions and permissions look in an XML export is
+  taken from public examples, so check the numbers in the report against
+  Confluence
 
 Please report pages that do not convert well, with the macro name and the line of
 the report, and without content that is not yours to share.

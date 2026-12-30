@@ -321,6 +321,9 @@ describe('what is private', () => {
     // Nothing outside the space names the restricted pages or leads to them.
     const outside = rows(server, "SELECT content FROM pages WHERE path NOT LIKE 'vault/%'").map(({ content }) => String(content)).join('\n')
     expect(outside).not.toMatch(/Salaries|vault\//i)
+    // Nor does a comment on an open page: it has the words that its writer chose, and the address in the source.
+    const said = (await comments(server, 'docs/guide')).map(({ body }) => body)
+    expect(said.join('\n')).not.toMatch(/Salaries|vault\//i)
     // The person who reads the site does not read the space.
     const reader = await server.wiki.services.authz.renewed({ id: 'reader', role: 'editor' }, null)
     expect([await server.wiki.services.authz.hides(reader, 'vault/docs/secret'), await server.wiki.services.authz.hides(null, 'vault/docs/secret')])

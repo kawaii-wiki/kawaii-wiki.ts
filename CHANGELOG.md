@@ -5,6 +5,36 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Imports from Confluence bring comments with their replies and resolved state,
+  inline comments on the words they were about, and, when asked, earlier versions
+  of pages with their authors and times. Created and updated times are those of
+  Confluence.
+- People of a source are listed by name under Import jobs, where an administrator
+  can connect each one to an account. Nobody is matched by name or email address.
+- A job can import restricted pages, with their files, into a space that only
+  administrators can open, instead of holding them back.
+- Whiteboards, databases, smart links and app content become pages that say what
+  they were and link to the original. Diagram files of draw.io, Gliffy and
+  Excalidraw come along as source files.
+- Reports list the source and target id, the parent and the order of every item.
+- API: `target.restrictedSpace` for import jobs and
+  `/api/admin/migration-identities`.
+
+### Changed
+
+- A Confluence HTML export does not say who may see its pages, so all of them now
+  count as restricted unless the job says that they were open to everyone who can
+  read where they go.
+- Links to Confluence pages that not every reader of a page may see keep their
+  address in Confluence.
+- A first attempt of a job that is interrupted keeps the files it has read.
+
+### Fixed
+
+- Links to Confluence blog posts that name the day lead to the imported post.
+
 ## [1.6.2] - 2026-12-30
 
 ### Security
