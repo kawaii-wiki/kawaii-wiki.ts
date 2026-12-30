@@ -73,6 +73,15 @@ const importedBaseSchema = t.Object({
     id: t.String(), name: t.String(), title: t.String(), content: t.String(), values: t.Record(t.String(), t.Unknown()),
   }))),
 })
+const importedRestrictionSchema = t.Object({
+  path: t.String(),
+  scope: t.Union([t.Literal('page'), t.Literal('subtree')]),
+  members: t.Array(t.Object({
+    subjectType: t.Union([t.Literal('everyone'), t.Literal('group'), t.Literal('user')]),
+    subjectId: t.Union([t.String(), t.Null()]),
+    role: t.Union([t.Literal('viewer'), t.Literal('editor'), t.Literal('full')]),
+  })),
+})
 type ImportedPage = Static<typeof importedPageSchema>
 type ImportedBase = Static<typeof importedBaseSchema>
 type BaseImportResult = { id: string; name: string; ok: boolean; error?: string } & Partial<RestoredBase>
@@ -307,6 +316,7 @@ export const createExportImportRoutes = ({
         ...exported,
         pages: exported.pages.map((page) => ({ ...page, origins: origins.get(page.id) ?? [] })),
         spaces,
+        restrictions: await services.restrictions.backup((path) => personal || !isPersonalPath(path)),
         personalSpaces: personal ? 'included' as const : 'left-out' as const,
       }
       return query.format === 'zip' ? await zipResponse(manifest, 'kawaii-wiki.ts') : manifest
@@ -327,6 +337,8 @@ export const createExportImportRoutes = ({
         spaces.push({ key: space.key, ...await services.spaces.restoreBackup({ ...space, settings }) })
       }
       const restored = new Set(spaces.filter((space) => space.restored).map(({ key }) => key))
+      // Before the pages, so that none of them is open while they arrive.
+      const restrictions = await services.restrictions.restoreBackup(body.restrictions ?? [], principal?.id ?? null)
       const writer = principal && await services.spaces.asRestorer(principal, [...restored].filter(isPersonalSpaceKey))
       // Not when a single space is imported: an origin decides which page the next import from its source changes.
       const results = await importPages(services, body.pages, writer, body.conflictPolicy, async (page, source) => {
@@ -345,13 +357,14 @@ export const createExportImportRoutes = ({
       if (spaces.length) {
         audit(logger, 'space.import', { userId: principal?.id ?? null, keys: spaces.map(({ key }) => key).filter((key) => !isPersonalSpaceKey(key)) })
       }
-      return { results, spaces, bases }
+      return { results, spaces, bases, restrictions }
     }, {
       body: t.Object({
         conflictPolicy: t.Optional(t.Union([t.Literal('upsert'), t.Literal('skip')])),
         pages: t.Array(importedPageSchema),
         spaces: t.Optional(t.Array(importedSpaceSchema)),
         bases: t.Optional(t.Array(importedBaseSchema)),
+        restrictions: t.Optional(t.Array(importedRestrictionSchema)),
       }),
     })
     .get('/api/spaces/:key/export', async ({ params, query, services, principal }) => {
@@ -370,6 +383,7 @@ export const createExportImportRoutes = ({
         ...exported,
         pages: exported.pages.map((page, index) => (showsComments[index] ? page : { ...page, comments: [] })),
         spaces: await services.spaces.backup({ personal: true }, [space.key]),
+        restrictions: await services.restrictions.backup((path) => spaceKeyOf(path) === space.key),
       }
       return query.format === 'zip' ? await zipResponse(manifest, 'space') : manifest
     }, {
@@ -398,19 +412,25 @@ export const createExportImportRoutes = ({
         rows: base.rows.map((row) => ({ ...row, page: newPathOf(row.page) })).filter(mayEdit),
         ...(base.templates ? { templates: base.templates.map((template) => ({ ...template, content: redirectPageLinks(template.content, (path) => newPaths.get(path)) })) } : {}),
       }))
+      // Before the pages, so that none of them is open while they arrive.
+      const restrictions = await services.restrictions.restoreBackup(
+        (body.restrictions ?? []).map((restriction) => ({ ...restriction, path: newPathOf(restriction.path) })),
+        principal?.id ?? null,
+      )
       const results = await importPages(services, pages, principal, body.conflictPolicy)
       const restored = await importBases(services, { pages, bases }, principal, body.conflictPolicy, async ({ id, page }) => {
         const home = await services.baseBackup.homeOf(id)
         return mayEdit({ page }) && (home === null || (spaceKeyOf(home) === space.key && mayEdit({ page: home })))
       })
       audit(logger, 'space.import', { userId: principal?.id ?? null, path: space.key, pages: results.filter(({ ok }) => ok).length })
-      return { results, bases: restored }
+      return { results, bases: restored, restrictions }
     }, {
       params: t.Object({ key: t.String({ minLength: 1 }) }),
       body: t.Object({
         conflictPolicy: t.Optional(t.Union([t.Literal('upsert'), t.Literal('skip')])),
         pages: t.Array(importedPageSchema),
         bases: t.Optional(t.Array(importedBaseSchema)),
+        restrictions: t.Optional(t.Array(importedRestrictionSchema)),
       }),
     })
     .post('/api/import/official-docs', async ({ services, principal }) => {

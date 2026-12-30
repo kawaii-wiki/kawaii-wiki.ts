@@ -24,11 +24,15 @@ export interface MoveEffect {
   readonly pages?: ReadonlyArray<{ readonly path: string; readonly title: string }>
 }
 
+/** Why a move or copy would be refused for the restrictions that go with it. */
+export const restrictionObstacle = (problem: NonNullable<MovePreview['restrictionProblem']>): string =>
+  t(problem === 'space' ? 'restrictionWouldCloseSpace' : 'restrictionWouldTakePages')
+
 const when = (condition: unknown, effect: () => MoveEffect): MoveEffect[] => condition ? [effect()] : []
 
 /** What a move does apart from the new address, first what somebody loses by it. */
 export const moveEffects = (preview: MovePreview, nameOf: (spaceKey: string) => string): MoveEffect[] => {
-  const { access, endedRows, links, shares } = preview
+  const { access, endedRows, leavingShares, links, shares } = preview
   return [
     ...when(preview.crossesSpaces, () => ({ text: t('moveChangesSpace', { from: nameOf(preview.fromSpace), to: nameOf(preview.toSpace) }) })),
     ...when(access.loseReading, () => ({ text: t('moveLosesReading', { count: access.loseReading }) })),
@@ -38,6 +42,7 @@ export const moveEffects = (preview: MovePreview, nameOf: (spaceKey: string) => 
     ...when(!access.publicBefore && access.publicAfter, () => ({ text: t('moveGainsPublic') })),
     ...when(access.gainEditing, () => ({ text: t('moveGainsEditing', { count: access.gainEditing }) })),
     ...when(shares.length, () => ({ text: t('moveEndsShares', { count: shares.length }), pages: shares })),
+    ...when(leavingShares.length, () => ({ text: t('moveLeavesShares', { count: leavingShares.length }), pages: leavingShares })),
     ...when(endedRows.length, () => ({ text: t('moveEndsRows', { count: endedRows.length }), pages: endedRows })),
     ...when(links.broken.length, () => ({ text: t('moveBreaksLinks', { count: links.broken.length }), pages: links.broken })),
     ...when(links.toPersonal.length, () => ({ text: t('moveLinksToPersonal', { count: links.toPersonal.length }), pages: links.toPersonal })),

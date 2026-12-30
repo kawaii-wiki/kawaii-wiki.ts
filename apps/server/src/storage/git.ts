@@ -70,8 +70,8 @@ export type GitAuthor = { name: string; email: string } | null
 export interface GitSyncHandlers {
   /** `changed` is false when a restart reads a file that is the same as at the last sync. */
   upsert(path: string, file: PageFileData, changed: boolean): unknown | Promise<unknown>
-  /** `isRenamed` when the page has another path in the repository now. */
-  remove(path: string, isRenamed?: boolean): unknown | Promise<unknown>
+  /** `isRenamed` when the page has another path in the repository now, `renamedTo` when that is a page path. */
+  remove(path: string, isRenamed?: boolean, renamedTo?: string): unknown | Promise<unknown>
   /** Reconcile an existing DB against all paths tracked by Git on initial sync. */
   reconcile?(trackedPaths: readonly string[]): unknown | Promise<unknown>
 }
@@ -304,7 +304,7 @@ export const createGitStorage = (config: GitConfig): GitStorage => {
             if (renamedFrom) {
               const oldPath = filePathToPagePath(renamedFrom)
               if (oldPath) {
-                await handlers.remove(oldPath, true)
+                await handlers.remove(oldPath, true, filePathToPagePath(file) ?? undefined)
                 deleted.push(oldPath)
               }
             }

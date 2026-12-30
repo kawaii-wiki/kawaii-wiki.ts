@@ -187,7 +187,7 @@ export interface SpaceServiceOptions {
   readonly repository: SpaceRepository
   readonly users: Pick<AdminRepository, 'listUsers' | 'listGroupMemberships'>
   readonly groups: Pick<AuthzRepository, 'listGroups'>
-  readonly authz: Pick<AuthzService, 'principalsForUsers' | 'accessChanged' | 'policy' | 'hides'>
+  readonly authz: Pick<AuthzService, 'principalsForUsers' | 'accessChanged' | 'policy' | 'hidesSpace'>
   readonly listPages: () => Promise<Array<PageVisibility & { readonly updatedAt: number }>>
   readonly access: Pick<PageAccessService, 'visible'>
   readonly homePath: () => string
@@ -257,8 +257,11 @@ export const createSpaceService = ({
     (await repository.listMembers()).filter(({ spaceKey }) => spaceKey === key)
 
   /** The principal with the rules of right now, which a change in the same request may have made. */
-  const current = async (principal: Principal | null): Promise<Principal | null> =>
-    principal && { ...principal, policy: { ...principal.policy, spaces: (await authz.policy()).spaces } }
+  const current = async (principal: Principal | null): Promise<Principal | null> => {
+    if (!principal) return null
+    const { spaces, restrictions } = await authz.policy()
+    return { ...principal, policy: { ...principal.policy, spaces, restrictions } }
+  }
 
   const roleIn = async (principal: Principal | null, key: string): Promise<SpaceRole | null> =>
     spaceRoleAt(principal, key, principal ? principal.policy : await authz.policy())
@@ -315,8 +318,8 @@ export const createSpaceService = ({
   const requireManage = async (principal: Principal | null, key: string): Promise<Result<Principal, AppError>> => {
     const now = await current(principal)
     if (!await exists(now, key)) return err(missingSpace(key))
-    if (now && can(now, 'space:manage', { path: key })) return ok(now)
-    return err(await authz.hides(now, key) ? missingSpace(key) : forbidden())
+    if (now && spaceRoleAt(now, key) === 'full') return ok(now)
+    return err(await authz.hidesSpace(now, key) ? missingSpace(key) : forbidden())
   }
 
   /** People who can manage a space because its member list says so. */
@@ -451,8 +454,9 @@ export const createSpaceService = ({
       if (!name.ok) return name
       const key = slugifySegment(input.key?.trim() || name.value).slice(0, MAX_KEY_LENGTH)
       if (!key) return err(validationError('A space needs a key of letters or numbers', 'key'))
-      const allowed = requirePermission(await current(principal), 'page:create', { path: key })
-      if (!allowed.ok || !principal) return allowed.ok ? err(forbidden()) : allowed
+      const reader = await current(principal)
+      // The question is about a space, so the answer is not the one for a restricted page.
+      if (!principal || !can(reader, 'page:create', { path: key })) return err(forbidden())
       if (RESERVED_KEYS.includes(key)) return err(validationError('This key is reserved', 'key'))
       const wantedAccess = cleanAccess(input.access ?? 'site')
       if (!wantedAccess.ok) return wantedAccess

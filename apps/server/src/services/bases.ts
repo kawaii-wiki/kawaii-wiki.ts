@@ -37,6 +37,7 @@ import {
   forbidden,
   isComputedType,
   isEditableType,
+  isHiddenByRestriction,
   isPropertyType,
   isRollupFunction,
   isTimeZone,
@@ -1058,7 +1059,11 @@ export const createBaseService = ({
   const openView = async (principal: Principal | null, viewId: string): Promise<{ opened: OpenBase; view: BaseViewRecord }> => {
     const view = await repository.findView(viewId) ?? refuse(notFound('View not found'))
     const result = await attempt(() => open(principal, view.baseId))
-    return result.ok ? { opened: result.value, view } : refuse(result.error.kind === 'not_found' ? notFound('View not found') : result.error)
+    if (!result.ok) return refuse(result.error.kind === 'not_found' ? notFound('View not found') : result.error)
+    // A view in the text of a restricted page is a part of that page.
+    const [page] = view.pageId === null ? [] : await repository.findPages([view.pageId])
+    if (page && isHiddenByRestriction(principal, page.path)) refuse(notFound('View not found'))
+    return { opened: result.value, view }
   }
 
   /** A view in the text of a page is that page's own, so its editors change it even when they may only read the Base. */

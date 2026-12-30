@@ -97,12 +97,12 @@ const pagePathForShellRequest = (pathname: string, homePath: string): string | n
   return trimmed
 }
 
-const shareTokenForShellRequest = (pathname: string): string | null => {
-  if (!pathname.startsWith('/_share/')) return null
-  const raw = pathname.slice('/_share/'.length).split('/')[0]
-  if (!raw) return null
+/** The link of a `/_share/<token>` address, and the page below the shared one that it may name. */
+const shareForShellRequest = (pathname: string): { token: string; pageId?: string } | null => {
+  const match = /^(?:\/ui)?\/_share\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname)
+  if (!match?.[1]) return null
   try {
-    return decodeURIComponent(raw)
+    return { token: decodeURIComponent(match[1]), ...(match[2] ? { pageId: decodeURIComponent(match[2]) } : {}) }
   } catch {
     return null
   }
@@ -128,18 +128,24 @@ export const createStaticRoutes = ({
   }
 
   const shellResponse = async (pathname: string, principal: Principal | null): Promise<Response> => {
-    const shareToken = shareTokenForShellRequest(pathname)
-    const shared = shareToken ? await services.shares.resolve(shareToken) : null
+    const link = shareForShellRequest(pathname)
+    const shared = link ? await services.shares.resolve(link.token, link.pageId) : null
     const pagePath = shared?.ok ? null : pagePathForShellRequest(pathname, services.settings.public().homePath)
     const resolved = pagePath ? await services.pageAccess.read(principal, pagePath) : null
     const page = shared?.ok ? shared.value.page : resolved?.ok ? resolved.value.page : null
-    const html = injectSeoIntoHtml(
-      await webIndexHtml(),
-      seoForPage(page, env.auth.publicOrigin, env.auth.siteName, pathname, Boolean(shared?.ok)),
-    )
+    const seo = seoForPage(page, env.auth.publicOrigin, env.auth.siteName, pathname, Boolean(shared?.ok))
+    // Whoever reads through a link gets the pictures through it as well.
+    const image = link && seo.image?.replace('/assets/', `/api/shared/${encodeURIComponent(link.token)}/assets/`)
+    // Search engines stay away from public links unless somebody has asked for them.
+    const isHiddenFromSearch = Boolean(link) && !(shared?.ok && shared.value.share.allowIndexing)
+    const html = injectSeoIntoHtml(await webIndexHtml(), link ? { ...seo, image } : seo)
     const policy = shellSecurityPolicy(services.settings.public())
-    return new Response(html, {
-      headers: { 'content-type': 'text/html; charset=utf-8', ...(policy ? { 'content-security-policy': policy } : {}) },
+    return new Response(isHiddenFromSearch ? html.replace('</head>', '    <meta name="robots" content="noindex" />\n  </head>') : html, {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        ...(policy ? { 'content-security-policy': policy } : {}),
+        ...(isHiddenFromSearch ? { 'x-robots-tag': 'noindex' } : {}),
+      },
     })
   }
 

@@ -79,6 +79,7 @@ export interface AssetRoutesContext {
     server: RequestIpServer | null | undefined,
     principal: Principal | null,
   ) => void
+  readonly enforceShareLimit: (kind: 'read', request: Request, server: RequestIpServer | null | undefined, principal: null) => void
   readonly publishAutomation: (event: AutomationEvent) => Promise<void>
 }
 
@@ -88,8 +89,20 @@ export const createAssetRoutes = ({
   assetPolicy,
   requireAssetRead,
   enforceAssetUploadLimit,
+  enforceShareLimit,
   publishAutomation,
 }: AssetRoutesContext) => {
+  /** The bytes of a file that the reader may have, the small picture of it when that is asked for. */
+  const fileResponse = async (storageName: string, filename: string | undefined, size: string | undefined): Promise<Response> => {
+    const thumbnail = size === 'thumb' ? await assetStorage.get(thumbnailStorageName(storageName)) : null
+    const asset = thumbnail ?? await assetStorage.get(storageName)
+    return asset ? assetResponse(asset, filename) : new Response('Not found', { status: 404 })
+  }
+  /** The bucket also holds what migration jobs have read but not yet published. */
+  const requestedFile = (raw: string): string | null => {
+    const storageName = safeAssetRequestPath(raw)
+    return storageName?.startsWith(MIGRATION_OBJECT_PREFIX) ? null : storageName
+  }
   const updateAssetMetadata = async (
     id: string,
     body: { filename?: string; folder?: string },
@@ -315,27 +328,24 @@ export const createAssetRoutes = ({
       )
       .get('/assets/*', async ({ params, query, principal, services }) => {
         await requireAssetRead(principal)
-        const storageName = safeAssetRequestPath(params['*'])
-        // The bucket also holds what migration jobs have read but not yet published.
-        if (!storageName || storageName.startsWith(MIGRATION_OBJECT_PREFIX)) return new Response('Not found', { status: 404 })
+        const storageName = requestedFile(params['*'])
+        if (!storageName || !await services.assets.canOpen(principal, storageName)) {
+          return new Response('Not found', { status: 404 })
+        }
         const stored = await services.assets.stored(principal, storageName)
-        // A thumbnail lies beside its file without a record of its own, so nothing
-        // below could tell who may see it. It is only reached through the file.
-        if (stored?.withheld || (!stored && /(?:^|\/|\.)thumb\.webp$/i.test(storageName))) {
-          return new Response('Not found', { status: 404 })
-        }
-        const accessPaths = await services.assets.accessPaths(storageName)
-        const usedBy = (await Promise.all(accessPaths.map((path) => services.pages.findAny(path)))).flatMap((page) => page ?? [])
-        const isHidden = usedBy.length > 0
-          ? !(await services.pageAccess.visible(principal, usedBy)).length
-          : await services.assets.isHidden(principal, storageName)
-        if (isHidden) {
-          return new Response('Not found', { status: 404 })
-        }
-        const thumbnail = query.size === 'thumb'
-          ? await assetStorage.get(thumbnailStorageName(storageName))
-          : null
-        const asset = thumbnail ?? await assetStorage.get(storageName)
-        return asset ? assetResponse(asset, stored?.filename) : new Response('Not found', { status: 404 })
+        return await fileResponse(storageName, stored?.filename, query.size)
       }, { query: t.Object({ size: t.Optional(t.String()) }) })
+      // The files of the pages that a public link opens, for readers who have nothing but the link.
+      .get('/api/shared/:token/assets/*', async ({ params, query, services, request, server }) => {
+        enforceShareLimit('read', request, server, null)
+        const storageName = requestedFile(params['*'])
+        const stored = storageName ? await services.assets.stored(null, storageName) : null
+        const isShown = storageName && stored && !stored.withheld
+          && await services.shares.opensFile(params.token, storageName, await services.assets.accessPaths(storageName))
+        if (!isShown) return new Response('Not found', { status: 404 })
+        const response = await fileResponse(storageName, stored.filename, query.size)
+        response.headers.set('cache-control', 'private, no-store')
+        response.headers.set('x-robots-tag', 'noindex')
+        return response
+      }, { params: t.Object({ token: t.String({ minLength: 16 }), '*': t.String() }), query: t.Object({ size: t.Optional(t.String()) }) })
 }

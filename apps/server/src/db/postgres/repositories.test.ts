@@ -134,7 +134,7 @@ describe.skipIf(!testPostgresUrl)('postgres repository contracts', () => {
     const active = await repository.findActivePage('docs/a')
     expect(active?.path).toBe('docs/a')
 
-    const share = { token: 't1', path: 'docs/a', createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1 }
+    const share = { token: 't1', path: 'docs/a', createdBy: 'u1', expiresAt: null, revokedAt: null, createdAt: 1, includeSubpages: false, allowIndexing: false }
     await repository.insert(share)
     expect(await repository.findByToken('t1')).toEqual(share)
 
@@ -150,7 +150,7 @@ describe.skipIf(!testPostgresUrl)('postgres repository contracts', () => {
     expect((await repository.revoke('t1', 9))?.revokedAt).toBe(5)
 
     // Expiry excludes a share from the active lookup.
-    await repository.insert({ token: 't2', path: 'docs/a', createdBy: 'u1', expiresAt: 100, revokedAt: null, createdAt: 2 })
+    await repository.insert({ token: 't2', path: 'docs/a', createdBy: 'u1', expiresAt: 100, revokedAt: null, createdAt: 2, includeSubpages: false, allowIndexing: false })
     expect((await repository.findActiveForPath('docs/a', 50))?.token).toBe('t2')
     expect(await repository.findActiveForPath('docs/a', 150)).toBeUndefined()
   })

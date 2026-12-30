@@ -11,6 +11,7 @@ import { createPostgresTotpRepository } from './totp.ts'
 import { createPostgresApiKeyRepository } from './api-keys.ts'
 import { createPostgresPersonalApiKeyRepository } from './personal-api-keys.ts'
 import { createPostgresIdempotencyKeyRepository } from './idempotency-keys.ts'
+import { createPostgresPageRestrictionRepository } from './page-restrictions.ts'
 import { createPostgresPageShareRepository } from './page-shares.ts'
 import { createPostgresAnalyticsRepository } from './analytics.ts'
 import { createPostgresLinkPreviewRepository } from './link-previews.ts'
@@ -45,6 +46,7 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   personalApiKeys: createPostgresPersonalApiKeyRepository(db),
   idempotencyKeys: createPostgresIdempotencyKeyRepository(db),
   pageShares: createPostgresPageShareRepository(db),
+  pageRestrictions: createPostgresPageRestrictionRepository(db),
   analytics: createPostgresAnalyticsRepository(db),
   linkPreviews: createPostgresLinkPreviewRepository(db),
   notifications: createPostgresNotificationRepository(db),

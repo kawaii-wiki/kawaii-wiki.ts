@@ -351,6 +351,20 @@ export const en = [
   'Enter the key of at least one space',
   'The address of Jira must start with http:// or https://',
 
+  'A path is required',
+  'A personal space has no restrictions',
+  'A restricted page cannot have a public link',
+  'A restriction can name 100 people and groups at most',
+  'A restriction needs at least one person or group',
+  'Everyone can have the editor role at most',
+  'Only people who manage the space can restrict all of it',
+  'This would restrict pages that are already there. Choose another path.',
+  'Public links are turned off on this site',
+  'This change takes away some of your own access; confirm it to go on',
+  'Unknown person or group',
+  'Unknown restriction scope',
+  'You do not have permission to change who can open this page',
+
   'Request body could not be read',
 ] as const
 

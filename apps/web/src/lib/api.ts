@@ -49,8 +49,16 @@ import type {
   MigrationJobView,
   MigrationLogView,
   AbandonedSpace,
+  AccessCheck,
+  ActivePageShareView,
   CopyPreview,
   MovePreview,
+  PageShareView,
+  RestrictionImpact,
+  RestrictionSubjectView,
+  RestrictionView,
+  ShareBlock,
+  SharedTreeEntry,
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
@@ -99,6 +107,9 @@ export type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
+} from '@kawaii-wiki/server/contracts'
+export type {
+  AccessCheck, ActivePageShareView, PageShareView, RestrictionImpact, RestrictionSubjectView, RestrictionView, ShareBlock, SharedTreeEntry,
 } from '@kawaii-wiki/server/contracts'
 export type {
   BuiltInNavItem,
@@ -248,10 +259,16 @@ type SiteImport = Parameters<ReturnType<typeof client>['api']['import']['site'][
 type SiteManifestSpace = NonNullable<SiteImport['spaces']>[number]
 /** Missing in backups of older versions. */
 type SiteManifestBase = NonNullable<SiteImport['bases']>[number]
+type SiteManifestRestriction = NonNullable<SiteImport['restrictions']>[number]
 export interface ImportResult {
   path: string
   ok: boolean
   error?: string
+}
+export interface BackupImportResult {
+  results: ImportResult[]
+  bases: BaseImportResult[]
+  restrictions?: { restored: number; skippedMembers: string[] }
 }
 export interface BaseImportResult {
   name: string
@@ -384,6 +401,8 @@ export interface PageSummary {
   spaceKey: string
   locale: string
   updatedAt: number
+  /** A restriction holds on the page. */
+  restricted?: boolean
 }
 export interface PageTemplateMetadata {
   title?: string
@@ -723,17 +742,28 @@ export interface MentionSuggestions {
   users: MentionedUser[]
   pages: Array<{ path: string; title: string }>
 }
-export interface PageShareView {
-  token: string
-  path: string
-  createdBy: string
-  expiresAt: number | null
-  revokedAt: number | null
-  createdAt: number
-}
 export interface SharedPage {
   share: PageShareView
   page: Page
+  /** The page that the link is for. */
+  root: Pick<Page, 'path' | 'title' | 'icon'> & { id: string }
+  /** The pages below it that the link opens. */
+  pages: SharedTreeEntry[]
+}
+export interface CurrentPageShare {
+  share: ActivePageShareView | null
+  /** The pages above whose link opens this one too. */
+  openedBy: Array<{ path: string; title: string }>
+  blockedBy: ShareBlock | null
+}
+export interface PageShareOptions {
+  expiresAt?: number | null
+  includeSubpages?: boolean
+  allowIndexing?: boolean
+}
+export interface RestrictionInput {
+  scope: 'page' | 'subtree'
+  members: Array<{ subjectType: 'user' | 'group' | 'everyone'; subjectId: string | null; role: 'viewer' | 'editor' | 'full' }>
 }
 export interface AdminUserView {
   id: string
@@ -1174,15 +1204,40 @@ export const Api = {
       .then((result): PageLookup => ({ ...result, page: pageOf(result.page) })),
   getPage: (path: string) =>
     Api.getPageResult(path).then((d) => d.page),
-  sharedPage: (token: string) =>
-    call<Omit<SharedPage, 'page'> & { page: RawPage }>(client().api.shared({ token }).get())
-      .then((result) => ({ ...result, page: pageOf(result.page) })),
+  /** `pageId` names a page below the shared one. */
+  sharedPage: (token: string, pageId?: string) =>
+    call<Omit<SharedPage, 'page'> & { page: RawPage }>(
+      pageId ? client().api.shared({ token }).pages({ id: pageId }).get() : client().api.shared({ token }).get(),
+    ).then((result) => ({ ...result, page: pageOf(result.page) })),
+  /** Where a file of a shared page is read through its link. Other addresses stay as they are. */
+  sharedAssetUrl: (token: string, url: string): string =>
+    url.startsWith('/assets/') ? new URL(`/api/shared/${encodeURIComponent(token)}${url}`, API_BASE_URL).href : url,
   currentPageShare: (path: string) =>
-    call<{ share: PageShareView | null }>(client().api.page.share.get({ query: { path } })).then((d) => d.share),
-  createPageShare: (path: string, expiresAt?: number | null) =>
-    call<{ share: PageShareView }>(client().api.page.share.post({ path, expiresAt })).then((d) => d.share),
+    call<CurrentPageShare>(client().api.page.share.get({ query: { path } })),
+  createPageShare: (path: string, options: PageShareOptions = {}) =>
+    call<{ share: PageShareView }>(client().api.page.share.post({ path, ...options })).then((d) => d.share),
+  updatePageShare: (token: string, options: PageShareOptions) =>
+    call<{ share: PageShareView }>(client().api.page.share({ token }).patch(options)).then((d) => d.share),
+  rotatePageShare: (token: string) =>
+    call<{ share: PageShareView }>(client().api.page.share({ token }).rotate.post()).then((d) => d.share),
   revokePageShare: (token: string) =>
     call<{ share: PageShareView }>(client().api.page.share({ token }).delete()).then((d) => d.share),
+  pageAccess: (path: string) =>
+    call<{ access: RestrictionView }>(client().api.page.access.get({ query: { path } })).then((d) => d.access),
+  /** Without an input the question is what taking the restriction away would do. */
+  previewPageAccess: (path: string, input: RestrictionInput | null) =>
+    call<{ impact: RestrictionImpact }>(client().api.page.access.preview.post({ path, ...input })).then((d) => d.impact),
+  restrictPage: (path: string, input: RestrictionInput, confirm: boolean) =>
+    call<{ access: RestrictionView }>(client().api.page.access.put({ path, ...input, confirm })).then((d) => d.access),
+  unrestrictPage: (path: string, confirm: boolean) =>
+    call<{ access: RestrictionView }>(client().api.page.access.delete(null, {
+      query: { path, ...(confirm ? { confirm: 'true' } : {}) },
+    })).then((d) => d.access),
+  pageAccessCandidates: (path: string) =>
+    call<{ subjects: RestrictionSubjectView[] }>(client().api.page.access.candidates.get({ query: { path } })).then((d) => d.subjects),
+  /** `userId` null asks about visitors who are not signed in. */
+  explainPageAccess: (path: string, userId: string | null) =>
+    call<{ check: AccessCheck }>(client().api.page.access.explain.get({ query: { path, ...(userId ? { userId } : {}) } })).then((d) => d.check),
   createPage: (body: {
     path: string
     title: string
@@ -1270,10 +1325,12 @@ export const Api = {
       query: { subjectType, ...(subjectId ? { subjectId } : {}) },
     })).then((d) => d.members),
   exportSpace: (key: string, format: 'json' | 'zip') => download(`/api/spaces/${encodeURIComponent(key)}/export?format=${format}`),
-  importSpace: (key: string, manifest: { pages: SiteManifestPage[]; bases?: SiteManifestBase[] }, conflictPolicy: 'upsert' | 'skip') =>
-    call<{ results: ImportResult[]; bases: BaseImportResult[] }>(client().api.spaces({ key }).import.post({
+  importSpace: (key: string, manifest: { pages: SiteManifestPage[]; bases?: SiteManifestBase[]; restrictions?: SiteManifestRestriction[] }, conflictPolicy: 'upsert' | 'skip') =>
+    call<BackupImportResult>(client().api.spaces({ key }).import.post({
       pages: manifest.pages,
       ...(manifest.bases ? { bases: manifest.bases } : {}),
+      // Without them the restored pages would be open to everybody who can open their space.
+      ...(manifest.restrictions ? { restrictions: manifest.restrictions } : {}),
       conflictPolicy,
     })),
   abandonedSpaces: () =>
@@ -1376,11 +1433,12 @@ export const Api = {
   }>(client().api.export.site.get({ query: { format: 'json', ...(withPersonalSpaces ? { personalSpaces: 'include' as const } : {}) } })),
   exportSiteZip: (withPersonalSpaces = false) =>
     download(`/api/export/site?format=zip${withPersonalSpaces ? '&personalSpaces=include' : ''}`),
-  importSite: (manifest: { pages: SiteManifestPage[]; spaces?: SiteManifestSpace[]; bases?: SiteManifestBase[] }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>
-    call<{ results: ImportResult[]; bases: BaseImportResult[] }>(client().api.import.site.post({
+  importSite: (manifest: { pages: SiteManifestPage[]; spaces?: SiteManifestSpace[]; bases?: SiteManifestBase[]; restrictions?: SiteManifestRestriction[] }, conflictPolicy: 'upsert' | 'skip' = 'upsert') =>
+    call<BackupImportResult>(client().api.import.site.post({
       pages: manifest.pages,
       ...(manifest.spaces ? { spaces: manifest.spaces } : {}),
       ...(manifest.bases ? { bases: manifest.bases } : {}),
+      ...(manifest.restrictions ? { restrictions: manifest.restrictions } : {}),
       conflictPolicy,
     })),
   importBulk: (files: File[]) =>

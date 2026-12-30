@@ -3,7 +3,7 @@
  * notifications, webhooks, the git mirror and open editing sessions. The REST
  * routes and the MCP tools both change pages through here.
  */
-import type { AppError, PageInput, Principal, Result } from '@kawaii-wiki/core'
+import type { AppError, PageInput, Principal, RestrictionMap, Result } from '@kawaii-wiki/core'
 import { isPersonalPath, normalizePath, ok, spaceKeyOf } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
@@ -53,11 +53,26 @@ export const createPageCommands = (
   { services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation }: PageCommandsContext,
   auditData: Record<string, unknown> = {},
 ): PageCommands => {
-  const announceMove = (page: Page, from: string, principal: Principal | null, previous: Page | null): Promise<{ page: Page }> =>
+  const restrictionsNow = async (): Promise<RestrictionMap | undefined> => (await services.authz.policy()).restrictions
+
+  /** A restriction that came to a new path holds for what is open there, too: live updates and editing sessions. */
+  const reachOpenSessions = async (root: string): Promise<void> => {
+    const restricted = [...(await restrictionsNow())?.keys() ?? []]
+    if (restricted.some((path) => path === root || path.startsWith(`${root}/`))) await services.authz.accessChanged()
+  }
+
+  const announceMove = (
+    page: Page,
+    from: string,
+    principal: Principal | null,
+    previous: Page | null,
+    held: RestrictionMap | undefined,
+  ): Promise<{ page: Page }> =>
     runPageWrite(pageWriteEffects, {
       action: 'moved',
       page,
       from,
+      held,
       principal,
       auditAction: 'page.move',
       auditData: { ...auditData, from },
@@ -121,30 +136,39 @@ export const createPageCommands = (
     async move(oldPath, newPath, principal) {
       const from = normalizePath(oldPath)
       const previous = valueIfOk(await services.pages.getByPath(from))
+      const held = await restrictionsNow()
       const page = await services.pages.move(oldPath, newPath, principal)
       if (!page.ok) return page
-      return ok(await announceMove(page.value, from, principal, previous))
+      const announced = await announceMove(page.value, from, principal, previous, held)
+      await reachOpenSessions(page.value.path)
+      return ok(announced)
     },
 
     async moveTree(oldPath, newPath, principal) {
+      const held = await restrictionsNow()
       const moved = await services.pages.moveTree(oldPath, newPath, principal)
       if (!moved.ok) return moved
       for (const { page, from } of moved.value) {
-        await announceMove(page, from, principal, { ...page, path: from, spaceKey: spaceKeyOf(from) })
+        await announceMove(page, from, principal, { ...page, path: from, spaceKey: spaceKeyOf(from) }, held)
       }
+      await reachOpenSessions(normalizePath(newPath))
       const root = moved.value.find(({ from }) => from === normalizePath(oldPath))
       return ok({ ...(root ? { page: root.page } : {}), pages: moved.value.map(({ page }) => page) })
     },
 
     async copy(fromPath, newPath, principal, keepStatus) {
       const page = await services.pages.copy(fromPath, newPath, principal, keepStatus)
-      return page.ok ? ok(await announceCopy(page.value, fromPath, principal)) : page
+      if (!page.ok) return page
+      const announced = await announceCopy(page.value, fromPath, principal)
+      await reachOpenSessions(page.value.path)
+      return ok(announced)
     },
 
     async copyTree(fromPath, newPath, principal, keepStatus) {
       const copies = await services.pages.copyTree(fromPath, newPath, principal, keepStatus)
       if (!copies.ok) return copies
       for (const page of copies.value) await announceCopy(page, fromPath, principal)
+      await reachOpenSessions(normalizePath(newPath))
       const root = copies.value.find(({ path }) => path === normalizePath(newPath))
       return ok({ ...(root ? { page: root } : {}), pages: copies.value })
     },

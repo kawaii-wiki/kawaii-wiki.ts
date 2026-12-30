@@ -151,6 +151,7 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   await pages.move({
     pages: [{ pageId: 'late', oldPath: 'fish/late', newPath: late.path, spaceKey: 'pond', updatedAt: 9, revision: { ...revisionOf(late), id: 'revision-moved', action: 'moved' } }],
     rewrittenPages: [], leaveRedirects: false, endedRows: ['late'],
+    root: { from: 'fish/late', to: late.path },
   })
   expect(await bases.findRows(['late'])).toEqual([])
   expect(await bases.cellsOfRows(['late'])).toEqual([])
