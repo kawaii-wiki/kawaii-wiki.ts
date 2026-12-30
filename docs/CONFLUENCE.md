@@ -35,7 +35,8 @@ backups there. This wiki does not read CSV backups.
   restricted, and so does a page whose parent the source does not give. A list of
   pages that a macro made leaves out what fewer people may see than the page it
   stands on. An HTML export says nothing about restrictions: it holds what the
-  person who made it could see.
+  person who made it could see. A page that is included gets no
+  [restriction](PAGE_ACCESS.md) here; restrict it where it needs one.
 - New pages are drafts unless you choose another status. Until a page is
   published, its pictures do not load in the browser.
 
