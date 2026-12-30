@@ -43,6 +43,7 @@ import type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  MigrationGroupList,
   MigrationIdentityList,
   MigrationImportedView,
   MigrationItemView,
@@ -99,6 +100,7 @@ export type {
   MigrationAdapterView,
   MigrationCapability,
   MigrationField,
+  MigrationGroupList,
   MigrationIdentityList,
   MigrationImportedView,
   MigrationItemView,
@@ -168,7 +170,7 @@ export const forgetToken = (refused: string): void => {
 export interface MigrationJobInput {
   adapter: string
   name?: string
-  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status']; restrictedSpace?: string }
+  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean }
   /** Id of the earlier import that the source is a newer version of. */
   continues?: string
   options?: Record<string, string | boolean>
@@ -1810,6 +1812,10 @@ export const Api = {
     call<MigrationIdentityList>(client().api.admin['migration-identities'].get({ query })),
   adminMapMigrationIdentity: (id: string, userId: string | null) =>
     call<{ id: string; userId: string | null }>(client().api.admin['migration-identities']({ id }).put({ userId })),
+  adminMigrationGroups: (query: { limit?: number; offset?: number } = {}) =>
+    call<MigrationGroupList>(client().api.admin['migration-groups'].get({ query })),
+  adminMapMigrationGroup: (id: string, groupKey: string | null) =>
+    call<{ id: string; groupKey: string | null }>(client().api.admin['migration-groups']({ id }).put({ groupKey })),
   adminMigrationSources: () =>
     call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
   adminMigrations: (query: { limit?: number; offset?: number } = {}) =>

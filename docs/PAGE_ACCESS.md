@@ -123,7 +123,9 @@ not later, when the page moves or is deleted for good.
   the pages arrive. Accounts and groups that do not exist are left out and named
   in the answer; the restriction stays. An import adds restrictions and removes
   none. An [import job](MIGRATION.md) does not restrict anything, and says so for
-  pages that were restricted in the wiki they come from.
+  pages that were restricted in the wiki they come from. The exception is a
+  Confluence import that was asked to
+  [carry restrictions over](CONFLUENCE.md#carry-restrictions-over).
 
 ## Public links
 

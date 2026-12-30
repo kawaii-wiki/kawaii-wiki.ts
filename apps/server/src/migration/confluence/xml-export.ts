@@ -6,9 +6,10 @@
  * the tools that read its backups use: Hibernate objects, the text of pages in
  * `BodyContent`, files in `attachments/<page>/<file>/<version>`.
  */
+import type { SourcePrincipal } from '../adapter.ts'
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
-import { type Comment, type ContentNode, type ContentType, lookup, type Restriction, type Space } from './model.ts'
+import { type Comment, type ContentNode, type ContentType, lookup, type OwnRestriction, type Restriction, type Space } from './model.ts'
 import { type ExportObject, readObjects } from './xml-objects.ts'
 
 const DESCRIPTOR = 'exportDescriptor.properties'
@@ -56,6 +57,8 @@ export interface ExportPage {
   /** Earlier versions that the export holds, oldest first. */
   readonly history: readonly ExportVersion[]
   readonly restriction?: Restriction
+  /** Its own restrictions by account and group; null when the export does not hold what the page names. */
+  readonly access?: OwnRestriction | null
   readonly labels: readonly string[]
   readonly comments: readonly ExportComment[]
   readonly attachments: readonly ExportAttachment[]
@@ -67,6 +70,8 @@ export interface ExportReaders {
   readonly groups: readonly string[]
   readonly users: number
   readonly anonymous: boolean
+  /** The same by account and group. Empty when anybody may view it. */
+  readonly principals: readonly SourcePrincipal[]
 }
 
 export interface ExportIndex {
@@ -147,8 +152,8 @@ interface Collected {
   readonly labellings: Array<readonly [contentId: string, labelId: string]>
   readonly restricted: Set<string>
   readonly restrictionSets: Set<string>
-  /** Page of each set of view restrictions, and the permissions in it. */
-  readonly setOwners: Map<string, string>
+  /** Each set of restrictions with what it restricts and its page, and the permissions in it. */
+  readonly sets: Map<string, { readonly kind: string; readonly owner?: string }>
   readonly setEntries: Map<string, readonly string[]>
   readonly permissions: Map<string, { readonly user?: string; readonly group?: string; readonly set?: string }>
   readonly spaceReaders: Array<{ readonly spaceId: string; readonly user?: string; readonly group?: string }>
@@ -238,14 +243,13 @@ const collect = (into: Collected, object: ExportObject): void => {
       break
     }
     case 'ContentPermissionSet': {
-      if (valueOf(object, 'type') !== 'View') break
-      into.restrictionSets.add(id)
+      const kind = valueOf(object, 'type') ?? ''
       const owner = idOf(object, 'owningContent')
-      if (owner) {
-        into.restricted.add(owner)
-        into.setOwners.set(id, owner)
-      }
+      into.sets.set(id, { kind, ...(owner ? { owner } : {}) })
       into.setEntries.set(id, object.collections.get('contentPermissions') ?? [])
+      if (kind !== 'View') break
+      into.restrictionSets.add(id)
+      if (owner) into.restricted.add(owner)
       break
     }
     case 'ContentPermission':
@@ -275,7 +279,7 @@ const collect = (into: Collected, object: ExportObject): void => {
 export const readExportIndex = async (archive: MigrationArchive, signal: AbortSignal, maxItems: number): Promise<ExportIndex> => {
   const into: Collected = {
     spaces: [], pages: [], comments: [], attachments: [], bodyPages: new Map(), bodyTypes: new Map(), properties: new Map(),
-    labels: new Map(), labellings: [], restricted: new Set(), restrictionSets: new Set(), setOwners: new Map(),
+    labels: new Map(), labellings: [], restricted: new Set(), restrictionSets: new Set(), sets: new Map(),
     setEntries: new Map(), permissions: new Map(), spaceReaders: [], users: new Map(), displayNames: new Map(),
     inactive: new Set(), versions: new Map(), history: new Map(), bodyOwners: new Map(), appObjects: 0, templates: 0, drafts: 0,
   }
@@ -357,26 +361,58 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     // Exports of Cloud name people by their mail address, which does not belong into pages.
     return into.displayNames.get(name.toLowerCase()) ?? (name && name !== key && !name.includes('@') ? name : undefined)
   }
-  const restrictionOf = new Map<string, { users: Set<string>; groups: Set<string> }>()
+  const personOf = (key: string): SourcePrincipal => {
+    const name = nameOf(key)
+    const deactivated = into.inactive.has((into.users.get(key) ?? '').toLowerCase())
+    return { kind: 'user', key, ...(name ? { name } : {}), ...(deactivated ? { deactivated } : {}) }
+  }
+  const groupOf = (name: string): SourcePrincipal => ({ kind: 'group', key: name, name })
+  const keyOf = ({ kind, key }: SourcePrincipal): string => `${kind}:${key}`
+  /** Whom each set names. */
+  const named = new Map<string, Map<string, SourcePrincipal>>()
   const allow = (setId: string, permissionId: string): void => {
-    const page = into.setOwners.get(setId)
     const permission = into.permissions.get(permissionId)
-    if (!page || !permission) return
-    const known = restrictionOf.get(page) ?? { users: new Set(), groups: new Set() }
-    if (permission.user) known.users.add(nameOf(permission.user) ?? permission.user)
-    if (permission.group) known.groups.add(permission.group)
-    restrictionOf.set(page, known)
+    if (!permission || !into.sets.has(setId)) return
+    const known = named.get(setId) ?? new Map<string, SourcePrincipal>()
+    for (const principal of [
+      ...(permission.user ? [personOf(permission.user)] : []), ...(permission.group ? [groupOf(permission.group)] : []),
+    ]) known.set(keyOf(principal), principal)
+    named.set(setId, known)
   }
   for (const [setId, entries] of into.setEntries) for (const entry of entries) allow(setId, entry)
   for (const [id, { set }] of into.permissions) if (set) allow(set, id)
+  const setsOfPage = new Map<string, string[]>()
+  for (const [setId, { owner }] of into.sets) {
+    if (owner) setsOfPage.set(owner, [...setsOfPage.get(owner) ?? [], setId])
+  }
+
+  /** What one page says of one of its restrictions; undefined when it has none of that kind. */
+  const namedIn = (setIds: readonly string[], kind: 'View' | 'Edit'): SourcePrincipal[] | undefined => {
+    const lists = setIds.filter((id) => into.sets.get(id)!.kind === kind).map((id) => named.get(id) ?? new Map<string, SourcePrincipal>())
+    const [first, ...others] = lists
+    // Should there be more than one, only those whom all of them name get in.
+    return first && [...first].filter(([key]) => others.every((other) => other.has(key))).map(([, principal]) => principal)
+  }
+  const accessOf = (id: string, object: ExportObject): OwnRestriction | null | undefined => {
+    const setIds = [...new Set([...object.collections.get('contentPermissionSets') ?? [], ...setsOfPage.get(id) ?? []])]
+    // A restriction that the page names and the export does not hold cannot be known.
+    if (setIds.some((set) => !into.sets.has(set))) return null
+    const view = namedIn(setIds, 'View')
+    const edit = namedIn(setIds, 'Edit')
+    return view || edit ? { ...(view ? { view } : {}), ...(edit ? { edit } : {}) } : undefined
+  }
 
   const readers = into.spaces.map((space, index): ExportReaders => {
     const found = into.spaceReaders.filter(({ spaceId }) => spaceId === space.id)
+    const groups = [...new Set(found.flatMap(({ group }) => group ?? []))].sort()
+    const users = [...new Set(found.flatMap(({ user }) => user ?? []))]
+    const anonymous = found.some(({ user, group }) => !user && !group)
     return {
       spaceKey: spaces[index]!.key,
-      groups: [...new Set(found.flatMap(({ group }) => group ?? []))].sort(),
-      users: new Set(found.flatMap(({ user }) => user ?? [])).size,
-      anonymous: found.some(({ user, group }) => !user && !group),
+      groups,
+      users: users.length,
+      anonymous,
+      principals: anonymous ? [] : [...users.map(personOf), ...groups.map(groupOf)],
     }
   }).filter(({ groups, users, anonymous }) => groups.length > 0 || users > 0 || anonymous)
 
@@ -392,7 +428,12 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     }
     const spaceId = idOf(object, 'space')
     const createdAt = valueOf(object, 'creationDate')
-    const setRestricted = (object.collections.get('contentPermissionSets') ?? []).some((set) => into.restrictionSets.has(set))
+    const setRestricted = (object.collections.get('contentPermissionSets') ?? [])
+      .some((set) => into.restrictionSets.has(set) || !into.sets.has(set))
+    const access = accessOf(id, object)
+    const viewers = access?.view ?? []
+    const namesOf = (kind: SourcePrincipal['kind']): string[] =>
+      viewers.flatMap((each) => (each.kind === kind ? each.name ?? each.key : [])).sort()
     pages.set(id, {
       node: {
         id,
@@ -415,9 +456,8 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
       history: (into.history.get(id) ?? [])
         .map(({ id: earlier, bodyId, ...version }) => ({ ...version, bodyId: bodyId ?? into.bodyOwners.get(earlier) }))
         .sort((a, b) => a.version - b.version),
-      ...(restrictionOf.has(id)
-        ? { restriction: { users: [...restrictionOf.get(id)!.users].sort(), groups: [...restrictionOf.get(id)!.groups].sort() } }
-        : {}),
+      ...(viewers.length ? { restriction: { users: namesOf('user'), groups: namesOf('group') } } : {}),
+      ...(access === undefined ? {} : { access }),
       labels: labels.get(id) ?? [],
       comments: comments.get(id) ?? [],
       attachments: attachments.get(id) ?? [],

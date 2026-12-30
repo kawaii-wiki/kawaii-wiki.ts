@@ -13,6 +13,7 @@ import type { PageRecord, PageRevisionRecord } from '../repositories/pages.ts'
 import type { CommentState } from '../services/comments.ts'
 import type { TransferredComment } from '../services/comment-transfer.ts'
 import type { ImportedAuthorship } from '../services/pages.ts'
+import { isCovered } from './access.ts'
 import type { SourceComment, SourcePerson, SourceRevision } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 import type { ItemDeps } from './items.ts'
@@ -80,7 +81,8 @@ const placed = (anchor: CommentAnchor, marked: boolean, blocks: readonly Content
 }
 
 export const createImportedWork = (
-  run: JobRun, { content, files, target }: Pick<ItemDeps, 'content' | 'files' | 'target'>, planner: Pick<Planner, 'resolve'>,
+  run: JobRun, { content, files, target }: Pick<ItemDeps, 'content' | 'files' | 'target'>,
+  planner: Pick<Planner, 'resolve' | 'accessOf' | 'mapsRestrictions'>,
 ): ImportedWork => {
   const source = run.job.source ?? ''
   const { restrictedSpace } = parseJson<JobOptions>(run.job.options).target
@@ -246,8 +248,13 @@ export const createImportedWork = (
       const staged = parseJson<StagedPage>(item.data)
       // Only an administrator puts what some people may see where others can read it, and then it is written.
       // Asked again here: the space may have been opened, or the page moved, since its text was written.
-      if (staged.restricted && !await target.isPrivatePlace(page.path)
-        && (!written || boundToSpace(restrictedSpace, staged.restricted, staged, page.path))) return
+      if (staged.restricted && !await target.isPrivatePlace(page.path)) {
+        if (planner.mapsRestrictions && !staged.includedByAdmin) {
+          // The restriction of the source has to hold here, or nothing is added.
+          const access = await planner.accessOf({ ...item, targetPath: page.path })
+          if (access.kind !== 'restrict' || !isCovered(await target.restrictionsHolding(page.path), access.views)) return
+        } else if (!written || boundToSpace(restrictedSpace, staged.restricted, staged, page.path)) return
+      }
       if (written) await addAuthors(item, staged, page)
       await addHistory(item, staged, page)
       await addComments(staged, page, principal)

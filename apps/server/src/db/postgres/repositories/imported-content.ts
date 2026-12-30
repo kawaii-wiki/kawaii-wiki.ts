@@ -1,6 +1,6 @@
-import { and, asc, count, eq, inArray, isNull, ne, type Column, type SQL } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, ne, sql, type Column, type SQL } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { contentAttributions, externalIdentities, pageComments, pageRevisions, pages, users } from '../schema.ts'
+import { contentAttributions, externalGroups, externalIdentities, groups, pageComments, pageRevisions, pages, users } from '../schema.ts'
 import type { AttributionKind, ImportedContentRepository } from '../../../repositories/imported-content.ts'
 import { deleteRevision } from './revisions.ts'
 
@@ -67,6 +67,40 @@ export const createPostgresImportedContentRepository = (db: PostgresDb): Importe
           .set({ userId, mappedBy: userId === null ? null : mappedBy, mappedAt: userId === null ? null : now })
           .where(eq(externalIdentities.id, id))
       })
+    },
+
+    async saveGroups(found) {
+      if (!found.length) return
+      await db.transaction(async (tx) => {
+        for (const group of found) {
+          await tx.insert(externalGroups).values(group).onConflictDoUpdate({
+            target: externalGroups.id,
+            // A later read may not know the name; then the known one stays.
+            set: { name: group.name || sql`${externalGroups.name}` },
+          })
+        }
+      })
+    },
+    async findGroups(ids) {
+      return ids.length ? db.select().from(externalGroups).where(inArray(externalGroups.id, [...ids])) : []
+    },
+    async listGroups(limit, offset) {
+      const found = await db.select().from(externalGroups)
+        .orderBy(asc(externalGroups.name), asc(externalGroups.id)).limit(limit).offset(offset)
+      const keys = found.flatMap(({ groupKey }) => groupKey ?? [])
+      const names = new Map(keys.length
+        ? (await db.select({ key: groups.key, name: groups.name }).from(groups).where(inArray(groups.key, keys))).map(({ key, name }) => [key, name])
+        : [])
+      return found.map((group) => ({ ...group, groupName: group.groupKey ? names.get(group.groupKey) ?? null : null }))
+    },
+    async countGroups() {
+      const [row] = await db.select({ total: count() }).from(externalGroups)
+      return row?.total ?? 0
+    },
+    async mapGroup(id, groupKey, mappedBy, now) {
+      await db.update(externalGroups)
+        .set({ groupKey, mappedBy: groupKey === null ? null : mappedBy, mappedAt: groupKey === null ? null : now })
+        .where(eq(externalGroups.id, id))
     },
 
     async listByPage(pageId) {

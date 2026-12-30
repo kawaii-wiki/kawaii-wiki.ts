@@ -7,6 +7,7 @@ import { useAsyncData } from '@/composables/useAsyncData'
 import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from './AdminAsyncState.vue'
 import MigrationForm from './migrations/MigrationForm.vue'
+import MigrationGroups from './migrations/MigrationGroups.vue'
 import MigrationIdentities from './migrations/MigrationIdentities.vue'
 import MigrationJob from './migrations/MigrationJob.vue'
 
@@ -89,5 +90,6 @@ onActivated(() => {
       <button class="btn-ghost" type="button" :disabled="loading || offset + result.jobs.length >= result.total" @click="show(offset + LIMIT)">{{ t('next') }}</button>
     </div>
     <MigrationIdentities />
+    <MigrationGroups />
   </section>
 </template>

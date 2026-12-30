@@ -23,6 +23,21 @@ Versioning; API compatibility details are in `docs/API.md`.
 - API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`, `synced` on
   the Markdown export of a page, and `syncedBlocks` in the MCP tool `get_page`.
 
+## [1.13.0] - 2026-12-30
+
+### Added
+
+- A Confluence import can carry page restrictions over, when the job asks for it.
+  Who may view or edit a page in the source becomes a page restriction here that
+  names the accounts and groups that an administrator has connected. It is set
+  before the page is written, only tightens on later imports, and a rollback
+  takes it back unless it was changed or still protects something.
+- Groups that the permissions of a source name are listed under Import jobs,
+  where an administrator can connect each one to a group. Nothing is matched by
+  name.
+- API: `target.mapRestrictions` for import jobs and
+  `/api/admin/migration-groups`.
+
 ## [1.12.0] - 2026-12-30
 
 ### Added

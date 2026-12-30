@@ -5,12 +5,17 @@
  * https://developer.atlassian.com/cloud/confluence/rest/v2/intro/
  */
 import { err, ok, validationError } from '@kawaii-wiki/core'
-import type { ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory, MigrationItem } from '../adapter.ts'
+import type {
+  ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory, MigrationItem, SourcePrincipal,
+} from '../adapter.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
-import { contentItems, isUnsupported, namedAttachments, textSize, unsupportedItem, type EmitSettings } from '../confluence/emit.ts'
+import {
+  contentItems, isUnsupported, namedAttachments, textSize, unsupportedItem, type EmitSettings,
+} from '../confluence/emit.ts'
 import {
   lookup, MAX_COMMENTS, PAGE_TYPES,
-  type Attachment, type Comment, type ContentNode, type ContentType, type PageData, type PageVersion, type Restriction, type Space,
+  type Attachment, type Comment, type ContentNode, type ContentType, type OwnRestriction, type PageData, type PageVersion,
+  type Restriction, type Space,
 } from '../confluence/model.ts'
 import {
   after, allResults, createRestClient, cursorPages, decodeCursor, encodeCursor, jsonOf, listOf, numberOr, parseSiteUrl,
@@ -67,6 +72,10 @@ interface Site {
   readonly unknownRestrictions: number
   /** Nodes that have view restrictions of their own. */
   readonly viewRestricted: ReadonlySet<string>
+  /** Nodes whose editing is restricted. A view restriction can stand beside it. */
+  readonly editRestricted: ReadonlySet<string>
+  /** Nodes whose restriction state could not be read. */
+  readonly unread: ReadonlySet<string>
 }
 
 const TYPES: Readonly<Record<string, ContentType>> = {
@@ -154,25 +163,32 @@ const deciding = (nodes: ReadonlyMap<string, ContentNode>): ReadonlySet<string> 
  * what it inherits, so each of them is asked, folders and whiteboards too: their
  * titles stand in lists of pages. What cannot be asked counts as restricted.
  * Returns how many of the nodes that decide about a page could not be asked, and
- * which nodes have view restrictions.
+ * which nodes have which restrictions.
  */
-const markRestricted = async (
-  client: RestClient, context: Context, nodes: Map<string, ContentNode>,
-): Promise<{ unknown: number; viewRestricted: ReadonlySet<string> }> => {
+const markRestricted = async (client: RestClient, context: Context, nodes: Map<string, ContentNode>) => {
   const needed = deciding(nodes)
   const viewRestricted = new Set<string>()
+  const editRestricted = new Set<string>()
+  const unread = new Set<string>()
   let unknown = 0
   for (const node of nodes.values()) {
     context.signal.throwIfAborted()
     const list = STATE_LISTS[node.type]
     const answer = list ? await client.get(`${API}/${list}/${encodeURIComponent(node.id)}/restriction-state`, {}, [403, 404]) : null
     const state = textOr(answer?.state)
-    if (state === 'OPEN' || state === 'EDIT_RESTRICTED') continue
+    if (state === 'OPEN') continue
+    if (state === 'EDIT_RESTRICTED') {
+      editRestricted.add(node.id)
+      continue
+    }
     if (state === 'VIEW_RESTRICTED') viewRestricted.add(node.id)
-    else if (needed.has(node.id)) unknown += 1
+    else {
+      unread.add(node.id)
+      if (needed.has(node.id)) unknown += 1
+    }
     nodes.set(node.id, { ...node, restricted: true })
   }
-  return { unknown, viewRestricted }
+  return { unknown, viewRestricted, editRestricted, unread }
 }
 
 const listPath = (space: SiteSpace, list: 'pages' | 'blogposts'): string => `${API}/spaces/${encodeURIComponent(space.id)}/${list}`
@@ -210,13 +226,15 @@ const readSite = async (client: RestClient, context: Context): Promise<Site> => 
       }
     }
   }
-  const { unknown, viewRestricted } = await markRestricted(client, context, nodes)
+  const { unknown, viewRestricted, editRestricted, unread } = await markRestricted(client, context, nodes)
   return {
     spaces,
     tree: createContentTree(spaces, [...nodes.values()]),
     missing: options.spaces.filter((key) => !have.has(key.toLowerCase())),
     unknownRestrictions: unknown,
     viewRestricted,
+    editRestricted,
+    unread,
   }
 }
 
@@ -356,17 +374,93 @@ const versionsOf = async (
   return found.sort((a, b) => a.version - b.version)
 }
 
-/** Whom the view restrictions of a page name, for the report: names of people, ids of groups. */
-const principalsOf = async (client: RestClient, node: ContentNode, people: People): Promise<Restriction | undefined> => {
-  const answer = await client.get(`${contentPath(node)}/permissions`, { operation: 'read', limit: NAMES }, [400, 401, 403, 404])
-  const principals = listOf(answer?.results).map((entry) => jsonOf(entry.principal))
-  const ids = (type: string): string[] => principals.flatMap((principal) => (principal.principalType === type ? textOr(principal.principalId) ?? [] : []))
-  const users = ids('user')
-  const groups = ids('group')
-  await people.learn(users)
-  return users.length || groups.length ? { users: users.map((id) => people.nameOf(id) ?? id), groups } : undefined
+/** Names of groups, which the API of restrictions and permissions gives by id only. */
+const createGroups = (client: RestClient) => {
+  const names = new Map<string, string | undefined>()
+  return {
+    async learn(ids: readonly string[]): Promise<void> {
+      for (const id of new Set(ids)) {
+        if (names.has(id)) continue
+        const group = await client.get('/rest/api/group/by-id', { id }, [400, 401, 403, 404])
+        names.set(id, textOr(group?.name))
+      }
+    },
+    nameOf: (id: string) => names.get(id),
+  }
 }
 
+type Groups = ReturnType<typeof createGroups>
+
+/** People and groups by their ids, with the names that can be learned. */
+const principalsNamed = async (
+  found: ReadonlyArray<{ readonly type: unknown; readonly id: unknown }>, people: People, groups: Groups,
+): Promise<SourcePrincipal[]> => {
+  const ids = (type: string): string[] => found.flatMap((entry) => (entry.type === type ? textOr(entry.id) ?? [] : []))
+  const users = ids('user')
+  const teams = ids('group')
+  await people.learn(users)
+  await groups.learn(teams)
+  const named = (kind: SourcePrincipal['kind'], key: string, name: string | undefined): SourcePrincipal =>
+    ({ kind, key, ...(name ? { name } : {}) })
+  return [
+    ...users.map((id) => named('user', id, people.nameOf(id))),
+    ...teams.map((id) => named('group', id, groups.nameOf(id))),
+  ]
+}
+
+/** Whom the restriction of one operation on a node names; null when it cannot be read. */
+const restrictedTo = async (
+  client: RestClient, node: ContentNode, operation: 'read' | 'update', people: People, groups: Groups,
+): Promise<SourcePrincipal[] | null> => {
+  const list = STATE_LISTS[node.type]
+  const answer = list
+    ? await client.get(`${API}/${list}/${encodeURIComponent(node.id)}/permissions`, { operation, limit: NAMES }, [400, 401, 403, 404])
+    : null
+  if (!answer) return null
+  const principals = listOf(answer.results).map((entry) => jsonOf(entry.principal))
+  return principalsNamed(principals.map((principal) => ({ type: principal.principalType, id: principal.principalId })), people, groups)
+}
+
+/** The restrictions of every node that has any, by account and group. */
+const readAccess = async (
+  client: RestClient, context: Context, site: Site, people: People, groups: Groups,
+): Promise<ReadonlyMap<string, OwnRestriction | null>> => {
+  const found = new Map<string, OwnRestriction | null>()
+  for (const node of site.tree.nodes) {
+    const isViewed = site.viewRestricted.has(node.id)
+    if (site.unread.has(node.id)) found.set(node.id, null)
+    if (!isViewed && !site.editRestricted.has(node.id)) continue
+    context.signal.throwIfAborted()
+    const view = isViewed ? await restrictedTo(client, node, 'read', people, groups) : undefined
+    if (view === null) {
+      found.set(node.id, null)
+      continue
+    }
+    const edit = await restrictedTo(client, node, 'update', people, groups)
+    // Where only editing is restricted and it cannot be said for whom, nobody is named.
+    const editors = edit ?? (isViewed ? undefined : [])
+    found.set(node.id, { ...(view ? { view } : {}), ...(editors && (editors.length || !isViewed) ? { edit: editors } : {}) })
+  }
+  return found
+}
+
+/** Who may view each space, by account and group. An account that may not ask leaves a space out. */
+const readPermissions = async (client: RestClient, spaces: readonly SiteSpace[]) => {
+  const found: Array<{ space: SiteSpace; principals: Array<{ type: unknown; id: unknown }> }> = []
+  for (const space of spaces) {
+    const path = `${API}/spaces/${encodeURIComponent(space.id)}/permissions`
+    if (!await client.get(path, { limit: '1' }, [400, 401, 403, 404])) continue
+    const views = (await allResults(client, path, { limit: NAMES })).filter((permission) => {
+      const operation = jsonOf(permission.operation)
+      return operation.key === 'read' && operation.targetType === 'space'
+    })
+    found.push({
+      space,
+      principals: views.map((permission) => jsonOf(permission.principal)).map(({ type, id }) => ({ type, id })),
+    })
+  }
+  return found
+}
 
 const listsOf = (site: Site): Array<{ space: SiteSpace; list: 'pages' | 'blogposts' }> =>
   site.spaces.flatMap((space) => [{ space, list: 'pages' as const }, { space, list: 'blogposts' as const }])
@@ -376,7 +470,23 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   const client = clientFor(context)
   const site = await readSite(client, context)
   const people = createPeople(client)
-  const settings: EmitSettings = { tree: site.tree, limits, base: options.site, jiraUrl: options.jiraUrl, userName: people.nameOf }
+  const groups = createGroups(client)
+  const access = await readAccess(client, context, site, people, groups)
+  const readers = new Map<string, readonly SourcePrincipal[]>()
+  for (const { space, principals } of await readPermissions(client, site.spaces)) {
+    readers.set(space.key, await principalsNamed(principals, people, groups))
+  }
+  const settings: EmitSettings = {
+    tree: site.tree, limits, base: options.site, jiraUrl: options.jiraUrl, userName: people.nameOf,
+    restrictionsOf: (node) => access.get(node.id),
+    spaceReaders: (key) => readers.get(key),
+  }
+  /** Whom the view restrictions of a page name, for the report. */
+  const viewersOf = (id: string): Restriction | undefined => {
+    const view = access.get(id)?.view ?? []
+    const names = (kind: SourcePrincipal['kind']): string[] => view.flatMap((each) => (each.kind === kind ? each.name ?? each.key : []))
+    return view.length ? { users: names('user'), groups: names('group') } : undefined
+  }
   const lists = listsOf(site)
   const start = decodeCursor(cursor)
 
@@ -388,7 +498,7 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     const editorId = textOr(version.authorId)
     const ownerId = textOr(result.ownerId)
     await people.learn([...[authorId, editorId, ownerId].flatMap((id) => id ?? []), ...(value ? mentionedIn(value) : [])])
-    const restriction = site.viewRestricted.has(node.id) ? await principalsOf(client, node, people) : undefined
+    const restriction = viewersOf(node.id)
     const labels = await allResults(client, `${contentPath(node)}/labels`, { limit: NAMES })
     const properties = await allResults(client, `${contentPath(node)}/properties`, { limit: NAMES })
     return {
@@ -454,27 +564,15 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
   yield* inBatches(entries(context, cursor), context.signal)
 }
 
-/** Who may view each space, by ids: the API gives no names here. An account that may not ask leaves a space out. */
-const readersOf = async (client: RestClient, spaces: readonly SiteSpace[]): Promise<SpaceReaders[]> => {
-  const found: SpaceReaders[] = []
-  for (const space of spaces) {
-    const path = `${API}/spaces/${encodeURIComponent(space.id)}/permissions`
-    if (!await client.get(path, { limit: '1' }, [400, 401, 403, 404])) continue
-    const views = (await allResults(client, path, { limit: NAMES })).filter((permission) => {
-      const operation = jsonOf(permission.operation)
-      return operation.key === 'read' && operation.targetType === 'space'
-    })
-    const types = views.map((permission) => jsonOf(permission.principal).type)
-    found.push({
-      spaceKey: space.key,
-      groups: [],
-      unnamedGroups: types.filter((type) => type === 'group' || type === 'role').length,
-      users: types.filter((type) => type === 'user').length,
-      anonymous: false,
-    })
-  }
-  return found
-}
+/** Who may view each space, as the report counts them. */
+const readersOf = async (client: RestClient, spaces: readonly SiteSpace[]): Promise<SpaceReaders[]> =>
+  (await readPermissions(client, spaces)).map(({ space, principals }) => ({
+    spaceKey: space.key,
+    groups: [],
+    unnamedGroups: principals.filter(({ type }) => type === 'group' || type === 'role').length,
+    users: principals.filter(({ type }) => type === 'user').length,
+    anonymous: false,
+  }))
 
 const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { options, limits, signal } = context

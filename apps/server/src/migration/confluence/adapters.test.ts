@@ -243,6 +243,13 @@ describe('the REST sources', () => {
     const unsaid = await checkMigrationAdapter(dataCenter({ answers: { '/rest/api/content/scan': () => ({ results: [silent], _links: {} }) } }))
     expect(pages(unsaid)['page:101']!.restricted).toBe(true)
     expect(unsaid.inventory.findings).toContainEqual(expect.objectContaining({ code: 'restrictions-unknown', count: 1 }))
+    // Also when the page says who may view it itself: what is above may let in fewer, so whom to name is not known.
+    const named = (results: readonly object[]) => ({ restrictions: { user: { results }, group: { results: [] } } })
+    const own = { ...silent, restrictions: { read: named([{ type: 'known', userKey: 'user-2', displayName: 'Ren' }]), update: named([]) } }
+    const unplaced = await checkMigrationAdapter(dataCenter({ answers: { '/rest/api/content/scan': () => ({ results: [own], _links: {} }) } }))
+    expect(pages(unplaced)['page:101']!.restricted).toBe(true)
+    expect(pages(unplaced)['page:101']!.restrictions).toBeUndefined()
+    expect(unplaced.inventory.findings).toContainEqual(expect.objectContaining({ code: 'restrictions-unknown', count: 1 }))
 
     const orphan = zipOf({
       'exportDescriptor.properties': 'source=server\ncreatedByVersionNumber=9.2.4\n',

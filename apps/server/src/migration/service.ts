@@ -13,7 +13,7 @@ import {
   type Result,
 } from '@kawaii-wiki/core'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
-import type { ExternalIdentityListing, ImportedContentRepository } from '../repositories/imported-content.ts'
+import type { ExternalGroupListing, ExternalIdentityListing, ImportedContentRepository } from '../repositories/imported-content.ts'
 import type {
   ContentOriginRepository,
   MigrationItemFilter,
@@ -107,11 +107,20 @@ export interface MigrationService {
   identities(page: { readonly limit: number; readonly offset: number }): Promise<MigrationIdentityList>
   /** Says which account a person is, or takes that back with null. */
   mapIdentity(id: string, userId: string | null, principal: Principal): Answer<{ readonly id: string; readonly userId: string | null }>
+  /** The groups of the sources that the permissions of imports name, and which wiki group each one is. */
+  groups(page: { readonly limit: number; readonly offset: number }): Promise<MigrationGroupList>
+  /** Says which wiki group a group is, or takes that back with null. */
+  mapGroup(id: string, groupKey: string | null, principal: Principal): Answer<{ readonly id: string; readonly groupKey: string | null }>
 }
 
 export interface MigrationIdentityList {
   readonly total: number
   readonly identities: ReadonlyArray<Omit<ExternalIdentityListing, 'mappedBy'>>
+}
+
+export interface MigrationGroupList {
+  readonly total: number
+  readonly groups: ReadonlyArray<Omit<ExternalGroupListing, 'mappedBy'>>
 }
 
 export interface MigrationServiceDeps {
@@ -219,6 +228,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     return ok({
       pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus,
       ...(restrictedSpace ? { restrictedSpace } : {}),
+      ...(input.mapRestrictions ? { mapRestrictions: true } : {}),
     })
   }
 
@@ -261,6 +271,20 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     async identities({ limit, offset }) {
       const [total, identities] = await Promise.all([deps.content.countIdentities(), deps.content.listIdentities(limit, offset)])
       return { total, identities: identities.map(({ mappedBy: _mappedBy, ...identity }) => identity) }
+    },
+
+    async groups({ limit, offset }) {
+      const [total, groups] = await Promise.all([deps.content.countGroups(), deps.content.listGroups(limit, offset)])
+      return { total, groups: groups.map(({ mappedBy: _mappedBy, ...group }) => group) }
+    },
+
+    async mapGroup(id, groupKey, principal) {
+      const [group] = await deps.content.findGroups([id])
+      if (!group) return err(notFound('This group of an import is not known'))
+      if (groupKey !== null && !await deps.target.isGroup(groupKey)) return err(validationError('Unknown group', 'groupKey'))
+      await deps.content.mapGroup(id, groupKey, principal.id, Date.now())
+      audit(deps.logger, 'migration.map_group', { userId: principal.id, sourceGroupId: id, groupKey })
+      return ok({ id, groupKey })
     },
 
     async mapIdentity(id, userId, principal) {
@@ -369,7 +393,9 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     async prepare(id, principal) {
       const job = await allowed(id, 'prepare')
       if (!job.ok) return job
-      const planAgain: StageCheckpoint = { step: 'plan', after: -1 }
+      const { mapRestrictions, restrictedSpace } = parseJson<JobOptions>(job.value.options).target
+      // Whom is connected decides there whether a page needs the space for restricted content.
+      const planAgain: StageCheckpoint = { step: mapRestrictions && restrictedSpace ? 'unplace' : 'plan', after: -1 }
       const checkpoint = job.value.phase === 'stage' ? JSON.stringify(planAgain) : null
       return await start('prepare', job.value, { phase: 'stage', checkpoint }, principal)
     },
@@ -438,11 +464,28 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
         && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
       if (isTaken) return err(conflict('Another page of this import already goes to this path'))
       // The path that an administrator chose is noted: it is the one way out of the space for restricted content.
-      const data = path === undefined || path === item.targetPath ? item.data : JSON.stringify({ ...parseJson<object>(item.data), chosenPath: path })
-      const changed = { ...item, data, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
+      // So is the word to import what is held back for its restriction. The preview sends `included` with every
+      // change, so only turning such an item on says that: not a new path, and not ticking one again that had
+      // its restriction. Taking an item out takes the word back.
+      const isAsked = decision.included === true && !item.included && item.reason === 'restricted'
+      const noted = {
+        ...(path === undefined || path === item.targetPath ? {} : { chosenPath: path }),
+        ...(decision.included === false ? { includedByAdmin: false } : {}),
+      }
+      let data = Object.keys(noted).length ? JSON.stringify({ ...parseJson<object>(item.data), ...noted }) : item.data
+      const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
       // `restricted` stays the reason until someone includes the item.
-      const planner = createPlanner({ jobs, origins: deps.origins, target: deps.target }, job.value)
-      const plan = item.kind === 'page' ? (await planner.decidePage(changed)).changes : await planner.decideAsset(changed)
+      const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
+      const planned = async () => item.kind === 'page'
+        ? (await planner.decidePage({ ...changed, data })).changes
+        : await planner.decideAsset({ ...changed, data })
+      let plan = await planned()
+      // The word counts only where the item is held back without it. What the administrator saw may be older
+      // than the connections: where the restriction can be set by now, nothing is kept that would outlast it.
+      if (isAsked && plan.included === false) {
+        data = JSON.stringify({ ...parseJson<object>(data), includedByAdmin: true })
+        plan = await planned()
+      }
       const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
       record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })
