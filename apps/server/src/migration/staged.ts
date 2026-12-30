@@ -1,6 +1,7 @@
 /** What a job stores as JSON between its phases, and how its ids are made. */
 import { spaceKeyOf, type PageStatus } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationFidelity } from '../repositories/migrations.ts'
+import type { RestrictionChange } from './access.ts'
 import type { MigrationIssue, SourceAsset, SourceItem, SourcePage } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 
@@ -19,6 +20,12 @@ export interface TargetOptions {
    * see in the source goes there instead of being held back.
    */
   readonly restrictedSpace?: string
+  /**
+   * Restrict the imported pages as the source restricts them, to the accounts and
+   * groups that an administrator has connected. What cannot be said exactly is
+   * held back, or goes into the restricted space.
+   */
+  readonly mapRestrictions?: boolean
 }
 
 /** An earlier import whose pages and files a job updates. */
@@ -48,10 +55,15 @@ export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url
   readonly chosenPath?: string
   /** Its comments and versions were added to a page that was there already. */
   readonly brought?: boolean
+  /** An administrator said in the preview that it is to be imported. */
+  readonly includedByAdmin?: boolean
+  /** What the job put at the path of the page. */
+  readonly restrictionChange?: RestrictionChange
 }
 export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricted' | 'pageExternalId'> & {
   readonly folder: string
   readonly mime: string
+  readonly includedByAdmin?: boolean
 }
 
 /** What an updated page was before, and what was known about where it came from. */
@@ -80,7 +92,11 @@ export interface PreviousPage {
 export type StageCheckpoint =
   /** `cursor` is null until a batch has come along. */
   | { readonly step: 'read'; readonly cursor: string | null; readonly position: number }
-  | { readonly step: 'place' | 'plan'; readonly after: number }
+  /**
+   * `unplace`: planning again where the connections of people and groups decide
+   * the place of a page, so that the places are found anew.
+   */
+  | { readonly step: 'unplace' | 'place' | 'plan'; readonly after: number }
 
 interface SourceName {
   readonly adapter: string

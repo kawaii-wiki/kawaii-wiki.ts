@@ -110,7 +110,7 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
     const limits = { ...deps.limits, assetBytes: target.assetMaxBytes() }
     const strictSizes = deps.adapters.find(({ id }) => id === run.job.adapter)?.input === 'connection'
     await stageJob(
-      run, { jobs, origins, content, files, limits, strictSizes }, createPlanner({ jobs, origins, target }, run.job),
+      run, { jobs, origins, content, files, limits, strictSizes }, createPlanner({ jobs, origins, content, target }, run.job),
       () => open(run, secrets), limits.assetBytes,
     )
     return { status: 'waiting' }
@@ -120,12 +120,12 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
     ({ status: 'done', outcome: outcomeOf(summarize(await jobs.countItems(run.job.id))), finishedAt: Date.now(), credentials: null })
 
   const apply = async (run: JobRun): Promise<MigrationJobChanges> => {
-    await applyJob(run, deps, createPlanner({ jobs, origins, target }, run.job), await requireActor(run.job))
+    await applyJob(run, deps, createPlanner({ jobs, origins, content, target }, run.job), await requireActor(run.job))
     return await finish(run)
   }
 
   const rollBack = async (run: JobRun): Promise<MigrationJobChanges> => {
-    await rollBackJob(run, deps, createPlanner({ jobs, origins, target }, run.job), await requireActor(run.job))
+    await rollBackJob(run, deps, createPlanner({ jobs, origins, content, target }, run.job), await requireActor(run.job))
     const kept = summarize(await jobs.countItems(run.job.id))
     return { status: 'done', outcome: kept.pages.kept + kept.assets.kept ? 'partial' : 'complete', finishedAt: Date.now(), credentials: null }
   }

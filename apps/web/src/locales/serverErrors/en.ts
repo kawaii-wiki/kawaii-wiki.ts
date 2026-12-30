@@ -337,6 +337,8 @@ export const en = [
   'The folder for the imported pages is too long',
   'The space for restricted content must be a team space for members only, and every member an administrator',
   'Unknown account',
+  'Unknown group',
+  'This group of an import is not known',
   'The import job is not in a state that allows this. Reload it and try again.',
   'The upload does not continue where it stopped. Reload it and try again.',
   'The value is not valid',

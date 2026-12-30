@@ -4,6 +4,7 @@
  * makes the items of the platform from them, so that paths, links, ids, issues
  * and details are the same whichever way was taken.
  */
+import type { SourcePrincipal } from '../adapter.ts'
 import type { PageBody } from './convert.ts'
 
 /** `folder` only gives its title to paths. The last four have no place in this wiki. */
@@ -83,6 +84,13 @@ export interface PageVersion {
   readonly body: PageBody | null
   readonly authorId?: string
   readonly createdAt?: string
+}
+
+/** The restrictions that a page or folder has itself, by account and group. */
+export interface OwnRestriction {
+  /** Left out when everybody who may view the space may view it. */
+  readonly view?: readonly SourcePrincipal[]
+  readonly edit?: readonly SourcePrincipal[]
 }
 
 /** Who the source lets view a page, by the restrictions on the page itself. */

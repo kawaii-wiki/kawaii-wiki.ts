@@ -1001,6 +1001,17 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
       created_at  INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS external_groups (
+      id          TEXT PRIMARY KEY,
+      site        TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      name        TEXT NOT NULL,
+      group_key   TEXT,
+      mapped_by   TEXT,
+      mapped_at   INTEGER,
+      created_at  INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS content_attributions (
       id                TEXT PRIMARY KEY,
       kind              TEXT NOT NULL,

@@ -101,6 +101,6 @@ export type {
   MigrationJobView,
   MigrationLogView,
 } from './migration/views.ts'
-export type { MigrationIdentityList } from './migration/service.ts'
+export type { MigrationGroupList, MigrationIdentityList } from './migration/service.ts'
 export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
 export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'

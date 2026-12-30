@@ -17,7 +17,12 @@ export interface PageRestrictionRepository {
    * Put `restriction` in the place of everything that stands at `path`, or nothing with null.
    * Public links whose page a new restriction covers end at `at`.
    */
-  replace(path: string, restriction: PageRestrictionRecord | null, at: number): Promise<void>
+  replace(path: string, restriction: PageRestrictionRecord | readonly PageRestrictionRecord[] | null, at: number): Promise<void>
+  /**
+   * Whether a page or a version of one is left where a restriction of this scope at
+   * this path holds, the page `exceptPageId` and its versions not counted.
+   */
+  isInUse(path: string, scope: RestrictionScope, exceptPageId?: string): Promise<boolean>
   /** Add to what there is, for a restored backup. Public links that they cover end at `at`. */
   insert(restrictions: readonly PageRestrictionRecord[], at: number): Promise<void>
 }

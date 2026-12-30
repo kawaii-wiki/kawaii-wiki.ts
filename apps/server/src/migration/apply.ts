@@ -9,10 +9,12 @@
 import { isPageStatus, normalizeLabels, parseJsonStringArray, type AppError, type Principal } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import { isCovered } from './access.ts'
 import { sha256Hex } from './files.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { PageContent, PageDecision, Planner } from './plan.ts'
+import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
 import { fidelityOf, historyFileOf, parseJson, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
@@ -88,15 +90,19 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
   const { target } = deps
   const work = createItemWork(run, deps)
   const imported = createImportedWork(run, deps, planner)
+  const restrictions = createRestrictionWork(run, deps)
 
   const findWritten = async (item: MigrationItemRecord): Promise<PageRecord | null> =>
     await findWrittenPage(target, item, await planner.contentOf(item))
 
   const writePage = async (
-    item: MigrationItemRecord, changes: MigrationItemChanges, { input, existing }: NonNullable<PageDecision['write']>,
+    item: MigrationItemRecord, changes: MigrationItemChanges, write: NonNullable<PageDecision['write']>,
   ): Promise<{ item: MigrationItemRecord; error: AppError | null }> => {
+    const { input, existing } = write
     const previous = existing && previousOf(existing, await work.originOf(item))
-    const writing = await work.change(item, { ...changes, state: 'writing', previous: previous && JSON.stringify(previous) })
+    let writing = await work.change(item, { ...changes, state: 'writing', previous: previous && JSON.stringify(previous) })
+    // Before the page: nothing tells anybody of a page that is open for a moment.
+    writing = await restrictions.set(writing, write.restrictions, principal.id)
     const { path: _path, ...patch } = input
     const authorship = await imported.authorshipOf(writing, writing.targetId)
     const page = existing
@@ -147,8 +153,19 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (parseJson<StagedPage>(item.data).revisions) await deps.files.removeFile(run.job.sourceKey, historyFileOf(item.id))
   }
 
+  /** The source may restrict a page more than before, also one whose text this job leaves alone. */
+  const restrictImported = async (item: MigrationItemRecord): Promise<MigrationItemRecord> => {
+    if (!planner.mapsRestrictions || !item.data || (item.reason !== 'unchanged' && item.reason !== 'changed-here')) return item
+    const origin = await work.originOf(item)
+    const page = origin && await target.pageById(origin.targetId)
+    if (page?.lifecycle !== 'active') return item
+    const access = await planner.accessOf({ ...item, targetId: page.id, targetPath: page.path })
+    return access.kind === 'restrict' ? await restrictions.set(item, access.steps, principal.id) : item
+  }
+
   /** A page that is as the source has it can still lack the comments and versions that an import now reads. */
-  const addToUnchanged = async (item: MigrationItemRecord): Promise<void> => {
+  const addToUnchanged = async (start: MigrationItemRecord): Promise<void> => {
+    const item = await restrictImported(start)
     if (item.reason !== 'unchanged' || !item.data) return
     const staged = parseJson<StagedPage>(item.data)
     const { comments, revisions, brought } = staged
@@ -168,6 +185,25 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (item.state === 'written') await finishPage(item, start.state === 'written')
   }
 
+  /**
+   * A file of a restricted page is stored only when its page is there, names it
+   * and is restricted. Returns the page, or null when the file has to be held back.
+   */
+  const restrictedPageOf = async (item: MigrationItemRecord, holder: MigrationItemRecord): Promise<PageRecord | null> => {
+    const page = await target.pageById(holder.targetId)
+    if (page?.lifecycle !== 'active' || !item.targetPath || !page.content.includes(item.targetPath)) return null
+    const access = await planner.accessOf({ ...holder, targetPath: page.path })
+    return access.kind === 'restrict' && isCovered(await target.restrictionsHolding(page.path), access.views) ? page : null
+  }
+
+  /** Files of restricted pages are decided before the pages, which link to them, and stored after them. */
+  const applyOpenAsset = async (item: MigrationItemRecord): Promise<void> => {
+    if (!await planner.restrictedHolderOf(item)) return await applyAsset(item)
+    if (item.state !== 'staged') return
+    const changes = await planner.decideAsset(item)
+    await work.change(item, changes.action === 'none' ? leaveOut(changes) : changes)
+  }
+
   const applyAsset = async (start: MigrationItemRecord): Promise<void> => {
     let item = start
     // Nothing was stored yet, so where it goes is checked again: the space may have been opened since.
@@ -180,7 +216,17 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
       if (item.state !== 'writing') return
     }
     let asset = await target.assetById(item.targetId)
+    const holder = await planner.restrictedHolderOf(item)
+    const restricted = holder && await restrictedPageOf(item, holder)
     if (item.state === 'writing' && !asset) {
+      if (holder && !restricted) {
+        return void await work.change(item, {
+          state: 'skipped', action: 'none', reason: 'restricted',
+          message: 'The page of this file is not restricted here with the file in it, so the file is held back.',
+        })
+      }
+      // Noted on the page first, so that the file is never there without its readers.
+      if (restricted) await target.attachAsset(item.targetId, restricted.id)
       const { filename, folder, mime } = parseJson<StagedAsset>(item.data)
       const bytes = await deps.files.getFile(run.job.sourceKey, item.id)
       if (!bytes) return void await work.change(item, { state: 'failed', reason: 'missing-file', message: 'The staged file is gone.' })
@@ -196,6 +242,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     }
     if (item.state === 'writing') item = await work.change(item, { state: 'written' })
     if (item.state !== 'written') return
+    if (restricted && asset) await target.attachAsset(asset.id, restricted.id)
     await work.saveOrigin(item, 'asset', asset?.createdAt ?? UNKNOWN_VERSION, item.sourceHash)
     if (asset) await target.announceAsset('uploaded', asset, run.job.id, work.eventId(item, 'apply'), principal)
     await work.change(item, { state: 'applied' })
@@ -233,8 +280,9 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     })
   }
 
-  await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
+  await work.each({ kind: 'asset', states: UNFINISHED }, applyOpenAsset, giveUp)
   await work.each({ kind: 'page', states: UNFINISHED }, applyPage, giveUp)
+  if (planner.mapsRestrictions) await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
   await work.each({ kind: 'page', states: ['applied'], withIssues: true }, mendLinks, () => LINKS_PENDING)
   await work.each({ kind: 'page', states: ['skipped'] }, addToUnchanged, () => ({ message: 'Its comments or earlier versions could not be added.' }))
 }

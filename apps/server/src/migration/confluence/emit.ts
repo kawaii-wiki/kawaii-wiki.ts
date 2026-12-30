@@ -5,7 +5,8 @@
  */
 import { readInlineCommentMarkers, type CommentAnchor } from '@kawaii-wiki/core'
 import type {
-  MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceComment, SourcePage, SourcePerson, SourceRevision, SourceUnreadable,
+  MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceComment, SourcePage, SourcePerson, SourcePrincipal,
+  SourceRestriction, SourceRevision, SourceUnreadable,
 } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { migrationReference, referencesIn } from '../references.ts'
@@ -14,7 +15,7 @@ import type { FileLink, Link, PageEnvironment, PageTarget, PageTree, Resolver } 
 import { CONVERTER_VERSION, convertBody, convertComment } from './convert.ts'
 import { link, paragraph, text } from './ir.ts'
 import { writeMarkdown } from './markdown.ts'
-import type { Attachment, Comment, ContentNode, PageData } from './model.ts'
+import type { Attachment, Comment, ContentNode, OwnRestriction, PageData } from './model.ts'
 import { lookup, MAX_COMMENTS, PAGE_TYPES } from './model.ts'
 import type { ContentTree } from './tree.ts'
 import { inLink, safeUrl } from './urls.ts'
@@ -29,6 +30,13 @@ export interface EmitSettings {
   isDeactivated?(accountId: string): boolean
   /** The source does not say who may see what, so everything counts as restricted. */
   readonly restrictAll?: boolean
+  /**
+   * The restrictions on a node itself: undefined when it has none, null when the
+   * source cannot say. Left out by sources that do not say whom they let in.
+   */
+  restrictionsOf?(node: ContentNode): OwnRestriction | null | undefined
+  /** Whom the source lets view a space, where it says so by account or group. */
+  spaceReaders?(spaceKey: string): readonly SourcePrincipal[] | undefined
   /** A file of another page by the id that the source uses for it. */
   file?(fileId: string): Attachment | undefined
 }
@@ -326,6 +334,37 @@ const parentOf = (node: ContentNode, settings: EmitSettings): SourcePage['parent
   return path.startsWith(`${base}/`) ? { externalId: nodeExternalId(above), rest: path.slice(base.length + 1) } : undefined
 }
 
+/**
+ * Every restriction that holds for a node, those of the outermost parent first.
+ * Nothing when one of them cannot be known, which holds the node back.
+ */
+const restrictionsFor = (node: ContentNode, settings: EmitSettings): SourceRestriction[] | undefined => {
+  if (!settings.restrictionsOf) return undefined
+  const chain = settings.tree.chainOf(node)
+  if (!chain) return undefined
+  const found: SourceRestriction[] = []
+  for (const each of chain) {
+    const own = settings.restrictionsOf(each)
+    if (own === null) return undefined
+    // Edit restrictions do not pass down to what is below.
+    const edit = each === node ? own?.edit : undefined
+    if (!own?.view && !edit) continue
+    found.push({ externalId: nodeExternalId(each), ...(own?.view ? { view: own.view } : {}), ...(edit ? { edit } : {}) })
+  }
+  return found
+}
+
+/** What a page item says about who may see and edit it. */
+const accessOf = (node: ContentNode, settings: EmitSettings): Pick<SourcePage, 'restrictions' | 'spaceReaders'> => {
+  const restrictions = restrictionsFor(node, settings)
+  const spaceReaders = settings.tree.home(node.spaceKey)?.id === node.id ? settings.spaceReaders?.(node.spaceKey) : undefined
+  return {
+    // A page that is restricted and names nothing here is one whose restrictions are not known.
+    ...(restrictions?.length ? { restrictions } : {}),
+    ...(spaceReaders?.length ? { spaceReaders } : {}),
+  }
+}
+
 export const unreadableItem = (node: ContentNode, code: string, message: string, restricted = false): SourceUnreadable => ({
   kind: 'unreadable',
   of: 'page',
@@ -475,6 +514,7 @@ const pageItem = (node: ContentNode, data: PageData, restricted: boolean, settin
     navOrder: settings.tree.rankOf(node),
     ...(node.archived ? { status: 'outdated' as const } : {}),
     ...(restricted ? { restricted } : {}),
+    ...accessOf(node, settings),
     ...(provenance ? { provenance } : {}),
     ...(history.length ? { history } : {}),
     ...(comments.length ? { comments } : {}),
@@ -581,6 +621,7 @@ export const unsupportedItem = (node: ContentNode, settings: EmitSettings): Sour
     content,
     navOrder: settings.tree.rankOf(node),
     ...(restricted ? { restricted } : {}),
+    ...accessOf(node, settings),
     metadata: {
       confluenceId: node.id, type: node.type, spaceKey: node.spaceKey, position: settings.tree.rankOf(node),
       ...(node.parentId ? { parentId: node.parentId } : {}),

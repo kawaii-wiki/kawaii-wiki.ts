@@ -1142,6 +1142,21 @@ export const externalIdentities = mysqlTable(
   },
 )
 
+/** Groups of another system that restrictions name. `groupKey` is set only by an administrator. */
+export const externalGroups = mysqlTable(
+  'external_groups',
+  {
+    id: varchar('id', { length: 255 }).primaryKey(),
+    site: text('site').notNull(),
+    externalId: text('external_id').notNull(),
+    name: text('name').notNull(),
+    groupKey: text('group_key'),
+    mappedBy: text('mapped_by'),
+    mappedAt: millis('mapped_at'),
+    createdAt: millis('created_at').notNull(),
+  },
+)
+
 /** Who wrote what of an imported page, as the source says it. */
 export const contentAttributions = mysqlTable(
   'content_attributions',

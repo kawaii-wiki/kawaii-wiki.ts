@@ -31,9 +31,10 @@ backups there. This wiki does not read CSV backups.
   that folder first. The check names the groups that could view each space in
   Confluence, where the source says.
 - Restricted pages, the pages below them and their files are held back, unless
-  you give the job a [space for restricted content](#restricted-content). A page
-  that comes gets no [restriction](PAGE_ACCESS.md) here; restrict it where it
-  needs one. A restriction then covers its comments, its history and the files
+  you give the job a [space for restricted content](#restricted-content) or
+  [carry the restrictions over](#carry-restrictions-over). Without the latter a
+  page that comes gets no [restriction](PAGE_ACCESS.md) here; restrict it where
+  it needs one. A restriction then covers its comments, its history and the files
   that its text shows. A file of the page that no text links to is an ordinary
   unused file: link it from the page, or delete it, if the restriction has to
   hold for it too.
@@ -206,8 +207,9 @@ only. It also counts as restricted when the restrictions cannot be read, or when
 the source does not give its parent. Its files, comments and earlier versions
 belong to it.
 
-The wiki does not translate the lists of people and groups into permissions of
-its own: it cannot know that an account here is the person named there. Instead:
+The wiki cannot know that an account or a group here is the one named there.
+Unless an administrator says so and asks for the
+[restrictions to be carried over](#carry-restrictions-over):
 
 - Without further choice, restricted pages and files are **held back**. An
   administrator can include them one by one in the preview, and then chooses who
@@ -233,6 +235,60 @@ A page that is not restricted never links to the
 title or address in this wiki of one that is. Pages that an earlier import made
 readable and that are restricted in the source now are reported; nothing is
 changed there.
+
+### Carry restrictions over
+
+Tick **Carry page restrictions over** (`target.mapRestrictions`) to set
+[page restrictions](PAGE_ACCESS.md) from those of Confluence. It works with the
+REST APIs and XML exports; an HTML export says nothing about restrictions.
+
+1. Check the source and preview the changes. The people and groups that the
+   restrictions name are listed under **Admin → Import jobs**, in **People in
+   imports** and **Groups in imports**.
+2. Connect them to accounts and groups of this wiki. Nothing is connected by name
+   or email address. Connecting a group lets everyone in it in where Confluence
+   let its group in, so check who is in it first. Whom a connected account or
+   group stands for counts from the next time a job plans its changes.
+3. Plan the changes again, check the preview, and import.
+
+| In Confluence | Here |
+| --- | --- |
+| Only some may view a page | A restriction for the page and the pages below it: those connected can view it, and not edit it |
+| Only some may view it, and some of them may edit it | The same restriction, in which those named by both lists can edit |
+| Anyone may view it, only some may edit it | A restriction for this page only: everyone signed in can view it, and those connected can edit it |
+
+A restriction here only ever takes away. The role in the [space](SPACES.md)
+still decides what somebody can do at most, and someone who cannot open the space
+gets nothing from a restriction.
+
+- Only connected people and groups are named. The preview lists who was left out.
+- Who is in a group is not looked into. Someone who views through a group there
+  needs that group connected, and where two lists have to become one
+  restriction, only what both name stays.
+- View restrictions of pages above, and of folders, whiteboards and databases, are
+  inherited as in Confluence. A page below with a restriction of its own gets its
+  own, and both hold.
+- A page that would let nobody in, whose restriction would name more than 100, or
+  whose restrictions or parent cannot be read, is handled as without the choice:
+  held back, or put into the space for restricted content. With such a space, a
+  later plan of the same job moves a page to its own path once it can be
+  restricted there.
+- When nobody who may edit a page can be named, nobody but those with full access
+  to the space can edit it.
+- The restriction is set before the page is written. It stands on the path, so it
+  also covers pages of this wiki that are at or below the path already, and pages
+  that are added there later.
+- Every attachment of a page is shown by its text or listed below it, and a file
+  is stored only once its page is there with its restriction.
+- Who may view a whole space is not turned into anything. The report names them
+  on the home page of the space; give the space here its members yourself.
+
+Importing the same source again tightens what stands where Confluence has become
+stricter, also on pages whose text does not change. It never loosens a
+restriction, so someone you added to it here is removed when Confluence does not
+name them. A rollback removes the restrictions that the job set and nobody
+changed since. A restriction stays while something is left that it protects, such
+as the history of a page that the job updated, or a page that somebody added below.
 
 ## People, dates and history
 
@@ -370,7 +426,8 @@ of inline comment marks, and the number of comments by kind.
   sent only to the configured site (or `api.atlassian.com` for access tokens),
   not to the host that a download redirects to.
 - **Private content** fails closed: see [restricted content](#restricted-content).
-  Names and ids from the source are shown as text and give nobody access.
+  Names and ids from the source are shown as text and give nobody access, until
+  an administrator connects them and asks for restrictions to be carried over.
 - **Credentials** are stored encrypted and removed from logs and reports, as for
   [every import job](MIGRATION.md#security).
 
@@ -390,6 +447,8 @@ No Confluence account was available. In particular:
 - how comments, versions, restrictions and permissions look in an XML export is
   taken from public examples, so check the numbers in the report against
   Confluence
+- restrictions that were carried over should be compared with those in Confluence
+  for a few pages: the answers that name them were not seen from a real site
 
 Please report pages that do not convert well, with the macro name and the line of
 the report, and without content that is not yours to share.

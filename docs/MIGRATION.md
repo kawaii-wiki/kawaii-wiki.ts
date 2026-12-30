@@ -75,6 +75,11 @@ not for everybody.
   administrator. What only some people may see in the source is imported there,
   with the folder of the import below it, instead of being held back. See
   [Confluence](CONFLUENCE.md#restricted-content).
+- **Carry page restrictions over** (`target.mapRestrictions`, for Confluence):
+  what only some people may view or edit in the source gets a
+  [page restriction](PAGE_ACCESS.md) here that names the accounts and groups that
+  an administrator has connected. See
+  [Confluence](CONFLUENCE.md#carry-restrictions-over).
 - **Personal spaces:** no import goes there, not even into your own, because every
   administrator can read a job with the text of its pages. A page that somebody
   moved into their personal space after an import counts as gone: a newer version
@@ -128,6 +133,7 @@ A rollback takes back what the job brought, and nothing else.
 | Updated a page | Restores what it was before, as a new revision |
 | Added a file | Moves it to the trash of the files |
 | Added earlier versions and comments | Removes them; a version that a review is about, and a comment that someone edited or answered, stay |
+| Set or tightened a page restriction | Puts back what stood there. It stays when somebody changed it here, or while something that it protects is left |
 
 It leaves these alone and names them in the report:
 
@@ -172,6 +178,13 @@ administrator connects each person to one, under **People in imports** or with
 and comments have no author here and show the name of the source. Site exports
 do not carry these names and connections; backups of the database do.
 
+Groups that the permissions of a source name are listed under **Groups in
+imports** and at `GET /api/admin/migration-groups`. A group of this wiki is
+connected to one only when an administrator chooses it, also with
+`PUT /api/admin/migration-groups/{id}`. A job that
+[carries restrictions over](CONFLUENCE.md#carry-restrictions-over) gives that
+group, and the connected accounts, what the source gave its group and people.
+
 ## Security
 
 - **Archives are not trusted.** The job stops when a file name leads out of the
@@ -189,10 +202,11 @@ do not carry these names and connections; backups of the database do.
 - **Pages that only some people may see in the source** are held back until an
   administrator includes them one by one, or go to the space for restricted
   content of the job, which only administrators can open. Their files, comments
-  and versions go with them. The wiki does not copy permissions, so set page
-  rules for the folder first.
+  and versions go with them. The wiki copies no permissions unless you ask for
+  [restrictions to be carried over](CONFLUENCE.md#carry-restrictions-over), so
+  set page rules for the folder first.
 - **Names from a source** give nobody access and are never taken to be an
-  account.
+  account or a group. Only an administrator connects them.
 - **Connections** only read. They do not reach addresses in private networks
   unless an operator allows it, and keep to a rate limit.
 - **The audit log** has an entry for every step and for the end of a job, with the
@@ -211,7 +225,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | --- | --- |
 | `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues` |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
-| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`, `restrictedSpace`), `continues`, `options`, `secrets` |
+| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep` or `replace`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
 | `DELETE /api/admin/migrations/{id}` | Delete the job and its files; the pages stay |
 | `PUT /api/admin/migrations/{id}/source?offset=` | One part of the archive as the raw body. All parts except the last have `partSize` bytes; continue at `sourceSize` |
@@ -227,6 +241,8 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `GET /api/admin/migrations/{id}/report` | Report; `format` (`json`, `csv` or `html`), `lang` (`en` or `ja`). Items name their id in the source and here, the id of their parent in the source and their order, while the job keeps its content |
 | `GET /api/admin/migration-identities` | People that imports know by name; `limit`, `offset` |
 | `PUT /api/admin/migration-identities/{id}` | `{"userId": …}` connects a person to an account, `{"userId": null}` takes that back |
+| `GET /api/admin/migration-groups` | Groups that imports know; `limit`, `offset` |
+| `PUT /api/admin/migration-groups/{id}` | `{"groupKey": …}` connects a group of this wiki, `{"groupKey": null}` takes that back |
 
 A job is described by three values:
 
@@ -355,6 +371,11 @@ other system or of the export format.
   page here.
 - **`restricted`** must be set when the source shows an item to some people only,
   also when you cannot find out whether it does.
+- **`restrictions`** name who may view and edit a page, by a stable `key` of each
+  person and group. Give every restriction that holds for the page, those from
+  above first with the `externalId` of the item that has them, or leave the field
+  out: a job that carries restrictions over then holds the page back.
+  **`spaceReaders`** are only named in the report.
 - **`load`** is called once, right after the batch was received. An address that
   expires after a few minutes therefore still works. A job that is interrupted
   does not call it again for a file that it has and that the source describes the

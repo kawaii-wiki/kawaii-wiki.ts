@@ -9,6 +9,7 @@ import { findWrittenPage, writtenVersion } from './apply.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import type { Planner } from './plan.ts'
+import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
 import { parseJson, type PreviousPage, type StagedAsset } from './staged.ts'
 
@@ -25,6 +26,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   const { target, jobs, origins } = deps
   const work = createItemWork(run, deps)
   const imported = createImportedWork(run, deps, planner)
+  const restrictions = createRestrictionWork(run, deps)
 
   /** Null when the page is as this job left it, otherwise why it stays. A later job puts the version right when it is rolled back. */
   const whyKept = async (item: MigrationItemRecord, page: PageRecord): Promise<MigrationItemChanges | null> => {
@@ -139,4 +141,9 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
   await work.each({ kind: 'page', states: ['skipped'] }, takeBackFromUnchanged, () => ({ message: 'Comments or versions that it added may be left.' }))
   await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
+  // Restrictions last: what they protect has to be gone first.
+  await work.each(
+    { kind: 'page' }, async (item) => { if (item.data) await restrictions.revert(item) },
+    () => ({ message: 'The restriction that it set may be left.' }),
+  )
 }
