@@ -195,6 +195,17 @@ describe('view restrictions', () => {
     expect(await itemOf(nobody, held.id, 'attachment:102/salaries.png')).toMatchObject({ state: 'skipped', reason: 'restricted' })
   }, TIMEOUT_MS)
 
+  test('connect no group to anonymous visitors, or to a group that is not here', async () => {
+    const server = await setup()
+    await plan(server)
+    const { groups } = await server.service.groups({ limit: 50, offset: 0 })
+    const hr = groups.find(({ name }) => name === 'hr')!
+    for (const key of ['guests', 'nobody-here']) {
+      expect((await server.service.mapGroup(hr.id, key, server.wiki.admin)).ok).toBe(false)
+    }
+    expect((await server.service.groups({ limit: 50, offset: 0 })).groups.every(({ groupKey }) => groupKey === null)).toBe(true)
+  }, TIMEOUT_MS)
+
   test('take back what was planned when a connection is taken back', async () => {
     const server = await setup()
     const job = await plan(server)
