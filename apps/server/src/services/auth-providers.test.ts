@@ -5,6 +5,7 @@ import { createDatabaseRepositories } from '../db/repositories/index.ts'
 import { authAccounts, users } from '../db/schema.ts'
 import { createAuthProviderService, type AuthProvider } from './auth-providers.ts'
 import { createAuthzService } from './authz.ts'
+import { createUserService } from './users.ts'
 
 const authEnv = (registration: AuthEnv['registration'] = 'open'): AuthEnv => ({
   siteName: 'ts-wiki-test',
@@ -87,6 +88,35 @@ describe('auth provider service', () => {
       expect(second.value.isNewUser).toBe(false)
       expect(second.value.user.id).toBe(first.value.user.id)
       expect(db.select().from(users).all()).toHaveLength(1)
+    } finally {
+      db.$client.close()
+    }
+  })
+
+  test('does not link an account whose address only resembles the external one', async () => {
+    const db = createDb(':memory:')
+    try {
+      const repositories = createDatabaseRepositories(db)
+      const resembling = await createUserService(repositories.users)
+        .create({ email: 'persón@example.com', name: 'Somebody else', password: 'password' })
+      expect(resembling.ok).toBe(true)
+      // As the usual collation of MySQL and MariaDB answers, which takes é for e.
+      const lenient: typeof repositories.users = {
+        ...repositories.users,
+        findByEmail: (email) => repositories.users.findByEmail(email === 'person@example.com' ? 'persón@example.com' : email),
+      }
+      const service = createAuthProviderService(
+        repositories.authAccounts,
+        lenient,
+        authEnv(),
+        createAuthzService(repositories.authz, repositories.spaces, repositories.pageRestrictions),
+        [fakeSamlProvider()],
+      )
+      const result = await service.callback('saml-main', {})
+
+      expect(result.ok && result.value.isNewUser).toBe(true)
+      expect(result.ok && resembling.ok && result.value.user.id !== resembling.value.id).toBe(true)
+      expect(db.select().from(authAccounts).all()).toHaveLength(1)
     } finally {
       db.$client.close()
     }
