@@ -30,6 +30,9 @@ jobs:
       - name: Test
         run: bun run test
 
+      - name: Test LDAP sign-in and sync against OpenLDAP
+        run: bash scripts/test-ldap.sh
+
       - name: Build web
         run: bun run build
 

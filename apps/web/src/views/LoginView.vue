@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { friendlyError } from '@/lib/friendlyErrors'
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 import { useRoute, useRouter } from 'vue-router'
 import { Api, ApiClientError, setToken, type PublicAuthProvider } from '@/lib/api'
@@ -32,6 +32,20 @@ const mfaSecret = ref('')
 const mfaUrl = ref('')
 const mfaCode = ref('')
 const mfaRecoveryCodes = ref<string[]>([])
+/** The directory whose username and password the form asks for, instead of an account of this wiki. */
+const directory = ref<PublicAuthProvider | null>(null)
+const username = ref('')
+const usernameInput = ref<HTMLInputElement | null>(null)
+/** Providers that sign in addresses of the domain that was typed. */
+const suggested = ref<PublicAuthProvider[]>([])
+
+const SSO_ERRORS = {
+  link: 'ssoErrorLink',
+  deactivated: 'ssoErrorDeactivated',
+  domain: 'ssoErrorDomain',
+  registration: 'ssoErrorRegistration',
+  failed: 'ssoErrorFailed',
+} as const
 
 const redirectTarget = (): string => {
   const target = typeof route.query.redirect === 'string' ? route.query.redirect : ''
@@ -47,6 +61,7 @@ const heading = computed(() => {
   if (mode.value === 'forgot') return t('forgotPassword')
   if (mode.value === 'reset') return t('resetPassword')
   if (mode.value === 'mfa-setup') return t('twoFactorSetup')
+  if (directory.value) return t('signInWith', { provider: directory.value.label })
   return t('signIn')
 })
 
@@ -56,6 +71,7 @@ const helperText = computed(() => {
   if (mode.value === 'reset') return t('chooseNewPassword')
   if (mode.value === 'mfa-setup') return t('twoFactorSetupRequired')
   if (mode.value === 'login' && requiresTotp.value) return t('twoFactorSignInPrompt')
+  if (directory.value) return t('directorySignInHint', { provider: directory.value.label })
   return t('welcomeBack')
 })
 
@@ -75,6 +91,7 @@ const submitDisabled = computed(() => {
   if (mode.value === 'mfa-setup' && mfaRecoveryCodes.value.length) return false
   if (mode.value === 'mfa-setup') return !mfaSetupToken.value || !mfaSecret.value || !mfaCode.value
   if (mode.value === 'login' && requiresTotp.value) return !totpCode.value.trim()
+  if (directory.value) return !username.value || !password.value
   return !email.value || !password.value
 })
 
@@ -86,6 +103,25 @@ function switchMode(next: LoginMode): void {
   requiresTotp.value = false
   totpCode.value = ''
   busy.value = false
+}
+
+function useDirectory(provider: PublicAuthProvider | null): void {
+  switchMode('login')
+  directory.value = provider
+  password.value = ''
+  suggested.value = []
+  if (provider) void nextTick(() => usernameInput.value?.focus())
+}
+
+async function suggestProviders(): Promise<void> {
+  const address = email.value.trim()
+  const external = providers.value.filter(({ kind }) => kind !== 'oidc')
+  if (mode.value !== 'login' || !external.length || !address.includes('@')) {
+    suggested.value = []
+    return
+  }
+  const ids = await Api.authDiscovery(address).catch((): string[] => [])
+  if (email.value.trim() === address) suggested.value = external.filter(({ id }) => ids.includes(id))
 }
 
 function returnToPassword(): void {
@@ -133,7 +169,9 @@ async function submit(): Promise<void> {
       return
     }
     if (mode.value === 'login') {
-      const result = await auth.login(email.value, password.value, totpCode.value || undefined)
+      const result = directory.value
+        ? await auth.loginDirectory(directory.value.id, username.value, password.value, totpCode.value || undefined)
+        : await auth.login(email.value, password.value, totpCode.value || undefined)
       if (typeof result === 'object' && result.status === 'two-factor-setup-required') {
         mfaSetupToken.value = result.setupToken
         const setup = await Api.totpSetup(result.setupToken)
@@ -201,20 +239,29 @@ async function loadPublicSettings(): Promise<void> {
 }
 
 function startProvider(provider: PublicAuthProvider): void {
-  window.location.href = provider.loginUrl
+  if (provider.kind === 'ldap') useDirectory(provider)
+  else window.location.href = provider.loginUrl
 }
 
 onMounted(async () => {
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
   const token = hash.get('token')
   if (token) {
-    setToken(token)
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
-    await auth.fetchMe()
-    finishLogin()
-    return
+    // Anybody can write such a link, with a token of their own in it.
+    if (await Api.acceptHandover(token).catch(() => false)) {
+      setToken(token)
+      await auth.fetchMe()
+      finishLogin()
+      return
+    }
+    error.value = t('ssoErrorFailed')
   }
   await Promise.all([loadProviders(), loadPublicSettings()])
+  const refusal = route.query.ssoError
+  if (typeof refusal === 'string') {
+    error.value = t(SSO_ERRORS[refusal as keyof typeof SSO_ERRORS] ?? SSO_ERRORS.failed)
+  }
   if (route.name === 'reset-password') {
     resetToken.value = String(route.query.token ?? '')
     mode.value = 'reset'
@@ -248,7 +295,13 @@ onMounted(async () => {
     </p>
 
     <form class="space-y-3" @submit.prevent="submit">
-      <input v-if="mode !== 'reset' && mode !== 'mfa-setup' && !(mode === 'login' && requiresTotp)" v-model="email" class="input" :placeholder="t('email')" :aria-label="t('email')" autocomplete="username" />
+      <input v-if="directory && !requiresTotp && mode === 'login'" ref="usernameInput" v-model="username" class="input" :placeholder="t('username')" :aria-label="t('username')" autocomplete="username" autocapitalize="none" />
+      <input v-else-if="mode !== 'reset' && mode !== 'mfa-setup' && !(mode === 'login' && requiresTotp)" v-model="email" class="input" :placeholder="t('email')" :aria-label="t('email')" autocomplete="username" @change="suggestProviders" />
+      <div v-if="mode === 'login' && !directory && !requiresTotp" aria-live="polite">
+        <button v-for="provider in suggested" :key="provider.id" class="quiet-link block text-left text-sm" type="button" @click="startProvider(provider)">
+          {{ t('signInWithForAddress', { provider: provider.label }) }}
+        </button>
+      </div>
       <input v-if="mode === 'register'" v-model="name" class="input" :placeholder="t('displayName')" :aria-label="t('displayName')" />
       <input
         v-if="mode !== 'forgot' && mode !== 'mfa-setup' && !(mode === 'login' && requiresTotp)"
@@ -295,7 +348,11 @@ onMounted(async () => {
       </button>
     </form>
 
-    <div v-if="mode === 'login' && !requiresTotp" class="mt-4 space-y-2">
+    <button v-if="directory && mode === 'login' && !requiresTotp" class="quiet-link mt-4 block text-sm" type="button" @click="useDirectory(null)">
+      {{ t('useLocalSignIn') }}
+    </button>
+
+    <div v-if="!directory && mode === 'login' && !requiresTotp" class="mt-4 space-y-2">
       <button class="btn-ghost w-full justify-center" type="button" :disabled="busy" @click="signInWithPasskey">
         {{ t('signInWithPasskey') }}
       </button>
@@ -311,7 +368,7 @@ onMounted(async () => {
     </div>
 
     <button
-      v-if="mode === 'login' && mailConfigured"
+      v-if="!directory && mode === 'login' && mailConfigured"
       class="text-sm quiet-link mt-4 block"
       type="button"
       @click="switchMode('forgot')"
@@ -320,7 +377,7 @@ onMounted(async () => {
     </button>
 
     <button
-      v-if="mode !== 'forgot' && mode !== 'reset' && mode !== 'mfa-setup' && (registration === 'open' || mode === 'register')"
+      v-if="!directory && mode !== 'forgot' && mode !== 'reset' && mode !== 'mfa-setup' && (registration === 'open' || mode === 'register')"
       class="text-sm quiet-link mt-4"
       type="button"
       @click="switchMode(mode === 'login' ? 'register' : 'login')"

@@ -19,7 +19,7 @@ export const createMysqlRealtimeTicketRepository = (db: MysqlDb): RealtimeTicket
     // the row already gone, keeping a ticket single-use.
     return db.transaction(async (tx) => {
       const [row] = await tx
-        .select({ userId: realtimeTickets.userId, expiresAt: realtimeTickets.expiresAt })
+        .select({ userId: realtimeTickets.userId, expiresAt: realtimeTickets.expiresAt, createdAt: realtimeTickets.createdAt })
         .from(realtimeTickets)
         .where(eq(realtimeTickets.ticket, ticket))
         .for('update')

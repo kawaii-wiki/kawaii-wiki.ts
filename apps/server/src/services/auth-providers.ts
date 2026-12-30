@@ -21,6 +21,8 @@ import {
 } from '../repositories/users.ts'
 import { hashPassword } from './auth.ts'
 import type { AuthzService } from './authz.ts'
+import { findByExactEmail, type AccountService } from './identity/accounts.ts'
+import type { DirectoryPolicy } from './identity/config.ts'
 import { isUserActive } from './users.ts'
 
 export type AuthProviderCallbackParams = Readonly<Record<string, string | undefined>>
@@ -28,6 +30,8 @@ export type AuthProviderCallbackParams = Readonly<Record<string, string | undefi
 export interface AuthProviderLoginStart {
   readonly url: string
   readonly state?: string
+  /** To keep in a cookie, so that only the browser that asked can finish. */
+  readonly browserBinding?: string
 }
 
 export interface ExternalIdentity {
@@ -39,6 +43,13 @@ export interface ExternalIdentity {
   readonly emailVerified: boolean
   readonly allowRegistration: boolean
   readonly defaultRole: Role
+  /** For SAML and LDAP: the account is matched and its groups mapped as the provider's settings say. */
+  readonly directory?: {
+    readonly source: string
+    readonly policy: DirectoryPolicy
+    readonly groups: readonly string[]
+  }
+  readonly redirectAfter?: string | null
 }
 
 export interface AuthProvider {
@@ -58,9 +69,11 @@ export interface AuthProviderCallbackResult {
 export interface AuthProviderService {
   publicProviders(): PublicAuthProvider[]
   start(providerId: string, redirectAfter?: string | null): Promise<Result<AuthProviderLoginStart, AppError>>
+  /** With `kind`, only a provider of that protocol is asked, so no other one's callback can reach it. */
   callback(
     providerId: string,
     params: AuthProviderCallbackParams,
+    kind?: AuthProviderKind,
   ): Promise<Result<AuthProviderCallbackResult, AppError>>
 }
 
@@ -82,7 +95,10 @@ const publicProvider = (provider: AuthProvider): PublicAuthProvider => ({
   label: provider.label,
   kind: provider.kind,
   type: provider.kind,
-  loginUrl: authProviderLoginUrl(provider.id),
+  // LDAP takes a username and password here; the others send the browser away.
+  loginUrl: provider.kind === 'ldap'
+    ? `/api/auth/ldap/${encodeURIComponent(provider.id)}/login`
+    : authProviderLoginUrl(provider.id),
 })
 
 export const createAuthProviderService = (
@@ -92,6 +108,7 @@ export const createAuthProviderService = (
   authz: AuthzService,
   providers: readonly AuthProvider[],
   policy: AuthProviderPolicy = { registration: () => auth.registration },
+  accounts?: Pick<AccountService, 'signIn'>,
 ): AuthProviderService => {
   const byId = new Map(providers.map((provider) => [provider.id, provider]))
 
@@ -135,6 +152,17 @@ export const createAuthProviderService = (
   }
 
   const completeLogin = async (rawIdentity: ExternalIdentity): Promise<Result<AuthProviderCallbackResult, AppError>> => {
+    if (rawIdentity.directory) {
+      if (!accounts) return err(unauthorized('Single sign-on failed'))
+      const { source, policy: directory, groups } = rawIdentity.directory
+      const signedIn = await accounts.signIn({
+        source,
+        subject: rawIdentity.subject,
+        email: rawIdentity.email,
+        name: rawIdentity.name,
+      }, directory, groups)
+      return signedIn.ok ? ok({ ...signedIn.value, identity: rawIdentity }) : signedIn
+    }
     const identity: ExternalIdentity = {
       ...rawIdentity,
       email: cleanEmail(rawIdentity.email),
@@ -151,7 +179,7 @@ export const createAuthProviderService = (
       return ok({ user: existingByAccount, isNewUser: false, identity })
     }
 
-    const existingByEmail = await users.findByEmail(identity.email)
+    const existingByEmail = await findByExactEmail(users, identity.email)
     if (existingByEmail) {
       if (!isUserActive(existingByEmail)) return err(unauthorized('Account is deactivated'))
       await linkAccount(existingByEmail, identity)
@@ -167,7 +195,7 @@ export const createAuthProviderService = (
       return ok({ user, isNewUser: true, identity })
     } catch (error) {
       if (!(error instanceof DuplicateUserEmailError)) throw error
-      const racedUser = await users.findByEmail(identity.email)
+      const racedUser = await findByExactEmail(users, identity.email)
       if (!isUserActive(racedUser)) return err(conflict('External account registration conflicted'))
       await linkAccount(racedUser, identity)
       return ok({ user: racedUser, isNewUser: false, identity })
@@ -185,9 +213,9 @@ export const createAuthProviderService = (
       return provider.startLogin(redirectAfter)
     },
 
-    async callback(providerId, params) {
+    async callback(providerId, params, kind) {
       const provider = byId.get(providerId)
-      if (!provider) return err(notFoundProvider())
+      if (!provider || (kind && provider.kind !== kind)) return err(notFoundProvider())
       const identity = await provider.handleCallback(params)
       if (!identity.ok) return identity
       return completeLogin(identity.value)

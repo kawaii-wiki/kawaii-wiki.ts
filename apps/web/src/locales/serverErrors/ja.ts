@@ -1,6 +1,17 @@
 import type { LocaleServerErrors } from './en'
 
 export const ja: LocaleServerErrors = {
+  'Invalid username or password': 'ユーザー名かパスワードが正しくありません。',
+  'Single sign-on failed': 'シングルサインオンに失敗しました。最初からやり直してください。',
+  'Your email domain is not allowed for this sign-in method': 'このサインイン方法は、そのメールアドレスのドメインでは使えません。',
+  'An administrator has to link this sign-in to your existing account': 'このサインインを今あるアカウントに結び付けるには、管理者の承認が必要です。',
+  'The directory could not be reached': 'ディレクトリサーバーに接続できませんでした。',
+  'This sign-in is already linked to another account': 'このサインインは別のアカウントに結び付いています。',
+  'Link request not found': 'アカウントを結び付ける申請が見つかりません。',
+  'A directory sync is already running': 'ディレクトリの同期を実行中です。',
+  'The directory returned no users, so nothing was changed': 'ディレクトリからユーザーが1人も返らなかったため、何も変更していません。',
+  'Two directory entries have the same unique attribute, so nothing was changed': '一意であるはずの属性が同じエントリが2つあるため、何も変更していません。',
+  'The sync would deactivate {count} accounts, more than the limit of {limit}, so nothing was changed': '同期すると{count}件のアカウントが無効になり、上限の{limit}件を超えるため、何も変更していません。',
   'Account is deactivated': 'このアカウントは停止されています。管理者に確認してください。',
   'An account with that email already exists': 'このメールアドレスのアカウントはすでにあります。',
   'Cannot deactivate the last active admin': '有効な管理者が1人だけのため、停止できません。先に別の管理者を追加してください。',
