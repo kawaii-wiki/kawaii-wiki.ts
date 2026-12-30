@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
 ### Added
 
 - Import jobs can bring Confluence spaces in from four sources: the REST API of
