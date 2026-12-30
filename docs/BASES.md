@@ -165,8 +165,9 @@ pressed: `{"button": {"actions": [ … ]}}`, at most 10 actions, in order.
 settings only say what to do. At each press it is checked, with the rights of
 that person, that they may edit the row, or add rows to the other Base. If one
 action is not allowed, none is carried out. The actions are not one transaction:
-if one fails for another reason, those before it stay. A button that leads to a
-Base is listed only for readers who can see that Base.
+if one fails for another reason, those before it stay, and once a row was added
+the same `requestId` is not run again. A button that leads to a Base is listed
+only for readers who can see that Base.
 
 A request can carry a `requestId`; the same one sent again does nothing twice,
 and names only what the person may still see.
@@ -179,9 +180,10 @@ Whoever may edit the page of a Base can lock it (`PATCH /api/bases/:id` with
 `{"locked": true}`), and unlock it again. While it is locked, the server refuses
 to add, change or delete properties and shared views, to rename or delete the
 Base, and to make a two-way relation into it or take one apart from the other
-side, over the API as much as in the web interface. Rows, their values, templates and views on other pages stay open. A
-restore of one space does not replace a locked Base; the restore of the whole
-site does.
+side, over the API as much as in the web interface. Rows, their values, templates
+and views on other pages stay open. A restore of one space leaves a locked Base
+as it is, also the relations of other Bases with it; the restore of the whole
+site replaces it.
 
 ## Relations, formulas and rollups
 
@@ -487,6 +489,8 @@ browser (UTF-8, Shift_JIS, EUC-JP, UTF-16 or Windows-1252; comma, semicolon or
 tab), each column is matched to the title, the text of the page, a property or a
 new property, and a check says what would happen before anything changes. A cell
 that does not fit stays empty and is listed; a row without a title is left out.
+A locked Base gets no new options, and the check lists the cells that would need
+one.
 The rows are sent in parts of 100. A part that is sent again, because its answer
 was lost, creates nothing twice.
 
@@ -507,8 +511,10 @@ each person.
 ## Backup
 
 The site export (`GET /api/export/site`) contains every Base with its
-properties, views, rows and values, whether it is locked, and its templates, the
-latter only if whoever exports may edit the page of the Base. The site import takes the JSON file; from a
+properties, views, rows and values, whether it is locked, and its templates. The
+export of one space takes the templates only where whoever exports may edit the
+page of the Base; where it leaves them out, a restore keeps the default template
+that is there. The site import takes the JSON file; from a
 ZIP export, take `manifest.json`. Ids stay the same, so views in texts keep
 working. References to pages follow the pages to another server; people and files
 are kept if they exist there, and the result of the import counts what was left
