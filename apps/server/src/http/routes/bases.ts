@@ -221,20 +221,24 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
     .post('/api/bases/:id/rows/:rowId/buttons/:propertyId', async ({ params, body, services, principal, request, server }) => {
       enforceBaseLimit('button', request, server, principal)
       const press = async () => {
-        const { pages, ...answer } = unwrap(await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId))
+        const result = await services.bases.pressButton(principal, params.id, params.rowId, params.propertyId)
+        if (!result.ok) return result
+        const { pages, ...answer } = result.value
         for (const page of pages) {
           await runPageWrite(pageWriteEffects, {
             action: 'created', page, principal, auditAction: 'page.create', auditData: { source: 'button', base: params.id }, automationType: 'page.created',
           })
         }
-        return answer
+        return { ok: true as const, value: answer }
       }
-      if (!body.requestId || !principal) return await press()
-      let answer: Awaited<ReturnType<typeof press>> | undefined
+      if (!body.requestId || !principal) return unwrap(await press())
+      let answer: Extract<Awaited<ReturnType<typeof press>>, { ok: true }>['value'] | undefined
       // Only which rows were made is kept, so that a repeated press says nothing that may not be seen any more.
       const run = async () => {
-        answer = await press()
-        return { ok: true as const, value: answer.created }
+        const result = await press()
+        if (!result.ok) return result
+        answer = result.value
+        return { ok: true as const, value: result.value.created }
       }
       // A press whose answer got lost can be sent again without doing everything a second time.
       const part = `base-button:${params.id}:${params.rowId}:${body.requestId}`

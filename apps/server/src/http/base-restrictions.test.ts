@@ -129,6 +129,8 @@ describe('a restriction on what a Base does', () => {
     // A row that the person may only view: nothing is written into it, also not the link of a new row.
     await restrict(work.path as string)
     expect([(await press(finish, watcher)).status, (await press(report, watcher)).status]).toEqual([403, 403])
+    // A refused press leaves its requestId free: sent again it is refused for the same reason.
+    expect([(await press(finish, watcher, 'refused')).status, (await press(finish, watcher, 'refused')).status]).toEqual([403, 403])
     expect([(await press(finish, other)).status, (await press(note, other)).status, (await press(note, other, 'first')).status]).toEqual([404, 404, 404])
     expect(await valuesOf(tasks, work)).toEqual({})
     expect((await titles(log)).sort()).toEqual(['Noted'])
