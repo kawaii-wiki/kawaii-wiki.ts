@@ -45,6 +45,7 @@ import { createNotificationService, type NotificationService } from './notificat
 import { createReviewReminderService, type ReviewReminderService } from './review-reminders.ts'
 import { createReviewService, type ReviewService } from './reviews.ts'
 import { createSpaceService, type SpaceService } from './spaces.ts'
+import { createSyncedBlockService, type SyncedBlockService } from './synced-blocks.ts'
 import { createPageMoveService, type PageMoveService } from './page-moves.ts'
 import { createAiService, type AiService } from '../ai/service.ts'
 import type { AiEnv } from '../ai/env.ts'
@@ -92,6 +93,7 @@ export interface Services {
   readonly ai: AiService
   readonly pages: PageService
   readonly pageAccess: PageAccessService
+  readonly syncedBlocks: SyncedBlockService
   readonly bases: BaseService
   readonly baseBackup: BaseBackupService
   readonly baseForms: BaseFormService
@@ -377,6 +379,7 @@ export const createServiceLayer = (
     pages: pageService,
     access: pageAccess,
     shares,
+    privateWiki: () => settings.public().privateWiki,
   })
   const search = createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
     urlForStorageName: options.assetUrl ?? defaultAssetUrl,
@@ -400,6 +403,12 @@ export const createServiceLayer = (
     ai,
     pages: pageService,
     pageAccess,
+    syncedBlocks: createSyncedBlockService({
+      pages: pageService,
+      access: pageAccess,
+      markdown: () => rendererForSettings().markdown,
+      policy: authz.policy,
+    }),
     bases: baseService,
     baseForms,
     baseAutomations,

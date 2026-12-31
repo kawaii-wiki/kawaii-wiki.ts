@@ -597,6 +597,134 @@ html {
   margin-bottom: 0;
 }
 
+/* A block that is written in another page. The line beside it shows where it begins and ends. */
+.kw-synced {
+  margin-block: var(--space-3xl);
+  border-inline-start: 2px solid var(--c-border);
+  padding-inline-start: var(--space-xl);
+}
+
+.kw-synced-header,
+.kw-synced-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-lg);
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.kw-synced-header {
+  color: var(--c-text-muted);
+}
+
+.kw-synced-header > p {
+  margin: 0;
+}
+
+.kw-synced-body > :first-child {
+  margin-top: var(--space-sm);
+}
+
+.kw-synced-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* For those who can edit: this block is also shown elsewhere, or can be. */
+.kw-synced-marked {
+  margin-block: var(--space-3xl);
+  border-inline-start: 2px solid var(--c-border);
+  padding-inline-start: var(--space-xl);
+}
+
+.kw-synced-bar {
+  justify-content: flex-start;
+}
+
+.kw-synced-marked > .kw-synced-bar + * {
+  margin-top: var(--space-sm);
+}
+
+.kw-synced-bar details,
+.kw-synced-bar details p,
+.kw-synced-bar ul {
+  margin: 0;
+}
+
+.kw-synced-bar details p {
+  color: var(--c-text-muted);
+}
+
+/* Said on its own line: not everybody who reads the page sees the block. */
+.kw-synced-header > .kw-synced-limited,
+.kw-synced-bar > .kw-synced-limited {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--c-text-muted);
+}
+
+/* However many pages show a block, the list takes a bounded part of the page. */
+.kw-synced-bar details ul {
+  max-height: 12rem;
+  overflow: auto;
+}
+
+/* Open, the list has a row of its own, so that its width does not follow what is filtered. */
+.kw-synced-bar details[open] {
+  flex-basis: 100%;
+}
+
+.kw-synced-bar details input {
+  margin-block: var(--space-2xs);
+  max-width: 20rem;
+}
+
+.kw-synced-place {
+  color: var(--c-text-muted);
+}
+
+.visual-editor .kw-synced-source {
+  border: 1px dashed var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-sm) var(--space-lg);
+  margin-block: var(--space-3xl);
+}
+
+.visual-editor .kw-synced-source::before {
+  content: attr(data-kw-label);
+  color: var(--c-text-muted);
+  font-size: var(--fs-md);
+}
+
+.visual-editor .kw-synced-source > :first-child {
+  margin-top: var(--space-sm);
+}
+
+.visual-editor .kw-synced-source > :last-child {
+  margin-bottom: 0;
+}
+
+/* What a reference shows is changed in its own page. */
+.visual-editor-synced {
+  cursor: default;
+}
+
+/* How many pages show a block, beside its first line in the source editors. */
+.kw-synced-count {
+  margin-inline-start: var(--space-sm);
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-2xs);
+  font-size: var(--fs-2xs);
+}
+
+/* Selected: the next Delete takes it away. */
+.visual-editor .visual-editor-synced:focus {
+  outline: 2px solid var(--c-accent-text);
+  outline-offset: var(--space-2xs);
+}
+
 /* Lines of a diagram are often black on nothing: it keeps a white ground in dark mode. */
 img.kw-diagram {
   max-width: 100%;
@@ -746,7 +874,8 @@ img.kw-diagram {
   }
 
   .kw-frame iframe,
-  .kw-frame-bar {
+  .kw-frame-bar,
+  .kw-synced-bar {
     display: none !important;
   }
 
@@ -938,6 +1067,9 @@ main:focus {
 
 .editor-tool::after {
   content: attr(data-tooltip);
+  /* A long description wraps instead of running out of its box. */
+  white-space: normal;
+  width: max-content;
   position: absolute;
   left: 50%;
   bottom: calc(100% + 0.45rem);
@@ -960,12 +1092,33 @@ main:focus {
   opacity: 1;
 }
 
+/* Where there is no room beside a button, its description is at the foot of the window instead of cut off. */
+@media (max-width: 64rem) {
+  /* A button that moves would take its description along. */
+  .editor-tool:hover,
+  .editor-tool:active {
+    transform: none;
+  }
+
+  .editor-tool::after {
+    position: fixed;
+    inset: auto var(--space-sm) var(--space-sm);
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+}
+
 .editor-tool-icon {
   font-size: var(--fs-sm);
   font-weight: var(--fw-bold);
 }
 
 .slash-menu {
+  /* It opens above the text. Far down a long page it stays in view below the header. */
+  position: sticky;
+  top: 4rem;
+  z-index: var(--z-popover);
   max-width: 28rem;
   border: 1px solid var(--c-border);
   border-radius: var(--radius);

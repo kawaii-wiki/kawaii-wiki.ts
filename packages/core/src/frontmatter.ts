@@ -30,6 +30,11 @@ export interface PageFileData {
   readonly status?: PageStatus
   /** Stored as an ISO 8601 date in the file. */
   readonly publishAt?: number | null
+  /**
+   * Written into an exported file that refers to synced blocks: whether it holds
+   * the references or what they showed. Reading a file ignores it.
+   */
+  readonly syncedBlocks?: 'references' | 'expanded' | 'partly-expanded'
 }
 
 export interface MarkdownFrontmatter extends PageFileData {}
@@ -90,6 +95,7 @@ export const serializePageFile = (data: PageFileData): string => {
     ...tocFrontmatterLines({ toc, tocDepth }),
     data.status && data.status !== 'verified' ? `status: ${data.status}` : '',
     data.publishAt == null ? '' : `publishAt: ${new Date(data.publishAt).toISOString()}`,
+    data.syncedBlocks ? `syncedBlocks: ${data.syncedBlocks}` : '',
     '---',
   ].filter(Boolean).join('\n')
   const body = parsedContent.content.endsWith('\n') ? parsedContent.content : `${parsedContent.content}\n`

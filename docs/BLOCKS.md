@@ -169,6 +169,11 @@ pictures that are not on the web, blocks inside cells, table columns after the
 In shared editing (the Markdown editor), undo takes back your own changes and
 leaves what others typed.
 
+## Synced blocks
+
+A part of a page can be shown in other pages, written in one place and read with
+each reader's own rights. See [SYNCED_BLOCKS.md](SYNCED_BLOCKS.md).
+
 ## Export, print and comments
 
 - **Markdown export**, site backup and the Git mirror hold the text as written.

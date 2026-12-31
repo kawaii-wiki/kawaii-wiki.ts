@@ -5,6 +5,7 @@ import { localizeBlocks } from './blockText'
 import { enhanceCodeBlocks } from './codeCopy'
 import { activeLocale, formatDate, t } from './i18n'
 import { revisionActionLabel } from './labels'
+import { enhanceSyncedBlocks } from './syncedBlocks'
 
 export type MarkdownFeatureSettings = Pick<
   PublicSettings,
@@ -494,6 +495,7 @@ export const enhanceRenderedMarkdown = (root: HTMLElement, settings: MarkdownFea
   enhancePageWidgets(root)
   enhanceRecentWidgets(root)
   enhancePopularWidgets(root)
+  enhanceSyncedBlocks(root, (block) => enhanceRenderedMarkdown(block, settings))
   if (settings.enableMath && root.querySelector('.katex')) void ensureKatexCss()
   if (settings.enableMermaid) void enhanceMermaid(root)
 }

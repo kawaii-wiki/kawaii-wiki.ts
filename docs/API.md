@@ -197,6 +197,15 @@ restricted page answers to people who are left out. `GET /api/pages` adds
 `restricted: true` to the pages that a restriction holds on. Site and space
 exports carry `restrictions`, and the imports take them.
 
+## Synced blocks
+
+[Synced blocks](SYNCED_BLOCKS.md#api) lists `/api/synced-blocks` and what it
+answers. `GET /api/page` and the page list return references to blocks as they
+are stored; `renderedHtml` holds a place for each, not the text of the block.
+`GET /api/export/page?format=markdown` takes `synced=references` (default) or
+`synced=expand`, and answers with the header `x-synced-blocks` when the page
+refers to blocks.
+
 ## Single sign-on and provisioning
 
 [SAML, LDAP and SCIM](ENTERPRISE_AUTH.md) add `GET /api/auth/discovery?email=`,

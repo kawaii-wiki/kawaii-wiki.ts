@@ -91,6 +91,9 @@ export interface RestrictionImpact {
   readonly gainEditing: number
   /** Public links that would end. */
   readonly endsLinks: number
+  /** Whether visitors who are not signed in can read the page, as it is and with the change. */
+  readonly publicBefore: boolean
+  readonly publicAfter: boolean
 }
 
 export interface AccessCheckActions {
@@ -170,6 +173,8 @@ export interface RestrictionServiceOptions {
   readonly pages: Pick<PageService, 'findAny' | 'list'>
   readonly access: Pick<PageAccessService, 'canSee' | 'requireRead' | 'visible'>
   readonly shares: Pick<PageShareService, 'linksOpening' | 'activeLinkPaths'>
+  /** A private wiki lets no visitor read, whatever its rules say. */
+  readonly privateWiki: () => boolean
 }
 
 export const MAX_RESTRICTION_MEMBERS = 100
@@ -189,7 +194,7 @@ const withRestriction = (policy: PermissionPolicy, path: string, restriction: Pa
 })
 
 export const createRestrictionService = ({
-  repository, users, groups, authz, pages, access, shares,
+  repository, users, groups, authz, pages, access, shares, privateWiki,
 }: RestrictionServiceOptions): RestrictionService => {
   const directory = async () => {
     const [accounts, groupRows] = await Promise.all([users.listUsers(), groups.listGroups()])
@@ -280,6 +285,8 @@ export const createRestrictionService = ({
       can(person, action, { path }, { ...person.policy, restrictions: before.restrictions }) !== wins
       && can(person, action, { path }, { ...person.policy, restrictions: after.restrictions }) === wins).length
     const linkPaths = restriction ? await shares.activeLinkPaths() : []
+    const site = await authz.policy()
+    const openToVisitors = (policy: PermissionPolicy): boolean => !privateWiki() && can(null, 'page:read', { path }, policy)
     return {
       lockout: {
         read: lost(can(principal, 'page:read', { path }, before), can(principal, 'page:read', { path }, after)),
@@ -292,6 +299,8 @@ export const createRestrictionService = ({
       gainEditing: count('page:update', true),
       // A link that this person must not know of is not counted for them.
       endsLinks: linkPaths.filter((link) => restriction && coversPath(restriction, link) && !isHidden(principal, link, before)).length,
+      publicBefore: openToVisitors(site),
+      publicAfter: openToVisitors(withRestriction(site, path, restriction)),
     }
   }
 

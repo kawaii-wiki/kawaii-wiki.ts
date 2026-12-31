@@ -16,8 +16,8 @@ const share = {
   token: 'the-token-of-a-link', path: 'docs/plan', createdBy: 'me', expiresAt: null, revokedAt: null, createdAt: 1,
   includeSubpages: true, allowIndexing: false, subpages: { open: 2, closed: 1 },
 }
-const show = (current: CurrentPageShare) => mount(PageShareDialog, {
-  props: { open: true, path: 'docs/plan', current },
+const show = ({ borrows = { page: false, subpages: false }, ...current }: Omit<CurrentPageShare, 'borrows'> & Partial<Pick<CurrentPageShare, 'borrows'>>) => mount(PageShareDialog, {
+  props: { open: true, path: 'docs/plan', current: { ...current, borrows } },
   global: { stubs: { teleport: true, RouterLink: true } },
 })
 type Dialog = ReturnType<typeof show>
@@ -59,6 +59,15 @@ describe('PageShareDialog', () => {
     await button(wrapper, 'Stop sharing').trigger('click')
     await flushPromises()
     expect(api.revokePageShare).toHaveBeenCalledWith(share.token)
+  })
+
+  test('says before a link is made that blocks of other pages are not shown through it', async () => {
+    const wrapper = show({ share: null, openedBy: [], blockedBy: null, borrows: { page: true, subpages: false } })
+    const NOTE = 'Synced blocks of other pages are not shown to people who open this link.'
+    expect(wrapper.text()).toContain(NOTE)
+    // With the pages below, the link opens the sources of what this page shows.
+    await wrapper.findAll('input[type="checkbox"]')[0]!.setValue(true)
+    expect(wrapper.text()).not.toContain(NOTE)
   })
 
   test('says why a page cannot have a link', () => {

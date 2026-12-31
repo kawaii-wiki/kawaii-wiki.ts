@@ -125,7 +125,7 @@ export const readBlocks = (source: string, rules: BlockRules): BlockDraft[] => {
 const HEADING = /^h[1-6]$/
 const WIDGET = /(?:^|\s)wiki-([\w-]+)/
 /** Elements that only lay out the blocks inside them. */
-const LAYOUT = /(?:^|\s)kw-(?:columns?|frame)(?:\s|$)/
+const LAYOUT = /(?:^|\s)kw-(?:columns?|frame|synced(?:-source)?)(?:\s|$)/
 
 const HTML_RULES: BlockRules = {
   begins({ name, attributes }) {

@@ -4,7 +4,7 @@
  * routes and the MCP tools both change pages through here.
  */
 import type { AppError, PageInput, Principal, RestrictionMap, Result } from '@kawaii-wiki/core'
-import { isPersonalPath, normalizePath, ok, spaceKeyOf } from '@kawaii-wiki/core'
+import { can, err, isPersonalPath, normalizePath, ok, spaceKeyOf } from '@kawaii-wiki/core'
 import type { Page } from '../db/schema.ts'
 import { audit, type StructuredLogger } from '../observability/logging.ts'
 import type { createCollabRuntime } from '../realtime/runtime.ts'
@@ -33,7 +33,7 @@ export interface PageCommandsContext {
 export interface PageCommands {
   create(input: PageInput, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
   /** `collabSession` is the shared editing session whose current text the patch contains. */
-  update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<{ page: Page }, AppError>>
+  update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<SavedPage, AppError>>
   move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
   /** Move a page and the pages below it. Without a page at `oldPath` itself there is no `page` in the answer. */
   moveTree(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<MovedPages, AppError>>
@@ -41,6 +41,10 @@ export interface PageCommands {
   copyTree(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<MovedPages, AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
   addComment(path: string, input: NewCommentInput, principal: Principal | null): Promise<Result<{ comment: CommentView }, AppError>>
+}
+
+export interface SavedPage {
+  readonly page: Page
 }
 
 export interface MovedPages {
@@ -94,6 +98,11 @@ export const createPageCommands = (
 
   return {
     async create(input, principal) {
+      // Someone who may not write here gets the answer for that, whatever the text would do.
+      if (can(principal, 'page:create', { path: normalizePath(input.path) })) {
+        const problem = await services.syncedBlocks.refusal(principal, { pageId: '', content: input.content ?? '', previous: '' })
+        if (problem) return err(problem.error)
+      }
       const page = await services.pages.create(input, principal)
       if (!page.ok) return page
       return ok(await runPageWrite(pageWriteEffects, {
@@ -107,6 +116,11 @@ export const createPageCommands = (
     },
 
     async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
+      const current = patch.content === undefined ? undefined : valueIfOk(await services.pages.getByPath(path))
+      if (current && can(principal, 'page:update', { path: current.path }) && await services.pageAccess.canSee(principal, current)) {
+        const problem = await services.syncedBlocks.refusal(principal, { pageId: current.id, content: patch.content!, previous: current.content })
+        if (problem) return err(problem.error)
+      }
       const attempt = async () => {
         const previous = valueIfOk(await services.pages.getByPath(path))
         const base = previous
@@ -122,7 +136,7 @@ export const createPageCommands = (
       const { previous, result } = outcome
       if (!result.ok) return result
       if (previous) collab.saved(result.value, previous, collabSession, principal)
-      return ok(await runPageWrite(pageWriteEffects, {
+      const announced = await runPageWrite(pageWriteEffects, {
         action: 'updated',
         page: result.value,
         principal,
@@ -130,7 +144,8 @@ export const createPageCommands = (
         auditData,
         automationType: 'page.updated',
         previous,
-      }))
+      })
+      return ok(announced)
     },
 
     async move(oldPath, newPath, principal) {

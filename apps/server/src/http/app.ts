@@ -12,6 +12,7 @@ import {
   type Principal,
   type PublicSettings,
   unauthorized,
+  offersSyncedBlocks,
 } from '@kawaii-wiki/core'
 import type { Env } from '../env.ts'
 import type { LdapConnector } from '../services/identity/ldap-client.ts'
@@ -65,6 +66,7 @@ import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
 import { createCommentRoutes } from './routes/comments.ts'
 import { createPageRoutes } from './routes/pages.ts'
+import { createSyncedBlockRoutes } from './routes/synced-blocks.ts'
 import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
 import { createAiRoutes } from './routes/ai.ts'
@@ -523,6 +525,8 @@ export const createApp = ({
     '/api/search',
     '/api/spaces',
     '/api/graph',
+    '/api/synced-blocks',
+    '/api/synced-blocks/search',
     '/api/events/index',
     '/api/assets',
     '/feed.xml',
@@ -736,6 +740,9 @@ export const createApp = ({
     persist: async (room, text, expectedUpdatedAt, author, editors) => {
       const principal = author && await renewPrincipal(author)
       const previous = await services.pages.getByPath(room)
+      // A block that other pages can show is published by Save alone. When a session comes to
+      // hold one, it ends without saving, and each editor saves what they have by hand.
+      if (offersSyncedBlocks(text) || (previous.ok && offersSyncedBlocks(previous.value.content))) return { stored: null }
       const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt, editors.map(({ id }) => id))
       if (result.ok) {
         void pageWriteEffects({
@@ -876,6 +883,7 @@ export const createApp = ({
       enforceCommentLimit,
     }))
     .use(createBaseRoutes({ logger, pageWriteEffects, enforceBaseLimit }))
+    .use(createSyncedBlockRoutes())
     .use(createBaseFlowRoutes({
       pageWriteEffects,
       enforceFormLimit,

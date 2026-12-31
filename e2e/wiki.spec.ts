@@ -147,7 +147,7 @@ test('owner setup, page creation, and search work through the production app', a
   await page.goto('/_edit/e2e-release-page')
   await page.getByRole('button', { name: 'Page settings' }).click()
   await page.getByRole('button', { name: 'Archive' }).click()
-  const confirmDialog = page.getByRole('dialog', { name: 'Confirm action' })
+  const confirmDialog = page.getByRole('dialog', { name: 'Archive' })
   await expect(confirmDialog.getByRole('button', { name: 'Cancel' })).toBeVisible()
   await expect(confirmDialog.getByRole('button', { name: 'Archive' })).toBeVisible()
   await confirmDialog.getByRole('button', { name: 'Cancel' }).click()

@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   copyPage: vi.fn(),
   copyPageTree: vi.fn(),
   listPages: vi.fn(),
+  syncedBlocks: { impact: vi.fn() },
 }))
 
 vi.mock('@/lib/api', () => ({ Api: api }))
@@ -44,6 +45,7 @@ describe('MovePageDialog', () => {
     vi.useFakeTimers()
     vi.resetAllMocks()
     api.listPages.mockResolvedValue([])
+    api.syncedBlocks.impact.mockResolvedValue({ pages: 0, named: [] })
     api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to))
     api.previewCopy.mockImplementation(async (from: string, to: string) =>
       ({ from, to, pages: [{ from, to, title: from }], subpages: 0, conflicts: [], refused: [], restrictionProblem: null, publicAfter: false }))
@@ -92,6 +94,19 @@ describe('MovePageDialog', () => {
     expect(text).toContain('Page A')
     expect(text).toContain('Versions from before the move stay visible only to people who can open Handbook.')
     expect(api.movePage).not.toHaveBeenCalled()
+  })
+
+  test('says which other pages lose blocks to some of their readers', async () => {
+    api.previewMove.mockImplementation(async (from: string, to: string) => movePreview(from, to, {
+      access: { gainReading: 0, loseReading: 0, gainEditing: 0, loseEditing: 0, publicBefore: true, publicAfter: false },
+    }))
+    api.syncedBlocks.impact.mockResolvedValue({ pages: 2, named: [{ path: 'docs/a', title: 'Night desk' }, { path: 'docs/b', title: 'Front desk' }] })
+    const wrapper = await open('docs/setup', { folder: 'help' })
+
+    expect(api.syncedBlocks.impact).toHaveBeenCalledWith(['docs/setup'], { subtree: false })
+    const text = wrapper.get('section[aria-live]').text()
+    expect(text).toContain('2 other pages')
+    expect(text).toContain('Shown on: Night desk, Front desk')
   })
 
   test('takes the pages below along unless told otherwise, also those that the list leaves out', async () => {

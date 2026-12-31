@@ -16,6 +16,72 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Schema: tables for the search index, the chats and the usage of AI. They are
   added at start.
 
+## [1.16.0] - 2026-12-31
+
+### Added
+
+- Synced blocks: a part of a page can be shown in other pages. Those pages hold
+  a reference, never a copy, and each reader gets the block with their own rights
+  to its source; a reader without them is told only that the block is not
+  available. Public links show a block only when the link opens its source too.
+  `docs/SYNCED_BLOCKS.md` describes them. The source is named to those who can
+  edit it or the page that shows the block.
+- Both editors make a synced block and end it again, from the toolbar or `/`, and
+  insert a block of another page by searching for it: by all the words typed, the
+  likeliest first, with the number of pages that show each, and Enter takes the
+  first. A pasted reference takes the place of the selected text.
+- A page says how many pages show each of its blocks and where, counting the pages
+  that the reader can open.
+- When a source is a draft, scheduled or restricted, its block says to those who
+  see it that not everybody will.
+- Before blocks disappear from other pages (removing or emptying one, ending its
+  syncing, trashing, archiving, scheduling its page, making it a draft, restoring
+  an older version, restricting or moving it so that somebody can no longer read
+  it), the wiki says on how many pages, names some, and asks. Opening a page to
+  more readers says that its blocks show to them elsewhere too. After saving, it
+  says on how many pages a block was updated and on how many it is gone.
+- The share dialog says when a public link would leave out blocks of other pages.
+- The preview of an access change says whether visitors who are not signed in can
+  read the page before and after it, also when a restriction is lifted.
+- In the visual editor, typing and deleting do not carry text into or out of a
+  block; moving text there takes a cut and a paste.
+- Blocks cannot be saved showing each other, and at most three stand on each
+  other.
+- A page that offers a block is not edited together, so that half-typed text
+  never reaches the pages that show it: only Save publishes. A block that is made
+  during shared editing ends it for everybody, who keep their text.
+- HTML export, print and the Markdown download of a page write synced blocks in,
+  and the file says so. Backups and the export API keep references unless
+  `synced=expand` is asked for.
+- API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`,
+  `POST /api/synced-blocks/impact`, `GET /api/synced-blocks/search` (signed in), `synced` and
+  `lang` on the export of a page, `borrows` on
+  `GET /api/page/share`, `publicBefore` and `publicAfter` on
+  `POST /api/page/access/preview`, and `syncedBlocks` in the MCP tool `get_page`.
+
+### Changed
+
+- Notices such as "Page saved" appear at the bottom of the window, where they do
+  not cover the buttons at the top.
+- Leaving a shared Markdown editor no longer asks to discard text that was saved
+  automatically: with only the text changed it asks nothing, and otherwise says
+  that what was saved stays.
+
+### Fixed
+
+- The visual editor no longer says that a page with a list after an empty line has
+  nested lists.
+- The "/" menu of the visual editor stays in view far down a long page, and the
+  descriptions of its toolbar buttons are not cut off.
+- In the visual editor, typing over a selection that reaches into a callout no
+  longer repeats a paragraph of the callout as its title.
+- In the visual editor, pasting over a selection that reaches into a table no
+  longer moves its cells: what is selected of them is emptied.
+- In the visual editor, typing, Enter or deleting over a callout title that is
+  selected whole no longer takes the text under it with it.
+- In the visual editor, what is inserted far down a long page stays in view, also
+  after a dialog was used to choose it.
+
 ## [1.15.3] - 2026-12-31
 
 ### Fixed

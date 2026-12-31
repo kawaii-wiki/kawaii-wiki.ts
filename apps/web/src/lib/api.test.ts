@@ -111,7 +111,7 @@ describe('Api client', () => {
     setToken('jwt-token')
     const url = new URL(await Api.pageExportUrl('ガイド/a b', 'print'))
     expect(url.pathname).toBe('/api/export/page')
-    expect(Object.fromEntries(url.searchParams)).toEqual({ path: 'ガイド/a b', format: 'print', ticket: 'once' })
+    expect(Object.fromEntries(url.searchParams)).toEqual({ path: 'ガイド/a b', format: 'print', lang: 'en', ticket: 'once' })
   })
 
   test('maps Eden error envelopes to ApiClientError', async () => {
