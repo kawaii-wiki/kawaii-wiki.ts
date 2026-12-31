@@ -75,7 +75,10 @@ here, or whose path is taken, asks what it should be: **Keep what is here** or
 **Take what the source has**. This works with all three choices above. The
 decision is about the page as it is then; when somebody changes it again before
 the job writes, it is a conflict again. A page that was kept by decision is not
-asked about again until the source changes it once more.
+asked about again until the source changes it once more. The one exception: a
+kept page whose path was taken and that no import had brought is asked about
+again by every newer import, because nothing here came from the source. Links to
+it from imported pages lead to the page that is here.
 
 What was imported and then deleted here, in the trash or for good, is never
 brought back, whatever the choice: not the page, not the file, and no new file of
@@ -163,8 +166,8 @@ a source that does not tell a number gets **Unknown**, never **Matched**.
 
 | Severity | What it says |
 | --- | --- |
-| Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `restriction-pending` (the same, until the job is applied, which restricts them), `space-readers-wider` (only some could view the space, and here it is open), `reading-incomplete` (the source was not read to the end), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
-| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, `details-removed`, and warnings of the check of the source, as `source-…` |
+| Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `restriction-pending` (the same, until the job is applied, which restricts them), `space-readers-wider` (only some could view the space, and here it is open), `reading-incomplete` (the source was not read to the end), `details-removed` (the content of the job was deleted, so the other checks cannot tell), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
+| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, and warnings of the check of the source, as `source-…` |
 | Note | `kept-by-decision`, `changed-after-import`, `people-unconnected`, `groups-unconnected` |
 
 The checks look at the wiki as it is when they run: a restriction that somebody
@@ -230,6 +233,10 @@ contains the jobs, with encrypted credentials.
 The content of a job is deleted 30 days after anyone last used it: the upload and
 the preview. After that it can no longer be applied or rolled back. The job, its
 numbers, and its report without the staged text stay until you delete the job.
+Its [checks](#checks-before-a-cut-over) then stop the release with
+`details-removed`, and show what is in the wiki as **Unknown**: most of them need
+the content that was deleted. To check, import the source again, as an import
+that continues this one if this one was applied, and use its checks.
 Deleting a job does not change the pages it brought. See
 [Import jobs](CONFIGURATION.md#import-jobs) for the limits and how to change them.
 
@@ -240,7 +247,8 @@ bucket. They cannot be reached through the address of a file.
 
 A source that says who wrote something gives the person an id of its own.
 Nothing is matched to an account of this wiki by name or address: an
-administrator connects each person to one, under **People in imports** or with
+administrator connects each person to one, under **People in imports** (choose
+the account, then select **Connect**) or with
 `PUT /api/admin/migration-identities/{id}`. Until then, imported pages, versions
 and comments have no author here and show the name of the source. Site exports
 do not carry these names and connections; backups of the database do.

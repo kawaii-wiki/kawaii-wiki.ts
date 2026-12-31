@@ -67,14 +67,37 @@ const tracesOf = (server: Setup): Record<string, unknown> => Object.fromEntries(
 ].map((table) => [table, rows(server, `SELECT * FROM ${table} ORDER BY 1, 2`).map((row) => ({ ...row, imported_at: 0, job_id: '' }))]))
 
 /** The XML export with one more attachment, on the home page (100) or on the guide (101). */
-const withAttachment = (pageId: string, name: string, xml = entitiesXml(), bytes: Uint8Array = PNG): Uint8Array => xmlExport({
+const withAttachment = (
+  pageId: string, name: string, xml = entitiesXml(), bytes: Uint8Array = PNG, more: Files = {},
+): Uint8Array => xmlExport({
   'entities.xml': xml.replace('</hibernate-generic>', [
     `<object class="Attachment" package="x"><id name="id">320</id><property name="title"><![CDATA[${name}]]></property>`,
     `<property name="version"><![CDATA[1]]></property><property name="containerContent" class="Page" package="x"><id name="id">${pageId}</id></property>`,
     '<property name="contentStatus"><![CDATA[current]]></property></object></hibernate-generic>',
   ].join('')),
   [`attachments/${pageId}/320/1`]: bytes,
+  ...more,
 })
+
+/** The export in which the home page shows the picture of the guide as well, from a copy of its own. */
+const SHOWN = '<p><ac:image><ri:attachment ri:filename="diagram.png" /></ac:image></p>'
+const sharing = (xml = entitiesXml(), bytes: Uint8Array = PNG, more: Files = {}): Uint8Array => withAttachment(
+  '100', 'diagram.png', xml.replace('<p>Welcome. See', `${SHOWN}<p>Welcome. See`), bytes, { 'attachments/101/300/2': bytes, ...more },
+)
+const PICTURE = /!\[diagram\.png\]\(\/assets\/[^)]+\)/
+
+/** The export with one more page, which has a copy of the picture too. */
+const withCopy = (xml: string): string => xml.replace('</hibernate-generic>', [
+  `<object class="BodyContent" package="x"><id name="id">9130</id><property name="body"><![CDATA[${SHOWN}]]></property>`,
+  '<property name="content" class="Page" package="x"><id name="id">130</id></property><property name="bodyType"><![CDATA[2]]></property></object>',
+  '<object class="Page" package="x"><id name="id">130</id><property name="title"><![CDATA[Copy]]></property>',
+  '<property name="space" class="Space" package="x"><id name="id">1</id></property><collection name="bodyContents" class="java.util.Collection">',
+  '<element class="BodyContent" package="x"><id name="id">9130</id></element></collection><property name="version"><![CDATA[1]]></property>',
+  '<property name="contentStatus"><![CDATA[current]]></property></object>',
+  '<object class="Attachment" package="x"><id name="id">330</id><property name="title"><![CDATA[diagram.png]]></property>',
+  '<property name="version"><![CDATA[1]]></property><property name="containerContent" class="Page" package="x"><id name="id">130</id></property>',
+  '<property name="contentStatus"><![CDATA[current]]></property></object></hibernate-generic>',
+].join(''))
 
 describe('an unchanged re-run', () => {
   test.each([false, true])('of a Confluence site writes no version and tells nobody (restrictions carried over: %p)', async (mapRestrictions) => {
@@ -157,6 +180,56 @@ describe('what was deleted here', () => {
     expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 0 }])
   }, TIMEOUT_MS)
 
+  test('does not take the picture from the pages that stay, when another page with it is deleted here', async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    const { services, admin } = server.wiki
+    const stage = async (archive: Uint8Array, continues?: string) => await stageArchive(server, archive, { adapter: 'confluence-xml', continues })
+    await run(server, (await stage(sharing())).id, 'apply')
+    const picture = PICTURE.exec(await contentOf(server, 'docs/guide') ?? '')![0]
+    valueOf(await services.pages.remove('docs', admin))
+
+    // The guide changes, and a new page shows the same picture.
+    const newer = sharing(withCopy(entitiesXml().replace('<p>Back ', '<p>News.</p><p>Back ')), PNG, { 'attachments/130/330/1': PNG })
+    const done = await run(server, (await stage(newer, await lastImport(server))).id, 'apply')
+    expect((await itemsOf(server, done.id)).filter(({ kind }) => kind === 'asset').map(({ reason }) => reason).sort())
+      .toEqual(['duplicate', 'duplicate', 'target-deleted'])
+    expect(await contentOf(server, 'docs/guide')).toContain('News.')
+    expect(await contentOf(server, 'docs/guide')).toContain(picture)
+    expect(await contentOf(server, 'docs/copy')).toContain(picture)
+    expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 1 }])
+  }, TIMEOUT_MS)
+
+  test('keeps no older picture in place of a newer one for a page that stays', async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    const { services, admin } = server.wiki
+    const stage = async (archive: Uint8Array, continues?: string) => await stageArchive(server, archive, { adapter: 'confluence-xml', continues })
+    await run(server, (await stage(sharing())).id, 'apply')
+    const picture = PICTURE.exec(await contentOf(server, 'docs/guide') ?? '')![0]
+    valueOf(await services.pages.remove('docs', admin))
+
+    const done = await run(server, (await stage(sharing(entitiesXml(), new Uint8Array([...PNG, 0])), await lastImport(server))).id, 'apply')
+    expect((await itemsOf(server, done.id)).filter(({ kind }) => kind === 'asset').map(({ result }) => result).sort())
+      .toEqual(['conflicts', 'created'])
+    const guide = await contentOf(server, 'docs/guide')
+    expect(PICTURE.exec(guide ?? '')![0]).not.toBe(picture)
+    expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 1 }, { filename: 'diagram.png', live: 1 }])
+  }, TIMEOUT_MS)
+
+  test('does not keep a page from getting a new version of its picture, when what it links to was deleted here', async () => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    const files = { 'a.md': 'See [b](b.md). ![x](x.png)', 'b.md': 'B', 'x.png': PNG }
+    await importArchive(server, files)
+    const before = await contentOf(server, 'a')
+    valueOf(await services.pages.remove('b', admin))
+
+    const newer = { ...files, 'x.png': new Uint8Array([...PNG, 0]) }
+    expect(await outcomeOf(server, (await importNewer(server, newer)).id)).toMatchObject({ a: 'updated link-removed', 'x.png': 'created' })
+    expect(await contentOf(server, 'a')).not.toBe(before)
+    // And the next run leaves it alone.
+    expect(await outcomeOf(server, (await importNewer(server, newer)).id)).toMatchObject({ a: 'unchanged unchanged link-removed' })
+  }, TIMEOUT_MS)
+
   test('can be imported anew once the import that brought it is rolled back', async () => {
     const server = await setup()
     const { services, admin } = server.wiki
@@ -237,6 +310,21 @@ describe('a conflict', () => {
     }
     await importNewer(server, moved, { conflicts: 'replace' })
     expect(await contentOf(server, 'a')).toBe('A of this wiki')
+  }, TIMEOUT_MS)
+
+  test('keeps the links to a page that stays at a path the source wanted', async () => {
+    const server = await setup()
+    valueOf(await server.wiki.services.pages.create({ path: 'a', title: 'a', content: 'Written here', status: 'verified' }, server.wiki.admin))
+    const files = { 'a.md': 'From the source', 'b.md': 'See [a](a.md).' }
+    const staged = await stageArchive(server, zipOf(files), { target: { conflicts: 'review' } })
+    valueOf(await decide(server, staged.id, 'a', 'target'))
+    const done = await run(server, staged.id, 'apply')
+    expect(await outcomeOf(server, done.id)).toEqual({ a: 'conflicts kept-by-review', b: 'created' })
+    expect(await contentOf(server, 'a')).toBe('Written here')
+    expect(await contentOf(server, 'b')).toBe('See [a](/a).')
+    // No import brought the page, so a newer one asks again; the link stays as it is.
+    expect(await outcomeOf(server, (await planNewer(server, files, { conflicts: 'review' })).id))
+      .toEqual({ a: 'conflicts path-taken', b: 'unchanged unchanged' })
   }, TIMEOUT_MS)
 
   test('that changed again after it was decided is not overwritten', async () => {

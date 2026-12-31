@@ -1668,7 +1668,7 @@ export const ja = {
   migrationFoundUnsupported: 'このWikiに対応する機能がない内容。',
   migrationFoundSpaceReadersCheck: 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。',
   migrationFoundRestrictionUnverified: 'このWikiでも制限されていますが、移行元と同じ制限かは確かめられません。',
-  migrationFoundDetailsRemoved: 'ジョブが読み込んだ内容は削除済みのため、確かめられない点があります。',
+  migrationFoundDetailsRemoved: 'ジョブが読み込んだ内容は削除済みのため、公開を止める問題がないかを確かめられません。確かめるには、移行元をもう一度インポートして、そのインポートの確認結果を見てください。',
   migrationFoundKeptByDecision: '管理者がこのWikiのページを残すと決めた項目。',
   migrationFoundChangedAfterImport: 'インポートしたあと、このWikiで変更した項目。',
   migrationFoundPeopleUnconnected: 'どのアカウントにも対応づけていない移行元のユーザー。',

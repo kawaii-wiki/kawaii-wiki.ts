@@ -324,8 +324,9 @@ address. Until an administrator connects a person, their pages, versions and
 comments have no account here; the history shows the name from the source and
 says that it is one. The person who runs the import is not shown as the author.
 Under **Admin → Import jobs → People in imports** you can connect each person of
-a source to an account; their pages, versions and comments then belong to it, and
-choosing **Not connected** takes that back. A person stays the same across later
+a source to an account: choose it and select **Connect**. Their pages, versions
+and comments then belong to it, and choosing **Not connected** and selecting
+**Disconnect** takes that back. A person stays the same across later
 imports: from the same site over REST, and from exports when you choose the
 earlier import under **Newer version of**. Accounts that are deactivated in
 Confluence are marked, and visitors without an account have no identity.

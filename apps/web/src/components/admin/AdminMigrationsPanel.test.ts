@@ -240,17 +240,27 @@ describe('AdminMigrationsPanel', () => {
     expect((select.element as HTMLSelectElement).value).toBe('')
     expect(api.adminMapMigrationIdentity).not.toHaveBeenCalled()
 
-    api.adminMapMigrationIdentity.mockRejectedValueOnce(new ApiClientError('Unknown account', 'validation', 400))
+    const connect = () => panel.get('button[aria-label="Connect Ren"]')
+    expect(connect().attributes('disabled')).toBeDefined()
+
     await select.setValue('a1')
+    // Choosing alone changes nothing: keys that move through a list choose as well.
+    expect(api.adminMapMigrationIdentity).not.toHaveBeenCalled()
+    api.adminMapMigrationIdentity.mockRejectedValueOnce(new ApiClientError('Unknown account', 'validation', 400))
+    await connect().trigger('submit')
     await flushPromises()
     expect(panel.get('[role="alert"]').text()).toContain('Unknown account')
-    expect((select.element as HTMLSelectElement).value).toBe('')
+    // What is chosen is not what is connected.
+    expect(panel.text()).not.toContain('Connected to')
 
     api.adminMapMigrationIdentity.mockResolvedValueOnce({ id: 'p1', userId: 'a1' })
-    await select.setValue('a1')
+    api.adminMigrationIdentities.mockResolvedValue({ total: 1, identities: [{ ...person, userId: 'a1', userName: 'Ren Here' }] })
+    await connect().trigger('submit')
     await flushPromises()
     expect(api.adminMapMigrationIdentity).toHaveBeenLastCalledWith('p1', 'a1')
-    expect(api.adminMigrationIdentities).toHaveBeenCalledTimes(2)
+    expect(panel.text()).toContain('Connected to Ren Here')
+    await select.setValue('')
+    expect(panel.find('button[aria-label="Disconnect Ren"]').exists()).toBe(true)
   })
 
   test('uploads a file in parts, goes on where it stopped, and has it checked', async () => {

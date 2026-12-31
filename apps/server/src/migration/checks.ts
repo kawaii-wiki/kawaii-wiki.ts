@@ -30,6 +30,11 @@ type Entry = readonly [severity: CheckSeverity, en: string, ja: string]
 
 /** In the order in which they are listed: the worst first, and among those of one severity the first one here. */
 export const CHECKS = {
+  // Most checks read the staged content: without it, finding nothing says nothing.
+  'details-removed': [
+    'blocker', 'The staged content of the job was deleted, so what should stop the release cannot be checked. To check it, import the source again and look at the checks of that import.',
+    'ジョブが読み込んだ内容は削除済みのため、公開を止める問題がないかを確かめられません。確かめるには、移行元をもう一度インポートして、そのインポートの確認結果を見てください。',
+  ],
   'readable-by-more': ['blocker', 'Restricted in the source, and readable by more people here.', '移行元では閲覧が制限されていて、このWikiではより多くの人が読める項目。'],
   'restriction-pending': ['blocker', 'Readable by more people than in the source until this job is applied, which restricts them.', 'このジョブを実行するまで、移行元より多くの人が読める項目。実行すると制限が付きます。'],
   'space-readers-wider': ['blocker', 'Only some could view the space in the source, and here it is open. Make a space of this key for members only, or restrict its top page and those below it.', '移行元では一部の人だけがスペースを閲覧できましたが、このWikiでは開いています。このキーのスペースをメンバーのみで作るか、先頭のページ以下に閲覧制限を付けてください。'],
@@ -54,7 +59,6 @@ export const CHECKS = {
   unsupported: ['warning', 'Content that this wiki has no place for.', 'このWikiに対応する機能がない内容。'],
   'space-readers-check': ['warning', 'Spaces for members only: compare the members with those who could view them in the source.', 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。'],
   'restriction-unverified': ['warning', 'Restricted here, but whether as in the source cannot be told.', 'このWikiでも制限されていますが、移行元と同じ制限かは確かめられません。'],
-  'details-removed': ['warning', 'The staged content of the job was deleted, so not everything could be checked.', 'ジョブが読み込んだ内容は削除済みのため、確かめられない点があります。'],
   'kept-by-decision': ['info', 'An administrator chose to keep the page of this wiki.', '管理者がこのWikiのページを残すと決めた項目。'],
   'changed-after-import': ['info', 'Changed in this wiki since the import.', 'インポートしたあと、このWikiで変更した項目。'],
   'people-unconnected': ['info', 'People of the source who are connected to no account.', 'どのアカウントにも対応づけていない移行元のユーザー。'],
@@ -277,8 +281,11 @@ export const createInspection = (
     result: MigrationResult, add: (code: CheckCode) => void,
   ): Promise<void> => {
     const isWritten = !isResult || item.state === 'applied' || item.state === 'skipped'
+    // A page that was kept may be one that no import brought, at a path that the source wanted.
+    const isKept = item.reason === KEPT_BY_REVIEW
+      && (await origins.find([originIdOf(source, item.externalId)]))[0]?.targetId === item.targetId
     const isMine = isWritten && (result === 'created' || result === 'updated' || result === 'unchanged'
-      || item.reason === 'changed-here' || item.reason === KEPT_BY_REVIEW)
+      || item.reason === 'changed-here' || isKept)
     /** The job adds comments and versions to it, or has. */
     const isBrought = isWritten && (result === 'created' || result === 'updated' || result === 'unchanged')
     let page: PageRecord | null = null
@@ -503,13 +510,18 @@ export const createInspection = (
     const row = (
       of: ExpectationKind, expected: number | null, read: number | null, present: number | null,
       status: ExpectationStatus = statusOf(expected, present ?? 0),
-    ): MigrationExpectation => ({ of, expected, read, present, status })
+    ): MigrationExpectation => (isRemoved
+      // Without the content of the items, nobody has looked at what is here.
+      ? { of, expected, read, present: null, status: 'unknown' }
+      : { of, expected, read, present, status })
     /** For what is known only from the content of the items. */
     const detail = (of: ExpectationKind, expected: number, read: number | null, present: number, status?: ExpectationStatus) =>
-      (isRemoved ? row(of, null, null, null, 'unknown') : row(of, expected, read, present, status))
+      (isRemoved ? row(of, null, null, null) : row(of, expected, read, present, status))
 
+    // Sizes of files are added up from their content.
+    const bytes = isRemoved ? null : total.bytes
     // The Markdown ZIP adapter counts the pages in too, so there only the files that it lists can be added up.
-    const sizes = job.adapter === 'markdown-zip' ? total.bytes : inventory && (inventory.bytes > 0 || inventory.assets === 0) ? inventory.bytes : null
+    const sizes = job.adapter === 'markdown-zip' ? bytes : inventory && (inventory.bytes > 0 || inventory.assets === 0) ? inventory.bytes : null
     const hasHistory = supports('history') && !(adapter?.fields.some(({ name }) => name === 'history') && options.history !== true)
     const isUnknownAccess = !supports('restrictions') || inventory?.findings.some(({ code }) => code === 'restrictions-unknown')
     const peopleCount = await connected(people, (ids) => content.findIdentities(ids), ({ userId }) => userId !== null)
@@ -520,7 +532,7 @@ export const createInspection = (
       // What was there when the source was checked, or has come since.
       row('pages', inventory ? Math.max(inventory.pages, total.pages) : null, total.pages, total.presentPages),
       row('files', inventory ? Math.max(inventory.assets, total.files) : null, total.files, total.presentFiles),
-      row('bytes', sizes === null ? null : Math.max(sizes, total.bytes), total.bytes, total.presentBytes),
+      row('bytes', sizes === null ? null : Math.max(sizes, total.bytes), bytes, total.presentBytes),
       detail('comments', total.comments, total.readComments, total.presentComments,
         !supports('comments') ? 'not-imported' : hasCappedComments ? 'unknown' : undefined),
       detail('versions', total.versions, total.readVersions, total.presentVersions, hasHistory ? undefined : 'not-imported'),

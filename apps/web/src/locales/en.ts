@@ -1669,7 +1669,7 @@ export const en = {
   migrationFoundUnsupported: 'Content that this wiki has no place for.',
   migrationFoundSpaceReadersCheck: 'Spaces for members only: compare the members with those who could view them in the source.',
   migrationFoundRestrictionUnverified: 'Restricted here, but whether as in the source cannot be told.',
-  migrationFoundDetailsRemoved: 'The staged content of the job was deleted, so not everything could be checked.',
+  migrationFoundDetailsRemoved: 'The staged content of the job was deleted, so what should stop the release cannot be checked. To check it, import the source again and look at the checks of that import.',
   migrationFoundKeptByDecision: 'An administrator chose to keep the page of this wiki.',
   migrationFoundChangedAfterImport: 'Changed in this wiki since the import.',
   migrationFoundPeopleUnconnected: 'People of the source who are connected to no account.',

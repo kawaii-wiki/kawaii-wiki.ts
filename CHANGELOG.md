@@ -28,6 +28,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   purpose, because not everyone who reads the page may see its target.
 - A newer import no longer takes a page for a conflict when only its place among
   its siblings moved.
+- A person of an import is connected to an account when you select **Connect**,
+  no longer as soon as an account is chosen in the list.
 
 ## [1.15.0] - 2026-12-30
 

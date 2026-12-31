@@ -39,7 +39,7 @@ const NUMBERED_PATHS = 20
 /** For pages and files of a space in which an import cannot write. */
 const SPACE_CLOSED = 'space-closed'
 /** The plan leaves an item alone for one of these reasons, although a page or file for it is in the wiki. */
-const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken', 'duplicate'])
+const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken', 'duplicate', 'kept-by-review'])
 
 /** What only some people may see, and is imported because the same restriction is set here. */
 export const RESTRICTION_MAPPED = 'restriction-mapped'
@@ -493,6 +493,26 @@ export const createPlanner = (
   const isOnlyMoved = ({ input }: PageContent, page: PageRecord, { appliedHash }: ContentOriginRecord): boolean =>
     input.navOrder !== undefined && sha256Hex(stableJson(defined({ ...input, path: undefined, navOrder: page.navOrder }))) === appliedHash
 
+  /** Whether the page shows a file, or a version of one, that no import has brought yet. */
+  const bringsFiles = async (item: MigrationItemRecord): Promise<boolean> => {
+    const { content: text, coverUrl = '' } = parseJson<StagedPage>(item.data)
+    const ids = referencesIn(`${text}\n${coverUrl}`).flatMap(({ kind, externalId }) => (kind === 'asset' ? [itemIdOf(job.id, externalId)] : []))
+    for (const file of await jobs.findItems(ids)) {
+      // A copy of another file, and one that is left as it is, have no action.
+      if (file.action !== 'create' || !file.included || file.state === 'failed') continue
+      // Files are written before pages: this one the job has brought just now.
+      if (file.state !== 'staged') return true
+      const own = await originOf(file.externalId)
+      // What was deleted here does not come back with the page.
+      if (own?.kind === 'asset' && await isDeletedHere(own)) continue
+      // Until the files are decided, a copy goes by what was brought of the first file with its name and content.
+      const [first] = await jobs.listItems(job.id, { kind: 'asset', sourceHash: file.sourceHash }, { limit: 1 })
+      const known = [own, first && await originOf(first.externalId)]
+      if (!known.some((origin) => origin?.sourceHash === file.sourceHash)) return true
+    }
+    return false
+  }
+
   const resolutionOf = (item: MigrationItemRecord, page: PageRecord): 'source' | 'target' | null => {
     const { resolution } = parseJson<StagedPage>(item.data)
     return resolution?.version === page.updatedAt ? resolution.take : null
@@ -517,8 +537,9 @@ export const createPlanner = (
       if (imported.lifecycle !== 'active') return stay(TARGET_DELETED)
       const isSameSource = origin.sourceHash === item.sourceHash
       if (imported.updatedAt === origin.targetVersion) {
-        // Writing the page again would not bring back what it links to and was deleted here.
-        const isAsBefore = origin.appliedHash === content.hash || (isSameSource && content.issues.some(({ code }) => code === 'link-removed'))
+        // Writing the page again would not bring back what it links to and was deleted here, unless it has a new file to show.
+        const isAsBefore = origin.appliedHash === content.hash
+          || (isSameSource && content.issues.some(({ code }) => code === 'link-removed') && !await bringsFiles(item))
         return isAsBefore ? stay('unchanged') : imported
       }
       // Pages beside it that came or went move its place among them, which says nothing new about the page.
@@ -569,16 +590,27 @@ export const createPlanner = (
     return origin?.kind === 'page' && await isDeletedHere(origin)
   }
 
-  /** The first file of this job with the same name and content, when one copy does for both. */
-  const sameFile = async (item: MigrationItemRecord, staged: StagedAsset, holder: string): Promise<MigrationItemSummary | null> => {
+  /**
+   * The first file of this job with the same name and content, when one copy does for both.
+   * `TARGET_DELETED` when that copy was deleted here, which this one is not to bring back.
+   */
+  const sameFile = async (
+    item: MigrationItemRecord, staged: StagedAsset, holder: string,
+  ): Promise<Pick<MigrationItemSummary, 'targetId' | 'targetPath'> | typeof TARGET_DELETED | null> => {
     const [first] = await jobs.listItems(job.id, { kind: 'asset', sourceHash: item.sourceHash }, { limit: 1 })
-    // A copy of a file that was deleted here is not to bring it back.
     if (!first || first.id === item.id || !first.included || (!comesFromThisJob(first) && first.reason !== TARGET_DELETED)) return null
     const other = await jobs.findItem(first.id)
     if (!other) return null
     const others = parseJson<StagedAsset>(other.data)
     // Readers of one space must not get a file that is kept in another.
-    return !others.restricted && others.folder === staged.folder && spaceKeyOf(await folderPathFor(others)) === spaceKeyOf(holder) ? first : null
+    if (others.restricted || others.folder !== staged.folder || spaceKeyOf(await folderPathFor(others)) !== spaceKeyOf(holder)) return null
+    if (first.reason !== TARGET_DELETED) return first
+    // The page of the first copy may have been deleted here and the file not: then other pages still show it.
+    const origin = await originOf(first.externalId)
+    if (origin?.kind !== 'asset') return null
+    const kept = await target.assetById(origin.targetId)
+    if (!kept) return TARGET_DELETED
+    return origin.sourceHash === item.sourceHash ? { targetId: kept.id, targetPath: kept.storageName } : null
   }
 
   return {
@@ -697,9 +729,9 @@ export const createPlanner = (
       if (isBound && !await target.isPrivatePlace(holder ?? restrictedSpace!)) return { ...included, ...leave(TARGET_OPEN) }
       const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
       if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
-      const first = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
-      if (first?.reason === TARGET_DELETED) return leave(TARGET_DELETED)
-      if (first) return { ...leave('duplicate'), targetId: first.targetId, targetPath: first.targetPath }
+      const copy = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
+      if (copy === TARGET_DELETED) return leave(TARGET_DELETED)
+      if (copy) return { ...leave('duplicate'), targetId: copy.targetId, targetPath: copy.targetPath }
       const reason = isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null
       return { ...included, action: 'create', reason, message: null, ...await newAsset(item, origin) }
     },

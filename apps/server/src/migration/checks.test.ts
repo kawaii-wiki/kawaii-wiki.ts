@@ -227,6 +227,32 @@ describe('what stops a release', () => {
     expect(expectationsOf(checks).files).toBe('1 1 0 short')
   }, TIMEOUT_MS)
 
+  test('a job whose content was deleted, about which finding nothing says nothing', async () => {
+    const server = await setup()
+    const { id } = await imported(server, SITE, { defaultStatus: 'draft' })
+    expect(findingsOf(await checksOf(server, id))).toEqual(['warning drafts 2'])
+
+    // What the clean-up does to a job that nobody has used for 30 days.
+    await server.wiki.database.migrations.clearItems(id)
+    const checks = await checksOf(server, id)
+    expect(findingsOf(checks)).toEqual(['blocker details-removed 1'])
+    expect(checks.verdict).toBe('blocked')
+    expect(expectationsOf(checks)).toMatchObject({
+      pages: '2 2 null unknown', files: '1 1 null unknown', bytes: 'null null null unknown', restrictions: 'null null null unknown',
+    })
+  }, TIMEOUT_MS)
+
+  test('not a page that stays at a path the source wanted, as one that was imported and is gone', async () => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    valueOf(await services.pages.create({ path: 'guide', title: 'guide', content: 'Written here.', status: 'verified' }, admin))
+    const job = await plan(server, SITE, { conflicts: 'review' })
+    const guide = valueOf(await server.service.items(job.id, {}, { limit: 10, offset: 0 })).find(({ title }) => title === 'guide')!
+    valueOf(await server.service.decide(job.id, guide.id, { resolution: 'target' }, admin))
+    await run(server, job.id, 'apply')
+    expect(findingsOf(await checksOf(server, job.id))).toEqual(['info kept-by-decision 1'])
+  }, TIMEOUT_MS)
+
   test('a restricted page that more people can read than in the source', async () => {
     const server = await setup({ adapters: migrationAdapters, fetcher: cloudSite().fetcher })
     const { services, admin } = server.wiki
