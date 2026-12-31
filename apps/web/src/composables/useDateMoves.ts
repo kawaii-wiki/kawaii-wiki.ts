@@ -9,6 +9,7 @@
 import { computed, shallowRef } from 'vue'
 import type { Json } from '@kawaii-wiki/core'
 import type { BaseRowView } from '@/lib/api'
+import { friendlyError } from '@/lib/friendlyErrors'
 import type { DateValues } from '@/lib/baseDates'
 
 /** Moves of one row that follow each other this closely are taken back together. */
@@ -29,6 +30,8 @@ export interface DateNews {
   /** The row as it is now, and as it was before. */
   readonly row: BaseRowView
   readonly before: BaseRowView
+  /** Why it was not saved, where the person can do something about it. */
+  readonly reason?: string
 }
 
 /** What saving needs of a Base. Named here, since the state of a Base holds these moves itself. */
@@ -41,6 +44,12 @@ interface Saving {
   target: DateValues
   confirmed: DateValues
   readonly done: Promise<boolean>
+}
+
+/** A refusal says why. A lost connection or a fault of the server says nothing that helps. */
+const reasonFor = (cause: unknown): string => {
+  const status = (cause as { status?: number } | null)?.status
+  return status && status < 500 ? friendlyError(cause) : ''
 }
 
 const same = (one: Json | undefined, other: Json | undefined): boolean => JSON.stringify(one ?? null) === JSON.stringify(other ?? null)
@@ -57,9 +66,9 @@ export const useDateMoves = (state: Values) => {
 
   const withValues = (row: BaseRowView, values: DateValues): BaseRowView => ({ ...row, values: { ...row.values, ...values } })
 
-  const failed = (row: BaseRowView): void => {
+  const failed = (row: BaseRowView, reason: string): void => {
     done.value = done.value.filter((move) => move.row.id !== row.id)
-    news.value = { kind: 'failed', row, before: row }
+    news.value = { kind: 'failed', row, before: row, reason }
   }
 
   /** `expected` are the values that the person saw, and that the save must find. */
@@ -78,10 +87,16 @@ export const useDateMoves = (state: Values) => {
     void (async () => {
       for (;;) {
         const sent = job.target
-        const saved = await state.writeValues(row.id, sent, only(job.confirmed, Object.keys(sent)))
+        let saved: BaseRowView | null = null
+        let reason = ''
+        try {
+          saved = await state.writeValues(row.id, sent, only(job.confirmed, Object.keys(sent)))
+        } catch (cause) {
+          reason = reasonFor(cause)
+        }
         if (!saved) {
           state.showValues(row.id, job.confirmed)
-          failed(row)
+          failed(row, reason)
           saving.delete(row.id)
           unsaved.value -= 1
           return finish(false)

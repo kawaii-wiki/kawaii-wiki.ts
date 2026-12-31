@@ -104,9 +104,25 @@ const drag = useDayDrag<{ readonly row: BaseRowView; readonly day: string }>({
     const cell = under.closest<HTMLElement>('[data-cell]')
     return cell ? daysBetween(day, cell.dataset.cell!) : null
   },
-  drop: ({ row, day }, days) => move(row, days, day),
+  drop: ({ row, day }, days) => {
+    began = null
+    move(row, days, day)
+  },
 })
-watch(drag.dragging, (held) => { if (!held) stopTurning() }, { flush: 'sync' })
+/** The day shown when the drag began: given up, the drag goes back from the months it was turned to. */
+let began: string | null = null
+watch(drag.dragging, (held, before) => {
+  if (held) {
+    if (!before) began = focus.value
+    return
+  }
+  stopTurning()
+  // A drop, which keeps the month, follows in the same turn.
+  void nextTick(() => {
+    if (began && root.value && !began.startsWith(month.value)) show(began)
+    began = null
+  })
+}, { flush: 'sync' })
 onUnmounted(stopTurning)
 /** The days that the dragged row would cover. */
 const landing = computed(() => {

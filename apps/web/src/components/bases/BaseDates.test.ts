@@ -162,9 +162,10 @@ describe('a calendar', () => {
     await settle()
     expect(value('a')).toEqual({ start: '2027-03-25' })
     expect(chip(wrapper, 'a').attributes('data-day')).toBe('2027-03-25')
-    expect(toast.error).toHaveBeenCalledOnce()
     expect(undoButton(wrapper)).toBeUndefined()
-    expect(wrapper.find('[role="status"]').text()).toContain('The new dates of “A” were not saved.')
+    // One message, which says why: no second one covers it.
+    expect(wrapper.find('[role="status"]').text()).toContain('The new dates of “A” were not saved. Somebody changed this cell')
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   test('takes back only its own last move when somebody else came in between', async () => {
@@ -190,7 +191,8 @@ describe('a calendar', () => {
     expect(value('a')).toEqual({ start: '2027-03-10' })
     expect(chip(wrapper, 'a').attributes('data-day')).toBe('2027-03-10')
     expect(bases.updateRow).toHaveBeenCalledTimes(1)
-    expect(toast.error).toHaveBeenCalledOnce()
+    expect(wrapper.find('[role="status"]').text()).toContain('The new dates of “A” were not saved. Check the connection and move it again.')
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   test('follows a row into the next month', async () => {
@@ -374,6 +376,20 @@ describe('a calendar', () => {
     expect(chip(wrapper, 'a').attributes('data-day')).toBe('2027-04-05')
   })
 
+  test('goes back to the month a drag began in when it is given up', async () => {
+    const { wrapper } = await open('calendar')
+    const a = chip(wrapper, 'a').element
+    document.elementFromPoint = () => wrapper.element.querySelector('[data-turn="1"]')
+    pointer(a, 'pointerdown')
+    pointer(a, 'pointermove', { x: 40 })
+    await later(800)
+    expect(wrapper.find('h3').text()).toBe('April 2027')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await settle()
+    expect(wrapper.find('h3').text()).toBe('March 2027')
+    expect(bases.updateRow).not.toHaveBeenCalled()
+  })
+
   test('turns no more once the row is let go', async () => {
     const { wrapper } = await open('calendar')
     const a = chip(wrapper, 'a').element
@@ -528,91 +544,111 @@ const nudge = async (wrapper: VueWrapper, state: BaseState, key: string): Promis
     state.showDates(state.findRow('a') ? (state.findRow('a')!.values.when as { start: string }).start : start())
     await flushPromises()
   }
+  // Somebody else may have taken it further than this page knows: it is then where the server has it.
+  if (!chip(wrapper, 'a').exists()) {
+    await settle()
+    state.showDates(start())
+    await flushPromises()
+  }
+  expect(chip(wrapper, 'a').exists(), `the row is not on the ${wrapper.find('h3').text()} calendar, the server has ${start()}`).toBe(true)
   await press(chip(wrapper, 'a'), key)
+}
+
+/** Whatever goes wrong under a seed names it, so that the same order can be run again. */
+const underSeed = async (seed: number, run: () => Promise<void>): Promise<void> => {
+  try {
+    await run()
+  } catch (cause) {
+    throw new Error(`KAWAII_WIKI_TEST_SEED=${seed}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+  }
 }
 
 test('adds up every press and undo in any order, however late the answers come', async () => {
   for (const seed of seeds()) {
-    const below = generator(seed)
-    server.rows.get('a')!.values.when = { start: '2027-03-15' }
-    server.held = []
-    const { wrapper, state } = await open('calendar')
-    // What should be: the day of the row, and the steps that can be taken back.
-    let day = '2027-03-15'
-    let steps: { before: string; after: string; at: number }[] = []
-    const log: string[] = []
-    for (let step = 0; step < 30; step += 1) {
-      const kind = below(9)
-      if (kind <= 3) {
-        const [key, by] = ARROWS[kind]!
-        const before = day
-        day = addDays(day, by)
-        const previous = steps.at(-1)
-        const at = Date.now()
-        if (previous && at - previous.at < 1_500 && previous.after === before) steps[steps.length - 1] = { before: previous.before, after: day, at }
-        else steps = [...steps.slice(-29), { before, after: day, at }]
-        await nudge(wrapper, state, key)
-      } else if (kind <= 5) {
-        const taken = steps.pop()
-        if (taken) day = taken.before
-        await undoButton(wrapper)?.trigger('click')
-        await flushPromises()
-      } else if (kind === 6) {
-        server.held!.shift()?.()
-        await later(5)
-      } else {
-        await later(kind === 7 ? 2_000 : 100)
+    await underSeed(seed, async () => {
+      const below = generator(seed)
+      server.rows.get('a')!.values.when = { start: '2027-03-15' }
+      server.held = []
+      const { wrapper, state } = await open('calendar')
+      // What should be: the day of the row, and the steps that can be taken back.
+      let day = '2027-03-15'
+      let steps: { before: string; after: string; at: number }[] = []
+      const log: string[] = []
+      for (let step = 0; step < 30; step += 1) {
+        const kind = below(9)
+        if (kind <= 3) {
+          const [key, by] = ARROWS[kind]!
+          const before = day
+          day = addDays(day, by)
+          const previous = steps.at(-1)
+          const at = Date.now()
+          if (previous && at - previous.at < 1_500 && previous.after === before) steps[steps.length - 1] = { before: previous.before, after: day, at }
+          else steps = [...steps.slice(-29), { before, after: day, at }]
+          await nudge(wrapper, state, key)
+        } else if (kind <= 5) {
+          const taken = steps.pop()
+          if (taken) day = taken.before
+          await undoButton(wrapper)?.trigger('click')
+          await flushPromises()
+        } else if (kind === 6) {
+          server.held!.shift()?.()
+          await later(5)
+        } else {
+          await later(kind === 7 ? 2_000 : 100)
+        }
+        log.push(String(kind))
       }
-      log.push(String(kind))
-    }
-    await settle()
-    const context = `seed ${seed}: ${log.join(' ')}`
-    expect(toast.error, context).not.toHaveBeenCalled()
-    expect(start(), context).toBe(day)
-    expect((state.findRow('a')!.values.when as { start: string }).start, context).toBe(day)
-    wrapper.unmount()
+      await settle()
+      const context = `seed ${seed}: ${log.join(' ')}`
+      expect(toast.error, context).not.toHaveBeenCalled()
+      expect(start(), context).toBe(day)
+      expect((state.findRow('a')!.values.when as { start: string }).start, context).toBe(day)
+      wrapper.unmount()
+    })
   }
 }, 120_000)
 
 test('shows what the server has after any order of presses, undos, failures and other people', async () => {
   for (const seed of seeds()) {
-    const below = generator(seed)
-    server.rows.get('a')!.values.when = { start: '2027-03-15' }
-    server.held = []
-    server.failNext = false
-    const { wrapper, state } = await open('calendar')
-    const log: string[] = []
-    for (let step = 0; step < 30; step += 1) {
-      const kind = below(9)
-      if (kind <= 3) {
-        await nudge(wrapper, state, ARROWS[kind]![0])
-      } else if (kind === 4) {
-        await undoButton(wrapper)?.trigger('click')
-      } else if (kind === 5) {
-        server.held!.shift()?.()
-        await later(5)
-      } else if (kind === 6) {
-        server.failNext = true
-      } else if (kind === 7) {
-        server.rows.get('a')!.values.when = { start: addDays('2027-03-01', below(31)) }
-      } else {
-        await later(2_000)
+    await underSeed(seed, async () => {
+      const below = generator(seed)
+      server.rows.get('a')!.values.when = { start: '2027-03-15' }
+      server.held = []
+      server.failNext = false
+      const { wrapper, state } = await open('calendar')
+      const log: string[] = []
+      for (let step = 0; step < 30; step += 1) {
+        const kind = below(9)
+        if (kind <= 3) {
+          await nudge(wrapper, state, ARROWS[kind]![0])
+        } else if (kind === 4) {
+          await undoButton(wrapper)?.trigger('click')
+        } else if (kind === 5) {
+          server.held!.shift()?.()
+          await later(5)
+        } else if (kind === 6) {
+          server.failNext = true
+        } else if (kind === 7) {
+          server.rows.get('a')!.values.when = { start: addDays('2027-03-01', below(31)) }
+        } else {
+          await later(2_000)
+        }
+        log.push(String(kind))
       }
-      log.push(String(kind))
-    }
-    await settle()
-    server.held = null
-    server.failNext = false
-    const context = `seed ${seed}: ${log.join(' ')}`
-    // Two more presses: the first may find that somebody else was there, and reads what they did.
-    await nudge(wrapper, state, 'ArrowRight')
-    await settle()
-    const before = start()
-    await nudge(wrapper, state, 'ArrowRight')
-    await settle()
-    expect(start(), context).toBe(addDays(before, 1))
-    expect((state.findRow('a')!.values.when as { start: string }).start, context).toBe(start())
-    wrapper.unmount()
+      await settle()
+      server.held = null
+      server.failNext = false
+      const context = `seed ${seed}: ${log.join(' ')}`
+      // Two more presses: the first may find that somebody else was there, and reads what they did.
+      await nudge(wrapper, state, 'ArrowRight')
+      await settle()
+      const before = start()
+      await nudge(wrapper, state, 'ArrowRight')
+      await settle()
+      expect(start(), context).toBe(addDays(before, 1))
+      expect((state.findRow('a')!.values.when as { start: string }).start, context).toBe(start())
+      wrapper.unmount()
+    })
   }
 }, 120_000)
 

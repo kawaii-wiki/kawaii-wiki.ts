@@ -302,17 +302,22 @@ export const useBase = (source: () => BaseSource) => {
   }
 
   /**
-   * Saves values over those in `expected`, also of a row that the view no longer shows. What was shown
-   * before is for the caller to put back when this answers null.
+   * Saves values over those in `expected`, also of a row that the view no longer shows. A failure is
+   * thrown on: the caller says what became of the values and puts back what was shown.
    */
   const writeValues = async (rowId: string, values: Record<string, Json>, expected: Record<string, Json>): Promise<BaseRowView | null> => {
     const current = base.value
     if (!current) return null
     showValues(rowId, values)
-    const saved = await attempt(() => Api.bases.updateRow(current.id, rowId, { values, expected }))
-    if (!saved) {
+    saving += 1
+    let saved
+    try {
+      saved = await Api.bases.updateRow(current.id, rowId, { values, expected })
+    } catch (cause) {
       scheduleReload(0)
-      return null
+      throw cause
+    } finally {
+      saving -= 1
     }
     accept(saved)
     if (mattersForOrder(Object.keys(values))) scheduleReload(0)

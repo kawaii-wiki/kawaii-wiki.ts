@@ -2642,6 +2642,7 @@ export const en = {
   baseDatesMoved: 'Moved “{title}” from {from} to {days}.',
   baseDatesPutBack: 'Put “{title}” back on {days}.',
   baseDatesNotSaved: 'The new dates of “{title}” were not saved.',
+  baseDatesMoveAgain: 'Check the connection and move it again.',
   baseUndoMove: 'Undo move',
   baseStillSaving: '(Saving…)',
   baseUndoMoveOf: 'Undo the move of “{title}”',

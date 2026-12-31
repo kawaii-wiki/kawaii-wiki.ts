@@ -156,7 +156,7 @@ Those who may edit a row can change its date where they see it:
 
 The dialog opens from the dates below a name in the timeline, and from **Change
 date** in the list that a narrow calendar shows. Escape ends a drag without a
-change. A drag towards the top or the bottom of the window scrolls the page. In a
+change, in the month where it began. A drag towards the top or the bottom of the window scrolls the page. In a
 calendar, a row held over **previous month** or **next month**, above the month or
 in the bar that shows while dragging, turns the month, to drop it on a day there.
 
