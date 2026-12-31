@@ -707,8 +707,10 @@ export const createPlanner = (
     const holder = await jobs.findItem(itemIdOf(job.id, pageExternalId))
     const there = holder?.kind === 'page' && holder.targetPath ? await target.pageByPath(holder.targetPath) : null
     if (there && await holdsTableOfAnotherImport(there.id, item.externalId)) return leave('base-already-here')
+    // A page that was kept by decision may be one at the path that no import brought, which gets no Base.
+    const isKept = holder?.reason === KEPT_BY_REVIEW && (await originOf(pageExternalId))?.targetId === holder.targetId
     const isComing = holder?.kind === 'page' && holder.state !== 'failed' && (holder.state === 'applied'
-      || (holder.included && (holder.action !== 'none' || holder.reason === 'unchanged' || holder.reason === 'changed-here')))
+      || (holder.included && (holder.action !== 'none' || holder.reason === 'unchanged' || holder.reason === 'changed-here' || isKept)))
     if (!isComing) return leave(holder?.reason?.startsWith('restricted') ? 'restricted' : 'base-page-missing')
     const taken = await target.bases.schema(item.targetId)
     return { action: 'create', reason: null, message: null, targetPath: holder.targetPath, ...(taken ? { targetId: crypto.randomUUID() } : {}) }

@@ -123,7 +123,8 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
       return { items: unwrap(await migrations.items(params.id, {
         ...filter,
         ...(state ? { states: [state] } : {}),
-        ...(conflicts ? { reasons: [...RESOLVABLE] } : {}),
+        // An archived database has one of these reasons, and nothing to decide.
+        ...(conflicts ? { reasons: [...RESOLVABLE], kind: 'page' as const } : {}),
       }, { limit, offset })) }
     }, {
       query: t.Object({

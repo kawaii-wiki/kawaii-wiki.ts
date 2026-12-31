@@ -1705,6 +1705,7 @@ export const ja = {
   migrationChecksPeople: 'アカウントに対応づけたユーザー',
   migrationChecksGroups: 'このWikiのグループに対応づけたグループ',
   migrationFoundPageFailed: 'インポートできなかったページ。',
+  migrationFoundDatabaseFailed: 'インポートできなかったデータベース。',
   migrationFoundFileMissing: '欠けているファイル。インポートできなかったか、取り込んだ内容のままWikiにありません。',
   migrationFoundNotWritten: 'ジョブがまだ書き込んでいない項目。',
   migrationFoundBrokenLink: 'どこにもつながらないリンクがあるページ。ページを開いて直してください。',

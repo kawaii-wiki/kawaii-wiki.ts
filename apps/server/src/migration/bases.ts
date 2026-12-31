@@ -28,7 +28,7 @@ import { isCovered } from './access.ts'
 import type { MigrationIssue, SourceCell, SourceOpaque, SourcePerson, SourceProperty } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
-import type { Planner } from './plan.ts'
+import { KEPT_BY_REVIEW, REPLACED_BY_REVIEW, type Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
 import {
   fidelityOf,
@@ -53,6 +53,8 @@ const ORIGINS_AT_A_TIME = 500
 /** Formulas and rollups build on one another; so many passes settle every chain that a Base allows. */
 const COMPUTED_PASSES = 8
 const COMPUTED = new Set(['formula', 'rollup'])
+/** Why a page is not written and still has its row brought up to date: its cells are compared one by one. */
+const ROW_STAYS: ReadonlySet<string> = new Set(['unchanged', 'changed-here', KEPT_BY_REVIEW])
 const WITH_OPTIONS = new Set(['select', 'status', 'multi_select'])
 
 /** What imports know of a Base, noted with where it came from. */
@@ -504,7 +506,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
   /** The value of a cell here, `undefined` to leave the cell as it is, with what was lost. */
   const cellOf = async (
     property: BaseProperty, source: SourceProperty | undefined, value: SourceCell | null,
-    options: Readonly<Record<string, string>>, found: MigrationIssue[],
+    options: Readonly<Record<string, string>>, found: MigrationIssue[], now: Json | undefined,
   ): Promise<Json | undefined> => {
     if (value === null) return null
     const lost = (code: string, message: string): void => void found.push(issue(code, message, property.name))
@@ -531,8 +533,12 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
         const origin = await originOf(externalId)
         if (origin?.kind === 'asset' && await target.assetById(origin.targetId)) ids.push(origin.targetId)
       }
-      if (ids.length < wanted.length) lost('cell-file-missing', `Files of “${property.name}” did not come.`)
       input = ids
+      // A file that is held back, was deleted here or failed takes none away that the cell has.
+      if (ids.length < wanted.length) {
+        lost('cell-file-missing', `Files of “${property.name}” did not come.`)
+        if (Array.isArray(now)) input = [...new Set([...now as string[], ...ids])]
+      }
     } else if (property.type === 'text' || property.type === 'long_text') {
       // What names pages or files says nothing as text.
       if (source?.type === 'relation' || source?.type === 'file') {
@@ -553,7 +559,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   /** What a row item works with, or nothing when its values are not to be written. */
   const rowOf = async (item: MigrationItemRecord) => {
-    if (item.state === 'skipped' && item.reason !== 'unchanged' && item.reason !== 'changed-here') return null
+    if (item.state === 'skipped' && !ROW_STAYS.has(item.reason ?? '')) return null
     const staged = item.data ? parseJson<StagedPage>(item.data) : undefined
     const row = staged?.row
     if (!staged || !row || staged.rowDone) return null
@@ -585,7 +591,9 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
   /** Writes values that fit the Base, having noted them for a rollback. */
   const writeRow = async (item: MigrationItemRecord, { staged, page, base, current, origin, known, found }: Row,
     incoming: Readonly<Record<string, Json | null>>, done: boolean): Promise<void> => {
-    const { write, hashes, changedHere } = merge(current?.values ?? null, known, incoming, replace)
+    // Where somebody chose the source's version of the page, it is that of its cells as well.
+    const takesSource = replace || parseJson<MigrationIssue[]>(item.issues).some(({ code }) => code === REPLACED_BY_REVIEW)
+    const { write, hashes, changedHere } = merge(current?.values ?? null, known, incoming, takesSource)
     for (const id of changedHere) {
       const name = base.schema.properties.find((property) => property.id === id)?.name ?? id
       found.push(issue('cell-changed-here', `Cells of “${name}” were changed here and stay so.`, name))
@@ -671,7 +679,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       const id = base.note.properties[key]
       const property = base.schema.properties.find((candidate) => candidate.id === id)
       if (!property || property.type === 'relation' || COMPUTED.has(property.type)) continue
-      const cell = await cellOf(property, describedBy(base).get(key), value, base.note.options[key] ?? {}, found)
+      const cell = await cellOf(property, describedBy(base).get(key), value, base.note.options[key] ?? {}, found, row.current?.values[property.id])
       if (cell !== undefined) incoming[property.id] = cell
     }
     await writeRow(item, row, incoming, false)

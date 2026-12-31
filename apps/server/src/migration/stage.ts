@@ -5,7 +5,7 @@
 import type { ExternalGroupRecord, ExternalIdentityRecord, ImportedContentRepository } from '../repositories/imported-content.ts'
 import type { ContentOriginRepository, MigrationItemRecord, MigrationRepository } from '../repositories/migrations.ts'
 import type {
-  MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceBase, SourceCell, SourcePage, SourcePerson,
+  MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceBase, SourcePage, SourcePerson,
   SourcePrincipal, SourceRevision, SourceUnsupported,
 } from './adapter.ts'
 import { goneFromSource } from './checks.ts'
@@ -23,6 +23,7 @@ import {
   identityIdOf,
   itemIdOf,
   parseJson,
+  peopleInCells,
   siteOf,
   sourceTime,
   stableJson,
@@ -59,17 +60,10 @@ const timesOf = (page: SourcePage, now: number): StagedPage['times'] => {
   return createdAt === undefined ? undefined : { createdAt, updatedAt: Math.max(createdAt, updated ?? createdAt) }
 }
 
-const isPerson = (value: unknown): value is SourcePerson =>
-  typeof value === 'object' && value !== null && typeof (value as SourcePerson).key === 'string'
-
-/** The people in the cells of a row, so that an administrator can connect them. */
-const peopleInCells = (values: Readonly<Record<string, SourceCell | null>>): SourcePerson[] =>
-  Object.values(values).flatMap((value) => (Array.isArray(value) ? (value as readonly unknown[]).filter(isPerson) : []))
-
 const peopleOf = ({ provenance, history = [], comments = [], row }: SourcePage): SourcePerson[] =>
   [
     provenance?.author, provenance?.editor, provenance?.owner, ...history.map(({ author }) => author), ...comments.map(({ author }) => author),
-    ...peopleInCells(row?.values ?? {}),
+    ...peopleInCells(row?.values),
   ].flatMap((person) => (person?.key ? [person] : []))
 
 /** Whom the permissions of a page name, so that an administrator can connect them. */

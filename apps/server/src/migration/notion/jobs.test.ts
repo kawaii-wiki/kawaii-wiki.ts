@@ -10,6 +10,7 @@ import { restrictionRecord } from '../../repositories/page-restrictions.ts'
 import type { WebhookFetcher } from '../../services/webhooks.ts'
 import { notionApiAdapter } from '../adapters/notion-api.ts'
 import { notionExportAdapter } from '../adapters/notion-export.ts'
+import type { MigrationChecks } from '../checks.ts'
 import { createTestProcess, createTestWiki, lastImport, run, valueOf, workOff, type ProcessOptions, type TestProcess } from '../test-support.ts'
 import { block, FILES, hex, ID, markdownExport, markdownFiles, notion, plain, TOKEN, type Workspace, workspace } from './test-workspace.ts'
 
@@ -665,6 +666,155 @@ describe('a database that becomes a Base', () => {
     // Neither the relation nor the rollup through it names the row that this reader cannot see.
     expect([seen.rows[0]!.values.Related ?? [], seen.rows[0]!.values.Linked ?? []]).toEqual([[], []])
     expect(JSON.stringify(seen.rows)).not.toContain('Second task')
+  }, TIMEOUT_MS)
+})
+
+describe('a database beside the checks and decisions of a newer import', () => {
+  const checksOf = async ({ service }: TestProcess, id: string) => {
+    let report = ''
+    for await (const part of valueOf(await service.report(id, 'json', 'en', { section: 'checks' })).parts) report += part
+    const { checks } = JSON.parse(report) as { checks: MigrationChecks }
+    return {
+      counts: Object.fromEntries(checks.expectations.map(({ of, expected, read, present, status }) => [of, `${expected} ${read} ${present} ${status}`])),
+      findings: checks.findings.map(({ code }) => code),
+      people: checks.expectations.find(({ of }) => of === 'people')!,
+    }
+  }
+  /** A newer import that holds each conflict for a decision, up to its preview. */
+  const reviewed = async (server: TestProcess, earlier: string): Promise<string> => {
+    const { id } = valueOf(await server.service.create({
+      adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN }, target: { conflicts: 'review' }, continues: earlier,
+    }, server.wiki.admin))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    return id
+  }
+  const itemOf = async (server: TestProcess, id: string, external: string, kind = 'page') =>
+    (await itemsOf(server, id)).find((item) => item.kind === kind && item.externalId.includes(hex(external)))!
+  const propertiesOf = (space: Workspace, page: string) => space.pages.find((item) => item.id === page)!.properties as Record<string, any>
+
+  test('counts databases apart from pages and files, and the people that only their cells name', async () => {
+    const space = workspace()
+    const owner = { object: 'user', id: 'dddddddd-0000-4000-8000-000000000001', type: 'person', name: 'Bo' }
+    space.users[owner.id] = owner
+    propertiesOf(space, ID.first).Owner.people = [owner]
+    const server = await setup(space)
+    const { id } = await apiImport(server, { allPagesOpen: true })
+
+    const { counts, findings, people } = await checksOf(server, id)
+
+    expect([counts.databases, counts.files, counts.pages]).toEqual(['1 1 1 matched', '3 3 3 matched', '6 6 6 matched'])
+    // The one who writes the pages, and the one whom only a cell names.
+    expect(people.expected).toBe(2)
+    expect(findings).not.toContain('database-failed')
+    valueOf(await server.wiki.services.bases.remove(server.wiki.admin, (await baseIn(server, server.wiki.admin)).base.id))
+    const after = await checksOf(server, id)
+    expect([after.counts.databases, after.findings.includes('deleted-after-import')]).toEqual(['1 1 0 short', true])
+  }, TIMEOUT_MS)
+
+  test('does not hold the release for an archived database, which nobody can decide', async () => {
+    const server = await setup()
+    const first = await apiImport(server, { allPagesOpen: true })
+    const { admin } = server.wiki
+    const { base } = await baseIn(server, admin)
+    valueOf(await server.wiki.services.bases.update(admin, base.id, { lifecycle: 'archived' }))
+
+    const id = await reviewed(server, await lastImport(server))
+
+    expect(await itemOf(server, id, ID.source, 'base')).toMatchObject({ reason: 'changed-here', result: 'conflicts' })
+    const { findings } = await checksOf(server, id)
+    expect(findings).toContain('conflict')
+    expect(findings).not.toContain('needs-review')
+    expect(first.done.status).toBe('done')
+  }, TIMEOUT_MS)
+
+  for (const resolution of ['source', 'target'] as const) {
+    test(`brings the values of a row whose conflict was decided for the ${resolution}`, async () => {
+      const space = workspace()
+      const server = await setup(space)
+      await apiImport(server, { allPagesOpen: true })
+      const { admin } = server.wiki
+      const before = await baseIn(server, admin)
+      const due = propertyOf(before.base, 'Due')
+      valueOf(await server.wiki.services.pages.update(before.rows[0]!.path, { content: 'Written here.' }, admin))
+      valueOf(await server.wiki.services.bases.updateRow(admin, before.base.id, before.rows[0]!.id, { values: { [due.id]: { start: '2026-05-05' } } }))
+      space.blocks[ID.first] = [{ object: 'block', id: 'bbbbbbbb-0000-4000-8000-000000000003', type: 'paragraph', has_children: false, paragraph: { rich_text: [plain('Changed there.')] } }]
+      propertiesOf(space, ID.first).Due.date = { start: '2026-06-06', end: null }
+      propertiesOf(space, ID.first).Status.status = { id: 's-open', name: 'Open', color: 'blue' }
+
+      const id = await reviewed(server, await lastImport(server))
+      const page = await itemOf(server, id, ID.first)
+      expect(page).toMatchObject({ reason: 'changed-here' })
+      expect((await checksOf(server, id)).findings).toContain('needs-review')
+      valueOf(await server.service.decide(id, page.id, { resolution }, admin))
+      expect((await run(server, id, 'apply')).status).toBe('done')
+
+      const row = async () => (await baseIn(server, admin)).rows.map(({ title, values }) => [title, values.Status, values.Due])[0]
+      const second = ['First task', 'Open', { start: resolution === 'source' ? '2026-06-06' : '2026-05-05' }]
+      expect(await row()).toEqual(second)
+      expect((await baseIn(server, admin)).rows).toHaveLength(2)
+      expect(await contentOf(server, 'home/tasks/first-task')).toBe(resolution === 'source' ? 'Changed there.' : 'Written here.')
+      const { findings } = await checksOf(server, id)
+      expect(findings.includes('conflict')).toBe(resolution === 'target')
+      expect(findings).not.toContain('needs-review')
+
+      await run(server, id, 'rollBack')
+      expect(await row()).toEqual(['First task', 'Done', { start: '2026-05-05' }])
+    }, TIMEOUT_MS)
+  }
+
+  test('gives a database its table on a page that was kept by decision', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    const { admin } = server.wiki
+    const first = valueOf(await server.service.create({ adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN } }, admin)).id
+    await run(server, first, 'check')
+    await run(server, first, 'prepare')
+    valueOf(await server.service.decide(first, (await itemOf(server, first, ID.source, 'base')).id, { included: false }, admin))
+    await run(server, first, 'apply')
+    valueOf(await server.wiki.services.pages.update('home/tasks', { content: 'Written here.' }, admin))
+    space.databases[0]!.description = [plain('What is still to do.')]
+
+    const id = await reviewed(server, await lastImport(server))
+    const page = (await itemsOf(server, id)).find(({ externalId }) => externalId === `notion:${hex(ID.tasks)}`)!
+    expect(page).toMatchObject({ reason: 'changed-here' })
+    valueOf(await server.service.decide(id, page.id, { resolution: 'target' }, admin))
+    expect(await run(server, id, 'apply')).toMatchObject({ status: 'done', summary: { bases: { created: 1, leftOut: 0 } } })
+
+    expect((await baseIn(server, admin)).rows.map(({ title }) => title)).toEqual(['First task', 'Second task'])
+    expect(await contentOf(server, 'home/tasks')).toBe('Written here.')
+  }, TIMEOUT_MS)
+
+  test('shares one file between the cells of two rows, and takes none from a cell while a newer one is held back', async () => {
+    const space = workspace()
+    const pdf = (words: string): Uint8Array => new Uint8Array(Buffer.from(`%PDF-1.4\n1 0 obj << /T (${words}) >> endobj\ntrailer << >>\n%%EOF\n`))
+    const attached = (folder: string) => ({ id: 'at', type: 'files', files: [{ name: 'plan.pdf', type: 'file', file: { url: `${FILES}/${folder}/plan.pdf` } }] })
+    Object.assign(space.sources[0]!.properties, { Attached: { id: 'at', type: 'files', files: {} } })
+    propertiesOf(space, ID.first).Attached = attached('a')
+    propertiesOf(space, ID.second).Attached = attached('b')
+    Object.assign(space.files, { '/a/plan.pdf': pdf('one'), '/b/plan.pdf': pdf('one') })
+    const server = await setup(space)
+    await apiImport(server, { allPagesOpen: true })
+    const { admin } = server.wiki
+    const filesOf = async () => (await baseIn(server, admin)).rows.map(({ values }) => values.Attached as string[])
+    const [first, second] = await filesOf()
+    expect(first).toHaveLength(1)
+    expect(second).toEqual(first!)
+
+    // Restricted and written on here: the newer file has no text that shows it, so it is held back.
+    const [row] = (await baseIn(server, admin)).rows
+    await server.wiki.services.restrictions.place(row!.path, [restrictionRecord(
+      { path: row!.path, scope: 'subtree', members: [{ subjectType: 'user', subjectId: admin.id, role: 'admin' }] }, admin.id, Date.now(),
+    )])
+    valueOf(await server.wiki.services.pages.update(row!.path, { content: 'Written here.' }, admin))
+    propertiesOf(space, ID.first).Attached = attached('c')
+    space.files['/c/plan.pdf'] = pdf('two')
+    const again = await apiImport(server, { allPagesOpen: true }, await lastImport(server))
+
+    expect(again.done.status).toBe('done')
+    expect((await itemsOf(server, again.id)).filter(({ kind, reason }) => kind === 'asset' && reason === 'restricted')).toHaveLength(1)
+    expect(await filesOf()).toEqual([first!, second!])
+    expect((await itemOf(server, again.id, ID.first)).issues.map(({ code }) => code)).toContain('cell-file-missing')
   }, TIMEOUT_MS)
 })
 

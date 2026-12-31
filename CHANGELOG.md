@@ -27,7 +27,9 @@ Versioning; API compatibility details are in `docs/API.md`.
   addresses and relations are recognized, and, where everyone may see every
   page, a few repeating values become a selection. A page that holds the table
   of a database from one import gets no second one from an import that does not
-  continue it. See `docs/NOTION.md`.
+  continue it. The checks before a cut-over count databases apart from pages and
+  files, and a decision for the source's version of a row's page takes its cells
+  too. See `docs/NOTION.md`.
 - API: import jobs can have items of kind `base`, and their summaries and
   inventories count them as `bases`.
 

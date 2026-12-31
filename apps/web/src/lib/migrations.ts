@@ -395,6 +395,7 @@ const remarks: Texts = {
 /** What the checks before a cut-over found, by their code. */
 const found: Texts = {
   'page-failed': 'migrationFoundPageFailed',
+  'database-failed': 'migrationFoundDatabaseFailed',
   'file-missing': 'migrationFoundFileMissing',
   'not-written': 'migrationFoundNotWritten',
   'broken-link': 'migrationFoundBrokenLink',

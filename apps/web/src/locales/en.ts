@@ -1706,6 +1706,7 @@ export const en = {
   migrationChecksPeople: 'People connected to an account',
   migrationChecksGroups: 'Groups connected to a group',
   migrationFoundPageFailed: 'Pages that could not be imported.',
+  migrationFoundDatabaseFailed: 'Databases that could not be imported.',
   migrationFoundFileMissing: 'Files that are missing: not imported, or not in the wiki as they came.',
   migrationFoundNotWritten: 'Items that the job has not written yet.',
   migrationFoundBrokenLink: 'Pages with links that lead nowhere. Open the page and put them right.',

@@ -2,7 +2,7 @@
 import { spaceKeyOf, type Json, type PageStatus } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationFidelity } from '../repositories/migrations.ts'
 import type { RestrictionChange } from './access.ts'
-import type { MigrationIssue, SourceAsset, SourceBase, SourceItem, SourcePage } from './adapter.ts'
+import type { MigrationIssue, SourceAsset, SourceBase, SourceCell, SourceItem, SourcePage, SourcePerson } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 
 /**
@@ -212,6 +212,13 @@ export const sourceTime = (value: string | undefined, now: number): number | und
 
 export const itemIdOf = (jobId: string, externalId: string): string => sha256Hex(`${jobId}\n${externalId}`)
 export const originIdOf = (source: string, externalId: string): string => sha256Hex(`${source}\n${externalId}`)
+
+const isPerson = (value: unknown): value is SourcePerson =>
+  typeof value === 'object' && value !== null && typeof (value as SourcePerson).key === 'string'
+
+/** The people in the cells of a row. */
+export const peopleInCells = (values: Readonly<Record<string, SourceCell | null>> = {}): SourcePerson[] =>
+  Object.values(values).flatMap((value) => (Array.isArray(value) ? (value as readonly unknown[]).filter(isPerson) : []))
 
 /** What the external id of a row is known by, apart from that of its page. */
 export const rowExternalId = (pageExternalId: string): string => `row:${pageExternalId}`

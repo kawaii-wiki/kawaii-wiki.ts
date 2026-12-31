@@ -14,7 +14,7 @@ import { isCovered } from './access.ts'
 import type { MigrationAdapter, MigrationInventory, MigrationIssue } from './adapter.ts'
 import { createPlanner, KEPT_BY_REVIEW, RESTRICTION_MAPPED, STAGED_RESTRICTED } from './plan.ts'
 import {
-  identityIdOf, itemIdOf, originIdOf, parseJson, SHARED_COPY, stableId, type JobOptions, type StagedAsset, type StagedPage,
+  identityIdOf, itemIdOf, originIdOf, parseJson, peopleInCells, SHARED_COPY, stableId, type JobOptions, type StagedAsset, type StagedPage,
 } from './staged.ts'
 import { resultOf, type MigrationResult } from './summary.ts'
 import type { MigrationTarget } from './target.ts'
@@ -43,6 +43,7 @@ export const CHECKS = {
   'reading-incomplete': ['blocker', 'The source was not read to the end, so nothing is known about the rest.', 'インポート元を最後まで読んでいません。読んでいない分は確認できていません。'],
   'file-missing': ['blocker', 'Files that are missing: not imported, or not in the wiki as they came.', '欠けているファイル。インポートできなかったか、取り込んだ内容のままWikiにありません。'],
   'page-failed': ['blocker', 'Pages that could not be imported.', 'インポートできなかったページ。'],
+  'database-failed': ['blocker', 'Databases that could not be imported.', 'インポートできなかったデータベース。'],
   'not-written': ['blocker', 'Items that the job has not written yet.', 'ジョブがまだ書き込んでいない項目。'],
   'broken-link': ['blocker', 'Pages with links that lead nowhere. Open the page and put them right.', 'どこにもつながらないリンクがあるページ。ページを開いて直してください。'],
   'needs-review': [
@@ -86,7 +87,7 @@ export interface MigrationCheck {
   readonly examples: readonly CheckExample[]
 }
 
-export type ExpectationKind = 'pages' | 'files' | 'bytes' | 'comments' | 'versions' | 'restrictions' | 'people' | 'groups'
+export type ExpectationKind = 'pages' | 'files' | 'bytes' | 'databases' | 'comments' | 'versions' | 'restrictions' | 'people' | 'groups'
 export type ExpectationStatus = 'matched' | 'short' | 'unknown' | 'not-imported'
 
 /** How much of one kind of thing the source has, and how much of it is here. Never a share of a whole. */
@@ -179,6 +180,7 @@ const LINK_CODES: ReadonlySet<string> = new Set([...PLANNED_LINK_CODES, 'link-br
 /** Remarks that say something else than that content was simplified. */
 const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
   ...LINK_CODES, 'link-anchor', 'restricted-since-import', 'view-restriction-mapped', 'edit-restriction-mapped', 'space-readers-unmapped',
+  'cell-changed-here',
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
 
@@ -208,7 +210,7 @@ export const createInspection = (
 
   const total = {
     pages: 0, presentPages: 0, files: 0, presentFiles: 0, bytes: 0, presentBytes: 0, comments: 0, readComments: 0, presentComments: 0,
-    versions: 0, readVersions: 0, presentVersions: 0, restricted: 0, guarded: 0,
+    versions: 0, readVersions: 0, presentVersions: 0, restricted: 0, guarded: 0, databases: 0, presentDatabases: 0,
   }
   const delta = {
     pages: { new: 0, changed: 0, unchanged: 0, deletedHere: 0 },
@@ -229,8 +231,8 @@ export const createInspection = (
     else if (reason === 'target-deleted') delta[kind].deletedHere += 1
   }
 
-  const collectPrincipals = ({ restrictions = [], spaceReaders = [], provenance, comments = [] }: StagedPage): void => {
-    for (const person of [provenance?.author, provenance?.editor, provenance?.owner, ...comments.map(({ author }) => author)]) {
+  const collectPrincipals = ({ restrictions = [], spaceReaders = [], provenance, comments = [], row }: StagedPage): void => {
+    for (const person of [provenance?.author, provenance?.editor, provenance?.owner, ...comments.map(({ author }) => author), ...peopleInCells(row?.values)]) {
       if (person?.key) people.add(identityIdOf(source, person.key))
     }
     const named = [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders]
@@ -444,9 +446,22 @@ export const createInspection = (
     await noteOpenFile(asset, data, add)
   }
 
+  /** A database has no readers of its own: they are those of its page, which is looked at as a page. */
+  const inspectDatabase = async (item: MigrationItemSummary, result: MigrationResult, add: (code: CheckCode) => void): Promise<void> => {
+    const isWritten = !isResult || item.state === 'applied' || item.state === 'skipped'
+    let isPresent = isWritten && (result === 'created' || result === 'updated' || result === 'unchanged' || item.reason === 'changed-here')
+    if (isResult && isPresent) {
+      const schema = await target.bases.schema(item.targetId)
+      isPresent = Boolean(schema) && (await target.pageById(schema!.pageId))?.lifecycle === 'active'
+      if (!isPresent) add('deleted-after-import')
+    }
+    if (isPresent) total.presentDatabases += 1
+  }
+
   const inspect = async (item: MigrationItemSummary): Promise<ItemInspection> => {
     const codes = new Set<CheckCode>()
-    const example: CheckExample = { title: item.title, path: item.kind === 'page' ? item.targetPath : null }
+    // A database is found by the path of its page.
+    const example: CheckExample = { title: item.title, path: item.kind === 'page' || item.kind === 'base' ? item.targetPath : null }
     const add = (code: CheckCode): void => {
       if (codes.has(code)) return
       codes.add(code)
@@ -462,18 +477,24 @@ export const createInspection = (
       return done(null)
     }
 
-    const kind = item.kind === 'page' ? 'pages' : 'files'
     const result = resultOf(item)
     const issues = parseJson<MigrationIssue[]>(item.issues)
-    total[kind] += 1
-    countDelta(kind, result, item.reason)
-    if (item.state === 'failed') add(item.kind === 'page' ? 'page-failed' : 'file-missing')
+    if (item.kind === 'base') total.databases += 1
+    else {
+      const kind = item.kind === 'page' ? 'pages' : 'files'
+      total[kind] += 1
+      countDelta(kind, result, item.reason)
+    }
+    if (item.state === 'failed') add(item.kind === 'page' ? 'page-failed' : item.kind === 'base' ? 'database-failed' : 'file-missing')
     else if (isResult && job.status !== 'active' && item.action !== 'none' && ['staged', 'writing', 'written'].includes(item.state)) add('not-written')
     if (result === 'conflicts') {
       if (item.reason === 'target-deleted') add('deleted-here')
       else if (item.reason === KEPT_BY_REVIEW) add('kept-by-decision')
-      else add(chosen.conflicts === 'review' ? 'needs-review' : 'conflict')
+      // Only a page can be decided, so only a page waits.
+      else add(chosen.conflicts === 'review' && item.kind === 'page' ? 'needs-review' : 'conflict')
     }
+    // A cell that was changed here stays, and cannot be decided apart from its page.
+    if (issues.some(({ code }) => code === 'cell-changed-here')) add('conflict')
     if (result === 'leftOut') add('left-out')
     if (result !== 'leftOut' && result !== 'failed' && issues.some(({ severity, code }) => severity === 'lossy' && !NOT_SIMPLIFIED.has(code))) add('simplified')
     if (issues.some(({ severity }) => severity === 'unsupported')) add('unsupported')
@@ -487,7 +508,8 @@ export const createInspection = (
     }
     // What could not be read has no content to look at.
     if (item.state === 'failed' && !item.targetPath) return done(record)
-    if (item.kind === 'page') {
+    if (item.kind === 'base') await inspectDatabase(item, result, add)
+    else if (item.kind === 'page') {
       const data = parseJson<StagedPage>(record.data)
       if (typeof data.content === 'string') {
         const remarks = await remarksOf(item, record, issues)
@@ -536,6 +558,10 @@ export const createInspection = (
       row('pages', inventory ? Math.max(inventory.pages, total.pages) : null, total.pages, total.presentPages),
       row('files', inventory ? Math.max(inventory.assets, total.files) : null, total.files, total.presentFiles),
       row('bytes', sizes === null ? null : Math.max(sizes, total.bytes), bytes, total.presentBytes),
+      // Only where the source has databases.
+      ...(total.databases || inventory?.bases
+        ? [row('databases', inventory ? Math.max(inventory.bases ?? 0, total.databases) : null, total.databases, total.presentDatabases)]
+        : []),
       detail('comments', total.comments, total.readComments, total.presentComments,
         !supports('comments') ? 'not-imported' : hasCappedComments ? 'unknown' : undefined),
       detail('versions', total.versions, total.readVersions, total.presentVersions, hasHistory ? undefined : 'not-imported'),

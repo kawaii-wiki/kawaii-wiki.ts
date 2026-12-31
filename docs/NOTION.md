@@ -229,6 +229,13 @@ is. A row, property or view that was removed
 here stays removed. New rows, properties, options and views come; properties
 and views that exist are not renamed or changed.
 
+A [decision about a conflict](MIGRATION.md#pages-that-exist-already) is about the
+page of a row. **Take what the source has** takes its cells as well, also those
+changed here. **Keep what is here** keeps the text, and the cells follow the rule
+above: only those that nobody changed are brought up to date. A file that did not
+come this time, because it is held back, was deleted here or failed, takes no
+file out of a cell.
+
 A rollback keeps what was changed here. Changing the kind of a column rewrites
 its cells, so every row then counts as changed: the database, its rows and their
 pages stay.
