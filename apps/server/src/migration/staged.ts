@@ -15,6 +15,8 @@ export type ConflictPolicy = 'keep' | 'replace' | 'review'
 export interface ConflictResolution {
   readonly take: 'source' | 'target'
   readonly version: number
+  /** Where the page is a row, what its cells held then, as hashes by property id. */
+  readonly cells?: Readonly<Record<string, string>>
 }
 
 /** Choices that every job has, whatever its source is. */
@@ -72,6 +74,8 @@ export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url
   readonly restrictionChange?: RestrictionChange
   /** The job has dealt with the values of its row. */
   readonly rowDone?: boolean
+  /** The cells of its row that the job has dealt with. */
+  readonly rowCells?: readonly string[]
   /** What the job wrote into the row, noted before it wrote it, for a rollback. */
   readonly rowChange?: RowChange
 }

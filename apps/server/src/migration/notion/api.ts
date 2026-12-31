@@ -482,9 +482,12 @@ export const createNotionReader = (
     rows: number
   }
 
-  /** The rows of a data source, with their names only. `title` is the id of that property in every one. */
-  const readRows = async (dataSourceId: string): Promise<{ rows: Json[]; cut: boolean }> => {
-    const query = new URLSearchParams([['filter_properties', 'title']])
+  /**
+   * The rows of a data source, with their names only. `titleId` is the id of that property:
+   * `title` in what was made in Notion, another one in a synced database.
+   */
+  const readRows = async (dataSourceId: string, titleId: string): Promise<{ rows: Json[]; cut: boolean }> => {
+    const query = new URLSearchParams([['filter_properties', decodeSafely(titleId)]])
     const found = await client.search(`/data_sources/${dataSourceId}/query?${query}`, {
       sorts: [{ timestamp: 'created_time', direction: 'ascending' }], archive_status: 'all',
     })
@@ -584,7 +587,8 @@ export const createNotionReader = (
         unreadSources += 1
         continue
       }
-      const found = await readRows(id)
+      const [titleColumn, titleProperty] = Object.entries(jsonOf(described.properties)).find(([, value]) => jsonOf(value).type === 'title') ?? ['Name', {}]
+      const found = await readRows(id, stringOf(jsonOf(titleProperty).id) || 'title')
       cut ||= found.cut
       let rows = 0
       for (const row of found.rows) {
@@ -593,7 +597,6 @@ export const createNotionReader = (
         rows += 1
         children.push({ id: pageId, kind: 'page', title: titleOfPage(row) || 'Untitled' })
       }
-      const titleColumn = Object.entries(jsonOf(described.properties)).find(([, value]) => jsonOf(value).type === 'title')?.[0] ?? 'Name'
       sources.push({ id, name: stringOf(source.name), described, titleColumn, rows })
     }
 

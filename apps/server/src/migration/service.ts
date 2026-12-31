@@ -26,6 +26,7 @@ import type {
 import { createRedactor, type CredentialBox, type MigrationSecrets } from './credentials.ts'
 import { sha256Hex, SOURCE_PART_BYTES, type MigrationFiles } from './files.ts'
 import type { MigrationAdapter, MigrationField, MigrationIssue } from './adapter.ts'
+import { cellHashes } from './bases.ts'
 import { createPlanner, REPLACED_BY_REVIEW, RESOLVABLE } from './plan.ts'
 import { cellsChangedHere } from './bases.ts'
 import { createInspection } from './checks.ts'
@@ -600,9 +601,11 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
       if (resolution !== undefined) {
-        // It holds for what is there now: a page that changes again is a new conflict.
+        // It holds for what is there now: a page that changes again is a new conflict, and a cell of its row
+        // that changes again stays.
         const met = resolution && await planner.pageMetBy(changed)
-        data = JSON.stringify({ ...parseJson<object>(data), resolution: met ? { take: resolution, version: met.updatedAt } : undefined })
+        const decided = met ? { take: resolution, version: met.updatedAt, cells: await cellHashes(deps.target.bases, met.id) } : undefined
+        data = JSON.stringify({ ...parseJson<object>(data), resolution: decided })
       }
       const planned = async () => {
         if (item.kind === 'page') return (await planner.decidePage({ ...changed, data })).changes

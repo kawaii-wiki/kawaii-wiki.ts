@@ -319,6 +319,10 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
       return item ? json(item) : missing()
     }
     if (kind === 'data_sources' && rest === 'query' && method === 'POST') {
+      // Notion turns away a property that the schema does not hold, by name or id.
+      const schema = found(space.sources, dashed(id))?.properties ?? {}
+      const known = Object.entries(schema).flatMap(([name, value]) => [name, decodeURIComponent((value as { id: string }).id)])
+      if (url.searchParams.getAll('filter_properties').some((wanted) => !known.includes(wanted))) return json({ code: 'validation_error' }, 400)
       const rows = (space.rows[dashed(id)] ?? []).flatMap((row) => found(space.pages, row) ?? [])
       return listed(rows, body.start_cursor ?? null)
     }
