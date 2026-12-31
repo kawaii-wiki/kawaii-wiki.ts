@@ -129,6 +129,40 @@ describe('access rules', () => {
     expect(JSON.stringify([found, wiki.provider.generations().map(({ body: sent }) => sent)])).not.toContain('PLANWORD')
   })
 
+  test('rows of Bases are chosen by their values, which are not sent, and do not push out pages', async () => {
+    const wiki = await createAiWiki()
+    await wiki.page('docs/guide', 'Every deployment is called after the osprey.')
+    await wiki.page('docs/tasks', 'Tasks')
+    const base = (await wiki.must('POST', '/api/bases', wiki.admin.token, { page: 'docs/tasks' })).base as Json
+    await wiki.must('POST', `/api/bases/${base.id as string}/properties`, wiki.admin.token, {
+      name: 'Codename', type: 'text', expectedVersion: base.schemaVersion,
+    })
+    const detail = (await wiki.must('GET', `/api/bases/${base.id as string}`, wiki.admin.token)).base as Json
+    const codename = (detail.properties as Json[]).find(({ name }) => name === 'Codename')!.id as string
+    const addRow = async (title: string): Promise<string> => ((await wiki.must('POST', `/api/bases/${base.id as string}/rows`, wiki.admin.token, {
+      title, values: { [codename]: 'osprey VALUEWORD' },
+    })).row as Json).path as string
+    // The row with a text is the oldest, so the rows without one rank above it: more of them than are sent.
+    const written = await addRow('Rotate keys')
+    await wiki.must('PUT', `/api/page?path=${written}`, wiki.admin.token, { content: 'Do it on Friday.' })
+    await Bun.sleep(5)
+    for (let number = 1; number <= 9; number += 1) await addRow(`Empty task ${number}`)
+    await wiki.allow('docs')
+
+    expect((await wiki.ask(wiki.author, 'osprey?')).status).toBe(200)
+    const sent = JSON.stringify(wiki.provider.generations().at(-1)!.body)
+    expect(sent).toContain('called after the osprey')
+    expect(sent).toContain('Do it on Friday.')
+    expect(sent).not.toContain('VALUEWORD')
+
+    // A row of a Base that may not be read is not chosen.
+    await wiki.must('PUT', '/api/page/access', wiki.admin.token, {
+      path: 'docs/tasks', scope: 'page', members: [{ subjectType: 'user', subjectId: wiki.admin.id, role: 'full' }],
+    })
+    await wiki.ask(wiki.author, 'osprey?')
+    expect(JSON.stringify(wiki.provider.generations().at(-1)!.body)).not.toContain('Do it on Friday.')
+  })
+
   test('a page that shows a block of another is sent, quoted and found by its own words only', async () => {
     const wiki = await createAiWiki()
     const recipe = syncedSourceMarkdown('recipe', 'The router password of the block is BLOCKWORD.')

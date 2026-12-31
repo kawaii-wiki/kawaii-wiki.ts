@@ -57,6 +57,11 @@ and `total` only cover files that the caller may download, on pages that the
 caller may read. Filters such as `pathPrefix`, `label`, and `spaceKey` apply to
 those pages.
 
+A row of a Base is also found by its values. Such a hit has `kind: "property"`,
+and its snippet names the value, for example `Status: <mark>Blocked</mark>`. Only
+those who may read both the row and the page of its Base get it. See
+[Finding rows in the search](BASES.md#finding-rows-in-the-search).
+
 Administrators read the state of each file's text with
 `GET /api/admin/attachment-texts` (`state`, `limit`, `offset`). `state` is
 `pending`, `done`, `no-text`, `encrypted`, `corrupt`, `too-large`, or `failed`;

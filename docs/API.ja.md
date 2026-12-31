@@ -28,6 +28,8 @@ APIキーは`Authorization: Bearer <key>`を使用し、割り当てられたロ
 
 `GET /api/search` はページと添付ファイルを検索します。`type=page` または `type=attachment` でどちらかに、`fileType=pdf` または `fileType=docx` でファイル形式に絞り込めます。ファイル内で見つかった結果には `attachment`（`id`、`filename`、`mime`、`url`）が付き、ほかの項目はそのファイルを使っているページを表します。結果、抜粋、`total` の対象は、呼び出した人が読めるページで使われ、かつダウンロードできるファイルだけです。`pathPrefix`、`label`、`spaceKey` などの絞り込みは、そのページに適用されます。
 
+データベースの行は、値に書かれた言葉でも見つかります。その結果は `kind: "property"` で、抜粋には `状態: <mark>保留</mark>` のように値の名前が入ります。行と、データベースがあるページの両方を読める人だけに返ります。詳しくは[検索で行を見つける](BASES.ja.md#検索で行を見つける)を参照してください。
+
 管理者は `GET /api/admin/attachment-texts`（`state`、`limit`、`offset`）で、ファイルごとの本文の状態を確認できます。`state` は `pending`、`done`、`no-text`、`encrypted`、`corrupt`、`too-large`、`failed` のいずれかで、補足があるときは `reason` に理由が入ります。`POST /api/admin/attachment-texts/retry` に `assetIds`（最大100件）または `states` を送ると、ファイルをもう一度読み取ります。
 
 ## データベース

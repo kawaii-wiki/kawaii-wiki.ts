@@ -63,7 +63,7 @@ export const createWiki = (change: (env: Env) => Env = (env) => env, options: Pa
     must,
     /** The first account is the administrator. */
     async account(name: string): Promise<Account> {
-      const { body } = await request('POST', '/api/auth/register', undefined, { email: `${name}@example.test`, name, password: 'password' })
+      const { body } = await request('POST', '/api/auth/register', undefined, { email: `${name.replace(/\s+/g, '.')}@example.test`, name, password: 'password' })
       return { token: body.token as string, id: (body.user as Json).id as string }
     },
     async editor(admin: Account, name: string): Promise<Account> {

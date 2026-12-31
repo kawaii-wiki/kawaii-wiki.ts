@@ -84,8 +84,8 @@ that the key allows, with a description of their arguments.
   of an administrator.
 - `move_page` to a path with another first part moves the page to another space,
   which can change who reads it. It moves one page, without the pages below.
-- `search` looks in titles, summaries and text. Comments and attachments have
-  their own scopes and tools.
+- `search` looks in titles, summaries and text, and finds the rows of Bases also
+  by their values. Comments and attachments have their own scopes and tools.
 - `list_comments` returns threads with the words they are about (`anchor.quote`)
   and whether that text is still on the page. `add_comment` answers a thread with
   `threadId`, or comments on words of the page with `quote`.

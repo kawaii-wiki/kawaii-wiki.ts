@@ -161,7 +161,7 @@ export const readTools: readonly Tool[] = [
   readTool({
     name: 'search',
     title: 'Search pages',
-    description: 'Find pages by title, summary and text. Put a phrase in double quotes, and a minus before a word to exclude it. Comments and attachments have their own tools.',
+    description: 'Find pages by title, summary and text, and the rows of Bases also by their values. Put a phrase in double quotes, and a minus before a word to exclude it. Comments and attachments have their own tools.',
     scope: 'search:read',
     fields: {
       query: t.String({ minLength: 1, maxLength: 500 }),

@@ -99,9 +99,12 @@ counts are kept in the database.
 | Search by meaning | Your search |
 | The search index | The title and text of every page, drafts included, in the spaces that allow the embedding provider |
 
-Comments, attached files, the contents of Base views and personal spaces are not sent. What a provider
-keeps of what it receives is governed by its own terms. For api.openai.com the server asks not to store
-the request (`store: false`); that does not replace the provider's terms.
+Comments, attached files, the contents of Base views, the values that rows of Bases have and personal
+spaces are not sent. A row can be chosen because of a value it has, and then only the text of its page is
+sent, so a row without text gives its place to the next page.
+
+What a provider keeps of what it receives is governed by its own terms. For api.openai.com the server
+asks not to store the request (`store: false`); that does not replace the provider's terms.
 
 A [synced block](SYNCED_BLOCKS.md) is sent as part of its source page only, under the rules of that page
 and its space. A page that shows the block holds a reference, so its words are not indexed, sent or
