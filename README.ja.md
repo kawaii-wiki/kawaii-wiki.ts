@@ -7,7 +7,7 @@ Markdownで知識をつなげるための無料のセルフホスト型Wiki。�
 
 あなたのWikiが主役です。kawaii-wiki.tsは、ユーザー、開発者、AIが共に改善できる、小さく信頼できる基盤として裏方に徹します。
 
-[公式ドキュメント](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc/blob/main/content/docs/home.md) ·
+[公式ドキュメント](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/) ·
 [リリース](https://github.com/kawaii-wiki/kawaii-wiki.ts/releases) ·
 [課題](https://github.com/kawaii-wiki/kawaii-wiki.ts/issues)
 
@@ -44,7 +44,7 @@ docker compose up -d
 `:1` イメージは互換性のある1.xリリースに追従します。アップデート前に承認が必要な本番環境では、Compose実行前に `KAWAII_WIKI_VERSION=1.0.3`（または他の特定のリリース）を設定してください。
 
 詳細なインストール、設定、バックアップ、復元、Railway、Gitミラー、API、管理、開発ガイドは
-[公式ドキュメント](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc/blob/main/content/docs/home.md) にあります。
+[公式ドキュメント](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/) にあります。
 
 ## 開発
 
@@ -53,7 +53,7 @@ bun install
 bun run dev
 ```
 
-プルリクエストを送る前に [Contributing](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc/blob/main/content/docs/contributing.md) をご覧ください。セキュリティ報告は [SECURITY.md](SECURITY.md) に従います。
+プルリクエストを送る前に [Contributing](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/docs/contributing.html) をご覧ください。セキュリティ報告は [SECURITY.md](SECURITY.md) に従います。
 
 ## ライセンス
 
