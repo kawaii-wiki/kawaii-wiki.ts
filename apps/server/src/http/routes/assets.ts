@@ -20,7 +20,7 @@ import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { assetSnapshot } from '../representations.ts'
-import { FILE_SECURITY_POLICY } from '../security-policy.ts'
+import { FILE_SECURITY_POLICY, READER_FILE_SECURITY_POLICY } from '../security-policy.ts'
 import { removeFile } from '../asset-files.ts'
 import type { BaseApp } from '../base.ts'
 
@@ -341,6 +341,7 @@ export const createAssetRoutes = ({
           // What one reader may open is not for the next one at this browser, nor for a shared cache.
           response.headers.set('cache-control', 'private, no-store')
           response.headers.set('cross-origin-resource-policy', 'same-origin')
+          response.headers.set('content-security-policy', READER_FILE_SECURITY_POLICY)
         }
         return response
       }, { query: t.Object({ size: t.Optional(t.String()) }) })

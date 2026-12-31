@@ -53,7 +53,9 @@ export const createBaseApp = ({
   waitUntilReady = async () => {},
 }: BaseAppDeps) =>
   new Elysia()
-    .use(cors({ origin: corsOrigin }))
+    // Without credentials, and the cookie for files relies on that: a page of another origin can neither
+    // have the browser keep a cookie that `/api/auth/asset-session` sets, nor take the reader's away.
+    .use(cors({ origin: corsOrigin, credentials: false }))
     .use(jwt({ name: 'jwt', secret: env.jwtSecret }))
     .decorate('services', services)
     .onRequest(({ request }) => {

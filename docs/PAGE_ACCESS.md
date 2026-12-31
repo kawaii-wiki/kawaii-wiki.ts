@@ -219,6 +219,10 @@ What the cookie can do:
   signs out, and it cannot be made again from the first.
 - A page of another origin cannot show or read a file with it, a neighbouring
   subdomain included. Following a link from there to a file does open it.
+- A neighbouring subdomain can plant cookies of the same names in a browser. It
+  reads and changes nothing with them. The worst it does is that private pictures
+  fail to load: the reader's requests are then refused, or, with cookies of an
+  account of its own here, answered with only what that account may open.
 - API keys get no cookie. Send them in the header.
 
 It stops with the session. Signing out stops it at once, also when the server
@@ -231,7 +235,8 @@ Files that a signed-in reader gets are marked `Cache-Control: private, no-store`
 Do not let a proxy or CDN keep `/assets/*` in spite of that. Every file is sent
 with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';
 sandbox`, so one that is opened by itself runs nothing and cannot act as the
-reader.
+reader. For a signed-in reader the policy also has `frame-ancestors 'self'`: a
+page of another origin cannot put the file in a frame.
 
 What to check in a deployment:
 

@@ -109,6 +109,20 @@ describe('the cookie for files', () => {
     expect(auth.user?.id).toBe('u1')
   })
 
+  test('is taken away when no token is stored, and left when another tab has stored one', async () => {
+    setActivePinia(createPinia())
+    // Site storage was cleared and the cookies stayed. Nothing has to be asked of the server.
+    await useAuth().fetchMe()
+    expect(log).toEqual(['drop'])
+
+    // Another tab has signed in since this one was opened.
+    setActivePinia(createPinia())
+    localStorage.setItem('token', 'other-tab')
+    log = []
+    await useAuth().fetchMe()
+    expect(log).toEqual([])
+  })
+
   test('is given to a session that is older than the cookie', async () => {
     setActivePinia(createPinia())
     // As after an upgrade: the token is stored, and there is no cookie.

@@ -100,7 +100,9 @@ describe('the cookie for files', () => {
         expect(answer.headers.get('cache-control')).toBe('private, no-store')
         expect(answer.headers.get('cross-origin-resource-policy')).toBe('same-origin')
         // Opened by itself, a file has no origin and runs nothing, so it cannot use the cookie.
-        expect(answer.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox")
+        // Nor can a page of another origin put it in a frame, where nothing but this header would stop it.
+        expect(answer.headers.get('content-security-policy'))
+          .toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'")
         expect(answer.headers.get('x-content-type-options')).toBe('nosniff')
       }
     }
@@ -171,6 +173,12 @@ describe('the cookie for files', () => {
     expect(statuses.outsider).toEqual([200, 404, 404, 404])
     // Without either, as before.
     expect([(await read(wiki, open)).status, (await read(wiki, restricted)).status]).toEqual([200, 404])
+
+    // A neighbouring subdomain can plant the cookies of an account of its own ahead of the reader's.
+    // The reader then gets what that account may open, and no more.
+    const planted = `${await cookieOf(wiki, outsider.token)}; ${await cookieOf(wiki, wiki.admin.token)}`
+    expect([(await read(wiki, open, { cookie: planted })).status, (await read(wiki, restricted, { cookie: planted })).status])
+      .toEqual([200, 404])
 
     // Taking somebody off a restriction holds for a cookie that they already have.
     const cookie = await cookieOf(wiki, member.token)
@@ -271,6 +279,13 @@ describe('the cookie for files', () => {
       expect(await status({ 'sec-fetch-site': site })).toBe(401)
     }
     expect(await status({ origin: 'https://other.example.com' })).toBe(401)
+    // And CORS lets such a page neither set the cookie nor take it away.
+    for (const method of ['OPTIONS', 'POST', 'DELETE']) {
+      const answer = await wiki.app.handle(new Request('http://localhost/api/auth/asset-session', {
+        method, headers: { origin: 'https://other.example.com', 'access-control-request-method': 'DELETE' },
+      }))
+      expect(answer.headers.get('access-control-allow-credentials')).toBeNull()
+    }
     // Somebody follows a link to the file from their chat.
     expect(await status({ 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' })).toBe(200)
   }, TIMEOUT_MS)

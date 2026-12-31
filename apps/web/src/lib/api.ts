@@ -152,6 +152,10 @@ const storedToken = (): string | null => tokenStorage.getItem('token')
 
 /** Has the cookie for files match the stored token. Also for a session that is older than the cookie. */
 export const renewAssetSession = (): Promise<void> => syncAssetSession(storedToken)
+/** A browser that stores no token has no session, whatever cookie is left over from one. */
+export const dropOrphanedAssetSession = (): void => {
+  if (!storedToken()) dropAssetSession()
+}
 /** The cookie of the session before stops working here and now; the server is told after that. */
 const replaceAssetSession = (): void => {
   dropAssetSession()

@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { Api, ApiClientError, forgetToken, getToken, renewAssetSession, setToken, type PublicUser } from '@/lib/api'
+import {
+  Api, ApiClientError, dropOrphanedAssetSession, forgetToken, getToken, renewAssetSession, setToken, type PublicUser,
+} from '@/lib/api'
 import { assetSessionSettled } from '@/lib/assetSession'
 
 const FIRST_RETRY_MS = 1_000
@@ -23,7 +25,8 @@ export const useAuth = defineStore('auth', () => {
    */
   const ask = async (): Promise<void> => {
     const token = getToken()
-    if (!token) return
+    // The stored token can be lost while cookies stay, when site storage is cleared.
+    if (!token) return dropOrphanedAssetSession()
     try {
       // A session from before the cookie for files, or one whose cookie is gone, gets it here.
       const cookie = renewAssetSession()
