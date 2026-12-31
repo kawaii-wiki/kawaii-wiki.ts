@@ -13,7 +13,9 @@ import type { PageRecord } from '../repositories/pages.ts'
 import { isCovered } from './access.ts'
 import type { MigrationAdapter, MigrationInventory, MigrationIssue } from './adapter.ts'
 import { createPlanner, KEPT_BY_REVIEW, RESTRICTION_MAPPED, STAGED_RESTRICTED } from './plan.ts'
-import { identityIdOf, itemIdOf, originIdOf, parseJson, stableId, type JobOptions, type StagedAsset, type StagedPage } from './staged.ts'
+import {
+  identityIdOf, itemIdOf, originIdOf, parseJson, SHARED_COPY, stableId, type JobOptions, type StagedAsset, type StagedPage,
+} from './staged.ts'
 import { resultOf, type MigrationResult } from './summary.ts'
 import type { MigrationTarget } from './target.ts'
 import type { AssetView } from '../services/assets.ts'
@@ -426,7 +428,8 @@ export const createInspection = (
     if (!isPresent) {
       if (!data.restricted) return
       const [origin] = await origins.find([originIdOf(source, item.externalId)])
-      const earlier = origin && await target.assetById(origin.targetId)
+      // The record of a copy says that nothing was brought for it.
+      const earlier = origin && origin.appliedHash !== SHARED_COPY && await target.assetById(origin.targetId)
       if (earlier) await noteOpenFile(earlier, data, add)
       return
     }

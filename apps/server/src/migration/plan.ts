@@ -29,6 +29,7 @@ import {
   parseJson,
   stableJson,
   type JobOptions,
+  SHARED_COPY,
   type StagedAsset,
   type StagedPage,
 } from './staged.ts'
@@ -212,7 +213,9 @@ export const createPlanner = (
 
   const placeAsset = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
     const origin = await originOf(item.externalId)
-    const imported = origin?.sourceHash === item.sourceHash ? await target.assetById(origin.targetId) : null
+    // A file that has become restricted no longer does with the copy of an open one.
+    const isApart = origin?.appliedHash === SHARED_COPY && parseJson<StagedAsset>(item.data).restricted
+    const imported = !isApart && origin?.sourceHash === item.sourceHash ? await target.assetById(origin.targetId) : null
     if (imported) return { targetId: imported.id, targetPath: imported.storageName }
     const { filename, mime } = parseJson<StagedAsset>(item.data)
     return { targetPath: target.storageNameFor(item.targetId, filename, mime) }
@@ -494,10 +497,14 @@ export const createPlanner = (
     input.navOrder !== undefined && sha256Hex(stableJson(defined({ ...input, path: undefined, navOrder: page.navOrder }))) === appliedHash
 
   /** Whether the page shows a file, or a version of one, that no import has brought yet. */
-  const bringsFiles = async (item: MigrationItemRecord): Promise<boolean> => {
+  const bringsFiles = async (item: MigrationItemRecord, page: PageRecord): Promise<boolean> => {
     const { content: text, coverUrl = '' } = parseJson<StagedPage>(item.data)
+    const shown = `${page.content}\n${page.coverUrl ?? ''}`
+    const isNew = ({ targetPath }: MigrationItemSummary): boolean => targetPath !== null && !shown.includes(target.assetUrl(targetPath))
     const ids = referencesIn(`${text}\n${coverUrl}`).flatMap(({ kind, externalId }) => (kind === 'asset' ? [itemIdOf(job.id, externalId)] : []))
     for (const file of await jobs.findItems(ids)) {
+      // A copy stands for another file, which may be new to this page.
+      if (file.reason === 'duplicate' && isNew(file)) return true
       // A copy of another file, and one that is left as it is, have no action.
       if (file.action !== 'create' || !file.included || file.state === 'failed') continue
       // Files are written before pages: this one the job has brought just now.
@@ -505,6 +512,8 @@ export const createPlanner = (
       const own = await originOf(file.externalId)
       // What was deleted here does not come back with the page.
       if (own?.kind === 'asset' && await isDeletedHere(own)) continue
+      // A copy that gets a file of its own.
+      if (own?.appliedHash === SHARED_COPY && isNew(file)) return true
       // Until the files are decided, a copy goes by what was brought of the first file with its name and content.
       const [first] = await jobs.listItems(job.id, { kind: 'asset', sourceHash: file.sourceHash }, { limit: 1 })
       const known = [own, first && await originOf(first.externalId)]
@@ -539,7 +548,7 @@ export const createPlanner = (
       if (imported.updatedAt === origin.targetVersion) {
         // Writing the page again would not bring back what it links to and was deleted here, unless it has a new file to show.
         const isAsBefore = origin.appliedHash === content.hash
-          || (isSameSource && content.issues.some(({ code }) => code === 'link-removed') && !await bringsFiles(item))
+          || (isSameSource && content.issues.some(({ code }) => code === 'link-removed') && !await bringsFiles(item, imported))
         return isAsBefore ? stay('unchanged') : imported
       }
       // Pages beside it that came or went move its place among them, which says nothing new about the page.

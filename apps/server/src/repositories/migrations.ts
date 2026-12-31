@@ -152,6 +152,7 @@ export interface ContentOriginRecord {
 export interface ContentSourceCount {
   readonly source: string
   readonly kind: ContentOriginKind
+  /** Pages or files: what several records name counts once. */
   readonly items: number
   /** When the last of them came. */
   readonly importedAt: number

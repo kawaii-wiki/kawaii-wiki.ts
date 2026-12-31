@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
+import { and, asc, count, countDistinct, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import {
   baseCells,
@@ -215,8 +215,8 @@ export const createMysqlContentOriginRepository = (db: MysqlDb): ContentOriginRe
       : []
   },
   async listSources() {
-    const { source, kind, importedAt } = contentOrigins
-    const rows = await db.select({ source, kind, items: count(), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind)
+    const { source, kind, importedAt, targetId } = contentOrigins
+    const rows = await db.select({ source, kind, items: countDistinct(targetId), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind)
     return rows.map((row) => ({ ...row, importedAt: Number(row.importedAt) }))
   },
   async listBySource(source, kind) {

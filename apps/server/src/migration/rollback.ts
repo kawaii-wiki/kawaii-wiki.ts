@@ -11,7 +11,7 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { parseJson, type Acknowledged, type PreviousPage, type StagedAsset } from './staged.ts'
+import { parseJson, type Acknowledged, type NotedFile, type PreviousPage, type StagedAsset } from './staged.ts'
 
 const TO_WITHDRAW = ['applied', 'written', 'writing', 'withdrawing', 'staged'] as const
 
@@ -36,6 +36,19 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     return origin.jobId === run.job.id ? null : keep('imported-again')
   }
 
+  /** Puts back what was known of a file before the job, unless the import that noted it has been taken back since. */
+  const restoreFile = async (item: MigrationItemRecord): Promise<void> => {
+    const { origin } = parseJson<Partial<NotedFile>>(item.previous ?? '{}')
+    const isTakenBack = origin?.jobId && (await jobs.findJob(origin.jobId))?.phase === 'rollback'
+    if (origin && !isTakenBack) await origins.save(origin)
+    else await work.removeOrigin(item)
+  }
+
+  /** What copies noted of a file that is taken back, so that importing the source again can bring it. */
+  const forgetCopies = async (targetId: string): Promise<void> => {
+    for (const { id, kind } of await origins.listByTargets([targetId])) if (kind === 'asset') await origins.remove(id)
+  }
+
   /**
    * What is not in the wiki any more is forgotten as well, so that importing the source again can bring it.
    * While this job's note of it stands, later runs take it for deleted here and leave it so.
@@ -43,8 +56,10 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
   const withdrawGone = async (item: MigrationItemRecord, previous: PreviousPage | null = null): Promise<void> => {
     const origin = await work.originOf(item)
     if (origin?.jobId === run.job.id && origin.targetId === item.targetId) {
-      if (previous?.origin) await origins.save(previous.origin)
+      if (item.kind === 'asset') await restoreFile(item)
+      else if (previous?.origin) await origins.save(previous.origin)
       else await work.removeOrigin(item)
+      if (item.kind === 'asset') await forgetCopies(item.targetId)
     }
     await work.change(item, { ...WITHDRAWN, reason: 'already-gone' })
   }
@@ -149,7 +164,9 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
       const trashed = await target.trashAsset(asset.id, principal)
       if (!trashed.ok) return void await work.change(item, keepAfter(trashed.error))
     }
-    await work.removeOrigin(item)
+    // A later job may have brought a newer version since: what is known of that one stays.
+    if ((await work.originOf(item))?.targetId === item.targetId) await restoreFile(item)
+    await forgetCopies(item.targetId)
     const gone = asset ?? await target.trashedAssetById(item.targetId)
     if (gone) await target.announceAsset('deleted', gone, run.job.id, work.eventId(item, 'rollback'), principal)
     await work.change(item, WITHDRAWN)
@@ -163,6 +180,11 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     if (acknowledged !== undefined && origin?.sourceHash === item.sourceHash) await origins.save({ ...origin, sourceHash: acknowledged })
   }
 
+  /** What the job noted of a copy gives way to what was known before. */
+  const forgetCopy = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.reason === 'duplicate' && (await work.originOf(item))?.jobId === run.job.id) await restoreFile(item)
+  }
+
   /** Comments and versions that the job added to pages which were as the source has them. */
   const takeBackFromUnchanged = async (item: MigrationItemRecord): Promise<void> => {
     if (item.reason === 'unchanged' && await target.pageById(item.targetId)) await imported.takeBack(item.targetId, principal)
@@ -174,6 +196,8 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     await forgetDecision(item)
     await takeBackFromUnchanged(item)
   }, () => ({ message: 'Comments or versions that it added may be left.' }))
+  // Before files are taken back: what forgets their copies would forget what was known of them before, too.
+  await work.each({ kind: 'asset', states: ['skipped'] }, forgetCopy, () => ({ message: 'What it noted of this copy may be left.' }))
   await work.each({ kind: 'asset', states: TO_WITHDRAW }, withdrawAsset, giveUp)
   // Restrictions last: what they protect has to be gone first.
   await work.each(

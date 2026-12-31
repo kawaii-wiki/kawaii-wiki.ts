@@ -36,8 +36,9 @@ it.
 3. Run the [checks](MIGRATION.md#checks-before-a-cut-over), with the files read
    back. See to everything that stops a release, and decide what to do with each
    warning. Compare a few pages with Confluence, and the restricted ones with
-   accounts that may and may not read them. Open their pictures and files too:
-   see [known limits](CONFLUENCE.md#supported-versions-and-known-limits).
+   accounts that may and may not read them. Open their pictures and files too;
+   behind a proxy, or with the web app on an origin of its own, read
+   [files in the browser](PAGE_ACCESS.md#files-in-the-browser) first.
 4. Edit a page of the import here and run a newer version of it with **Keep it,
    and hold the release until each conflict is decided**, so that whoever decides
    has seen a conflict before.

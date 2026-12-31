@@ -79,6 +79,17 @@ export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricte
   readonly heldByPage?: boolean
 }
 
+/**
+ * In `appliedHash` of the record of a file of which the wiki has no file of its own: that of the first file
+ * with its name and content serves it. The record keeps it deleted when that file is deleted here.
+ */
+export const SHARED_COPY = 'copy'
+
+/** In `previous` of a file: what was known about it before the job brought a newer version, or noted it as a copy. */
+export interface NotedFile {
+  readonly origin: ContentOriginRecord | null
+}
+
 /** What an updated page was before, and what was known about where it came from. */
 /** In `previous` of a page that was kept by decision: the version of the source that was known before. */
 export interface Acknowledged {

@@ -16,7 +16,10 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type PageContent, type PageDecision, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { fidelityOf, historyFileOf, parseJson, type Acknowledged, type JobOptions, type PreviousPage, type StagedAsset, type StagedPage } from './staged.ts'
+import {
+  fidelityOf, historyFileOf, parseJson, SHARED_COPY, type Acknowledged, type JobOptions, type NotedFile, type PreviousPage, type StagedAsset,
+  type StagedPage,
+} from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 
 /** How often a page is planned again because someone was faster. */
@@ -274,10 +277,26 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (item.state === 'writing') item = await work.change(item, { state: 'written' })
     if (item.state !== 'written') return
     if (restricted && asset) await target.attachAsset(asset.id, restricted.id)
+    // An earlier version stays in the wiki, and a rollback has to know it again.
+    const before = await work.originOf(item)
+    if (before && before.targetId !== item.targetId) {
+      item = await work.change(item, { previous: JSON.stringify({ origin: before } satisfies NotedFile) })
+    }
     await work.saveOrigin(item, 'asset', asset?.createdAt ?? UNKNOWN_VERSION, item.sourceHash)
     if (asset) await target.announceAsset('uploaded', asset, run.job.id, work.eventId(item, 'apply'), principal)
     await work.change(item, { state: 'applied' })
     await deps.files.removeFile(run.job.sourceKey, item.id)
+  }
+
+  const noteCopy = async (item: MigrationItemRecord): Promise<void> => {
+    if (item.reason !== 'duplicate') return
+    const origin = await work.originOf(item)
+    if (origin?.targetId === item.targetId) return
+    const asset = await target.assetById(item.targetId)
+    if (!asset) return
+    // On the item first: a server that stops here would otherwise leave nothing to take it back by.
+    await work.change(item, { previous: JSON.stringify({ origin } satisfies NotedFile) })
+    await work.saveOrigin(item, 'asset', asset.createdAt, SHARED_COPY)
   }
 
   /**
@@ -328,6 +347,10 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
   await work.each({ kind: 'page', states: UNFINISHED }, applyPage, giveUp)
   // What waited for its page.
   await work.each({ kind: 'asset', states: UNFINISHED }, applyAsset, giveUp)
+  // A copy has no file of its own. It is noted all the same, so that what is deleted here stays deleted for every page.
+  await work.each({ kind: 'asset', states: ['skipped'] }, noteCopy, () => ({
+    message: 'It was not noted as a copy: if the file is deleted here, a later run can bring it back.',
+  }))
   await work.each({ kind: 'page', states: ['applied'], withIssues: true }, mendLinks, () => LINKS_PENDING)
   await work.each({ kind: 'page', states: ['skipped'] }, async (item) => {
     await acknowledge(item)

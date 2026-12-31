@@ -82,8 +82,9 @@ it from imported pages lead to the page that is here.
 
 What was imported and then deleted here, in the trash or for good, is never
 brought back, whatever the choice: not the page, not the file, and no new file of
-a deleted page. To bring it again, roll back the import that brought it, then
-import.
+a deleted page. The same file, by name and content, on several pages of a space
+is one file here: deleted, it stays deleted for all of them. To bring something
+again, roll back the import that brought it, then import.
 
 ### Spaces
 

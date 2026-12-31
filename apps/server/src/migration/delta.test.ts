@@ -8,6 +8,7 @@ import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
 import { restrictionRecord } from '../repositories/page-restrictions.ts'
 import { migrationAdapters } from './adapters/index.ts'
 import { CLOUD, cloudSite, EMAIL, entitiesXml, TOKEN, xmlExport } from './confluence/test-space.ts'
+import type { MigrationChecks } from './checks.ts'
 import type { MigrationJobInput } from './service.ts'
 import {
   createTestProcess, createTestWiki, lastImport, PNG, run, stageArchive, valueOf, zipOf, type ProcessOptions, type TestProcess,
@@ -192,7 +193,7 @@ describe('what was deleted here', () => {
     const newer = sharing(withCopy(entitiesXml().replace('<p>Back ', '<p>News.</p><p>Back ')), PNG, { 'attachments/130/330/1': PNG })
     const done = await run(server, (await stage(newer, await lastImport(server))).id, 'apply')
     expect((await itemsOf(server, done.id)).filter(({ kind }) => kind === 'asset').map(({ reason }) => reason).sort())
-      .toEqual(['duplicate', 'duplicate', 'target-deleted'])
+      .toEqual(['duplicate', 'target-deleted', 'unchanged'])
     expect(await contentOf(server, 'docs/guide')).toContain('News.')
     expect(await contentOf(server, 'docs/guide')).toContain(picture)
     expect(await contentOf(server, 'docs/copy')).toContain(picture)
@@ -230,6 +231,30 @@ describe('what was deleted here', () => {
     expect(await outcomeOf(server, (await importNewer(server, newer)).id)).toMatchObject({ a: 'unchanged unchanged link-removed' })
   }, TIMEOUT_MS)
 
+  test('stays deleted after a newer version of it was taken back', async () => {
+    const server = await setup()
+    const { services, admin } = server.wiki
+    const files = { 'a.md': '![x](x.png)', 'x.png': PNG }
+    const newer = { ...files, 'x.png': new Uint8Array([...PNG, 0]) }
+    await importArchive(server, files)
+    await run(server, (await importNewer(server, newer)).id, 'rollBack')
+    // The older version is all that is here now, and it is thrown away.
+    valueOf(await services.assets.remove(valueOf(await services.assets.list(admin))[0]!.id, admin))
+    expect(await outcomeOf(server, (await importNewer(server, newer)).id)).toMatchObject({ 'x.png': 'conflicts target-deleted' })
+    expect(valueOf(await services.assets.list(admin))).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('leaves no record of a file once both imports of it are rolled back, the older one first', async () => {
+    const server = await setup()
+    const files = { 'a.md': '![x](x.png)', 'x.png': PNG }
+    const first = await importArchive(server, files)
+    const second = await importNewer(server, { ...files, 'x.png': new Uint8Array([...PNG, 0]) })
+    await run(server, first.id, 'rollBack')
+    expect(rows(server, "SELECT job_id FROM content_origins WHERE kind = 'asset'")).toEqual([{ job_id: second.id }])
+    await run(server, second.id, 'rollBack')
+    expect(rows(server, "SELECT * FROM content_origins WHERE kind = 'asset'")).toEqual([])
+  }, TIMEOUT_MS)
+
   test('can be imported anew once the import that brought it is rolled back', async () => {
     const server = await setup()
     const { services, admin } = server.wiki
@@ -240,6 +265,151 @@ describe('what was deleted here', () => {
     expect(await outcomeOf(server, (await run(server, first.id, 'rollBack')).id)).toEqual({ a: 'withdrawn already-gone' })
     expect((await importArchive(server, { 'a.md': 'A' })).summary?.pages).toMatchObject({ created: 1 })
     expect(await contentOf(server, 'a')).toBe('A')
+  }, TIMEOUT_MS)
+})
+
+describe('a file that several pages share', () => {
+  const NEWER_PNG = new Uint8Array([...PNG, 0])
+  const start = async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    const stage = async (archive: Uint8Array, target: MigrationJobInput['target'] = {}, continues?: string) =>
+      await stageArchive(server, archive, { adapter: 'confluence-xml', target, continues })
+    const first = async (archive: Uint8Array, target: MigrationJobInput['target'] = {}) =>
+      await run(server, (await stage(archive, target)).id, 'apply')
+    const again = async (archive: Uint8Array, target: MigrationJobInput['target'] = {}) =>
+      await run(server, (await stage(archive, target, await lastImport(server))).id, 'apply')
+    return { server, stage, first, again }
+  }
+  const pictureOf = async (server: Setup, path: string): Promise<string | undefined> => PICTURE.exec(await contentOf(server, path) ?? '')?.[0]
+  const recordsOf = (server: Setup) => rows(server, "SELECT target_id, job_id FROM content_origins WHERE kind = 'asset' AND external_id LIKE '%101/%'")
+  const liveFile = async ({ wiki }: Setup): Promise<string> => valueOf(await wiki.services.assets.list(wiki.admin))[0]!.id
+  /** The guide of the source links to a page that is then deleted here. */
+  const linking = entitiesXml().replace('<p>Back ', '<p><ac:link><ri:page ri:content-title="Boxed" /></ac:link></p><p>Back ')
+
+  /** In the source, only Ren may view the guide. */
+  const restrictGuide = (xml: string): string => xml.replace('</hibernate-generic>', [
+    '<object class="ContentPermissionSet" package="x"><id name="id">610</id><property name="type"><![CDATA[View]]></property>',
+    '<property name="owningContent" class="Page" package="x"><id name="id">101</id></property>',
+    '<collection name="contentPermissions" class="java.util.Collection"><element class="ContentPermission" package="x"><id name="id">611</id>',
+    '</element></collection></object><object class="ContentPermission" package="x"><id name="id">611</id>',
+    '<property name="type"><![CDATA[View]]></property><property name="userSubject" class="ConfluenceUserImpl" package="x">',
+    '<id name="id">user-2</id></property></object></hibernate-generic>',
+  ].join(''))
+
+  test('is one file, of which a run that changes nothing says so in the preview too', async () => {
+    const { server, stage, first } = await start()
+    await first(sharing())
+    expect((await server.service.imported()).map(({ assets }) => assets)).toEqual([1])
+    const preview = await stage(sharing(), {}, await lastImport(server))
+    expect(preview.summary).toMatchObject({ pages: { updated: 0, created: 0 }, assets: { updated: 0, created: 0 } })
+  }, TIMEOUT_MS)
+
+  test('stays deleted for all of them, also once the first is gone from the source', async () => {
+    const { server, first, again } = await start()
+    await first(sharing())
+    valueOf(await server.wiki.services.assets.remove(await liveFile(server), server.wiki.admin))
+    await again(sharing())
+    // The home page has no file any more, and the guide still has its own in the source.
+    const done = await again(xmlExport())
+    expect((await itemsOf(server, done.id)).filter(({ kind }) => kind === 'asset').map(({ reason }) => reason)).toEqual(['target-deleted'])
+    expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 0 }])
+  }, TIMEOUT_MS)
+
+  test('comes in its new version also to a page that links to something deleted here', async () => {
+    const { server, stage, first, again } = await start()
+    await first(sharing(linking))
+    const picture = await pictureOf(server, 'docs/guide')
+    valueOf(await server.wiki.services.pages.remove('docs/folder/boxed', server.wiki.admin))
+
+    const newer = sharing(linking, NEWER_PNG)
+    const preview = await stage(newer, {}, await lastImport(server))
+    expect((await outcomeOf(server, preview.id)).Guide).toStartWith('updated')
+    const done = await run(server, preview.id, 'apply')
+    expect((await outcomeOf(server, done.id)).Guide).toStartWith('updated')
+    expect(await pictureOf(server, 'docs/guide')).not.toBe(picture)
+    expect(await pictureOf(server, 'docs/guide')).toBe(await pictureOf(server, 'docs'))
+    expect((await outcomeOf(server, (await again(newer)).id)).Guide).toStartWith('unchanged')
+  }, TIMEOUT_MS)
+
+  test('leaves no dead picture behind when a copy that had a file of its own becomes the same again', async () => {
+    const { server, first, again } = await start()
+    const { services, admin } = server.wiki
+    const both = (home: Uint8Array, guide: Uint8Array) => sharing(entitiesXml(), home, { 'attachments/101/300/2': guide })
+    await first(both(PNG, PNG))
+    await again(both(NEWER_PNG, PNG))
+    await again(both(NEWER_PNG, NEWER_PNG))
+    // What the guide had of its own, and nothing shows any more, is thrown away here.
+    const shown = `${await contentOf(server, 'docs')}${await contentOf(server, 'docs/guide')}`
+    for (const file of valueOf(await services.assets.list(admin))) {
+      if (!shown.includes(file.storageName)) valueOf(await services.assets.remove(file.id, admin))
+    }
+    await again(both(NEWER_PNG, NEWER_PNG))
+    const changed = entitiesXml().replace('<p>Back ', '<p>News.</p><p>Back ')
+    await again(sharing(changed, NEWER_PNG))
+    expect(await contentOf(server, 'docs/guide')).toContain('News.')
+    expect(await pictureOf(server, 'docs/guide')).toBe(await pictureOf(server, 'docs'))
+  }, TIMEOUT_MS)
+
+  test('is brought anew once rolled back, also when it was deleted here', async () => {
+    const { server, first } = await start()
+    const job = await first(sharing())
+    valueOf(await server.wiki.services.assets.remove(await liveFile(server), server.wiki.admin))
+    await run(server, job.id, 'rollBack')
+    expect(rows(server, "SELECT * FROM content_origins WHERE kind = 'asset'")).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('is brought anew once rolled back, also for a page that a later run added to it', async () => {
+    const { server, first, again } = await start()
+    const job = await first(sharing())
+    await again(sharing(withCopy(entitiesXml()), PNG, { 'attachments/130/330/1': PNG }))
+    expect(filesOf(server)).toHaveLength(1)
+    valueOf(await server.wiki.services.assets.remove(await liveFile(server), server.wiki.admin))
+    await run(server, job.id, 'rollBack')
+    expect(rows(server, "SELECT * FROM content_origins WHERE kind = 'asset'")).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('is known as before once a later run that noted it anew is rolled back', async () => {
+    const { server, first, again } = await start()
+    await first(sharing())
+    const before = recordsOf(server)
+    expect(before).toHaveLength(1)
+    const later = await again(sharing(entitiesXml(), NEWER_PNG))
+    expect(recordsOf(server)).not.toEqual(before)
+    await run(server, later.id, 'rollBack')
+    expect(recordsOf(server)).toEqual(before)
+  }, TIMEOUT_MS)
+
+  test('is not reported as a file readable by more people, when the page that shares it is held back', async () => {
+    const { server, first, again } = await start()
+    await first(sharing(), { defaultStatus: 'verified' })
+    const done = await again(sharing(restrictGuide(entitiesXml())), { defaultStatus: 'verified' })
+    let text = ''
+    for await (const part of valueOf(await server.service.report(done.id, 'json', 'en', { section: 'checks' })).parts) text += part
+    const { checks } = JSON.parse(text) as { checks: MigrationChecks }
+    // The page is open here and restricted there. Its file is the one that the home page shows to everyone there.
+    expect(checks.findings.find(({ code }) => code === 'readable-by-more')?.examples.map(({ title }) => title)).toEqual(['Guide'])
+  }, TIMEOUT_MS)
+
+  test('is not shared any more by a page that the source restricts', async () => {
+    const { server, first, again } = await start()
+    const { services, admin } = server.wiki
+    // Verified, so that any reader here may open what nothing restricts.
+    await first(sharing(linking), { defaultStatus: 'verified' })
+    const picture = await pictureOf(server, 'docs/guide')
+    valueOf(await services.pages.remove('docs/folder/boxed', admin))
+    // Somebody here is the one person whom the source lets see it.
+    const ren = valueOf(await services.users.create({ email: 'ren@example.com', name: 'Ren', password: 'a long enough password', role: 'editor' }))
+    const person = (await server.service.identities({ limit: 50, offset: 0 })).identities.find(({ name }) => name === 'Ren')!
+    valueOf(await server.service.mapIdentity(person.id, ren.id, admin))
+
+    const restricted = restrictGuide(linking)
+    await again(sharing(restricted), { mapRestrictions: true, defaultStatus: 'verified' })
+    const own = await pictureOf(server, 'docs/guide')
+    expect(own).not.toBe(picture)
+    const [viewer] = await services.authz.principalsForUsers([{ id: 'viewer', role: 'viewer' }], [])
+    const canOpen = async (markdown: string) => await services.assets.canOpen(viewer!, /\/assets\/([^)]+)/.exec(markdown)![1]!)
+    expect(await canOpen(own!)).toBe(false)
+    expect(await canOpen(picture!)).toBe(true)
   }, TIMEOUT_MS)
 })
 
