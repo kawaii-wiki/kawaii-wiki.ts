@@ -182,6 +182,13 @@ Webhooks and automation rules get `space.created`, `space.updated`,
 `space.archived`, `space.unarchived`, `space.deleted`, `space.restored`, and
 `space.purged`. They get nothing about personal spaces or the pages in them.
 
+## Files in the browser
+
+`POST /api/auth/asset-session` with a session token answers `204` and sets the
+cookie that reads `/assets/*` without the header. The web app asks for it after
+signing in. `DELETE /api/auth/asset-session` takes it away. See
+[Files in the browser](PAGE_ACCESS.md#files-in-the-browser).
+
 ## Page restrictions and public links
 
 [Page restrictions and public links](PAGE_ACCESS.md#api) lists the routes under

@@ -16,7 +16,8 @@ import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import { HttpError, unwrap } from '../errors.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { publicUser } from '../representations.ts'
-import type { BaseApp } from '../base.ts'
+import { bearerToken, type BaseApp, type JwtVerifier } from '../base.ts'
+import type { AssetSession, AssetSessions } from '../asset-session.ts'
 import { createSessions, type JwtSigner } from '../sessions.ts'
 import { handOverCookie, secureOrigin, startedState } from '../sign-in-cookies.ts'
 import { providerRedirect, redirectResponse } from './sso.ts'
@@ -83,6 +84,8 @@ export interface AuthRoutesContext {
   readonly publicOrigin: string
   /** Where this OpenID provider sends browsers back to, or undefined for another kind. */
   readonly oidcRedirectUri: (providerId: string) => string | undefined
+  readonly assetSessions: AssetSessions
+  readonly assetSessionForToken: (jwt: JwtVerifier, token: string | null) => Promise<AssetSession | null>
 }
 
 export const createAuthRoutes = ({
@@ -93,8 +96,19 @@ export const createAuthRoutes = ({
   publishAutomation,
   publicOrigin,
   oidcRedirectUri,
+  assetSessions,
+  assetSessionForToken,
 }: AuthRoutesContext) => {
   const { signAuthToken, completePasswordSignIn } = createSessions(authPolicy, logger)
+
+  /** Whether the page that asks is on HTTPS. Browsers send its origin with a `POST` or a `DELETE`. */
+  const overHttps = (request: Request): boolean => secureOrigin(request.headers.get('origin') ?? publicOrigin)
+
+  const cookieResponse = (cookies: readonly string[]): Response => {
+    const headers = new Headers({ 'cache-control': 'no-store' })
+    for (const cookie of cookies) headers.append('set-cookie', cookie)
+    return new Response(null, { status: 204, headers })
+  }
 
   const userForMfaSetupToken = async (
     jwt: JwtSigner,
@@ -221,6 +235,14 @@ export const createAuthRoutes = ({
         },
         { body: t.Object({ email: t.String(), password: t.String(), totpCode: t.Optional(t.String()) }) },
       )
+      // The web app asks for this after each way of signing in, and when it starts.
+      .post('/api/auth/asset-session', async ({ headers, jwt, request }) => {
+        const session = await assetSessionForToken(jwt, bearerToken(headers.authorization))
+        if (!session) throw new HttpError(unauthorized())
+        return cookieResponse(assetSessions.cookies(session, overHttps(request)))
+      })
+      // Taking the cookie away needs no sign-in: there is none left when this is asked.
+      .delete('/api/auth/asset-session', ({ request }) => cookieResponse(assetSessions.clearedCookies(overHttps(request))))
       .get('/api/auth/me', async ({ principal, services }) => {
         if (!principal) throw new HttpError(unauthorized())
         const user = await services.users.findById(principal.id)

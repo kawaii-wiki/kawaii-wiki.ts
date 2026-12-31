@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { Api, ApiClientError, forgetToken, getToken, setToken, type PublicUser } from '@/lib/api'
+import {
+  Api, ApiClientError, dropOrphanedAssetSession, forgetToken, getToken, renewAssetSession, setToken, type PublicUser,
+} from '@/lib/api'
+import { assetSessionSettled } from '@/lib/assetSession'
 
 const FIRST_RETRY_MS = 1_000
 const LAST_RETRY_MS = 60_000
@@ -22,9 +25,13 @@ export const useAuth = defineStore('auth', () => {
    */
   const ask = async (): Promise<void> => {
     const token = getToken()
-    if (!token) return
+    // The stored token can be lost while cookies stay, when site storage is cleared.
+    if (!token) return dropOrphanedAssetSession()
     try {
+      // A session from before the cookie for files, or one whose cookie is gone, gets it here.
+      const cookie = renewAssetSession()
       const found = await Api.me()
+      await cookie
       retryIn = FIRST_RETRY_MS
       if (getToken() === token) user.value = found
     } catch (cause) {
@@ -47,13 +54,15 @@ export const useAuth = defineStore('auth', () => {
 
   type SignInOutcome = 'signed-in' | { status: 'two-factor-setup-required'; setupToken: string }
 
-  const accept = (res: Awaited<ReturnType<typeof Api.login>>): SignInOutcome => {
+  const accept = async (res: Awaited<ReturnType<typeof Api.login>>): Promise<SignInOutcome> => {
     if ('twoFactorSetupRequired' in res) {
       setToken(null)
       user.value = null
       return { status: 'two-factor-setup-required', setupToken: res.setupToken }
     }
     setToken(res.token)
+    // Whatever shows the reader as signed in may ask for pictures at once.
+    await assetSessionSettled()
     user.value = res.user
     return 'signed-in'
   }
@@ -75,6 +84,7 @@ export const useAuth = defineStore('auth', () => {
       return 'verification-required'
     }
     setToken(res.token)
+    await assetSessionSettled()
     user.value = res.user
     return 'signed-in'
   }
