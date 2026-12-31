@@ -24,6 +24,7 @@ import { onAccessChange, onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { type TimelineSpan, browserTimeZone, calendarRange, layoutDate, layoutEndDate, timelineRange, today } from '@/lib/baseLayouts'
 import { newId } from '@/lib/bases'
 import { t } from '@/lib/i18n'
+import { useCarryOver } from '@/composables/useCarryOver'
 import { useDateMoves } from '@/composables/useDateMoves'
 import { useToast } from '@/composables/useToast'
 
@@ -332,6 +333,17 @@ export const useBase = (source: () => BaseSource) => {
   /** Moves of dates, kept here so that they can still be taken back after another view was looked at. */
   const dateMoves = useDateMoves({ showValues, writeValues })
   watch(() => base.value?.id, () => dateMoves.clear())
+  /** Kept here for the same reason: a carry-over goes on, and can be taken back, whatever view is looked at. */
+  const carryOver = useCarryOver({
+    hold: () => {
+      saving += 1
+      return () => {
+        saving -= 1
+        scheduleReload(0)
+      }
+    },
+  })
+  watch(() => base.value?.id, () => carryOver.dismiss())
 
   /** `setValues` for the editor of one value: answers why it did not work, or null. */
   const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
@@ -544,7 +556,7 @@ export const useBase = (source: () => BaseSource) => {
 
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
-    focus, span, showDates, pressButton, dateMoves,
+    focus, span, showDates, pressButton, dateMoves, carryOver,
     findRow, reload, loadMore, attempt, accept, keepReferences,
     setValues, saveValue, showValues, writeValues, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase, arrangeRows,

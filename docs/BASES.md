@@ -203,6 +203,26 @@ the order of the Base, such as `[]`, is not stored, so the pages of rows go on
 following the order of the properties. Properties that you are not shown keep
 their places.
 
+## Carrying unfinished rows to the next sprint
+
+When a sprint ends, **Carry over unfinished rows** in the menu of the Base moves
+what is left in one step. Choose the property that tells the sprint (a select, a
+multi-select or a relation), the sprint that ends and the one that follows. The
+dialog names the rows before anything is written: all rows of that sprint in the
+whole Base, whatever the view shows, that are not in a finished status (or whose
+checkbox is not checked, in a Base without a status). Rows that you may not edit
+stay, and rows that you cannot see are neither moved nor counted. A row that is
+in several sprints keeps the others.
+
+The rows are written one by one, as if each were changed by hand, so automations
+and webhooks run for them. A row that was finished or moved in the meantime is
+left as it is. **Undo carry-over** puts back the rows that are still in the new
+sprint, until you leave the Base or reload the page. After **Stop**, a lost
+connection or a closed tab, the rows that were not reached are still in the old
+sprint: carry over again.
+
+It runs when somebody asks for it: there is no trigger by date.
+
 ## Sub-items and dependencies
 
 A two-way relation of a Base with itself can have a role:

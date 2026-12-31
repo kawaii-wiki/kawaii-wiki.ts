@@ -5,6 +5,27 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- A calendar and a timeline tell the status and the person of each row, a
+  timeline marks today, and both read their rows by date unless the view sorts
+  otherwise. In the calendar a row of several days is one bar.
+- A Base chooses which properties the pages and panels of its rows show, and in
+  what order. Whoever may edit it arranges them there; a lock stops it. See
+  `docs/BASES.md`.
+- **Carry over unfinished rows** moves what is left of one sprint to the next in
+  one step, after naming the rows, and can be undone.
+- API: a Base has `rowLayout`, and `PATCH /api/bases/:id` saves it, with
+  `expectedRowLayout` against writing over another change.
+
+### Fixed
+
+- The date filters of the search page no longer move by a day when the page is
+  reloaded, nor does the review date of a page template when it is saved again.
+- A search that failed, or has not run yet, no longer says that there are no
+  results. A failed "load more" keeps the count and the button, and a slow answer
+  no longer replaces the answer to a later search.
+
 ## [1.21.0] - 2026-12-31
 
 ### Added
