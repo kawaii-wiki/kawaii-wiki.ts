@@ -231,10 +231,14 @@ and views that exist are not renamed or changed.
 
 A [decision about a conflict](MIGRATION.md#pages-that-exist-already) is about the
 page of a row. **Take what the source has** takes its cells as well, also those
-changed here. **Keep what is here** keeps the text, and the cells follow the rule
-above: only those that nobody changed are brought up to date. A file that did not
-come this time, because it is held back, was deleted here or failed, takes no
-file out of a cell.
+changed here before the decision; a cell that is changed after it stays. **Keep
+what is here** keeps the text, and the cells follow the rule above: only those
+that nobody changed are brought up to date. A file that did not come this time,
+because it is held back, was deleted here or failed, takes no file out of a cell.
+
+When a job runs again after a failure or a stop, the cells that an earlier attempt
+dealt with follow the rule above, also in a job that says "Replace": what was
+changed in between stays.
 
 A rollback keeps what was changed here. Changing the kind of a column rewrites
 its cells, so every row then counts as changed: the database, its rows and their

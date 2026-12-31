@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BaseProperty, Principal } from '@kawaii-wiki/core'
+import type { BaseProperty, Json, Principal } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
 import { restrictionRecord } from '../../repositories/page-restrictions.ts'
@@ -692,6 +692,18 @@ describe('a database beside the checks and decisions of a newer import', () => {
   const itemOf = async (server: TestProcess, id: string, external: string, kind = 'page') =>
     (await itemsOf(server, id)).find((item) => item.kind === kind && item.externalId.includes(hex(external)))!
   const propertiesOf = (space: Workspace, page: string) => space.pages.find((item) => item.id === page)!.properties as Record<string, any>
+  const blockOf = (words: string) => [{
+    object: 'block', id: 'bbbbbbbb-0000-4000-8000-000000000003', type: 'paragraph', has_children: false, paragraph: { rich_text: [plain(words)] },
+  }]
+  /** The values of the first row, by the names of the properties. */
+  const firstRow = async (server: TestProcess) => (await baseIn(server, server.wiki.admin)).rows.find(({ title }) => title === 'First task')!
+  /** Somebody in the wiki changes cells of the first row. */
+  const edit = async (server: TestProcess, values: Readonly<Record<string, Json | null>>): Promise<void> => {
+    const { admin } = server.wiki
+    const { base } = await baseIn(server, admin)
+    const byId = Object.fromEntries(Object.entries(values).map(([name, value]) => [propertyOf(base, name).id, value]))
+    valueOf(await server.wiki.services.bases.updateRow(admin, base.id, (await firstRow(server)).id, { values: byId }))
+  }
 
   test('counts databases apart from pages and files, and the people that only their cells name', async () => {
     const space = workspace()
@@ -762,6 +774,114 @@ describe('a database beside the checks and decisions of a newer import', () => {
       expect(await row()).toEqual(['First task', 'Done', { start: '2026-05-05' }])
     }, TIMEOUT_MS)
   }
+
+  test('keeps a cell that was changed between the decision for the source and the apply', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    await apiImport(server, { allPagesOpen: true })
+    const { admin } = server.wiki
+    valueOf(await server.wiki.services.pages.update((await firstRow(server)).path, { content: 'Written here.' }, admin))
+    await edit(server, { Due: { start: '2026-05-05' } })
+    space.blocks[ID.first] = blockOf('Changed there.')
+    propertiesOf(space, ID.first).Due.date = { start: '2026-06-06', end: null }
+    propertiesOf(space, ID.first).Status.status = { id: 's-open', name: 'Open', color: 'blue' }
+    const id = await reviewed(server, await lastImport(server))
+    valueOf(await server.service.decide(id, (await itemOf(server, id, ID.first)).id, { resolution: 'source' }, admin))
+
+    await edit(server, { Status: null })
+    expect((await run(server, id, 'apply')).status).toBe('done')
+
+    // What was changed here before the decision gets what the source has, what was changed after it stays.
+    expect((await firstRow(server)).values).toMatchObject({ Status: undefined, Due: { start: '2026-06-06' } })
+    expect((await itemOf(server, id, ID.first)).issues.map(({ code }) => code)).toContain('cell-changed-here')
+    await run(server, id, 'rollBack')
+    expect((await firstRow(server)).values).toMatchObject({ Status: undefined, Due: { start: '2026-05-05' } })
+  }, TIMEOUT_MS)
+
+  for (const conflicts of ['review', 'replace'] as const) {
+    test(`keeps what was changed between two attempts of a job that takes the source (${conflicts})`, async () => {
+      const space = workspace()
+      const server = await setup(space)
+      await apiImport(server, { allPagesOpen: true })
+      const { admin } = server.wiki
+      const { id: first, path } = await firstRow(server)
+      valueOf(await server.wiki.services.pages.update(path, { content: 'Written here.' }, admin))
+      await edit(server, { Due: { start: '2026-05-05' }, Related: [first] })
+      space.blocks[ID.first] = blockOf('Changed there.')
+      space.blocks[ID.second] = blockOf('Also changed there.')
+      propertiesOf(space, ID.first).Due.date = { start: '2026-06-06', end: null }
+      const { id } = valueOf(await server.service.create({
+        adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN }, target: { conflicts }, continues: await lastImport(server),
+      }, admin))
+      await run(server, id, 'check')
+      await run(server, id, 'prepare')
+      if (conflicts === 'review') {
+        valueOf(await server.service.decide(id, (await itemOf(server, id, ID.first)).id, { resolution: 'source' }, admin))
+      }
+      // One other page is not written at the first attempt. The row of the first names a row that is not
+      // imported, so it is looked at again.
+      let failed = false
+      const wrap = <T extends object>(part: T, name: string): T => (name !== 'target' ? part : new Proxy(part, {
+        get(object, key) {
+          const value = Reflect.get(object, key) as (...args: any[]) => unknown
+          if (key !== 'updatePage') return value
+          return (...args: any[]) => {
+            if (failed || args[0].title !== 'Second task') return value.apply(object, args)
+            failed = true
+            return Promise.resolve({ ok: false, error: { kind: 'internal', message: 'Not now' } })
+          }
+        },
+      }))
+      valueOf(await server.service.apply(id, true, admin))
+      await workOff(createTestProcess(server.wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher, wrap }))
+      expect((await firstRow(server)).values).toMatchObject({ Status: 'Done', Due: { start: '2026-06-06' }, Related: ['Second task'] })
+
+      await edit(server, { Status: null, Due: { start: '2026-09-09' }, Related: [first] })
+      expect((await run(server, id, 'resume')).status).toBe('done')
+
+      const edited = { Status: undefined, Due: { start: '2026-09-09' }, Related: ['First task'] }
+      expect((await firstRow(server)).values).toMatchObject(edited)
+      expect(await contentOf(server, 'home/tasks/second-task')).toBe('Also changed there.')
+      await run(server, id, 'rollBack')
+      expect((await firstRow(server)).values).toMatchObject(edited)
+    }, TIMEOUT_MS)
+  }
+
+  test('keeps what was changed after a stop right after a write, also in a job that replaces', async () => {
+    let edits = 0
+    for (let call = 1; ; call += 1) {
+      const space = workspace()
+      const server = await setup(space)
+      const { db } = open.at(-1)!
+      await apiImport(server, { allPagesOpen: true })
+      propertiesOf(space, ID.first).Due.date = { start: '2026-06-06', end: null }
+      const { id } = valueOf(await server.service.create({
+        adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN }, target: { conflicts: 'replace' },
+        continues: await lastImport(server),
+      }, server.wiki.admin))
+      await run(server, id, 'check')
+      await run(server, id, 'prepare')
+      valueOf(await server.service.apply(id, true, server.wiki.admin))
+
+      const { wrap, isDead } = killedAt(call)
+      const mortal = createTestProcess(server.wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher, wrap })
+      await workOff(mortal).catch((error: unknown) => { if (!(error instanceof Killed)) throw error })
+      if (!isDead()) break
+      const isWritten = ((await firstRow(server)).values.Due as { start: string }).start === '2026-06-06'
+      if (isWritten) {
+        edits += 1
+        await edit(server, { Status: null, Due: { start: '2026-09-09' } })
+      }
+      db.$client.exec("update migration_jobs set next_attempt_at = 0 where status = 'active'")
+      await workOff(server)
+
+      expect(valueOf(await server.service.get(id))).toMatchObject({ status: 'done' })
+      expect({ call, values: (await firstRow(server)).values }).toMatchObject({
+        call, values: isWritten ? { Status: undefined, Due: { start: '2026-09-09' } } : { Status: 'Done', Due: { start: '2026-06-06' } },
+      })
+    }
+    expect(edits).toBeGreaterThan(1)
+  }, 4 * TIMEOUT_MS)
 
   test('gives a database its table on a page that was kept by decision', async () => {
     const space = workspace()

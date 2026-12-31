@@ -23,7 +23,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
-import type { ImportedSchema } from '../services/base-imports.ts'
+import type { BaseImports, ImportedSchema } from '../services/base-imports.ts'
 import { isCovered } from './access.ts'
 import type { MigrationIssue, SourceCell, SourceOpaque, SourcePerson, SourceProperty } from './adapter.ts'
 import { sha256Hex } from './files.ts'
@@ -110,23 +110,29 @@ const fingerprintOf = ({ name, description, kind, archived, locked, properties, 
 const issue = (code: string, message: string, position?: string): MigrationIssue =>
   ({ severity: 'lossy', code, message: message.slice(0, 1_000), ...(position === undefined ? {} : { position: position.slice(0, 300) }) })
 
+/** What the cells of a row hold, as a decision about its page notes it. */
+export const cellHashes = async (bases: Pick<BaseImports, 'rows'>, pageId: string): Promise<Record<string, string>> =>
+  Object.fromEntries(Object.entries((await bases.rows([pageId])).get(pageId)?.values ?? {}).map(([id, value]) => [id, hashOf(value)]))
+
 /**
  * What to write into cells: what the source says now, except where somebody has changed the cell since an
- * import wrote it. `known` are the hashes of what imports wrote. `current` is null for a new row.
+ * import wrote it. `known` are the hashes of what imports wrote. `current` is null for a new row. `takes`
+ * names the cells that get what the source says whatever they hold. `undefined` leaves a cell as it is.
  */
 const merge = (
-  current: Readonly<Record<string, Json>> | null, known: Readonly<Record<string, string>>, incoming: Readonly<Record<string, Json | null>>,
-  replace: boolean,
+  current: Readonly<Record<string, Json>> | null, known: Readonly<Record<string, string>>,
+  incoming: Readonly<Record<string, Json | undefined>>, takes: (id: string) => boolean,
 ) => {
   const write: Record<string, Json | null> = {}
   const hashes: Record<string, string> = {}
   const changedHere: string[] = []
   for (const [id, next] of Object.entries(incoming)) {
+    if (next === undefined) continue
     const now = current?.[id] ?? null
     const hash = hashOf(next)
     if (hashOf(now) === hash) {
       hashes[id] = hash
-    } else if (!current || replace || (known[id] === undefined ? now === null : hashOf(now) === known[id])) {
+    } else if (!current || takes(id) || (known[id] === undefined ? now === null : hashOf(now) === known[id])) {
       write[id] = next
       hashes[id] = hash
     } else if (known[id] !== hash) {
@@ -588,18 +594,30 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
 
   type Row = NonNullable<Awaited<ReturnType<typeof rowOf>>>
 
-  /** Writes values that fit the Base, having noted them for a rollback. */
+  /**
+   * Writes values that fit the Base, having noted them for a rollback. `incoming` names every cell that the
+   * step has looked at, with `undefined` where it leaves one as it is.
+   */
   const writeRow = async (item: MigrationItemRecord, { staged, page, base, current, origin, known, found }: Row,
-    incoming: Readonly<Record<string, Json | null>>, done: boolean): Promise<void> => {
-    // Where somebody chose the source's version of the page, it is that of its cells as well.
-    const takesSource = replace || parseJson<MigrationIssue[]>(item.issues).some(({ code }) => code === REPLACED_BY_REVIEW)
-    const { write, hashes, changedHere } = merge(current?.values ?? null, known, incoming, takesSource)
+    incoming: Readonly<Record<string, Json | undefined>>, done: boolean): Promise<void> => {
+    const noted = staged.rowChange?.baseId === base.schema.id ? staged.rowChange : undefined
+    // A later attempt of the job takes the cells that an earlier one dealt with as any later import would, so
+    // that what was changed in between stays. So it does with a cell that no longer holds what it held before
+    // the job wrote to it: that attempt may have stopped before it noted so.
+    const dealt = new Set(staged.rowCells)
+    for (const [id, value] of Object.entries(noted?.before ?? {})) if (hashOf(current?.values[id]) !== hashOf(value)) dealt.add(id)
+    // Where somebody chose the source's version of the page, it is that of its cells as well: of those that
+    // still hold what they held then.
+    const chosen = parseJson<MigrationIssue[]>(item.issues).some(({ code }) => code === REPLACED_BY_REVIEW)
+      ? staged.resolution?.cells ?? {} : undefined
+    const takes = (id: string): boolean => !dealt.has(id)
+      && (replace || (chosen !== undefined && hashOf(current?.values[id]) === (chosen[id] ?? hashOf(null))))
+    const { write, hashes, changedHere } = merge(current?.values ?? null, known, incoming, takes)
     for (const id of changedHere) {
       const name = base.schema.properties.find((property) => property.id === id)?.name ?? id
       found.push(issue('cell-changed-here', `Cells of “${name}” were changed here and stay so.`, name))
     }
     const before = Object.fromEntries(Object.keys(write).map((id) => [id, current?.values[id] ?? null]))
-    const noted = staged.rowChange?.baseId === base.schema.id ? staged.rowChange : undefined
     const change: RowChange = {
       baseId: base.schema.id,
       added: noted?.added ?? !current,
@@ -607,8 +625,10 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       after: { ...noted?.after, ...write },
       origin: noted ? noted.origin : origin ?? null,
     }
-    const data = JSON.stringify({ ...staged, rowChange: change })
-    let changed = await work.change(item, { data })
+    // What needs no writing is dealt with now, the rest once it is written.
+    const rowCells = new Set([...staged.rowCells ?? [], ...Object.keys(incoming).filter((id) => !Object.hasOwn(write, id))])
+    const noting = (): StagedPage => ({ ...staged, rowChange: change, rowCells: [...rowCells] })
+    let changed = await work.change(item, { data: JSON.stringify(noting()) })
     const result = await bases.writeRow({ actorId: principal.id, baseId: base.schema.id, pageId: page.id, values: write })
     if (result === 'refused') {
       await remark(changed, [issue('row-refused', 'It cannot be a row of the Base here.')])
@@ -616,7 +636,10 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     }
     await saveOrigin(rowExternalId(item.externalId), 'row', page.id, hashOf(staged.row!.values as unknown as Json),
       { base: base.schema.id, cells: { ...known, ...hashes } })
-    if (done) changed = await work.change(changed, { data: JSON.stringify({ ...staged, rowChange: change, rowDone: true }) })
+    for (const id of Object.keys(write)) rowCells.add(id)
+    if (done || Object.keys(write).length) {
+      changed = await work.change(changed, { data: JSON.stringify({ ...noting(), ...(done ? { rowDone: true } : {}) }) })
+    }
     await remark(changed, found)
   }
 
@@ -674,13 +697,13 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     if (!read) return
     const row = { ...read, base: await addRowOptions(read) }
     const { base, found } = row
-    const incoming: Record<string, Json | null> = {}
+    const incoming: Record<string, Json | undefined> = {}
     for (const [key, value] of Object.entries(row.row.values)) {
       const id = base.note.properties[key]
       const property = base.schema.properties.find((candidate) => candidate.id === id)
       if (!property || property.type === 'relation' || COMPUTED.has(property.type)) continue
-      const cell = await cellOf(property, describedBy(base).get(key), value, base.note.options[key] ?? {}, found, row.current?.values[property.id])
-      if (cell !== undefined) incoming[property.id] = cell
+      const now = row.current?.values[property.id]
+      incoming[property.id] = await cellOf(property, describedBy(base).get(key), value, base.note.options[key] ?? {}, found, now)
     }
     await writeRow(item, row, incoming, false)
   }
@@ -691,7 +714,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     // The first pass has noted what it wrote; a row that it left alone is left alone here, too.
     if (!row?.current || row.staged.rowChange?.baseId !== row.base.schema.id) return
     const { base, found } = row
-    const incoming: Record<string, Json | null> = {}
+    const incoming: Record<string, Json> = {}
     let missing = false
     for (const [key, value] of Object.entries(row.row.values)) {
       const id = base.note.properties[key]
@@ -905,7 +928,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       if (change.origin) await origins.save(change.origin)
       else if (current) await origins.remove(originIdOf(source, external))
     }
-    const { rowChange: _change, rowDone: _done, ...rest } = staged
+    const { rowChange: _change, rowDone: _done, rowCells: _cells, ...rest } = staged
     await work.change(item, { data: JSON.stringify(rest) })
   }
 

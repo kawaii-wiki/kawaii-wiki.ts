@@ -516,7 +516,7 @@ export const createPlanner = (
       provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
       chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders,
       includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, row: _row, rowDone: _rowDone,
-      rowChange: _rowChange, ...page
+      rowChange: _rowChange, rowCells: _rowCells, ...page
     } = staged
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
