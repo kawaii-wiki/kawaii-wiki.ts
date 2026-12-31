@@ -8,6 +8,7 @@ import type {
   MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceBase, SourceCell, SourcePage, SourcePerson,
   SourcePrincipal, SourceRevision, SourceUnsupported,
 } from './adapter.ts'
+import { goneFromSource } from './checks.ts'
 import { createContentRedactor, type MigrationSecrets, type Redact } from './credentials.ts'
 import { MigrationSourceError } from './errors.ts'
 import { acceptedMime } from './file-types.ts'
@@ -400,14 +401,7 @@ const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: '
  * moved to the trash there, or not selected this time. They stay in the wiki.
  */
 const noteGone = async (run: JobRun, deps: StageDeps): Promise<void> => {
-  const known = (await deps.origins.listBySource(run.job.source ?? '', 'page'))
-    .map((origin) => ({ ...origin, space: parseJson<{ spaceKey?: string }>(origin.metadata).spaceKey }))
-  if (!known.some(({ space }) => space)) return
-  const found = new Set((await deps.jobs.findItems(known.map(({ externalId }) => itemIdOf(run.job.id, externalId))))
-    .map(({ externalId }) => externalId))
-  // Only spaces that this job reads say anything about their pages.
-  const read = new Set(known.filter(({ externalId }) => found.has(externalId)).map(({ space }) => space))
-  const gone = known.filter(({ externalId, space }) => !found.has(externalId) && read.has(space))
+  const gone = await goneFromSource(deps, run.job)
   for (const { externalId, url } of gone.slice(0, MAX_GONE)) {
     await run.log('warning', 'gone-from-source', `The source no longer gives ${externalId}${url ? ` (${url})` : ''}. The wiki keeps what was imported.`)
   }

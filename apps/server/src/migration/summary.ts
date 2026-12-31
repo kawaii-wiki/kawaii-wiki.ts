@@ -33,7 +33,7 @@ export interface MigrationSummary {
   readonly unsupported: number
 }
 
-const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted'])
+const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted', 'kept-by-review'])
 const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open', 'base-page-missing', 'base-already-here'])
 const PLACED = new Set(['applied', 'written', 'staged', 'writing'])
 

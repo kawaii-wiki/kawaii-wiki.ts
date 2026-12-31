@@ -127,6 +127,8 @@ const remarks: Texts = {
   'path-taken': 'migrationWhyPathTaken',
   'path-in-trash': 'migrationWhyPathInTrash',
   'target-deleted': 'migrationWhyTargetDeleted',
+  'kept-by-review': 'migrationWhyKeptByReview',
+  'replaced-by-review': 'migrationWhyReplacedByReview',
   'space-closed': 'migrationWhySpaceClosed',
   restricted: 'migrationWhyRestricted',
   excluded: 'migrationWhyExcluded',
@@ -189,6 +191,7 @@ const remarks: Texts = {
   'owner-dropped': 'migrationWhyOwnerDropped',
   'origin-dropped': 'migrationWhyOriginDropped',
   'comments-dropped': 'migrationWhyCommentsDropped',
+  'comments-capped': 'migrationWhyCommentsCapped',
   'restriction-dropped': 'migrationWhyRestrictionDropped',
   // Findings in a source
   'no-pages': 'migrationWhyNoPages',
@@ -389,6 +392,36 @@ const remarks: Texts = {
   unexpected: 'migrationWhyUnexpected',
 }
 
+/** What the checks before a cut-over found, by their code. */
+const found: Texts = {
+  'page-failed': 'migrationFoundPageFailed',
+  'file-missing': 'migrationFoundFileMissing',
+  'not-written': 'migrationFoundNotWritten',
+  'broken-link': 'migrationFoundBrokenLink',
+  'readable-by-more': 'migrationFoundReadableByMore',
+  'restriction-pending': 'migrationFoundRestrictionPending',
+  'space-readers-wider': 'migrationFoundSpaceReadersWider',
+  'needs-review': 'migrationFoundNeedsReview',
+  'reading-incomplete': 'migrationFoundReadingIncomplete',
+  drafts: 'migrationFoundDrafts',
+  'overwrites-changed': 'migrationFoundOverwritesChanged',
+  conflict: 'migrationFoundConflict',
+  'deleted-here': 'migrationFoundDeletedHere',
+  'deleted-after-import': 'migrationFoundDeletedAfterImport',
+  'gone-from-source': 'migrationFoundGoneFromSource',
+  'left-out': 'migrationFoundLeftOut',
+  'link-anchor': 'migrationFoundLinkAnchor',
+  simplified: 'migrationFoundSimplified',
+  unsupported: 'migrationFoundUnsupported',
+  'space-readers-check': 'migrationFoundSpaceReadersCheck',
+  'restriction-unverified': 'migrationFoundRestrictionUnverified',
+  'details-removed': 'migrationFoundDetailsRemoved',
+  'kept-by-decision': 'migrationFoundKeptByDecision',
+  'changed-after-import': 'migrationFoundChangedAfterImport',
+  'people-unconnected': 'migrationFoundPeopleUnconnected',
+  'groups-unconnected': 'migrationFoundGroupsUnconnected',
+}
+
 /** What the log says when a step ends, as `phase-status`. */
 const steps: Texts = {
   'preflight-waiting': 'migrationChecked',
@@ -463,3 +496,7 @@ export const migrationRemark = ({ code, message, position }: {
   const text = textFrom(remarks, code ?? '', named) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
   return position && !text.includes(position) ? `${text} (${position})` : text
 }
+
+/** A finding of the checks. Those of the check of the source are named after its remarks. */
+export const migrationFindingText = ({ code, message }: { readonly code: string; readonly message: string }): string =>
+  textFrom(found, code) ?? migrationRemark({ code: code.replace(/^source-/, ''), message })

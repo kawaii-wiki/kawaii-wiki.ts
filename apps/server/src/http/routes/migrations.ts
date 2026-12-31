@@ -1,5 +1,6 @@
 import { t } from 'elysia'
 import { unauthorized, type Principal } from '@kawaii-wiki/core'
+import { RESOLVABLE } from '../../migration/plan.ts'
 import type { MigrationReport, MigrationService } from '../../migration/service.ts'
 import type { BaseApp } from '../base.ts'
 import { HttpError, unwrap } from '../errors.ts'
@@ -85,7 +86,7 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
         name: t.Optional(t.String({ maxLength: 500 })),
         target: t.Optional(t.Object({
           pathPrefix: t.Optional(t.String({ maxLength: 500 })),
-          conflicts: t.Optional(t.Union([t.Literal('keep'), t.Literal('replace')])),
+          conflicts: t.Optional(t.Union([t.Literal('keep'), t.Literal('replace'), t.Literal('review')])),
           defaultStatus: t.Optional(pageStatusSchema),
           restrictedSpace: t.Optional(t.String({ maxLength: 200 })),
           mapRestrictions: t.Optional(t.Boolean()),
@@ -118,8 +119,12 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
     .post('/api/admin/migrations/:id/roll-back', async ({ params, principal }) =>
       ({ job: unwrap(await migrations.rollBack(params.id, administrator(principal))) }))
     .get('/api/admin/migrations/:id/items', async ({ params, query }) => {
-      const { limit = 50, offset = 0, state, ...filter } = query
-      return { items: unwrap(await migrations.items(params.id, { ...filter, ...(state ? { states: [state] } : {}) }, { limit, offset })) }
+      const { limit = 50, offset = 0, state, conflicts, ...filter } = query
+      return { items: unwrap(await migrations.items(params.id, {
+        ...filter,
+        ...(state ? { states: [state] } : {}),
+        ...(conflicts ? { reasons: [...RESOLVABLE] } : {}),
+      }, { limit, offset })) }
     }, {
       query: t.Object({
         limit: limitSchema,
@@ -129,11 +134,17 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
         action: t.Optional(t.Union([t.Literal('create'), t.Literal('update'), t.Literal('none')])),
         reason: t.Optional(t.String({ maxLength: 100 })),
         withIssues: t.Optional(t.BooleanString()),
+        /** Only conflicts that an administrator can decide either way. */
+        conflicts: t.Optional(t.BooleanString()),
       }),
     })
     .patch('/api/admin/migrations/:id/items/:itemId', async ({ params, body, principal }) =>
       ({ item: unwrap(await migrations.decide(params.id, params.itemId, body, administrator(principal))) }), {
-      body: t.Object({ included: t.Optional(t.Boolean()), path: t.Optional(t.String({ maxLength: 1_000 })) }),
+      body: t.Object({
+        included: t.Optional(t.Boolean()),
+        path: t.Optional(t.String({ maxLength: 1_000 })),
+        resolution: t.Optional(t.Union([t.Literal('source'), t.Literal('target'), t.Null()])),
+      }),
     })
     .get('/api/admin/migrations/:id/log', async ({ params, query }) =>
       query.format === 'text'
@@ -145,12 +156,20 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
         format: t.Optional(t.Union([t.Literal('json'), t.Literal('text')])),
       }),
     })
-    .get('/api/admin/migrations/:id/report', async ({ params, query }) => {
+    .get('/api/admin/migrations/:id/report', async ({ params, query, request, server }) => {
       const format = query.format ?? 'json'
-      return download(unwrap(await migrations.report(params.id, format, query.lang ?? 'en')), format)
+      // Checking a large job takes longer than a connection may be quiet for.
+      server?.timeout(request, 0)
+      return download(unwrap(await migrations.report(params.id, format, query.lang ?? 'en', {
+        section: query.section, hashFiles: query.files === 'hash',
+      })), format)
     }, {
       query: t.Object({
         format: t.Optional(t.Union([t.Literal('json'), t.Literal('csv'), t.Literal('html')])),
         lang: t.Optional(t.Union([t.Literal('en'), t.Literal('ja')])),
+        /** `checks` for what has to be seen to before a cut-over; `items` for the report without it. */
+        section: t.Optional(t.Union([t.Literal('all'), t.Literal('items'), t.Literal('checks')])),
+        /** `hash` reads every imported file back and compares it with what was read from the source. */
+        files: t.Optional(t.Literal('hash')),
       }),
     })

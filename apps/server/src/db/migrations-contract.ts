@@ -156,6 +156,8 @@ const checkOrigins = async (origins: ContentOriginRepository): Promise<void> => 
   expect(await origins.listByTargets([])).toEqual([])
   await origins.save({ ...origin, id: 'o3', kind: 'asset', importedAt: 1_790_000_000_000 })
   await origins.save({ ...origin, id: 'o4', source: 'other' })
+  // A second record of a file, such as that of a copy, is not a second file.
+  await origins.save({ ...origin, id: 'o5', kind: 'asset', importedAt: 4 })
   const sources = await origins.listSources()
   expect(sources).toHaveLength(3)
   expect(sources).toContainEqual({ source: 'markdown-zip::', kind: 'page', items: 2, importedAt: 5 })

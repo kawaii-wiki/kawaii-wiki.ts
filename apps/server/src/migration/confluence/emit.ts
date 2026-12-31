@@ -116,7 +116,7 @@ const pageLink = (node: ContentNode, settings: EmitSettings, from: ContentNode, 
   if (!PAGE_TYPES.has(node.type)) return { title, href: (mayName || isWritten) && node.url ? inLink(node.url) : null }
   if (mayName) return { title, href: reference('page', pageExternalId(node.id), pageAddress(node, settings)) }
   notes.restricted.add(node.id)
-  return { title, href: settings.base ? plainAddress(node, settings) : null }
+  return { title, href: settings.base ? plainAddress(node, settings) : null, isWithheld: true }
 }
 
 /** The link to a file of another page than `from`, under the same rule. */
@@ -176,11 +176,11 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, 
     if (target.title === '@self') return node
     return target.title === undefined ? node : tree.byTitle(space, target.title, target.day)
   }
-  const fileLink = (attachment: Attachment): FileLink => ({
-    title: attachment.title,
-    mediaType: attachment.mediaType ?? '',
-    href: fileAddress(attachment.pageId, fileExternalId(attachment), attachment.title, settings, node, notes),
-  })
+  const fileLink = (attachment: Attachment): FileLink => {
+    const externalId = fileExternalId(attachment)
+    const href = fileAddress(attachment.pageId, externalId, attachment.title, settings, node, notes)
+    return { title: attachment.title, mediaType: attachment.mediaType ?? '', href, isWithheld: href === null && notes.restricted.has(externalId) }
+  }
   const treeOf = (parent: ContentNode, depth: number, seen: Set<string>, left: { count: number }): PageTree[] => {
     const found: PageTree[] = []
     for (const child of tree.childrenOf(parent.id)) {
@@ -221,10 +221,13 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, 
         const file = files.get(attachmentExternalId(node.id, filename))
         return file ? fileLink(file) : { href: null, title: filename, mediaType: '' }
       }
+      const externalId = page ? attachmentExternalId(page.id, filename) : ''
+      const href = page ? fileAddress(page.id, externalId, filename, settings, node, notes) : null
       return {
         title: filename,
         mediaType: /\.(png|jpe?g|gif|webp|svg)$/i.test(filename) ? 'image/*' : '',
-        href: page ? fileAddress(page.id, attachmentExternalId(page.id, filename), filename, settings, node, notes) : null,
+        href,
+        isWithheld: href === null && notes.restricted.has(externalId),
       }
     },
     media(fileId) {
@@ -479,7 +482,7 @@ const pageItem = (node: ContentNode, data: PageData, restricted: boolean, settin
   if (notes.restricted.size) {
     issues.push({
       severity: 'lossy', code: 'link-restricted-source',
-      message: 'A link to something that not everyone who reads this page may see was left as an address of the source.',
+      message: 'A link to something that not everyone who reads this page may see was left as text, or as an address of the source.',
     })
   }
   for (const title of [...notes.ambiguous].slice(0, 10)) {
@@ -491,6 +494,10 @@ const pageItem = (node: ContentNode, data: PageData, restricted: boolean, settin
   }
   if (total > comments.length) {
     issues.push({ severity: 'lossy', code: 'comments-dropped', message: `Comments on the page are not imported: ${total - comments.length}` })
+  }
+  // Reading stops there, so there may be more, and nobody can say how many.
+  if ((data.comments?.length ?? 0) >= MAX_COMMENTS) {
+    issues.push({ severity: 'lossy', code: 'comments-capped', message: `Only the first ${MAX_COMMENTS} comments of a page are read.` })
   }
   // Only when earlier versions were asked for.
   if (data.history && (data.version ?? 1) - 1 > history.length) {

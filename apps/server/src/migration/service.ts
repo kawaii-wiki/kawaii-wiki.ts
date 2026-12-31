@@ -23,11 +23,12 @@ import type {
   MigrationLogRecord,
   MigrationRepository,
 } from '../repositories/migrations.ts'
-import type { MigrationAdapter, MigrationField } from './adapter.ts'
 import { createRedactor, type CredentialBox, type MigrationSecrets } from './credentials.ts'
 import { sha256Hex, SOURCE_PART_BYTES, type MigrationFiles } from './files.ts'
-import { createPlanner } from './plan.ts'
-import { reportParts, type ReportFormat, type ReportLanguage } from './report.ts'
+import type { MigrationAdapter, MigrationField, MigrationIssue } from './adapter.ts'
+import { createPlanner, REPLACED_BY_REVIEW, RESOLVABLE } from './plan.ts'
+import { createInspection } from './checks.ts'
+import { reportParts, type ReportFormat, type ReportLanguage, type ReportSection } from './report.ts'
 import type { MigrationRunner } from './runner.ts'
 import { sourcePartsOf } from './source.ts'
 import { parseJson, readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
@@ -71,6 +72,8 @@ export interface MigrationItemDecision {
   readonly included?: boolean
   /** Where the page goes, as a full path. */
   readonly path?: string
+  /** For a conflict: take the source's version or keep the wiki's. Null takes the decision back. */
+  readonly resolution?: 'source' | 'target' | null
 }
 
 export interface MigrationReport {
@@ -102,7 +105,10 @@ export interface MigrationService {
   decide(id: string, itemId: string, decision: MigrationItemDecision, principal: Principal): Answer<MigrationItemView>
   log(id: string, after: number, limit: number): Answer<MigrationLogRecord[]>
   logText(id: string): Answer<MigrationReport>
-  report(id: string, format: ReportFormat, language: ReportLanguage): Answer<MigrationReport>
+  /** Without options: the whole report, and for CSV the items alone. */
+  report(
+    id: string, format: ReportFormat, language: ReportLanguage, options?: { readonly section?: ReportSection; readonly hashFiles?: boolean },
+  ): Answer<MigrationReport>
   /** The people of the sources that imports have brought content of, and which account each one is. */
   identities(page: { readonly limit: number; readonly offset: number }): Promise<MigrationIdentityList>
   /** Says which account a person is, or takes that back with null. */
@@ -232,14 +238,24 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     })
   }
 
+  /** What a job was told besides its folder. */
+  const settingsOf = (job: MigrationJobRecord): Omit<TargetOptions, 'pathPrefix'> => {
+    const { pathPrefix: _folder, ...settings } = parseJson<JobOptions>(job.options).target
+    return settings
+  }
+
   const importedSources = async (): Promise<Array<{ readonly source: string; readonly view: MigrationImportedView }>> => {
-    const names = new Map((await jobs.listJobs(RECENT_JOBS, 0)).reverse().flatMap(({ source, phase, name }) =>
-      (source && phase === 'apply' ? [[source, name] as const] : [])))
+    const last = new Map((await jobs.listJobs(RECENT_JOBS, 0)).reverse().flatMap((job) =>
+      (job.source && job.phase === 'apply' ? [[job.source, job] as const] : [])))
     const views = new Map<string, MigrationImportedView>()
     for (const { source, kind, items, importedAt } of await deps.origins.listSources()) {
       const read = readSource(source)
       if (!read) continue
-      const known = views.get(source) ?? { id: sha256Hex(source), ...read, name: names.get(source) ?? null, pages: 0, assets: 0, importedAt: 0 }
+      const job = last.get(source)
+      const known = views.get(source) ?? {
+        id: sha256Hex(source), ...read, name: job?.name ?? null, pages: 0, assets: 0, importedAt: 0,
+        ...(job ? { settings: settingsOf(job) } : {}),
+      }
       // Bases and their rows are not counted apart.
       const counted = kind === 'page' ? { pages: items } : kind === 'asset' ? { assets: items } : {}
       views.set(source, { ...known, ...counted, importedAt: Math.max(known.importedAt, importedAt) })
@@ -465,6 +481,10 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const isTaken = path !== undefined && path !== item.targetPath
         && (await jobs.listItems(id, { kind: 'page', targetPath: path }, { limit: 2 })).some((other) => other.id !== itemId)
       if (isTaken) return err(conflict('Another page of this import already goes to this path'))
+      const { resolution } = decision
+      const isContested = item.kind === 'page'
+        && (RESOLVABLE.has(item.reason ?? '') || parseJson<MigrationIssue[]>(item.issues).some(({ code }) => code === REPLACED_BY_REVIEW))
+      if (resolution !== undefined && !isContested) return err(validationError('This item has no conflict to decide', 'resolution'))
       // The path that an administrator chose is noted: it is the one way out of the space for restricted content.
       // So is the word to import what is held back for its restriction. The preview sends `included` with every
       // change, so only turning such an item on says that: not a new path, and not ticking one again that had
@@ -478,6 +498,11 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const changed = { ...item, targetPath: path ?? item.targetPath, included: decision.included ?? item.included }
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
+      if (resolution !== undefined) {
+        // It holds for what is there now: a page that changes again is a new conflict.
+        const met = resolution && await planner.pageMetBy(changed)
+        data = JSON.stringify({ ...parseJson<object>(data), resolution: met ? { take: resolution, version: met.updatedAt } : undefined })
+      }
       const planned = async () => {
         if (item.kind === 'page') return (await planner.decidePage({ ...changed, data })).changes
         return await (item.kind === 'base' ? planner.decideBase({ ...changed, data }) : planner.decideAsset({ ...changed, data }))
@@ -491,7 +516,10 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       }
       const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
-      record('decide', job.value, principal, { item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null })
+      record('decide', job.value, principal, {
+        item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null,
+        ...(resolution === undefined ? {} : { resolution }),
+      })
       return ok(itemView({ ...item, ...next }))
     },
 
@@ -503,10 +531,16 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const job = await find(id)
       return job.ok ? ok({ filename: `import-${id}.log`, parts: logLines(id) }) : job
     },
-    async report(id, format, language) {
+    async report(id, format, language, { section = format === 'csv' ? 'items' : 'all', hashFiles = false } = {}) {
+      const record = await find(id)
+      if (!record.ok) return record
       const job = await get(id)
       if (!job.ok) return job
-      return ok({ filename: `import-${id}.${format}`, parts: reportParts(jobs, job.value, format, language) })
+      const inspection = createInspection(
+        { jobs, origins: deps.origins, content: deps.content, target: deps.target, adapters: deps.adapters }, record.value, { hashFiles },
+      )
+      const name = section === 'checks' ? `import-${id}-checks` : `import-${id}`
+      return ok({ filename: `${name}.${format}`, parts: reportParts(jobs, job.value, inspection, { format, language, section }) })
     },
   }
 }

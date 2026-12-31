@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * The people that imports have brought the names of. An account is connected to
- * one of them only here, by somebody who knows that they are the same person.
+ * one of them only here, by somebody who knows that they are the same person,
+ * and only when they say so: keys that move through a list choose as well.
  */
-import { onActivated, ref } from 'vue'
+import { nextTick, onActivated, ref } from 'vue'
 import { Api, type AdminUserView, type MigrationIdentityList } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
@@ -17,6 +18,8 @@ const LIMIT = 50
 
 const offset = ref(0)
 const users = ref<AdminUserView[]>([])
+/** What is chosen and not connected yet. */
+const choices = ref<Record<string, string>>({})
 const saving = ref<string | null>(null)
 const failure = ref<string | null>(null)
 
@@ -34,18 +37,29 @@ function show(next: number): void {
 const nameOf = ({ name, externalId }: Identity): string => name || externalId
 /** Tells apart people of one name: the address of their site, or else their id there. */
 const whereFrom = ({ site, externalId }: Identity): string => (/^https?:\/\//i.test(site) ? site : externalId)
+const choiceOf = (identity: Identity): string => choices.value[identity.id] ?? identity.userId ?? ''
+const isChanged = (identity: Identity): boolean => choiceOf(identity) !== (identity.userId ?? '')
 
-async function connect(identity: Identity, choice: HTMLSelectElement): Promise<void> {
+const choose = (identity: Identity, choice: string): void => {
+  choices.value = { ...choices.value, [identity.id]: choice }
+}
+
+async function connect(identity: Identity, form: HTMLFormElement): Promise<void> {
+  if (!isChanged(identity)) return
   saving.value = identity.id
   failure.value = null
   try {
-    await Api.adminMapMigrationIdentity(identity.id, choice.value || null)
+    await Api.adminMapMigrationIdentity(identity.id, choiceOf(identity) || null)
     await reload()
+    const { [identity.id]: _done, ...others } = choices.value
+    choices.value = others
   } catch (e) {
     failure.value = friendlyError(e)
-    choice.value = identity.userId ?? ''
   } finally {
     saving.value = null
+    // The button is disabled while saving, which drops the focus of somebody who uses the keyboard.
+    await nextTick()
+    if (document.activeElement === document.body) form.querySelector('select')?.focus()
   }
 }
 
@@ -71,20 +85,33 @@ onActivated(() => {
           <p class="break-all text-[var(--c-text-muted)]">{{ whereFrom(identity) }}</p>
           <p class="text-[var(--c-text-muted)]">{{ t('migrationPersonContributions') }}{{ t('labelSeparator') }}{{ identity.contributions }}</p>
           <p v-if="identity.deactivated" class="text-[var(--c-text-muted)]">{{ t('migrationPersonDeactivated') }}</p>
+          <p class="text-[var(--c-text-muted)]">
+            {{ identity.userId ? t('migrationGroupConnected', { name: identity.userName ?? identity.userId }) : t('migrationPersonNoAccount') }}
+          </p>
         </div>
-        <label class="grid min-w-0 flex-[1_1_16rem] gap-1.5">
-          <span class="font-medium">{{ t('migrationPersonAccount') }}</span>
-          <select
-            class="input"
-            :value="identity.userId ?? ''"
-            :disabled="saving !== null"
-            :aria-label="t('migrationPersonAccountFor', { name: nameOf(identity) })"
-            @change="connect(identity, $event.target as HTMLSelectElement)"
+        <form class="flex min-w-0 flex-[1_1_16rem] flex-wrap items-end gap-2" @submit.prevent="connect(identity, $event.target as HTMLFormElement)">
+          <label class="grid min-w-0 flex-[1_1_12rem] gap-1.5">
+            <span class="font-medium">{{ t('migrationPersonAccount') }}</span>
+            <select
+              class="input"
+              :value="choiceOf(identity)"
+              :disabled="saving !== null"
+              :aria-label="t('migrationPersonAccountFor', { name: nameOf(identity) })"
+              @change="choose(identity, ($event.target as HTMLSelectElement).value)"
+            >
+              <option value="">{{ t('migrationPersonNoAccount') }}</option>
+              <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }} ({{ user.email }})</option>
+            </select>
+          </label>
+          <button
+            class="btn-ghost"
+            type="submit"
+            :disabled="saving !== null || !isChanged(identity)"
+            :aria-label="t(identity.userId && !choiceOf(identity) ? 'migrationGroupDisconnectFor' : 'migrationGroupConnectFor', { name: nameOf(identity) })"
           >
-            <option value="">{{ t('migrationPersonNoAccount') }}</option>
-            <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }} ({{ user.email }})</option>
-          </select>
-        </label>
+            {{ t(identity.userId && !choiceOf(identity) ? 'migrationGroupDisconnect' : 'migrationGroupConnect') }}
+          </button>
+        </form>
       </li>
     </ul>
     <div v-if="result.total > LIMIT" class="flex flex-wrap justify-end gap-2">

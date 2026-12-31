@@ -34,6 +34,8 @@ export interface MigrationImportedView {
   readonly name: string | null
   /** The folder of that import. */
   readonly pathPrefix: string
+  /** What else that job was told, so that a job that continues it can start from the same. Absent when the job is gone. */
+  readonly settings?: Omit<TargetOptions, 'pathPrefix'>
   readonly pages: number
   readonly assets: number
   readonly importedAt: number

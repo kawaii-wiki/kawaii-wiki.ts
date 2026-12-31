@@ -17,7 +17,7 @@ const form = reactive({
   continues: '',
   name: '',
   pathPrefix: '',
-  conflicts: 'keep' as 'keep' | 'replace',
+  conflicts: 'keep' as 'keep' | 'replace' | 'review',
   defaultStatus: 'draft' as Page['status'],
   restrictedSpace: '',
   mapRestrictions: false,
@@ -50,9 +50,14 @@ watch(source, (next) => {
   form.continues = ''
   failure.value = null
 }, { immediate: true })
+// A newer import starts from what the earlier one was told: forgetting one of these changes what it does.
 watch(() => form.continues, (id) => {
   const chosen = earlier.value.find((item) => item.id === id)
-  if (chosen) form.pathPrefix = chosen.pathPrefix
+  if (!chosen) return
+  form.pathPrefix = chosen.pathPrefix
+  if (!chosen.settings) return
+  const { conflicts, defaultStatus, restrictedSpace = '', mapRestrictions = false } = chosen.settings
+  Object.assign(form, { conflicts, defaultStatus, restrictedSpace, mapRestrictions })
 })
 
 /** Credentials go their own way, so that they never end up among the options. */
@@ -160,6 +165,7 @@ async function create(): Promise<void> {
           <select id="migration-conflicts" v-model="form.conflicts" class="input">
             <option value="keep">{{ t('migrationConflictsKeep') }}</option>
             <option value="replace">{{ t('migrationConflictsReplace') }}</option>
+            <option value="review">{{ t('migrationConflictsReview') }}</option>
           </select>
         </FormField>
         <FormField :label="t('migrationDefaultStatus')" for-id="migration-status" :hint="t('migrationDefaultStatusHint')">

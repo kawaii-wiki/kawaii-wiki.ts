@@ -12,6 +12,7 @@ import ModalDialog from '@/components/ModalDialog.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from '../AdminAsyncState.vue'
 import MigrationCapabilities from './MigrationCapabilities.vue'
+import MigrationChecks from './MigrationChecks.vue'
 import MigrationDatabases from './MigrationDatabases.vue'
 import MigrationItems from './MigrationItems.vue'
 import MigrationNumbers from './MigrationNumbers.vue'
@@ -39,9 +40,16 @@ let isShown = true
 
 const can = (action: MigrationJobDetails['actions'][number]): boolean => job.value?.actions.includes(action) ?? false
 const isActive = computed(() => job.value?.status === 'active')
-const capabilities = computed(() => props.sources.find(({ id }) => id === job.value?.adapter)?.capabilities ?? [])
+const adapter = computed(() => props.sources.find(({ id }) => id === job.value?.adapter))
+const capabilities = computed(() => adapter.value?.capabilities ?? [])
+const isConnected = computed(() => adapter.value?.input === 'connection')
 const isPlan = computed(() => job.value?.phase === 'stage')
 /** Reading again after every item would be a lot, so the list follows the steps of the job. */
+const decisions = ref(0)
+const conflictCount = computed(() => {
+  const { pages, assets, bases } = job.value?.summary ?? {}
+  return (pages?.conflicts ?? 0) + (assets?.conflicts ?? 0) + (bases?.conflicts ?? 0)
+})
 const itemsVersion = computed(() => [job.value?.phase, job.value?.status, job.value?.updatedAt === undefined || isActive.value ? '' : job.value.updatedAt].join())
 
 const progress = computed(() => {
@@ -91,8 +99,15 @@ async function act(work: () => Promise<MigrationJobDetails>): Promise<boolean> {
 
 const step = (name: 'check' | 'prepare' | 'cancel' | 'resume' | 'roll-back'): Promise<boolean> => act(() => Api.adminMigrationStep(props.id, name))
 
+async function decided(): Promise<void> {
+  decisions.value += 1
+  await load()
+}
+
 async function rollBack(): Promise<void> {
-  if (await dialogs.confirm({ message: t('migrationRollBackConfirm'), danger: true, confirmLabel: t('migrationRollBack') })) await step('roll-back')
+  // Taking back restrictions lets people read what they could not, so the question says so.
+  const message = t(job.value?.target.mapRestrictions ? 'migrationRollBackConfirmRestricted' : 'migrationRollBackConfirm')
+  if (await dialogs.confirm({ message, danger: true, confirmLabel: t('migrationRollBack') })) await step('roll-back')
 }
 
 async function remove(): Promise<void> {
@@ -190,13 +205,19 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <!-- What was rolled back is not going to be released. -->
+      <MigrationChecks
+        v-if="job.summary && !isActive && job.phase !== 'rollback'" :job-id="job.id" :version="itemsVersion"
+        :written="job.phase === 'apply'" :connected="isConnected" :decisions="decisions"
+      />
+
       <section v-if="job.summary">
         <h3 class="font-semibold">{{ isPlan ? t('migrationPlan') : t('migrationResult') }}</h3>
         <p v-if="isPlan" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationPlanHint') }}</p>
         <MigrationNumbers class="mt-2" :summary="job.summary" :label="isPlan ? t('migrationPlan') : t('migrationResult')" />
       </section>
 
-      <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" />
+      <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="`${itemsVersion},${decisions}`" />
 
       <section v-if="job.inventory" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationInventory') }}</h3>
@@ -224,7 +245,7 @@ onBeforeUnmount(() => {
 
       <MigrationItems
         v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')"
-        :with-databases="Boolean(job.summary.bases?.total)" @decided="load"
+        :with-databases="Boolean(job.summary.bases?.total)" :review="job.target.conflicts === 'review'" @decided="decided"
       />
 
       <section v-if="log.length" class="grid grid-cols-1 gap-3">
@@ -252,7 +273,10 @@ onBeforeUnmount(() => {
             <dt>{{ t('migrationNewDatabases') }}</dt><dd>{{ job.summary.bases.created }}</dd>
             <dt>{{ t('migrationUpdatedDatabases') }}</dt><dd>{{ job.summary.bases.updated }}</dd>
           </template>
+          <template v-if="conflictCount"><dt>{{ t('migrationConflict') }}</dt><dd>{{ conflictCount }}</dd></template>
         </dl>
+        <!-- Only pages wait for a decision. -->
+        <p v-if="job.summary.pages.conflicts && job.target.conflicts === 'review'" class="text-sm font-semibold">{{ t('migrationApplyUndecided') }}</p>
         <p class="text-sm text-[var(--c-text-muted)]">{{ t('migrationBackupHint') }}</p>
         <label class="flex items-start gap-2 text-sm">
           <input v-model="hasBackup" class="mt-1" type="checkbox" required />
