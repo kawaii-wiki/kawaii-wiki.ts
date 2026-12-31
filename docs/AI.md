@@ -167,9 +167,9 @@ Pages are written by many people, and a page can hold text meant for a model.
   somewhere.
 - A suggestion for a page keeps only web and email addresses that your text or instruction had. New
   ones are made inactive and listed, and nothing can be added to the end of an old one: a space
-  separates what follows it. Callouts and tabs can be rewritten. A new or changed embed, diagram or
-  other block that fetches or lists something becomes a plain code block, also inside a callout or tabs,
-  and new mentions notify nobody. What a few words do can depend on the page around them, so the editor also reads
+  separates what follows it. Callouts and tabs can be rewritten. Any other new or changed block that
+  is more than text, such as an embed, a diagram, an infobox or an event, becomes a plain code block,
+  also inside a callout or tabs, and new mentions notify nobody. What a few words do can depend on the page around them, so the editor also reads
   the page as it would be and puts nothing in that would add a link, image, diagram, embed or synced
   block that the page does not have. Text that you copy and paste yourself is not checked.
 
