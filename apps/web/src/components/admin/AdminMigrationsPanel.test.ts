@@ -26,7 +26,7 @@ const remote: MigrationAdapterView = {
 }
 const handbook: MigrationImportedView = { id: 's1', adapter: 'markdown-zip', name: 'Handbook', pathPrefix: 'team/handbook', pages: 12, assets: 3, importedAt: 1 }
 const totals = { total: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, leftOut: 0, failed: 0, open: 0, withdrawn: 0, kept: 0, lossy: 0, bytes: 0 }
-const summary = { pages: { ...totals, total: 3, created: 2, conflicts: 1, lossy: 1 }, assets: totals, unsupported: 1 }
+const summary = { pages: { ...totals, total: 3, created: 2, conflicts: 1, lossy: 1 }, assets: totals, bases: totals, unsupported: 1 }
 
 const job = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails => ({
   id: 'j1', adapter: 'markdown-zip', adapterVersion: 1, name: 'Old notes', phase: 'source', status: 'waiting', outcome: null, actions: ['upload', 'delete'],
@@ -317,6 +317,23 @@ describe('AdminMigrationsPanel', () => {
     await panel.get('select[aria-label="Show"]').setValue('issues')
     await flushPromises()
     expect(api.adminMigrationItems).toHaveBeenLastCalledWith('j1', { withIssues: true, limit: 51, offset: 0 })
+  })
+
+  test('lists the databases of a job above its items, with what arrived in each', async () => {
+    const tasks = item('b1', {
+      kind: 'base', title: 'Tasks', path: 'work/tasks', state: 'applied', result: 'created',
+      issues: [
+        { severity: 'info', code: 'base-columns', message: '320 rows. Title: Name. Columns: Due (date).' },
+        { severity: 'info', code: 'base-rows-held', message: 'The Base held 320 rows.' },
+      ],
+    })
+    const panel = await openJob(planned({ summary: { ...summary, bases: { ...totals, total: 1, created: 1 } } }), [tasks])
+    expect(api.adminMigrationItems).toHaveBeenCalledWith('j1', { kind: 'base', limit: 21, offset: 0 })
+    const list = panel.findAll('section').find((section) => section.find('h3').exists() && section.get('h3').text() === 'Databases')!
+    expect(list.get('a').attributes('href')).toBe('/work/tasks')
+    expect(list.findAll('li p').map((line) => line.text())).toEqual([
+      'Tasks: New', 'Rows in the database here when this import finished: 320.', 'Rows: 320. Column that becomes the title: Name. Columns: Due (Date)',
+    ])
   })
 
   test('says which import a newer version updates', async () => {

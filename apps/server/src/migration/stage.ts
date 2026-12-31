@@ -5,8 +5,8 @@
 import type { ExternalGroupRecord, ExternalIdentityRecord, ImportedContentRepository } from '../repositories/imported-content.ts'
 import type { ContentOriginRepository, MigrationItemRecord, MigrationRepository } from '../repositories/migrations.ts'
 import type {
-  MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourcePage, SourcePerson, SourcePrincipal,
-  SourceRevision, SourceUnsupported,
+  MigrationInventory, MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceBase, SourcePage, SourcePerson,
+  SourcePrincipal, SourceRevision, SourceUnsupported,
 } from './adapter.ts'
 import { goneFromSource } from './checks.ts'
 import { createContentRedactor, type MigrationSecrets, type Redact } from './credentials.ts'
@@ -23,11 +23,13 @@ import {
   identityIdOf,
   itemIdOf,
   parseJson,
+  peopleInCells,
   siteOf,
   sourceTime,
   stableJson,
   type StageCheckpoint,
   type StagedAsset,
+  type StagedBase,
   type StagedPage,
 } from './staged.ts'
 
@@ -58,9 +60,11 @@ const timesOf = (page: SourcePage, now: number): StagedPage['times'] => {
   return createdAt === undefined ? undefined : { createdAt, updatedAt: Math.max(createdAt, updated ?? createdAt) }
 }
 
-const peopleOf = ({ provenance, history = [], comments = [] }: SourcePage): SourcePerson[] =>
-  [provenance?.author, provenance?.editor, provenance?.owner, ...history.map(({ author }) => author), ...comments.map(({ author }) => author)]
-    .flatMap((person) => (person?.key ? [person] : []))
+const peopleOf = ({ provenance, history = [], comments = [], row }: SourcePage): SourcePerson[] =>
+  [
+    provenance?.author, provenance?.editor, provenance?.owner, ...history.map(({ author }) => author), ...comments.map(({ author }) => author),
+    ...peopleInCells(row?.values),
+  ].flatMap((person) => (person?.key ? [person] : []))
 
 /** Whom the permissions of a page name, so that an administrator can connect them. */
 const principalsOf = ({ restrictions = [], spaceReaders = [] }: SourcePage): SourcePrincipal[] =>
@@ -182,12 +186,13 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
 
   const page = async (item: SourcePage, position: number): Promise<MigrationItemRecord> => {
     const { kind: _kind, externalId: _id, title, url: _url, issues = [], history = [], ...staged } = item
-    // Who wrote it, what was said about it and where it stands do not change what the page says.
+    // Who wrote it, what was said about it and where it stands do not change what the page says, nor do the
+    // cells of its row, which are compared one by one.
     const {
       path: _path, metadata: _metadata, restricted: _restricted, parent: _parent, provenance: _provenance, comments: _comments,
-      restrictions: _restrictions, spaceReaders: _spaceReaders, ...hashed
+      restrictions: _restrictions, spaceReaders: _spaceReaders, row, ...hashed
     } = staged
-    const size = Buffer.byteLength(staged.content)
+    const size = Buffer.byteLength(staged.content) + (row ? Buffer.byteLength(JSON.stringify(row)) : 0)
     const shortened: MigrationIssue[] = title.trim().length > MAX_TITLE
       ? [{ severity: 'lossy', code: 'title-shortened', message: `The title was cut off: ${title}`.slice(0, MAX_MESSAGE) }]
       : []
@@ -207,6 +212,16 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
     const times = timesOf(item, now)
     const data: StagedPage = { ...staged, ...(times ? { times } : {}), ...(revisions.length ? { revisions: revisions.length } : {}) }
     return { ...record, data: JSON.stringify(data) }
+  }
+
+  const database = (item: SourceBase, position: number): MigrationItemRecord => {
+    const { kind: _kind, externalId: _id, title, url: _url, issues = [], ...staged } = item
+    const record: MigrationItemRecord = {
+      ...base(item, position), sourceHash: sha256Hex(stableJson({ ...staged, title })), size: Buffer.byteLength(JSON.stringify(staged)),
+      issues: JSON.stringify(mapStrings(issues.slice(0, MAX_ISSUES), redact)),
+    }
+    if (record.size > deps.limits.pageBytes) return failed(record, 'too-large', 'The description of the database is too large.')
+    return { ...record, data: JSON.stringify(staged satisfies StagedBase) }
   }
 
   /**
@@ -266,6 +281,7 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
     }
     const item = mapStrings(source, clean)
     if (item.kind === 'page') return await page(item, position)
+    if (item.kind === 'base') return database(item, position)
     if (item.kind === 'asset' && source.kind === 'asset') return await asset(item, position, (maxBytes) => source.load(maxBytes))
     if (item.kind === 'unreadable') return failed(base(item, position), item.code, item.message)
     const { code, message } = item as SourceUnsupported
@@ -351,6 +367,11 @@ const unplaceItem = async (run: JobRun, item: MigrationItemRecord): Promise<void
   if (item.kind === 'page' && !parseJson<StagedPage>(item.data).chosenPath) await run.changeItem(item.id, { targetPath: null })
 }
 
+const decided = async (planner: Planner, kind: MigrationItemRecord['kind'], item: MigrationItemRecord) => {
+  if (kind === 'page') return (await planner.decidePage(item)).changes
+  return await (kind === 'base' ? planner.decideBase(item) : planner.decideAsset(item))
+}
+
 const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: 'unplace' | 'place' | 'plan', from: number): Promise<void> => {
   for (let after = from; ;) {
     const items = await deps.jobs.listItems(run.job.id, { states: ['staged'] }, { after, limit: PLAN_BATCH })
@@ -360,7 +381,7 @@ const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: '
       if (!item) continue
       if (step === 'unplace') await unplaceItem(run, item)
       else if (step === 'place') await placeItem(run, deps, planner, item)
-      else await run.changeItem(id, kind === 'page' ? (await planner.decidePage(item)).changes : await planner.decideAsset(item))
+      else await run.changeItem(id, await decided(planner, kind, item))
     }
     const last = items.at(-1)
     if (!last) return

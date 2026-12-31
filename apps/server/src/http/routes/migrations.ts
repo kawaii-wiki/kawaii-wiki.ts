@@ -123,13 +123,14 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
       return { items: unwrap(await migrations.items(params.id, {
         ...filter,
         ...(state ? { states: [state] } : {}),
-        ...(conflicts ? { reasons: [...RESOLVABLE] } : {}),
+        // An archived database has one of these reasons, and nothing to decide.
+        ...(conflicts ? { reasons: [...RESOLVABLE], kind: 'page' as const } : {}),
       }, { limit, offset })) }
     }, {
       query: t.Object({
         limit: limitSchema,
         offset: offsetSchema,
-        kind: t.Optional(t.Union([t.Literal('page'), t.Literal('asset'), t.Literal('other')])),
+        kind: t.Optional(t.Union([t.Literal('page'), t.Literal('asset'), t.Literal('base'), t.Literal('other')])),
         state: t.Optional(itemStateSchema),
         action: t.Optional(t.Union([t.Literal('create'), t.Literal('update'), t.Literal('none')])),
         reason: t.Optional(t.String({ maxLength: 100 })),

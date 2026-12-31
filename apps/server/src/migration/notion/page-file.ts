@@ -15,7 +15,7 @@ export interface PageFileContext {
    * Notion computes from other pages or keeps on them, as rows of a database.
    */
   readonly computed: boolean
-  /** The file is the page of a database whose rows are listed from elsewhere, so its own table of them is left out. */
+  /** The file is the page of a database, which becomes a Base, so its own table of rows is left out. */
   readonly rowsListed?: boolean
 }
 
@@ -32,4 +32,6 @@ export interface PageFile {
   readonly cover?: { readonly src: string; readonly position?: string }
   readonly blocks: readonly Block[]
   readonly properties: readonly PageProperty[]
+  /** The properties whose values are not copied. */
+  readonly omitted?: readonly string[]
 }

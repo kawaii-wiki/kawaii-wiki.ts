@@ -26,6 +26,7 @@ import type {
 import { createRedactor, type CredentialBox, type MigrationSecrets } from './credentials.ts'
 import { sha256Hex, SOURCE_PART_BYTES, type MigrationFiles } from './files.ts'
 import type { MigrationAdapter, MigrationField, MigrationIssue } from './adapter.ts'
+import { cellHashes } from './bases.ts'
 import { createPlanner, REPLACED_BY_REVIEW, RESOLVABLE } from './plan.ts'
 import { createInspection } from './checks.ts'
 import { reportParts, type ReportFormat, type ReportLanguage, type ReportSection } from './report.ts'
@@ -256,7 +257,9 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
         id: sha256Hex(source), ...read, name: job?.name ?? null, pages: 0, assets: 0, importedAt: 0,
         ...(job ? { settings: settingsOf(job) } : {}),
       }
-      views.set(source, { ...known, [kind === 'page' ? 'pages' : 'assets']: items, importedAt: Math.max(known.importedAt, importedAt) })
+      // Bases and their rows are not counted apart.
+      const counted = kind === 'page' ? { pages: items } : kind === 'asset' ? { assets: items } : {}
+      views.set(source, { ...known, ...counted, importedAt: Math.max(known.importedAt, importedAt) })
     }
     return [...views].map(([source, view]) => ({ source, view })).sort((left, right) => right.view.importedAt - left.view.importedAt)
   }
@@ -497,13 +500,16 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       // `restricted` stays the reason until someone includes the item.
       const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
       if (resolution !== undefined) {
-        // It holds for what is there now: a page that changes again is a new conflict.
+        // It holds for what is there now: a page that changes again is a new conflict, and a cell of its row
+        // that changes again stays.
         const met = resolution && await planner.pageMetBy(changed)
-        data = JSON.stringify({ ...parseJson<object>(data), resolution: met ? { take: resolution, version: met.updatedAt } : undefined })
+        const decided = met ? { take: resolution, version: met.updatedAt, cells: await cellHashes(deps.target.bases, met.id) } : undefined
+        data = JSON.stringify({ ...parseJson<object>(data), resolution: decided })
       }
-      const planned = async () => item.kind === 'page'
-        ? (await planner.decidePage({ ...changed, data })).changes
-        : await planner.decideAsset({ ...changed, data })
+      const planned = async () => {
+        if (item.kind === 'page') return (await planner.decidePage({ ...changed, data })).changes
+        return await (item.kind === 'base' ? planner.decideBase({ ...changed, data }) : planner.decideAsset({ ...changed, data }))
+      }
       let plan = await planned()
       // The word counts only where the item is held back without it. What the administrator saw may be older
       // than the connections: where the restriction can be set by now, nothing is kept that would outlast it.

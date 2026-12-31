@@ -11,6 +11,7 @@ import { assetSnapshot } from '../http/representations.ts'
 import { isAtOrBelow, type PageRestrictionRecord } from '../repositories/page-restrictions.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { normalizeAssetFolder, thumbnailStorageName, type AssetView } from '../services/assets.ts'
+import type { BaseImports } from '../services/base-imports.ts'
 import type { Services } from '../services/index.ts'
 import type { ImportedAuthorship, UpdatePagePatch } from '../services/pages.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
@@ -104,6 +105,8 @@ export interface MigrationTarget {
   /** Moves the file to the trash. */
   trashAsset(id: string, principal: Principal): Promise<Result<AssetView | null, AppError>>
   announceAsset(action: 'uploaded' | 'deleted', asset: AssetView, jobId: string, eventId: string, principal: Principal): Promise<void>
+  /** Bases are written quietly, as pages are. */
+  readonly bases: BaseImports
   /** The pages that show a file, and so decide who may open it. */
   accessPaths(storageName: string): Promise<string[]>
   /** Whether somebody who is signed in, and nothing more, can read the page at this path. For the checks. */
@@ -149,6 +152,7 @@ export const createMigrationTarget = ({
   }
 
   return {
+    bases: services.bases.imports,
     async principalFor(actorId) {
       const principal = actorId ? await principalForActor(actorId) : null
       return principal && can(principal, 'admin:access') ? principal : null

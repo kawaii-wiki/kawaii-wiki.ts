@@ -6,6 +6,7 @@ import { isPersonalPath, type AppError, type Principal } from '@kawaii-wiki/core
 import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
+import { createBaseWork } from './bases.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type Planner } from './plan.ts'
@@ -199,7 +200,9 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     if (item.reason === 'unchanged' && await target.pageById(item.targetId)) await imported.takeBack(item.targetId, principal)
   }
 
-  // Pages first: a file is only taken back when no page uses it any more.
+  // Rows and Bases before their pages, which stay while they are either.
+  await createBaseWork(run, deps, planner, principal).rollBack()
+  // Then pages: a file is only taken back when no page uses it any more.
   await work.each({ kind: 'page', states: TO_WITHDRAW }, withdrawPage, giveUp)
   await work.each({ kind: 'page', states: ['skipped'] }, async (item) => {
     await forgetDecision(item)

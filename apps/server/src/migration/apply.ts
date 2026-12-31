@@ -10,6 +10,7 @@ import { isPageStatus, normalizeLabels, parseJsonStringArray, type AppError, typ
 import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { isCovered, narrowed } from './access.ts'
+import { createBaseWork } from './bases.ts'
 import { sha256Hex } from './files.ts'
 import { createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
@@ -356,4 +357,6 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     await acknowledge(item)
     await addToUnchanged(item)
   }, () => ({ message: 'Its comments or earlier versions could not be added.' }))
+  // Databases last: their rows are pages, and their cells may name files.
+  await createBaseWork(run, deps, planner, principal).apply()
 }

@@ -15,6 +15,7 @@ const props = defineProps<{
   version: string
   /** Before the job is applied, someone can still change where a page goes. */
   editable: boolean
+  withDatabases?: boolean
   /** The job was told to wait for a decision on every conflict. */
   review: boolean
 }>()
@@ -27,6 +28,7 @@ const filters = {
   all: { label: 'all', query: {} },
   pages: { label: 'pages', query: { kind: 'page' } },
   files: { label: 'migrationFiles', query: { kind: 'asset' } },
+  databases: { label: 'migrationDatabases', query: { kind: 'base' } },
   unsupported: { label: 'migrationUnsupported', query: { kind: 'other' } },
   idle: { label: 'migrationShowIdle', query: { action: 'none' } },
   issues: { label: 'migrationShowIssues', query: { withIssues: true } },
@@ -70,7 +72,8 @@ watch(() => props.version, () => void load(), { immediate: true })
 const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] =>
   [...(reason || message ? [migrationRemark({ code: reason, message })] : []), ...issues.map(migrationRemark)]
 const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /^https?:\/\//i.test(url) ? url : undefined)
-const isInWiki = ({ kind, state }: MigrationItemView): boolean => kind === 'page' && (state === 'applied' || state === 'kept')
+// A database stands on a page, so its path leads there.
+const isInWiki = ({ kind, state }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && (state === 'applied' || state === 'kept')
 const canDecide = (item: MigrationItemView): boolean => props.editable && item.state === 'staged'
 
 type Choice = '' | 'source' | 'target'
@@ -130,13 +133,13 @@ async function decide(): Promise<void> {
 <template>
   <section>
     <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
-      <h3 class="font-semibold">{{ t('migrationItems') }}</h3>
+      <h3 class="font-semibold">{{ t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems') }}</h3>
       <select v-model="filter" class="input w-auto max-w-full" :aria-label="t('migrationShow')" @change="show(0)">
         <option v-for="(item, key) in filters" :key="key" :value="key">{{ t(item.label) }}</option>
       </select>
     </div>
     <AdminAsyncState :error="error" :loading="loading" @retry="load" />
-    <div class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t('migrationItems')">
+    <div class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems')">
       <table class="w-full min-w-[640px] text-sm" :aria-busy="loading">
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>
@@ -153,6 +156,8 @@ async function decide(): Promise<void> {
             <td class="max-w-64 break-words p-3">
               <a v-if="webAddress(item)" class="quiet-link" :href="webAddress(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
               <template v-else>{{ item.title }}</template>
+              <!-- A database has the title and the path of the page that holds it. -->
+              <span v-if="item.kind === 'base'" class="block whitespace-nowrap text-[var(--c-text-muted)]">{{ t('migrationDatabase') }}</span>
             </td>
             <td class="max-w-64 break-words p-3">
               <RouterLink v-if="isInWiki(item)" class="quiet-link" :to="`/${item.path}`">{{ item.path }}</RouterLink>

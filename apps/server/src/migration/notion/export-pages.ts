@@ -1,16 +1,16 @@
 /** Makes a page of the import of each page and database of a Notion export. */
 import { posix } from 'node:path'
-import type { Block, Inline } from '../confluence/ir.ts'
-import { safeUrl } from '../confluence/urls.ts'
+import type { SourceCell, SourceRow } from '../adapter.ts'
+import type { Block } from '../confluence/ir.ts'
 import { MigrationSourceError } from '../errors.ts'
-import { parseCsv } from './csv.ts'
-import { databaseBlocks, type DatabaseTable, TABLE_ROWS } from './databases.ts'
 import { type ExportNode, type ExportPlan, isTable, textIn } from './export-files.ts'
+import { type ExportSchema, exportCell, exportSchema, linkedIn } from './export-schema.ts'
 import { parseHtmlPage } from './html.ts'
 import { notionAddress } from './ids.ts'
-import { parseMarkdownPage, relationsOf } from './markdown.ts'
-import { createNotes, fileReference, linkTo, type NotionFile, type NotionPage, type Note, pageReference, paragraphOf, textOf } from './model.ts'
+import { parseMarkdownPage } from './markdown.ts'
+import { createNotes, fileReference, type NotionBase, type NotionFile, type NotionPage, type Note, pageReference, paragraphOf, textOf } from './model.ts'
 import type { PageFile, PageFileContext } from './page-file.ts'
+import { baseIdOf, columnsIssue } from './schema.ts'
 
 type Entry = ExportPlan['order'][number]
 
@@ -86,77 +86,59 @@ const parsePage = async (plan: ExportPlan, node: ExportNode, context: PageFileCo
   return /\.html?$/i.test(node.page) ? parseHtmlPage(source, context) : parseMarkdownPage(source, context)
 }
 
-/** The names of the properties of a database, without the title, as the header of its table has them. */
-const columnsOf = async (plan: ExportPlan, database: ExportNode | undefined, known: Map<string, readonly string[]>): Promise<readonly string[]> => {
-  if (!database?.csv) return []
-  const found = known.get(database.id)
-  if (found) return found
-  const columns = parseCsv((await textIn(plan.files, database.csv)).split(/\r?\n/, 1)[0] ?? '').header.slice(1)
-  known.set(database.id, columns)
-  return columns
-}
-
-const cellWords = (value: string, link: (href: string) => string | null): Inline[] => {
-  if (!value) return []
-  const related = relationsOf(value, { link })
-  if (related) return related
-  const url = /^https?:\/\/\S+$/.test(value) ? safeUrl(value) : null
-  if (url) return [linkTo(url, [textOf(value)])]
-  // A cell of several lines stands in one.
-  return [textOf(/[\r\n]/.test(value) ? value.split(/[\r\n]+/).map((line) => line.trim()).filter(Boolean).join(' ') : value)]
-}
-
 export interface ExportSettings {
   readonly allPagesOpen: boolean
-  /** The rows of each database, in the order of the plan. */
-  readonly rows: ReadonlyMap<string, readonly Entry[]>
-  readonly columns: Map<string, readonly string[]>
+  /** The database or page that each page of the export stands on. */
+  readonly parents: ReadonlyMap<string, ExportNode>
+  /** How many rows of each database have a page. */
+  readonly rows: ReadonlyMap<string, number>
+  readonly schemas: Map<string, ExportSchema>
 }
 
-export const rowsOf = (plan: ExportPlan): ReadonlyMap<string, readonly Entry[]> => {
-  const rows = new Map<string, Entry[]>()
-  for (const entry of plan.order) {
-    if (!entry.parent || !isTable(entry.parent)) continue
-    const found = rows.get(entry.parent.id)
-    if (found) found.push(entry)
-    else rows.set(entry.parent.id, [entry])
+export const exportSettings = (plan: ExportPlan, allPagesOpen: boolean): ExportSettings => {
+  const parents = new Map<string, ExportNode>()
+  const rows = new Map<string, number>()
+  for (const { node, parent } of plan.order) {
+    if (!parent) continue
+    parents.set(node.id, parent)
+    if (isTable(parent)) rows.set(parent.id, (rows.get(parent.id) ?? 0) + 1)
   }
-  return rows
+  return { allPagesOpen, parents, rows, schemas: new Map() }
 }
 
-const tableOf = async (
-  plan: ExportPlan, node: ExportNode, settings: ExportSettings, note: Note, link: (href: string) => string | null,
-): Promise<DatabaseTable> => {
-  const csv = parseCsv(await textIn(plan.files, node.csv!))
-  if (csv.cut) note('lossy', 'notion-csv-cut', 'The table of this database is too large to be read whole.')
-  const [titleColumn = 'Name', ...columns] = csv.header
-  // Rows are matched to their pages by title; pages with the same title in turn.
-  const pages = new Map<string, Entry[]>()
-  for (const entry of settings.rows.get(node.id) ?? []) {
-    const found = pages.get(entry.node.title)
-    if (found) found.push(entry)
-    else pages.set(entry.node.title, [entry])
+const schemaFor = async (plan: ExportPlan, database: ExportNode, settings: ExportSettings): Promise<ExportSchema> => {
+  const known = settings.schemas.get(database.id)
+  if (known) return known
+  const schema = await exportSchema(plan, database, settings.parents, settings.allPagesOpen)
+  settings.schemas.set(database.id, schema)
+  return schema
+}
+
+/** The Base that a database becomes. An export holds no views of it. */
+const exportBase = async (
+  plan: ExportPlan, node: ExportNode, title: string, settings: ExportSettings,
+): Promise<NotionBase> => {
+  const schema = await schemaFor(plan, node, settings)
+  const notes = createNotes()
+  notes.note('lossy', 'notion-export-types',
+    'A Notion export does not say what kind each property is, so the kinds are read from the values.')
+  notes.note('lossy', 'notion-export-views', 'A Notion export holds no views of a database, so none are imported.')
+  if (schema.cut) notes.note('lossy', 'notion-csv-cut', 'The table of this database is too large to be read whole.')
+  if (schema.columnsLeftOut) notes.note('lossy', 'notion-properties-cut', 'Only the first 200 properties of a database fit a Base.')
+  if (schema.rows > (settings.rows.get(node.id) ?? 0)) {
+    notes.note('lossy', 'notion-rows-without-page', 'Some rows of the table have no page in the export and are not imported.')
   }
-  const used = new Map<string, number>()
-  const rows = csv.rows.map((row, index) => {
-    const title = (row[0] ?? '').trim()
-    const at = used.get(title) ?? 0
-    used.set(title, at + 1)
-    const page = pages.get(title)?.[at]
-    const values = settings.allPagesOpen && index < TABLE_ROWS
-      ? { values: columns.map((_, column) => cellWords(row[column + 1] ?? '', link)) }
-      : {}
-    return { ...(page ? { pageId: page.node.id } : {}), title, ...values }
-  })
-  const listed = new Set(rows.flatMap(({ pageId }) => pageId ?? []))
-  const unlisted = (settings.rows.get(node.id) ?? []).filter((entry) => !listed.has(entry.node.id))
-  // The first column of a view need not hold the names: it is shown only as the name of a row's own page.
-  const listedRows = settings.allPagesOpen ? rows : rows.filter(({ pageId }) => pageId)
-  if (!settings.allPagesOpen && rows.length && (columns.length || listedRows.length < rows.length)) {
-    note('lossy', 'notion-database-values-omitted',
-      'Who may see the rows is not known, so their values are on the rows only, not in the table of the database.')
+  return {
+    externalId: baseIdOf(node.id),
+    title,
+    url: notionAddress(node.id),
+    properties: schema.properties,
+    views: [],
+    opaque: [],
+    rows: schema.rows,
+    metadata: { notionDatabaseId: node.id },
+    issues: [columnsIssue(schema.rows, schema.titleColumn, schema.properties), ...notes.list()],
   }
-  return { titleColumn, columns, rows: [...listedRows, ...unlisted.map((entry) => ({ pageId: entry.node.id, title: entry.node.title }))] }
 }
 
 export const exportPage = async (plan: ExportPlan, entry: Entry, settings: ExportSettings): Promise<NotionPage> => {
@@ -170,31 +152,47 @@ export const exportPage = async (plan: ExportPlan, entry: Entry, settings: Expor
 
   try {
     const notes = createNotes()
-    const isRow = Boolean(parent && isTable(parent))
-    const columns = isRow ? await columnsOf(plan, parent, settings.columns) : []
-    const reading = readingOf(plan, node, notes.note, columns, settings.allPagesOpen)
+    // The database of a row, when it comes with it as a Base.
+    const database = parent && isTable(parent) && !parent.problem ? parent : undefined
+    const schema = database ? await schemaFor(plan, database, settings) : undefined
+    const headers = schema?.headers ?? (parent && isTable(parent) ? (await schemaFor(plan, parent, settings)).headers : [])
+    const reading = readingOf(plan, node, notes.note, headers, settings.allPagesOpen)
     const file = await parsePage(plan, node, reading.context)
 
-    const head: Block[] = file.properties.length
+    let row: SourceRow | undefined
+    let listed = file.properties
+    if (database && schema) {
+      const shown = new Map(file.properties.map(({ name, value }) => [name, value]))
+      const omitted = new Set(file.omitted)
+      const values = schema.columns.flatMap(({ header, key, type }): [string, SourceCell | null][] => {
+        if (omitted.has(header)) return []
+        const value = shown.get(header)
+        const cell = value ? exportCell(type, value) : null
+        return cell === undefined ? [] : [[key, cell]]
+      })
+      row = { base: baseIdOf(database.id), values: Object.fromEntries(values) }
+      // The values stand in the cells of the Base. Files stay in the text, so that they are kept as those of a page are.
+      listed = file.properties.filter(({ value }) => linkedIn(value, 'asset').length)
+    }
+
+    const head: Block[] = listed.length
       ? [
           {
             t: 'list', ordered: false, start: 1,
-            items: file.properties.map(({ name, value }) => ({
+            items: listed.map(({ name, value }) => ({
               blocks: [paragraphOf([{ t: 'mark', m: 'strong', c: [textOf(name)] }, textOf(': '), ...value])],
             })),
           },
           { t: 'rule' },
         ]
       : []
+    const title = file.title || node.title || 'Untitled'
     const blocks: Block[] = [...head, ...file.blocks]
-    if (isTable(node)) {
-      const table = await tableOf(plan, node, settings, notes.note, reading.context.link)
-      blocks.push(...databaseBlocks([], [table], notes.note))
-    }
+    const bases = isTable(node) ? [await exportBase(plan, node, title, settings)] : []
     const cover = file.cover ? reading.context.image(file.cover.src) : null
     return {
       ...place,
-      title: file.title || node.title || 'Untitled',
+      title,
       blocks,
       issues: notes.list(),
       files: reading.files,
@@ -202,6 +200,8 @@ export const exportPage = async (plan: ExportPlan, entry: Entry, settings: Expor
       ...(cover ? { cover } : {}),
       ...(cover && file.cover?.position ? { coverPosition: file.cover.position } : {}),
       metadata: { notionKind: isTable(node) ? 'database' : 'page' },
+      ...(bases.length ? { bases } : {}),
+      ...(row ? { row } : {}),
     }
   } catch (error) {
     if (!(error instanceof MigrationSourceError) || error.retryable) throw error

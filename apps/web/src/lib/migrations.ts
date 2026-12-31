@@ -3,6 +3,7 @@
  * codes of its remarks here. Whatever is missing appears as the server wrote it.
  */
 import type { MigrationItemView, MigrationJobView } from '@/lib/api'
+import { typeLabel } from '@/lib/bases'
 import { t, type MessageKey } from '@/lib/i18n'
 import { localizeServerError } from '@/lib/serverErrors'
 
@@ -15,6 +16,17 @@ const textFrom = (texts: Texts, name: string, values?: Readonly<Record<string, s
 
 /** What a sentence of the server names, such as a macro or a file, so that ours can name it too. */
 const namedIn = (message: string): string => /“(.*?)”/s.exec(message)?.[1] ?? /: (.*)$/s.exec(message)?.[1] ?? ''
+/** The parts of what the log says of a Base that was written. */
+const BASE_IMPORTED = /^(?<source>\S+) → Base (?<id>\S+) on (?<path>.*): (?<properties>\d+) properties, (?<rows>\d+) rows of (?<total>\S+) in the source\.$/
+/** What a database holds: its rows, the column that names them and the kind of each other one. */
+const BASE_COLUMNS = /^(?<rows>\d+) rows\. Title: (?<title>.*?)\. Columns: (?<listed>.*)\.$/s
+const BASE_ROWS_HELD = /held (?<rows>\d+) rows/
+const columnsIn = (listed: string): string => listed.split(/(?<=\)), /).map((entry) => {
+  const found = /^(.*) \((\w+)\)$/s.exec(entry)
+  return found ? t('migrationColumn', { name: found[1]!, type: typeLabel(found[2]!) }) : entry
+}).join(t('listSeparator'))
+/** What it lists after the name, such as the ids of rows. */
+const listedIn = (message: string): string => /: (.*)$/s.exec(message.slice(message.lastIndexOf('”') + 1))?.[1] ?? ''
 
 /** The kinds of sources, by the id of their adapter. */
 const sources: Texts = {
@@ -92,6 +104,20 @@ const features: Texts = {
   whiteboards: 'migrationFeatureWhiteboards',
   icons: 'migrationFeatureIcons',
   databases: 'migrationFeatureDatabases',
+}
+
+/** The parts of a view that a remark can name as left out. */
+const viewParts: Texts = {
+  filter: 'migrationViewFilter',
+  period: 'migrationViewPeriod',
+  sorts: 'migrationViewSorts',
+  columns: 'migrationViewColumns',
+  groupBy: 'migrationViewGroups',
+  date: 'migrationViewDate',
+  endDate: 'migrationViewEndDate',
+  cover: 'migrationViewCover',
+  chart: 'migrationViewChart',
+  groupDates: 'migrationViewGroupDates',
 }
 
 const remarks: Texts = {
@@ -293,6 +319,49 @@ const remarks: Texts = {
   'notion-file-unavailable': 'migrationWhyNotionFileUnavailable',
   'notion-file-missing': 'migrationWhyNotionFileMissing',
   'notion-files-missing': 'migrationWhyNotionFilesMissing',
+  // Databases
+  'base-page-missing': 'migrationWhyBasePageMissing',
+  'base-already-here': 'migrationWhyBaseAlreadyHere',
+  'base-locked': 'migrationWhyBaseLocked',
+  'base-options-cut': 'migrationWhyBaseOptions',
+  'base-property-left-out': 'migrationWhyBaseProperty',
+  'base-additions-kept': 'migrationWhyBaseAdditions',
+  'relation-target-missing': 'migrationWhyRelationTarget',
+  'relation-one-way': 'migrationWhyRelationOneWay',
+  'relation-unresolved': 'migrationWhyRelationUnresolved',
+  'relation-cut': 'migrationWhyRelationCut',
+  'computed-as-text': 'migrationWhyComputedAsText',
+  'computed-omitted': 'migrationWhyComputedOmitted',
+  'cell-option-missing': 'migrationWhyCellOption',
+  'cell-person-unmapped': 'migrationWhyCellPerson',
+  'cell-file-missing': 'migrationWhyCellFile',
+  'cell-invalid': 'migrationWhyCellInvalid',
+  'cell-changed-here': 'migrationWhyCellChanged',
+  'row-base-missing': 'migrationWhyRowBase',
+  'row-values-held': 'migrationWhyRowHeld',
+  'row-removed-here': 'migrationWhyRowRemoved',
+  'row-in-other-base': 'migrationWhyRowElsewhere',
+  'row-refused': 'migrationWhyRowRefused',
+  'row-kept': 'migrationLogRowKept',
+  'row-write-failed': 'migrationWhyRowFailed',
+  'row-left': 'migrationWhyRowLeft',
+  'base-imported': 'migrationLogBaseImported',
+  'base-columns': 'migrationBaseColumns',
+  'base-rows-held': 'migrationBaseRowsHeld',
+  'base-rows': 'migrationLogBaseRows',
+  'view-partial': 'migrationWhyViewPartial',
+  'notion-view-unsupported': 'migrationWhyNotionView',
+  'notion-views-unreadable': 'migrationWhyNotionViewsUnreadable',
+  'notion-templates': 'migrationWhyNotionTemplates',
+  'notion-number-format': 'migrationWhyNotionNumber',
+  'notion-record-property': 'migrationWhyNotionRecord',
+  'notion-property-as-text': 'migrationWhyNotionAsText',
+  'notion-properties-cut': 'migrationWhyNotionPropertiesCut',
+  'notion-export-types': 'migrationWhyNotionExportTypes',
+  'notion-export-views': 'migrationWhyNotionExportViews',
+  'notion-rows-without-page': 'migrationWhyNotionRowsWithoutPage',
+  'notion-file-external': 'migrationWhyNotionExternalFile',
+  'notion-database-view': 'migrationWhyNotionDatabaseView',
   'archive-nested': 'migrationWhyArchiveNested',
   'archive-part-too-large': 'migrationWhyArchivePartLarge',
   // Why a job stopped
@@ -326,6 +395,7 @@ const remarks: Texts = {
 /** What the checks before a cut-over found, by their code. */
 const found: Texts = {
   'page-failed': 'migrationFoundPageFailed',
+  'database-failed': 'migrationFoundDatabaseFailed',
   'file-missing': 'migrationFoundFileMissing',
   'not-written': 'migrationFoundNotWritten',
   'broken-link': 'migrationFoundBrokenLink',
@@ -418,7 +488,13 @@ export const migrationRemark = ({ code, message, position }: {
   readonly message?: string | null
   readonly position?: string
 }): string => {
-  const text = textFrom(remarks, code ?? '', { name: namedIn(message ?? '') }) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
+  const listed = listedIn(message ?? '')
+  const detail = code === 'view-partial' ? listed.split(', ').map((part) => textFrom(viewParts, part) ?? part).join(t('listSeparator')) : listed
+  const parts = code === 'base-imported' ? BASE_IMPORTED.exec(message ?? '')?.groups
+    : code === 'base-columns' ? BASE_COLUMNS.exec(message ?? '')?.groups
+      : code === 'base-rows-held' ? BASE_ROWS_HELD.exec(message ?? '')?.groups : undefined
+  const named = { name: namedIn(message ?? ''), detail, ...parts, ...(parts?.listed === undefined ? {} : { columns: columnsIn(parts.listed) }) }
+  const text = textFrom(remarks, code ?? '', named) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
   return position && !text.includes(position) ? `${text} (${position})` : text
 }
 

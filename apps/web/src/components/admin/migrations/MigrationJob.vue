@@ -13,6 +13,7 @@ import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from '../AdminAsyncState.vue'
 import MigrationCapabilities from './MigrationCapabilities.vue'
 import MigrationChecks from './MigrationChecks.vue'
+import MigrationDatabases from './MigrationDatabases.vue'
 import MigrationItems from './MigrationItems.vue'
 import MigrationNumbers from './MigrationNumbers.vue'
 import MigrationUpload from './MigrationUpload.vue'
@@ -45,15 +46,18 @@ const isConnected = computed(() => adapter.value?.input === 'connection')
 const isPlan = computed(() => job.value?.phase === 'stage')
 /** Reading again after every item would be a lot, so the list follows the steps of the job. */
 const decisions = ref(0)
-const conflictCount = computed(() => (job.value?.summary ? job.value.summary.pages.conflicts + job.value.summary.assets.conflicts : 0))
+const conflictCount = computed(() => {
+  const { pages, assets, bases } = job.value?.summary ?? {}
+  return (pages?.conflicts ?? 0) + (assets?.conflicts ?? 0) + (bases?.conflicts ?? 0)
+})
 const itemsVersion = computed(() => [job.value?.phase, job.value?.status, job.value?.updatedAt === undefined || isActive.value ? '' : job.value.updatedAt].join())
 
 const progress = computed(() => {
   const { phase, summary, inventory, remaining = 0 } = job.value ?? {}
   if (!isActive.value || !summary) return null
-  const known = summary.pages.total + summary.assets.total
+  const known = summary.pages.total + summary.assets.total + (summary.bases?.total ?? 0)
   if (phase === 'apply' || phase === 'rollback') return { done: known - remaining, total: known }
-  const total = inventory ? inventory.pages + inventory.assets : 0
+  const total = inventory ? inventory.pages + inventory.assets + (inventory.bases ?? 0) : 0
   return phase === 'stage' && total ? { done: Math.min(known, total), total } : null
 })
 
@@ -213,6 +217,8 @@ onBeforeUnmount(() => {
         <MigrationNumbers class="mt-2" :summary="job.summary" :label="isPlan ? t('migrationPlan') : t('migrationResult')" />
       </section>
 
+      <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="`${itemsVersion},${decisions}`" />
+
       <section v-if="job.inventory" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationInventory') }}</h3>
         <ul v-if="job.inventory.findings.length || job.sameAs.length" class="grid max-w-3xl gap-1.5 text-sm">
@@ -227,6 +233,7 @@ onBeforeUnmount(() => {
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] content-start gap-x-4 gap-y-1.5 text-sm">
             <dt class="text-[var(--c-text-muted)]">{{ t('pages') }}</dt><dd>{{ job.inventory.pages }}</dd>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationFiles') }}</dt><dd>{{ job.inventory.assets }}</dd>
+            <template v-if="job.inventory.bases"><dt class="text-[var(--c-text-muted)]">{{ t('migrationDatabases') }}</dt><dd>{{ job.inventory.bases }}</dd></template>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationUnsupported') }}</dt><dd>{{ job.inventory.unsupported }}</dd>
             <dt class="text-[var(--c-text-muted)]">{{ t('migrationSourceSize') }}</dt><dd>{{ formatBytes(job.inventory.bytes) }}</dd>
             <template v-if="job.inventory.sourceVersion"><dt class="text-[var(--c-text-muted)]">{{ t('migrationSourceVersion') }}</dt><dd>{{ job.inventory.sourceVersion }}</dd></template>
@@ -238,7 +245,7 @@ onBeforeUnmount(() => {
 
       <MigrationItems
         v-if="job.summary && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" :editable="can('apply')"
-        :review="job.target.conflicts === 'review'" @decided="decided"
+        :with-databases="Boolean(job.summary.bases?.total)" :review="job.target.conflicts === 'review'" @decided="decided"
       />
 
       <section v-if="log.length" class="grid grid-cols-1 gap-3">
@@ -262,9 +269,14 @@ onBeforeUnmount(() => {
           <dt>{{ t('migrationNewPages') }}</dt><dd>{{ job.summary.pages.created }}</dd>
           <dt>{{ t('migrationUpdatedPages') }}</dt><dd>{{ job.summary.pages.updated }}</dd>
           <dt>{{ t('migrationNewFiles') }}</dt><dd>{{ job.summary.assets.created }}</dd>
+          <template v-if="job.summary.bases?.total">
+            <dt>{{ t('migrationNewDatabases') }}</dt><dd>{{ job.summary.bases.created }}</dd>
+            <dt>{{ t('migrationUpdatedDatabases') }}</dt><dd>{{ job.summary.bases.updated }}</dd>
+          </template>
           <template v-if="conflictCount"><dt>{{ t('migrationConflict') }}</dt><dd>{{ conflictCount }}</dd></template>
         </dl>
-        <p v-if="conflictCount && job.target.conflicts === 'review'" class="text-sm font-semibold">{{ t('migrationApplyUndecided') }}</p>
+        <!-- Only pages wait for a decision. -->
+        <p v-if="job.summary.pages.conflicts && job.target.conflicts === 'review'" class="text-sm font-semibold">{{ t('migrationApplyUndecided') }}</p>
         <p class="text-sm text-[var(--c-text-muted)]">{{ t('migrationBackupHint') }}</p>
         <label class="flex items-start gap-2 text-sm">
           <input v-model="hasBackup" class="mt-1" type="checkbox" required />

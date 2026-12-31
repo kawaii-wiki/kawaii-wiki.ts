@@ -5,7 +5,7 @@ import {
   type MigrationChecks, type MigrationInspection,
 } from './checks.ts'
 import { referencesIn } from './references.ts'
-import { parseJson, type StagedAsset, type StagedPage } from './staged.ts'
+import { parseJson, type StagedAsset, type StagedBase, type StagedPage } from './staged.ts'
 import type { MigrationResult, MigrationTotals } from './summary.ts'
 import { itemView, type MigrationItemView, type MigrationJobDetails } from './views.ts'
 
@@ -47,6 +47,26 @@ const placeOf = (item: MigrationItemSummary, record: MigrationItemRecord | null)
   }
 }
 
+/**
+ * What a database was in the source and what it became, to check one against the other. `targetId` is null
+ * for what was left out. Empty once the staged content of an old job is removed.
+ */
+const databaseOf = (item: MigrationItemSummary, record: MigrationItemRecord | null): { database?: object } => {
+  if (item.kind !== 'base' || !record?.data) return {}
+  const { properties = [], views = [], opaque = [], rows, templates, imported } = parseJson<StagedBase>(record.data)
+  return {
+    database: {
+      sourceRows: rows ?? null,
+      rows: imported?.rows ?? null,
+      properties: properties.map(({ key, name, type }) => ({ sourceKey: key, name, type, targetId: imported?.properties[key] || null })),
+      views: views.map(({ key, name, type }) => ({ sourceKey: key, name, type, targetId: imported?.views[key] ?? null })),
+      // Kinds of properties and views that this wiki does not have, as the source describes them.
+      opaque,
+      ...(templates ? { templates } : {}),
+    },
+  }
+}
+
 /** What a page links to in the source, and the SHA-256 of a file as it was read. */
 const contentOf = (item: MigrationItemSummary, record: MigrationItemRecord | null): { links?: unknown[]; sha256?: string } => {
   const page = pageOf(item, record)
@@ -82,8 +102,8 @@ async function* jsonParts(jobs: Rows, job: MigrationJobDetails, inspection: Migr
   let separator = ''
   for await (const { item, found } of itemsOf(jobs, job.id, inspection)) {
     const row = {
-      ...itemView(item), ...placeOf(item, found.record), ...contentOf(item, found.record), targetId: item.targetId,
-      sourceHash: item.sourceHash, severity: found.severity, checks: found.codes,
+      ...itemView(item), ...placeOf(item, found.record), ...contentOf(item, found.record),
+      ...databaseOf(item, found.record), targetId: item.targetId, sourceHash: item.sourceHash, severity: found.severity, checks: found.codes,
     }
     yield `${separator}\n${JSON.stringify(row)}`
     separator = ','
@@ -143,7 +163,7 @@ type Label = MigrationResult | CheckSeverity | ExpectationKind | ExpectationStat
 const LABELS: Record<ReportLanguage, Record<Label, string>> = {
   en: {
     report: 'Import report', plan: 'Import plan. Nothing has been written yet.', source: 'Source', hash: 'SHA-256 of the source', finished: 'Finished',
-    summary: 'Summary', items: 'Items', pages: 'Pages', files: 'Files', total: 'Read from the source', title: 'Title', path: 'Path', result: 'Result', remarks: 'Remarks',
+    summary: 'Summary', items: 'Items', pages: 'Pages', files: 'Files', databases: 'Databases', total: 'Read from the source', title: 'Title', path: 'Path', result: 'Result', remarks: 'Remarks',
     created: 'New', updated: 'Updated', unchanged: 'Unchanged', conflicts: 'Conflict, left alone', leftOut: 'Left out', failed: 'Failed',
     open: 'Not done yet', withdrawn: 'Taken back', kept: 'Kept by the rollback', lossy: 'Of these simplified', unsupported: 'Not supported',
     complete: 'Everything that was read from the source was imported.',
@@ -162,7 +182,7 @@ const LABELS: Record<ReportLanguage, Record<Label, string>> = {
   },
   ja: {
     report: 'インポートの報告', plan: 'インポートの計画です。まだ何も書き込んでいません。', source: 'インポート元', hash: 'インポート元のSHA-256', finished: '終了',
-    summary: '集計', items: '項目', pages: 'ページ', files: 'ファイル', total: 'インポート元から読み込んだ件数', title: 'タイトル', path: 'パス', result: '結果', remarks: '備考',
+    summary: '集計', items: '項目', pages: 'ページ', files: 'ファイル', databases: 'データベース', total: 'インポート元から読み込んだ件数', title: 'タイトル', path: 'パス', result: '結果', remarks: '備考',
     created: '新規', updated: '更新', unchanged: '変更なし', conflicts: '競合のため変更しない', leftOut: '対象外', failed: '失敗',
     open: '未処理', withdrawn: '取り消し済み', kept: '取り消さずに残した', lossy: '一部を簡略化', unsupported: '未対応',
     complete: 'インポート元から読み込んだものは、すべてインポートしました。',
@@ -195,14 +215,17 @@ const headOf = (job: MigrationJobDetails, { language, section }: ReportOptions):
     ...(job.sourceHash ? [[text.hash, job.sourceHash]] : []),
     ...(job.finishedAt === null ? [] : [[text.finished, new Date(job.finishedAt).toISOString()]]),
   ]
-  const numbers = summary ? COLUMNS.filter((column) => column === 'total' || summary.pages[column] + summary.assets[column] > 0) : []
+  // Sources without databases keep the two columns that they had.
+  const kinds = summary?.bases.total ? ['pages', 'assets', 'bases'] as const : ['pages', 'assets'] as const
+  const headings = { pages: text.pages, assets: text.files, bases: text.databases }
+  const numbers = summary ? COLUMNS.filter((column) => column === 'total' || kinds.some((kind) => summary[kind][column] > 0)) : []
   const start = `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">`
     + `<title>${text.report}: ${Bun.escapeHTML(job.name)}</title><style>${STYLE}</style></head><body><h1>${text.report}</h1><p>${outcome}</p>`
     + `<dl>${facts.map(([name = '', value = '']) => `<dt>${name}</dt><dd>${Bun.escapeHTML(value)}</dd>`).join('')}</dl>`
   if (section === 'checks') return start
   return `${start}${section === 'all' ? `<p><a href="#checks">${text.seeChecks}</a></p>` : ''}`
-    + `<h2>${text.summary}</h2><table><thead><tr><th></th><th>${text.pages}</th><th>${text.files}</th></tr></thead><tbody>`
-    + numbers.map((column) => `<tr><th scope="row">${text[column]}</th><td class="n">${summary?.pages[column]}</td><td class="n">${summary?.assets[column]}</td></tr>`).join('')
+    + `<h2>${text.summary}</h2><table><thead><tr><th></th>${kinds.map((kind) => `<th>${headings[kind]}</th>`).join('')}</tr></thead><tbody>`
+    + numbers.map((column) => `<tr><th scope="row">${text[column]}</th>${kinds.map((kind) => `<td class="n">${summary?.[kind][column]}</td>`).join('')}</tr>`).join('')
     + `</tbody></table>${summary?.unsupported ? `<p>${text.unsupported}: ${summary.unsupported}</p>` : ''}`
     + `<h2>${text.items}</h2><table><thead><tr>${[text.title, text.path, text.result, text.remarks].map((name) => `<th>${name}</th>`).join('')}</tr></thead><tbody>\n`
 }
