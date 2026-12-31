@@ -214,8 +214,9 @@ What the cookie can do:
 - It is not the session token. It names the session, is signed with a key derived
   from `JWT_SECRET`, and is good for nothing else.
 - `kawaii_asset` is `HttpOnly`, `SameSite=Strict`, `Path=/assets`, and `Secure`
-  over HTTPS. It only counts together with `kawaii_asset_live`, which holds no
-  secret and which the web app deletes the moment somebody signs out.
+  over HTTPS. It only counts together with `kawaii_asset_live`, a random value
+  that is worth nothing alone. The web app deletes that one the moment somebody
+  signs out, and it cannot be made again from the first.
 - A page of another origin cannot show or read a file with it, a neighbouring
   subdomain included. Following a link from there to a file does open it.
 - API keys get no cookie. Send them in the header.

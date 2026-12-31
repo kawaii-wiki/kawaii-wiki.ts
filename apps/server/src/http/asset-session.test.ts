@@ -230,15 +230,19 @@ describe('the cookie for files', () => {
     expect(await status(session)).toBe(401)
     expect(await status(live)).toBe(401)
     expect(await status(`${session}; kawaii_asset_live=guess`)).toBe(401)
-    const liveFor = (value: string): string => `kawaii_asset_live=${createHash('sha256').update(value).digest('base64url')}`
+    const hashOf = (half: string): string => createHash('sha256').update(half).digest('base64url')
     const [payload, signature] = session.slice('kawaii_asset='.length).split('.') as [string, string]
-    for (const value of [
-      `${Buffer.from(JSON.stringify([wiki.admin.id, Date.now(), 9e9])).toString('base64url')}.${signature}`,
-      `${payload}.${signature.slice(0, -2)}AA`,
-      `${payload}.`,
-      'not.a.value',
-      wiki.admin.token,
-    ]) expect(await status(`kawaii_asset=${value}; ${liveFor(value)}`)).toBe(401)
+    // The second one is not made from the first, so deleting it cannot be undone.
+    const [, otherLive] = (await cookieOf(wiki, wiki.admin.token)).split('; ') as [string, string]
+    expect(otherLive).not.toBe(live)
+    expect(await status(`${session}; ${otherLive}`)).toBe(401)
+    expect(await status(`${session}; kawaii_asset_live=${hashOf(session.slice('kawaii_asset='.length))}`)).toBe(401)
+    for (const value of [`${payload}.${signature.slice(0, -2)}AA`, `${payload}.`, 'not.a.value', wiki.admin.token]) {
+      expect(await status(`kawaii_asset=${value}; ${live}`)).toBe(401)
+    }
+    // Claims of an attacker's own, with a second half that fits them.
+    const forged = Buffer.from(JSON.stringify([wiki.admin.id, Date.now(), 9e9, hashOf('chosen')])).toString('base64url')
+    expect(await status(`kawaii_asset=${forged}.${signature}; kawaii_asset_live=chosen`)).toBe(401)
     // Signed with the secret of another wiki, or past its time.
     const claims = claimsOf(wiki.admin.token)
     const current = { userId: claims.sub, sessionAt: claims.iatMs, expiresAt: claims.exp }
