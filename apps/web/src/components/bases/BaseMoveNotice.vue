@@ -20,7 +20,7 @@ const text = computed(() => {
   const news = props.moves.news.value
   if (!news) return ''
   const { title } = news.row
-  if (news.kind === 'failed') return `${t('baseDatesNotSaved', { title })} ${news.reason || t('baseDatesMoveAgain')}`
+  if (news.kind === 'failed') return t('baseDatesNotSaved', { title, why: news.reason || t('baseDatesMoveAgain') })
   return news.kind === 'moved'
     ? t('baseDatesMoved', { title, from: days(news.before), days: days(news.row) })
     : t('baseDatesPutBack', { title, days: days(news.row) })

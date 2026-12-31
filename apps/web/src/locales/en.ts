@@ -2641,7 +2641,7 @@ export const en = {
   baseYearDragHint: 'In a year, it moves by whole weeks.',
   baseDatesMoved: 'Moved “{title}” from {from} to {days}.',
   baseDatesPutBack: 'Put “{title}” back on {days}.',
-  baseDatesNotSaved: 'The new dates of “{title}” were not saved.',
+  baseDatesNotSaved: 'The new dates of “{title}” were not saved. {why}',
   baseDatesMoveAgain: 'Check the connection and move it again.',
   baseUndoMove: 'Undo move',
   baseStillSaving: '(Saving…)',

@@ -2640,7 +2640,7 @@ export const ja = {
   baseYearDragHint: '年の表示では1週間単位で動きます。',
   baseDatesMoved: '「{title}」を{from}から{days}に移しました。',
   baseDatesPutBack: '「{title}」を{days}に戻しました。',
-  baseDatesNotSaved: '「{title}」の新しい日付は保存できませんでした。',
+  baseDatesNotSaved: '「{title}」の新しい日付は保存できませんでした。{why}',
   baseDatesMoveAgain: '通信を確かめて、もう一度動かしてください。',
   baseUndoMove: '移動を取り消す',
   baseUndoMoveOf: '「{title}」の移動を取り消す',
