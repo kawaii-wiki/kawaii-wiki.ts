@@ -98,6 +98,14 @@ describe('verdictText', () => {
     expect(unpublished).toContain('not published yet: 3.')
   })
 
+  test('says beside the verdict what is left out or differs, though it stops nothing', () => {
+    const differs = { ...checks, stage: 'result' as const, verdict: 'warnings' as const, publishable: 0,
+      findings: [finding('left-out', 'warning', 4), finding('conflict', 'warning', 2), finding('gone-from-source', 'warning', 318)] }
+    expect(verdictText(differs)).toContain('Items that are not imported: 4.')
+    expect(verdictText(differs)).toContain('which is not what the source has: 2.')
+    expect(verdictText(differs)).toContain('the source no longer gives: 318.')
+  })
+
   test('counts by item, and does not ask to put right what is not written yet', () => {
     const plan = { ...checks, stage: 'plan' as const, verdict: 'blocked' as const, publishable: 0, findings: [finding('broken-link', 'blocker', 3)] }
     expect(verdictText(plan)).toBe('3 things will have to be put right before a cut-over.')

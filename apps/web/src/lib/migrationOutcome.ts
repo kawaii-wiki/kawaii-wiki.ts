@@ -96,27 +96,30 @@ export const blockerCount = ({ findings }: MigrationChecks): number =>
 export const verdictText = (checks: MigrationChecks): string => {
   // Pages that only editors can read have not been switched over, whatever else is in order.
   const drafts = checks.stage === 'result' && checks.publishable ? checks.publishable : 0
-  // Nor is it all there where pages that only some could read were left out.
-  const restricted = countOf(checks, 'restricted-left-out')
-  const withDrafts = (text: string): string => [
-    text,
-    ...(drafts ? [t('migrationVerdictDrafts', { count: drafts })] : []),
-    ...(restricted ? [t('migrationVerdictRestricted', { count: restricted })] : []),
-  ].join(' ')
+  // What does not stop a release, and still is not as the source has it, is said beside the verdict.
+  const also: ReadonlyArray<readonly [MessageKey, number]> = [
+    ['migrationVerdictDrafts', drafts],
+    ['migrationVerdictRestricted', countOf(checks, 'restricted-left-out')],
+    ['migrationVerdictLeftOut', countOf(checks, 'left-out')],
+    ['migrationVerdictConflicts', countOf(checks, 'conflict')],
+    ['migrationVerdictGone', countOf(checks, 'gone-from-source')],
+  ]
+  const withAlso = (text: string): string =>
+    [text, ...also.filter(([, count]) => count > 0).map(([key, count]) => t(key, { count }))].join(' ')
   // Until all is written there is nothing to judge, and the rest of the list is about what is still to come.
   const unwritten = countOf(checks, 'not-written')
   if (unwritten) return t('migrationChecksUnwritten', { count: unwritten })
-  if (checks.verdict === 'clear') return withDrafts(t('migrationChecksClear'))
+  if (checks.verdict === 'clear') return withAlso(t('migrationChecksClear'))
   if (checks.verdict === 'warnings') {
-    return withDrafts(t('migrationChecksWarnings', { count: checks.findings.filter(({ severity }) => severity === 'warning').length }))
+    return withAlso(t('migrationChecksWarnings', { count: checks.findings.filter(({ severity }) => severity === 'warning').length }))
   }
   const count = blockerCount(checks)
   // Before anything is written there is nothing to put right yet.
-  if (checks.stage === 'plan') return withDrafts(t('migrationChecksWillBlock', { count }))
+  if (checks.stage === 'plan') return withAlso(t('migrationChecksWillBlock', { count }))
   // Nothing done here brings a file that the export does not hold, so the question is whether to do without.
   const isFilesOnly = checks.findings.every(({ severity, code }) => severity !== 'blocker' || code === 'file-missing')
-  if (isFilesOnly && drafts) return withDrafts(t('migrationChecksFilesMissing', { count }))
-  return withDrafts(t(isFilesOnly ? 'migrationChecksOnlyFiles' : 'migrationChecksBlocked', { count }))
+  if (isFilesOnly && drafts) return withAlso(t('migrationChecksFilesMissing', { count }))
+  return withAlso(t(isFilesOnly ? 'migrationChecksOnlyFiles' : 'migrationChecksBlocked', { count }))
 }
 
 /**

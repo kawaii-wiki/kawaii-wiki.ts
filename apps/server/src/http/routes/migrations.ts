@@ -58,7 +58,9 @@ const download = ({ filename, parts }: MigrationReport, type: keyof typeof REPOR
 
 export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) => (app: BaseApp) =>
   app
-    .get('/api/admin/migration-sources', async () => ({ sources: migrations.adapters(), imported: await migrations.imported() }))
+    .get('/api/admin/migration-sources', async () => ({
+      sources: migrations.adapters(), imported: await migrations.imported(), guestsRead: await migrations.guestsRead(),
+    }))
     .get('/api/admin/migration-identities', ({ query }) =>
       migrations.identities({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
       query: t.Object({ limit: limitSchema, offset: offsetSchema }),

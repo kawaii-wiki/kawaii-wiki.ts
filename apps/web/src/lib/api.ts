@@ -1894,7 +1894,7 @@ export const Api = {
   adminMapMigrationGroup: (id: string, groupKey: string | null) =>
     call<{ id: string; groupKey: string | null }>(client().api.admin['migration-groups']({ id }).put({ groupKey })),
   adminMigrationSources: () =>
-    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
+    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[]; guestsRead: boolean }>(client().api.admin['migration-sources'].get()),
   adminMigrations: (query: { limit?: number; offset?: number } = {}) =>
     call<{ total: number; jobs: MigrationJobView[] }>(client().api.admin.migrations.get({ query })),
   adminMigration: (id: string) =>

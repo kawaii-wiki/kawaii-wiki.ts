@@ -26,6 +26,8 @@ const props = defineProps<{
   publishing?: { readonly done: number; readonly total: number } | null
   /** Somebody stopped the job before it had written everything. */
   stopped?: boolean
+  /** Restrictions of the source are carried over, to the people and groups that are connected here. */
+  mapping?: boolean
   /** Applying would write nothing. */
   nothing?: boolean
   /** Nothing is published while a conflict waits to be decided. */
@@ -40,15 +42,18 @@ const emit = defineEmits<{
   compare: [itemId: string, title: string]
   run: [compareFiles: boolean]
 }>()
-const { t } = useI18n()
+const { formatLocalDateTime, t } = useI18n()
 
 const SHORT = 3
 // A file that is missing may be missing in the source, which no further attempt writes.
 const RETRIED: readonly string[] = ['page-failed', 'database-failed']
 
 /** What stops the release and what to look at are to be worked through; notes are only there to read. */
-const tasks = computed(() => props.checks?.findings.filter(({ severity }) => severity !== 'info') ?? [])
-const notes = computed(() => props.checks?.findings.filter(({ severity }) => severity === 'info') ?? [])
+// Where restrictions are carried over, whom nobody connects cannot read, so connecting them is work and no side note.
+const isTask = ({ code, severity }: MigrationCheck): boolean =>
+  severity !== 'info' || (Boolean(props.mapping) && (code === 'people-unconnected' || code === 'groups-unconnected'))
+const tasks = computed(() => props.checks?.findings.filter(isTask) ?? [])
+const notes = computed(() => props.checks?.findings.filter((finding) => !isTask(finding)) ?? [])
 const isHeld = computed(() => Boolean(props.holdsConflicts) && (props.checks?.findings.some(({ code }) => code === 'needs-review') ?? false))
 const lists = computed(() => [{ key: 'tasks', findings: tasks.value }, { key: 'notes', findings: notes.value }])
 
@@ -131,6 +136,9 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
               <p v-else-if="finding.code === 'restricted-left-out'">
                 <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', written ? 'newer' : 'again')">{{ t('migrationChooseRestricted') }}</button>
               </p>
+              <p v-else-if="finding.code === 'space-readers-wider'">
+                <RouterLink class="quiet-link" to="/_spaces" target="_blank">{{ t('createSpace') }}</RouterLink>
+              </p>
               <p v-else-if="finding.code === 'conflict' && !written">
                 <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('decide')">{{ t('migrationDecideConflicts') }}</button>
               </p>
@@ -157,6 +165,8 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
     <div class="flex flex-wrap gap-2">
       <!-- Before anything is written, updating the preview checks again as well. -->
       <button v-if="written || error" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', false)">{{ t('migrationChecksRun') }}</button>
+      <!-- Running it again can change nothing to see, so the time shows that it ran. -->
+      <p v-if="written && checks && !running" class="self-center text-sm text-[var(--c-text-muted)]">{{ t('migrationChecksAt', { time: formatLocalDateTime(checks.generatedAt) }) }}</p>
       <button v-if="canCompareFiles" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', true)">{{ t('migrationChecksCompareFiles') }}</button>
     </div>
   </section>

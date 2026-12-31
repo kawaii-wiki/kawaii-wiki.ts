@@ -83,6 +83,9 @@ const act = async (fixture: Fixture, id: string, action: string, body?: unknown)
   return settle(fixture, id)
 }
 
+const guestsRead = async ({ app, admin }: Fixture): Promise<boolean> =>
+  (await send<{ guestsRead: boolean }>(app, 'GET', '/api/admin/migration-sources', admin)).guestsRead
+
 const importedInto = async ({ app, admin }: Fixture): Promise<MigrationImportedView[]> =>
   (await send<{ imported: MigrationImportedView[] }>(app, 'GET', '/api/admin/migration-sources', admin)).imported
 
@@ -251,6 +254,13 @@ describe('import jobs', () => {
     expect(await settle({ ...fixture, app }, id)).toMatchObject({ phase: 'apply', status: 'done', outcome: 'complete' })
     expect(paths(fixture)).toEqual(['guide/start', 'home'])
   }, TIMEOUT_MS)
+
+  test('says whether pages can be read without signing in', async () => {
+    const fixture = await createFixture()
+    expect(await guestsRead(fixture)).toBe(true)
+    await send(fixture.app, 'PUT', '/api/admin/settings', fixture.admin, { privateWiki: true })
+    expect(await guestsRead(fixture)).toBe(false)
+  })
 
   test('are for administrators only, also what they have read so far', async () => {
     const fixture = await createFixture()

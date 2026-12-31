@@ -64,7 +64,8 @@ onBeforeUnmount(() => {
       <!-- Also in the moment after the last part, before the job takes the next step. -->
       <p v-if="file && file === given && !error && (upload || job.sourceSize >= file.size)" class="break-all text-sm">{{ file.name }}</p>
       <FileInput v-else accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="upload !== null" @change="file = $event?.[0] ?? null" />
-      <p v-if="job.sourceSize && !upload && !(file && job.sourceSize >= file.size)" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
+      <!-- With the file at hand, the button goes on by itself: there is nothing to choose. -->
+      <p v-if="job.sourceSize && !upload && !file" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
     </div>
     <div v-if="upload" class="grid max-w-lg gap-1.5">
       <progress class="w-full accent-[var(--c-accent)]" :value="job.sourceSize" :max="file?.size ?? 1" :aria-label="t('migrationArchive')"></progress>

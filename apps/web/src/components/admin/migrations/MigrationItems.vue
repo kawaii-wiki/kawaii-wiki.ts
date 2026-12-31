@@ -268,8 +268,8 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
           <a v-if="webAddress(item)" class="quiet-link whitespace-nowrap" :href="webAddress(item)" target="_blank" rel="noopener noreferrer" :aria-label="t('migrationOpenSourceOf', { name: item.title })">{{ t('migrationOpenSource') }}</a>
           <button
             v-if="canDecide(item)" class="btn-ghost whitespace-nowrap border border-[var(--c-border)]" type="button"
-            :aria-label="t(choiceOf(item) === null ? 'migrationDecideItem' : 'migrationCompareItem', { name: item.title })" @click="edit(item)"
-          >{{ t(choiceOf(item) === null ? 'migrationDecide' : 'migrationCompareDecide') }}</button>
+            :aria-label="t(choiceOf(item) !== null ? 'migrationCompareItem' : item.kind === 'page' ? 'migrationDecideItem' : 'migrationDecideFileItem', { name: item.title })" @click="edit(item)"
+          >{{ t(choiceOf(item) !== null ? 'migrationCompareDecide' : item.kind === 'page' ? 'migrationDecide' : 'migrationDecideFile') }}</button>
         </div>
       </li>
     </ul>

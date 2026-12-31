@@ -16,6 +16,7 @@ const LIMIT = 50
 
 const sources = ref<MigrationAdapterView[]>([])
 const imported = ref<MigrationImportedView[]>([])
+const guestsRead = ref(false)
 const offset = ref(0)
 const creating = ref(false)
 const openId = ref<string | null>(null)
@@ -29,6 +30,7 @@ const { data: result, loading, error, reload } = useAsyncData<{ total: number; j
   const [known, jobs] = await Promise.all([Api.adminMigrationSources(), Api.adminMigrations({ limit: LIMIT, offset: offset.value })])
   sources.value = known.sources
   imported.value = known.imported
+  guestsRead.value = known.guestsRead
   return jobs
 }, { initial: { total: 0, jobs: [] } })
 
@@ -90,12 +92,12 @@ onActivated(() => {
 </script>
 
 <template>
-  <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" :file="file" @close="close" @open="open" @renew="renew" />
+  <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" :guests-read="guestsRead" :file="file" @close="close" @open="open" @renew="renew" />
   <section v-else>
     <h2 ref="heading" class="font-semibold outline-none" tabindex="-1">{{ t('adminMigrations') }}</h2>
     <p class="mb-3 mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationsDescription') }}</p>
     <AdminAsyncState :error="error" :loading="loading" @retry="reload" />
-    <MigrationForm v-if="creating" :sources="sources" :imported="imported" :prefill="prefill" @created="created" @cancel="creating = false" />
+    <MigrationForm v-if="creating" :sources="sources" :imported="imported" :guests-read="guestsRead" :prefill="prefill" @created="created" @cancel="creating = false" />
     <div v-else class="mb-3 flex flex-wrap gap-2">
       <button class="btn-primary" type="button" :disabled="!sources.length" @click="create">{{ t('newMigration') }}</button>
       <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>
@@ -118,6 +120,8 @@ onActivated(() => {
               <button class="quiet-link text-left font-medium" type="button" @click="open(job.id)">{{ job.name }}</button>
               <!-- A narrow screen has no room for a column of its own. -->
               <p class="break-words sm:hidden">{{ migrationStateLabel(job) }}</p>
+              <!-- Jobs of one source go by the same name. -->
+              <p class="text-[var(--c-text-muted)] md:hidden">{{ formatLocalDateTime(job.updatedAt) }}</p>
               <p v-if="job.status === 'failed' && job.reason" class="line-clamp-2 break-words text-[var(--c-text-muted)]">{{ migrationRemark({ code: job.reason, message: job.message }) }}</p>
             </td>
             <td class="hidden p-3 sm:table-cell sm:min-w-32">{{ migrationStateLabel(job) }}</td>

@@ -87,7 +87,7 @@ const openJob = async (details: MigrationJobDetails, items: MigrationItemView[] 
 describe('AdminMigrationsPanel', () => {
   beforeEach(() => {
     for (const mock of Object.values(api)) mock.mockReset()
-    api.adminMigrationSources.mockResolvedValue({ sources: [markdown, remote], imported: [] })
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown, remote], imported: [], guestsRead: false })
     api.adminMigrations.mockResolvedValue({ total: 0, jobs: [] })
     api.adminMigrationItems.mockResolvedValue([])
     api.adminMigrationLog.mockResolvedValue([])
@@ -503,7 +503,7 @@ describe('AdminMigrationsPanel', () => {
     ])
     const section = panel.get('section[aria-labelledby="migration-checks-heading"]')
     expect(section.findAll('ul[aria-label="What was found"] > li > p:first-child').map((line) => line.text())).toEqual([
-      'To put right: Pages with links that lead nowhere. Open each page after the import and put them right. (30)',
+      'To put right: Pages with links to nothing in this wiki. Open each page after the import and put them right. (30)',
       expect.stringContaining('Warning: Pages that are drafts'), 'Warning: Symbolic links are ignored. (2)',
     ])
     // Only what is there can be opened.
@@ -692,13 +692,13 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigrationRollBackForecast.mockResolvedValue({
       pages: { removed: 2, restored: 1 }, files: 4, databases: { removed: 0, kept: 1 },
       unpublished: { count: 1, examples: [{ title: 'Guide', path: 'guide' }] },
-      kept: [{ reason: 'changed-here', count: 2, examples: [{ title: 'Plan', path: 'plan' }, { title: 'Rules', path: 'rules' }] }],
+      kept: [{ reason: 'changed-here', count: 9, examples: [{ title: 'Plan', path: 'plan' }, { title: 'Rules', path: 'rules' }] }],
     })
     await press(panel, 'Roll back import')
     expect(dialogs.active.value?.message.split('\n')).toEqual([
       'Pages removed: 2.', 'Pages put back as they were before: 1.',
       'Pages that become drafts again, read only by those who can edit them: 1 (Guide).', 'Files removed: 4.', '', 'These stay as they are:',
-      '• Pages edited since the import: 2 (Plan, Rules)', '• Databases whose rows or columns changed since, here or by a later import: 1',
+      '• Pages edited since the import: 9 (Plan, Rules, 7 more)', '• Databases whose rows or columns changed since, here or by a later import: 1',
     ])
     dialogs.settle(false)
     await flushPromises()
@@ -740,6 +740,8 @@ describe('AdminMigrationsPanel', () => {
     }))
     expect(older.text()).toContain('This source was imported again after this, by “Again”')
     expect(older.find('#migration-checks-heading').exists()).toBe(false)
+    // The next version follows that newer one, not this one.
+    expect(older.findAll('button').map((button) => button.text())).not.toContain('Import a newer version')
   })
 
   test('says beside the verdict that restricted pages are not there, and opens what was left as it was', async () => {
@@ -767,5 +769,13 @@ describe('AdminMigrationsPanel', () => {
     }))
     await press(panel, 'Start again and read this version anyway')
     expect((panel.get('form input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
+  })
+
+  test('says before pages go somewhere that people who are not signed in can read them', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [], guestsRead: true })
+    api.adminMigrationChecks.mockResolvedValue(checked())
+    const panel = await openJob(planned({ adapter: 'notion-export', options: { allPagesOpen: true } }))
+    await press(panel, 'Import into the wiki')
+    expect(panel.get('form').text()).toContain('This wiki lets people who are not signed in read its pages.')
   })
 })

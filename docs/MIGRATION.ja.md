@@ -159,7 +159,7 @@
 
 | ルート | 用途 |
 | --- | --- |
-| `GET /api/admin/migration-sources` | `sources` はインポート元の種類で、`fields` と `capabilities` を含む。`imported` は以前のインポート元で、`continues` に渡す `id` を含む |
+| `GET /api/admin/migration-sources` | `sources` はインポート元の種類で、`fields` と `capabilities` を含む。`imported` は以前のインポート元で、`continues` に渡す `id` を含む。`guestsRead` は、ログインせずにページを読めるかどうか |
 | `GET /api/admin/migrations` | ジョブの一覧（新しい順）。`limit`、`offset` |
 | `POST /api/admin/migrations` | 新しいジョブ。`adapter`。任意で `name`、`target`（`pathPrefix`、`conflicts`: `keep`、`replace`、`review`、`defaultStatus`、`restrictedSpace`、`mapRestrictions`）、`continues`、`options`、`secrets` |
 | `GET /api/admin/migrations/{id}` | 状態、インポート元の内容、件数、できる操作（`actions`） |

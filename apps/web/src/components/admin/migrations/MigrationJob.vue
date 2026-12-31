@@ -30,6 +30,8 @@ import MigrationUpload from './MigrationUpload.vue'
 const props = defineProps<{
   id: string
   sources: readonly MigrationAdapterView[]
+  /** Pages of this wiki can be read without signing in. */
+  guestsRead?: boolean
   /** The archive chosen with the new job. */
   file?: File | null
 }>()
@@ -257,6 +259,12 @@ async function cancel(): Promise<void> {
   else notice.value = t('migrationCancelTooLate')
 }
 
+const namesOf = (examples: ReadonlyArray<{ readonly title: string }>, count: number): string => [
+  ...examples.map(({ title }) => title),
+  // A few names are not all of them, and this is the last look before they change.
+  ...(count > examples.length ? [t('migrationChecksMore', { count: count - examples.length })] : []),
+].join(t('listSeparator'))
+
 /** What a rollback would do, counted by the server as it would do it. */
 const rollBackText = ({ pages, files, databases, kept, unpublished }: RollBackForecast): string => [
   // What the newer job left alone is still this one's, and goes.
@@ -265,14 +273,14 @@ const rollBackText = ({ pages, files, databases, kept, unpublished }: RollBackFo
   ...(pages.restored ? [t('migrationRollBackRestored', { count: pages.restored })] : []),
   ...(job.value?.phase === 'apply' && changedRowCount(checks.value) ? [t('migrationRollBackRows', { count: changedRowCount(checks.value) })] : []),
   ...(unpublished.count ? [t('migrationRollBackUnpublished', {
-    count: unpublished.count, names: unpublished.examples.map(({ title }) => title).join(t('listSeparator')),
+    count: unpublished.count, names: namesOf(unpublished.examples, unpublished.count),
   })] : []),
   ...(files ? [t('migrationRollBackFiles', { count: files })] : []),
   ...(databases.removed ? [t('migrationRollBackDatabases', { count: databases.removed })] : []),
   ...(kept.length || databases.kept ? [
     '',
     t('migrationRollBackKept'),
-    ...kept.map(({ reason, count, examples }) => t(keptTexts[reason], { count, names: examples.map(({ title }) => title).join(t('listSeparator')) })),
+    ...kept.map(({ reason, count, examples }) => t(keptTexts[reason], { count, names: namesOf(examples, count) })),
     ...(databases.kept ? [t('migrationKeptDatabases', { count: databases.kept })] : []),
   ] : []),
   // Taking back restrictions lets people read what they could not, so the question says so.
@@ -323,6 +331,8 @@ async function publish(): Promise<void> {
   const space = job.value?.target.restrictedSpace
   const message = [
     t('migrationPublishConfirm', { count }),
+    // Pages that all went into the space for administrators are read by nobody else.
+    ...(props.guestsRead && !isAllApart.value ? [t('migrationGuestsRead')] : []),
     ...(space ? [t('migrationPublishRestricted', { name: space })] : []),
     ...(drafts > count ? [t('migrationDraftsKept', { count: drafts - count })] : []),
     ...(blockers ? [t('migrationPublishBlocked', { count: blockers })] : []),
@@ -347,7 +357,9 @@ async function publish(): Promise<void> {
     error.value = friendlyError(e)
   } finally {
     publishing.value = null
-    notice.value = failed ? t('migrationPublishedPartly', { count: done, failed }) : t('migrationPublishedPages', { count: done })
+    // Where nothing got through, the error says it all: “0 pages were published” would read as done.
+    notice.value = failed ? t('migrationPublishedPartly', { count: done, failed })
+      : done || !error.value ? t('migrationPublishedPages', { count: done }) : ''
     await pagesStore.refresh()
     await runChecks()
   }
@@ -413,7 +425,8 @@ const applyNotes = computed(() => {
     isAllApart.value ? t('migrationApplyAllIntoSpace', { name: restrictedSpace! })
       : t('migrationApplyInto', { path: pathPrefix ? `/${pathPrefix}` : t('migrationTopLevel') }),
     ...(restrictedSpace && !isAllApart.value ? [t('migrationApplyRestrictedIntoSpace', { name: restrictedSpace })] : []),
-    ...(current.options.allPagesOpen === true ? [t('migrationApplyReadOpen')] : []),
+    ...(current.options.allPagesOpen === true ? [t(drafts ? 'migrationApplyReadOpenLater' : 'migrationApplyReadOpen')] : []),
+    ...(props.guestsRead && !isAllApart.value ? [t('migrationGuestsRead')] : []),
     ...(drafts ? [t('migrationApplyDrafts', { count: drafts })] : []),
     ...(blockers ? [t('migrationApplyBlockers', { count: blockers })] : []),
   ]
@@ -479,9 +492,11 @@ onBeforeUnmount(() => {
   <section>
     <div class="mb-3">
       <button class="quiet-link mb-3 text-left text-sm" type="button" @click="leave">{{ t('allMigrations') }}</button>
-      <h2 v-if="job" ref="heading" class="break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
+      <h2 v-if="job" ref="heading" class="scroll-mt-28 break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
       <p v-if="job" class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatLocalDateTime(job.createdAt) }}</p>
-      <p v-if="job?.target.mapRestrictions" class="max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationMapRestrictionsNote') }}</p>
+      <p v-if="job?.target.mapRestrictions && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
+        {{ t('migrationMapRestrictionsNote') }}
+      </p>
       <p v-if="job?.target.restrictedSpace" class="break-words text-sm text-[var(--c-text-muted)]">
         {{ t('migrationRestrictedSpaceNote', { name: job.target.restrictedSpace }) }}
       </p>
@@ -552,7 +567,7 @@ onBeforeUnmount(() => {
       <!-- What was rolled back is not going to be released. -->
       <MigrationChecks
         v-if="hasChecks && !job.newer"
-        :nothing="isEmptyPlan" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
+        :nothing="isEmptyPlan" :mapping="job.target.mapRestrictions" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
         :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall" :restricted-space="job.target.restrictedSpace"
         :publishing="publishing" :stopped="job.status === 'cancelled'" :holds-conflicts="job.target.conflicts === 'review'"
         @publish="publish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="(mode) => emit('renew', job!, mode)"
@@ -566,7 +581,11 @@ onBeforeUnmount(() => {
             <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="downloadTeamReport('html')">{{ t('migrationReportHtml') }}</button>
             <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="downloadTeamReport('csv')">{{ t('migrationReportCsv') }}</button>
           </template>
-          <button v-if="job.importedId && !isActive" class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', job, 'newer')">{{ t('migrationRenew') }}</button>
+          <!-- A newer version is one of the newest import: this job may have been followed already. -->
+          <button
+            v-if="job.importedId && !isActive && !job.newer" class="btn-ghost border border-[var(--c-border)]" type="button"
+            @click="emit('renew', job, 'newer')"
+          >{{ t('migrationRenew') }}</button>
           <button v-if="can('roll-back')" class="btn-danger" type="button" :disabled="busy" @click="rollBack">{{ t('migrationRollBack') }}</button>
           <button v-if="can('delete')" class="btn-danger" type="button" :disabled="busy" @click="remove">{{ t('migrationDelete') }}</button>
         </div>
@@ -622,7 +641,11 @@ onBeforeUnmount(() => {
         <p v-if="countOf(checks, 'overwrites-changed')" class="text-sm font-semibold">{{ t('migrationApplyOverwrites', { count: countOf(checks, 'overwrites-changed') }) }}</p>
         <!-- Only pages wait for a decision. -->
         <p v-if="job.summary.pages.conflicts && job.target.conflicts === 'review'" class="text-sm font-semibold">{{ t('migrationApplyUndecided') }}</p>
-        <p class="text-sm text-[var(--c-text-muted)]">{{ t('migrationBackupHint') }}</p>
+        <p class="text-sm text-[var(--c-text-muted)]">
+          {{ t('migrationBackupHint') }}
+          <!-- In another tab, so that this question stays. -->
+          <a class="quiet-link" href="/_admin#import" target="_blank">{{ t('backupAndImport') }}</a>
+        </p>
         <label class="flex items-start gap-2 text-sm">
           <input v-model="hasBackup" class="mt-1" type="checkbox" required />
           <span>{{ t('migrationBackupConfirm') }}</span>

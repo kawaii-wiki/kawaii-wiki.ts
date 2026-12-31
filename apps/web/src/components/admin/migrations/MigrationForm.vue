@@ -12,6 +12,8 @@ import MigrationCapabilities from './MigrationCapabilities.vue'
 const props = defineProps<{
   sources: readonly MigrationAdapterView[]
   imported: readonly MigrationImportedView[]
+  /** Pages of this wiki can be read without signing in. */
+  guestsRead?: boolean
   /** What an earlier job was told, to import the same source again. */
   prefill?: MigrationPrefill | null
 }>()
@@ -83,9 +85,13 @@ const form$ = ref<HTMLFormElement | null>(null)
 /** The button is at the end of a long form, and what is wrong may be out of sight. */
 async function showFailure(): Promise<void> {
   await nextTick()
-  form$.value?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: 'center' })
+  form$.value?.querySelector('[role="alert"], p.text-red-700')?.scrollIntoView?.({ block: 'center' })
 }
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
+// What was missing is there now.
+watch(file, (chosen) => {
+  if (chosen && failure.value?.field === 'file') failure.value = null
+})
 /** Where what only some people could see in the source can go: Confluence says which pages that is, Notion says nothing. */
 const hasRestrictions = computed(() => !asksAccess.value && ['confluence-', 'notion-'].some((source) => form.adapter.startsWith(source)))
 /** Only Confluence says whom it lets in. An HTML export does not, so there is nothing to set. */
@@ -176,7 +182,9 @@ async function create(): Promise<void> {
 
 <template>
   <form ref="form$" class="card mb-4 grid gap-4 p-4" @submit.prevent="create">
-    <h3 ref="heading" class="scroll-mt-20 font-semibold outline-none" tabindex="-1">{{ t('newMigration') }}</h3>
+    <h3 ref="heading" class="scroll-mt-20 font-semibold outline-none" tabindex="-1">
+      {{ prefill && chosenImport ? t('migrationNewerOf', { name: chosenImport.name ?? t('migrationImportedUnnamed') }) : t('newMigration') }}
+    </h3>
     <div class="grid max-w-2xl grid-cols-1 gap-4">
       <FormField :label="t('migrationSource')" for-id="migration-source" :hint="migrationSourceHint(form.adapter)">
         <select id="migration-source" v-model="form.adapter" class="input" required>
@@ -221,6 +229,7 @@ async function create(): Promise<void> {
           <input v-model="access" class="mt-1 shrink-0" type="radio" name="migration-access" value="open" required />
           <span>{{ t('migrationAccessOpen') }}</span>
         </label>
+        <p v-if="guestsRead" class="pl-6 font-semibold">{{ t('migrationGuestsRead') }}</p>
         <label class="flex items-start gap-2">
           <input v-model="access" class="mt-1 shrink-0" type="radio" name="migration-access" value="space" :disabled="!privateSpaces.length" />
           <span>{{ t('migrationAccessSpace') }}</span>

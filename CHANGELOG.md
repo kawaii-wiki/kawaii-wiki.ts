@@ -48,6 +48,9 @@ Versioning; API compatibility details are in `docs/API.md`.
   counts draft pages that are not published yet. Where a source was imported
   from more than one place, which of them a new file continues is chosen, not
   guessed, and the preview says when the chosen one holds nothing of the file.
+  Before pages are written or published, it says when people who are not signed
+  in can read them. The verdict counts what is not imported and what stays
+  different from the source.
 - A new import job asks who may read pages of a source that cannot say so,
   instead of holding every page back when nothing is ticked. It takes the file
   in the same step, chooses the earlier import of an export, and checks

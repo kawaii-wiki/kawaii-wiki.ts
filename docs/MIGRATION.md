@@ -320,7 +320,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues` |
+| `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues`; `guestsRead`: pages can be read without signing in |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
 | `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep`, `replace` or `review`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |

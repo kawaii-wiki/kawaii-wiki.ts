@@ -106,6 +106,8 @@ export interface MigrationService {
   adapters(): MigrationAdapterView[]
   /** The sources of earlier imports, as far as the wiki still knows what came from them. Newest first. */
   imported(): Promise<MigrationImportedView[]>
+  /** Whether pages of the wiki can be read without signing in. */
+  guestsRead(): Promise<boolean>
   list(page: { readonly limit: number; readonly offset: number }): Promise<{ readonly total: number; readonly jobs: MigrationJobView[] }>
   get(id: string): Answer<MigrationJobDetails>
   create(input: MigrationJobInput, principal: Principal): Answer<MigrationJobDetails>
@@ -354,6 +356,8 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
 
     adapters: () => deps.adapters.map(adapterView),
     imported: async () => (await importedSources()).map(({ view }) => view),
+    // Asked of an ordinary path at the top, where imported pages go unless somebody says otherwise.
+    guestsRead: () => deps.target.isReadableByGuests('page'),
 
     async list({ limit, offset }) {
       const [total, records] = await Promise.all([jobs.countJobs(), jobs.listJobs(limit, offset)])
