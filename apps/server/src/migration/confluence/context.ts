@@ -9,6 +9,8 @@ export interface Link {
   /** Null when there is nothing to link to. */
   readonly href: string | null
   readonly title: string
+  /** Nothing is linked because not everyone who reads the page may see the target, which is noted apart. */
+  readonly isWithheld?: boolean
 }
 
 export interface PageTarget {

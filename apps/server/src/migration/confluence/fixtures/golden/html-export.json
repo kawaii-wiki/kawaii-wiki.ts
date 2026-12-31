@@ -1,0 +1,77 @@
+{
+  "source": {
+    "version": "Confluence HTML export",
+    "pages": 4,
+    "files": 1,
+    "bytes": 70,
+    "findings": [
+      "warning comments-unavailable",
+      "warning history-unavailable",
+      "warning html-export-limits",
+      "warning restrictions-assumed-open",
+      "warning space-permissions"
+    ]
+  },
+  "items": {
+    "attachment:101/diagram.png": "created",
+    "page:100": "created",
+    "page:101": "created comments-dropped",
+    "page:102": "created",
+    "page:103": "created"
+  },
+  "pages": [
+    {
+      "path": "docs",
+      "title": "Home",
+      "content": "Welcome. See [Guide](/docs/guide).",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/guide",
+      "title": "Guide",
+      "content": "Back [Home](/docs), ask @Aoi.\n\n![diagram.png](/assets/<id>-diagram.png)",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/secret",
+      "title": "Secret",
+      "content": "Salaries.",
+      "versions": 1,
+      "comments": 0
+    },
+    {
+      "path": "docs/secret/inside",
+      "title": "Inside",
+      "content": "More salaries.",
+      "versions": 1,
+      "comments": 0
+    }
+  ],
+  "files": [
+    "confluence/docs/diagram.png 70"
+  ],
+  "checks": {
+    "verdict": "warnings",
+    "expectations": [
+      "pages 4 4 4 matched",
+      "files 1 1 1 matched",
+      "bytes 70 70 70 matched",
+      "comments 1 0 0 not-imported",
+      "versions 0 0 0 not-imported",
+      "restrictions 0 0 0 unknown",
+      "people 0 null 0 matched",
+      "groups 0 null 0 matched"
+    ],
+    "findings": [
+      "warning drafts 4",
+      "warning simplified 1",
+      "warning source-html-export-limits 1",
+      "warning source-restrictions-assumed-open 1",
+      "warning source-history-unavailable 1",
+      "warning source-comments-unavailable 1",
+      "warning source-space-permissions 1"
+    ]
+  }
+}

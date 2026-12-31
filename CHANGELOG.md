@@ -5,6 +5,34 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-31
+
+### Added
+
+- Checks before a cut-over for import jobs: how many pages, files, comments,
+  versions, restrictions, people and groups the source has against what is here,
+  and what should stop a release, such as broken links, missing files and pages
+  that more people can read than in the source. In the admin screen, and in the
+  JSON, CSV and HTML reports. See `docs/MIGRATION_CUTOVER.md` for the runbook.
+- Conflicts of a newer import can be held for a decision, and decided page by
+  page: keep what is here, or take what the source has.
+
+### Changed
+
+- A newer import never brings back a page or a file that was deleted here,
+  also not one that was moved into a personal space, whatever the job does with
+  conflicts.
+- A finished import says that everything that was read is imported, not that it
+  was imported in full.
+- Choosing the earlier import of an archive fills in its settings, not only its
+  folder.
+- A Confluence export no longer reports a link as broken where it was left out on
+  purpose, because not everyone who reads the page may see its target.
+- A newer import no longer takes a page for a conflict when only its place among
+  its siblings moved.
+- A person of an import is connected to an account when you select **Connect**,
+  no longer as soon as an account is chosen in the list.
+
 ## [1.16.0] - 2026-12-31
 
 ### Added
