@@ -627,7 +627,7 @@ async function save(): Promise<void> {
         }
         const effects = moveEffects(preview, spaces.nameOf).map(({ text }) => text)
         // Who can no longer read this page no longer sees its blocks in other pages either.
-        const unseen = preview.loseReading ? await syncedImpactLine([originalPath.value], 'syncedImpactRestrict') : ''
+        const unseen = preview.access.loseReading ? await syncedImpactLine([originalPath.value], 'syncedImpactRestrict') : ''
         if (unseen) effects.splice(-1, 0, unseen)
         // The last one is about the old address. On its own it is no reason to ask.
         if (effects.length > 1 && !await dialogs.confirm({

@@ -44,7 +44,7 @@ const blocked = computed(() => {
   return t(reason === 'site' ? 'shareBlockedSite' : reason === 'space' ? 'shareBlockedSpace' : 'shareBlockedRestricted')
 })
 /** Whether what the link would open shows blocks of pages that it does not open. */
-const borrowed = computed(() => props.current?.borrows?.[includeSubpages.value ? 'subpages' : 'page'] ?? false)
+const borrowed = computed(() => props.current?.borrows[includeSubpages.value ? 'subpages' : 'page'] ?? false)
 const url = computed(() => share.value ? `${window.location.origin}/_share/${encodeURIComponent(share.value.token)}` : '')
 
 /** The day in the reader's own time zone, as a date field holds it. */

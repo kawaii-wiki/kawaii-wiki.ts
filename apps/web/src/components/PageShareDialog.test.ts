@@ -16,8 +16,8 @@ const share = {
   token: 'the-token-of-a-link', path: 'docs/plan', createdBy: 'me', expiresAt: null, revokedAt: null, createdAt: 1,
   includeSubpages: true, allowIndexing: false, subpages: { open: 2, closed: 1 },
 }
-const show = (current: CurrentPageShare) => mount(PageShareDialog, {
-  props: { open: true, path: 'docs/plan', current },
+const show = ({ borrows = { page: false, subpages: false }, ...current }: Omit<CurrentPageShare, 'borrows'> & Partial<Pick<CurrentPageShare, 'borrows'>>) => mount(PageShareDialog, {
+  props: { open: true, path: 'docs/plan', current: { ...current, borrows } },
   global: { stubs: { teleport: true, RouterLink: true } },
 })
 type Dialog = ReturnType<typeof show>
