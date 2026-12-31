@@ -20,6 +20,8 @@ export type Inline =
   | { readonly t: 'date'; readonly v: string }
   /** A formula in TeX, within a line. */
   | { readonly t: 'math'; readonly v: string }
+  /** The mark of a footnote. Whoever writes the page also writes the note with this number. */
+  | { readonly t: 'note'; readonly n: number }
 
 export interface ListItem {
   /** Left out: not a task. */
@@ -58,7 +60,7 @@ export type Block =
 /** What a reader makes of an element: part of a line, or blocks of their own. */
 export type Node = Inline | Block
 
-const INLINE = new Set(['text', 'mark', 'link', 'image', 'break', 'status', 'date', 'math'])
+const INLINE = new Set(['text', 'mark', 'link', 'image', 'break', 'status', 'date', 'math', 'note'])
 
 const COLOURS = new Map<string, RichColor>([
   ['grey', 'gray'], ['gray', 'gray'], ['neutral', 'gray'], ['blue', 'blue'], ['green', 'green'],
@@ -84,7 +86,7 @@ export const paragraph = (c: readonly Inline[]): Block => ({ t: 'paragraph', c }
 
 const hasWords = (inlines: readonly Inline[]): boolean =>
   inlines.some((inline) => {
-    if (inline.t === 'image') return true
+    if (inline.t === 'image' || inline.t === 'note') return true
     if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date' || inline.t === 'math') return inline.v.trim() !== ''
     return inline.t !== 'break' && hasWords(inline.c)
   })

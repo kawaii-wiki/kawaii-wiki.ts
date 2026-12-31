@@ -56,6 +56,8 @@ const escapeText = (value: string): string =>
 /** Where a line would start a heading, a list or a rule. */
 const escapeLineStart = (line: string): string =>
   line.trimStart().replace(/^([#+=|-]|:(?=::))/, '\\$1').replace(/^(\d{1,9})([.)])(?=\s|$)/, '$1\\$2')
+    // The mark of a footnote before a colon would read as the note itself.
+    .replace(/^(\[\^\d+\]):/, '$1\\:')
 
 const longestRun = (value: string, char: string): number => {
   let longest = 0
@@ -112,6 +114,7 @@ const blockTex = (value: string): string => {
 const plainOf = (inlines: readonly Inline[]): string =>
   inlines.map((inline) => {
     if (inline.t === 'text' || inline.t === 'status' || inline.t === 'date' || inline.t === 'math') return inline.v
+    if (inline.t === 'note') return ''
     return inline.t === 'break' ? ' ' : inline.t === 'image' ? inline.alt : plainOf(inline.c)
   }).join('')
 
@@ -142,6 +145,7 @@ const inlinesOf = (inlines: readonly Inline[], isInLink = false): string => {
   for (const inline of inlines) {
     if (inline.t === 'text') add(escapeText(inline.v))
     else if (inline.t === 'break') add('\\\n')
+    else if (inline.t === 'note') add(`[^${inline.n}]`)
     else if (inline.t === 'status') add(statusMarkdown({ text: literal(inline.v), color: inline.color }))
     else if (inline.t === 'date') add(dateMarkdown(inline.v) || escapeText(inline.v))
     else if (inline.t === 'math') {

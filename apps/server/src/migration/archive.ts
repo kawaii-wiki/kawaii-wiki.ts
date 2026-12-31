@@ -33,7 +33,10 @@ const PIECE = MIB
 /** Metadata that operating systems add. */
 const NOISE = /(^|\/)(__MACOSX\/|\.DS_Store$|Thumbs\.db$|desktop\.ini$)/
 const UNSAFE_NAME = /^\/|^[A-Za-z]:|(^|\/)\.\.(\/|$)|[\u0000-\u001f\u007f]/
-/** Archives without the UTF-8 mark: most tools write UTF-8 anyway, older Windows ones the local encoding. */
+/**
+ * Most tools write UTF-8 names, older Windows ones the local encoding. Some say UTF-8 and write the other, so the
+ * bytes decide, not the mark of the archive.
+ */
 const NAME_ENCODINGS = ['utf-8', 'shift_jis'] as const
 
 export interface ArchiveLimits {
@@ -136,8 +139,8 @@ const findDirectory = async (source: ByteSource): Promise<Directory> => {
   throw new MigrationSourceError('not-an-archive', 'The file is not a ZIP archive, or its end is missing.')
 }
 
-const decodeName = (bytes: Uint8Array, isUtf8: boolean): string => {
-  for (const encoding of isUtf8 ? [] : NAME_ENCODINGS) {
+const decodeName = (bytes: Uint8Array): string => {
+  for (const encoding of NAME_ENCODINGS) {
     try {
       return new TextDecoder(encoding, { fatal: true }).decode(bytes)
     } catch {
@@ -168,7 +171,7 @@ const parseEntry = (bytes: Uint8Array): DirectoryEntry => {
   const view = viewOf(bytes)
   const flags = view.getUint16(8, true)
   const nameEnd = ENTRY_SIZE + view.getUint16(28, true)
-  const name = decodeName(bytes.subarray(ENTRY_SIZE, nameEnd), (flags & 0x800) !== 0).replaceAll('\\', '/')
+  const name = decodeName(bytes.subarray(ENTRY_SIZE, nameEnd)).replaceAll('\\', '/')
   const plain = [view.getUint32(24, true), view.getUint32(20, true), view.getUint32(42, true)]
   const large = largeValues(viewOf(bytes.subarray(nameEnd, nameEnd + view.getUint16(30, true))), plain.map((value) => value === IN_ZIP64))
   const [size = 0, packedSize = 0, offset = 0] = plain.map((value) => (value === IN_ZIP64 ? large.shift() ?? 0 : value))

@@ -17,6 +17,7 @@ The first half of this document is for people who import. The second half, from
 | Source | What to upload |
 | --- | --- |
 | Markdown files in a ZIP archive | A Markdown ZIP from this wiki, or a folder of notes from another tool |
+| [Word and PDF files](DOCUMENTS.md) | The `.docx` and `.pdf` files, or one ZIP of them |
 | [Confluence Cloud (REST API)](CONFLUENCE.md#confluence-cloud) | Nothing: the address of the site, the spaces and a token |
 | [Confluence Data Center or Server (REST API)](CONFLUENCE.md#confluence-data-center-and-server) | Nothing: the address of the server, the spaces and a token |
 | [Confluence XML export](CONFLUENCE.md#exports) | The ZIP file of a space export or site backup |
