@@ -68,6 +68,11 @@ Versioning; API compatibility details are in `docs/API.md`.
   selected whole no longer takes the text under it with it.
 - In the visual editor, what is inserted far down a long page stays in view, also
   after a dialog was used to choose it.
+
+## [1.15.3] - 2026-12-31
+
+### Fixed
+
 - A page with a very long line in a code block no longer holds up the server
   and the browser for many seconds. Code with a line over 2,000 characters is
   shown without colours.
