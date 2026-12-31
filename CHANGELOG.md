@@ -16,6 +16,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Schema: tables for the search index, the chats and the usage of AI. They are
   added at start.
 
+## [1.15.3] - 2026-12-31
+
 ### Fixed
 
 - A page with a very long line in a code block no longer holds up the server
