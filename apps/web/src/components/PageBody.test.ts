@@ -2,7 +2,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { annotateBlocks } from '@kawaii-wiki/core'
 import { createPinia } from 'pinia'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { Api } from '@/lib/api'
 import { defaultMarkdownFeatureSettings } from '@/lib/markdownEnhance'
+import { forgetSyncedBlocks } from '@/lib/syncedBlocks'
 import { comment, pageComments, sourceRenderer } from '@/test/comments'
 import PageBody from './PageBody.vue'
 
@@ -12,6 +14,35 @@ describe('PageBody', () => {
   afterEach(() => {
     document.body.innerHTML = ''
     vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  // The spaces of a reader can arrive after the page: an editor of one is then known late.
+  test('names the source of a block once the reader turns out to edit the page', async () => {
+    vi.useFakeTimers()
+    forgetSyncedBlocks()
+    const resolve = vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([{
+      page: 'p1', block: 'abcd1234', state: 'shown', html: '<p>Shared text</p>', markdown: 'Shared text', revision: 'r1',
+      source: { path: 'docs/source', title: 'Source', canEdit: false },
+    }])
+    vi.spyOn(Api.syncedBlocks, 'ofPage').mockResolvedValue({ page: 'p2', blocks: [] })
+    const html = '<div class="kw-synced" data-kw-synced-page="p1" data-kw-synced-block="abcd1234"></div>'
+    const wrapper = mount(PageBody, {
+      attachTo: document.body,
+      props: {
+        path: 'docs/deploy', html, blocks: [], features: defaultMarkdownFeatureSettings, comments: pageComments([], {}),
+        narrow: false, textClass: '', attaching: null, commenting: false, beside: false,
+      },
+      global: { plugins: [createPinia()] },
+    })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(wrapper.text()).toContain('Shared text')
+    expect(wrapper.find('.kw-synced-header').exists()).toBe(false)
+
+    await wrapper.setProps({ sourcePage: { id: 'p2', path: 'docs/deploy' } })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(wrapper.get('.kw-synced-header').text()).toBe('Synced from Source')
+    expect(resolve).toHaveBeenCalledTimes(2)
   })
 
   test('goes on with a comment that was begun in the editor, at its words', async () => {

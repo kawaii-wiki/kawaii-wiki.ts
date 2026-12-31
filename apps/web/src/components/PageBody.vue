@@ -18,6 +18,7 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { vMarkdownEnhance, type MarkdownFeatureSettings } from '@/lib/markdownEnhance'
 import type { MentionDraft } from '@/lib/mentionDraft'
+import { refreshSyncedBlocks } from '@/lib/syncedBlocks'
 
 const props = defineProps<{
   path: string
@@ -45,6 +46,8 @@ const host = ref<HTMLElement | null>(null)
 const content = ref<HTMLElement | null>(null)
 const rail = ref<InstanceType<typeof CommentRail> | null>(null)
 useSyncedSources(content, () => props.sourcePage ?? null, () => props.html)
+// Whether the reader may edit the page can be known after its text was drawn, and what a block says depends on it.
+watch(() => Boolean(props.sourcePage), () => refreshSyncedBlocks(), { flush: 'post' })
 const { policy, threads } = props.comments
 const { byBlock, counts, blockOf } = useBlockThreads(threads, computed(() => props.blocks))
 
