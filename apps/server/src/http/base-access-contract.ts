@@ -299,6 +299,15 @@ export const baseColumnAccessTests = (start: () => Promise<Wiki> | Wiki): void =
     expect(JSON.stringify(t.wiki.events)).not.toMatch(HELD)
   }, TIMEOUT_MS)
 
+  test('the audit log is not told where a limited column stands on the page of a row', async () => {
+    const t = await setUp(start)
+    await t.wiki.must('PATCH', `/api/bases/${t.people}`, t.admin.token, { rowLayout: [{ property: t.salary, hidden: true }, { property: t.team }] })
+    // As webhooks and the log of the server are told.
+    const told = JSON.stringify(t.wiki.events.filter((event) => JSON.stringify(event).includes('rowLayout')))
+    expect(told).toContain(t.team)
+    expect(told).not.toContain(t.salary)
+  }, TIMEOUT_MS)
+
   test('a form asks a limited column only while the person behind it can see it', async () => {
     const t = await setUp(start)
     const form = await t.addView(t.people, 'Apply', 'form', { form: { fields: [{ property: 'title' }, { property: t.salary }] } })
