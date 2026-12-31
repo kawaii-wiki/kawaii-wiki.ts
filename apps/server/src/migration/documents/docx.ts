@@ -130,6 +130,17 @@ const numberOf = (value: string | undefined): number | undefined => {
   return value !== undefined && Number.isInteger(number) ? number : undefined
 }
 
+const isBold = (inline: Inline): boolean =>
+  (inline.t === 'mark' && (inline.m === 'strong' || inline.c.every(isBold)))
+  || (inline.t === 'link' && inline.c.every(isBold))
+  || (inline.t === 'text' && !inline.v.trim()) || inline.t === 'note' || inline.t === 'break'
+
+/** Every word of the row is bold, and there are words. */
+const isAllBold = (cells: ReadonlyArray<{ readonly blocks: readonly Block[] }>): boolean => {
+  const lines = cells.flatMap(({ blocks }) => blocks)
+  return lines.length > 0 && lines.every((block) => block.t === 'paragraph' && block.c.every(isBold))
+}
+
 const stylesOf = (root: XmlElement | null): ReadonlyMap<string, Style> => {
   const styles = new Map<string, Style>()
   for (const style of elements(first(root ?? undefined, 'styles'), 'style')) {
@@ -751,6 +762,9 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
       }
       rows.push(cells)
     }
+    // Not every program says that the first row is the heading. One that is all in bold is.
+    const top = rows[0]
+    if (rows.length > 1 && top && !top.some((cell) => cell.header) && isAllBold(top)) for (const cell of top) cell.header = true
     return { t: 'table', rows }
   }
 
@@ -826,10 +840,12 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
   for (const comment of written.slice(0, MAX_COMMENTS)) {
     const id = attr(comment, 'id') ?? ''
     const lines = descendants(comment, (name) => name === 'p')
-    const paraId = attr(lines.at(-1), 'paraId') ?? ''
-    byParagraph.set(paraId, id)
-    const extension = extensions.get(paraId)
-    const parent = byParagraph.get(attr(extension, 'paraIdParent') ?? '')
+    // Only Word names the paragraphs of its comments, which is how it tells what answers what.
+    const paraId = attr(lines.at(-1), 'paraId')
+    if (paraId !== undefined) byParagraph.set(paraId, id)
+    const extension = paraId === undefined ? undefined : extensions.get(paraId)
+    const parentPara = attr(extension, 'paraIdParent')
+    const parent = parentPara === undefined ? undefined : byParagraph.get(parentPara)
     const words = lines.map((line) => descendants(line, (name) => name === 't').map(textOf).join('')).join('\n').trim()
     if (!words) continue
     const quote = (quotes.get(id) ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_QUOTE)

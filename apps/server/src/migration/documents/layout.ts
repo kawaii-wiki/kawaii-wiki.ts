@@ -391,8 +391,9 @@ export const layoutOf = (pages: readonly LayoutPage[], issues: Issues): Layout =
     .filter((line) => isLarge(line) && textOfLine(line).length <= MAX_HEADING)
     .map((line) => Math.round(line.size * 2) / 2))].sort((a, b) => b - a)
 
-  // The title: the largest words, alone of their size, at the top of the first page.
-  const top = flows.flat().find((line) => line.page === 1 && textOfLine(line))
+  // The title: the largest words at the top of the first page. A running head or a date may stand above it.
+  const opening = flows.flat().filter((line) => line.page === 1 && textOfLine(line)).slice(0, 3)
+  const top = opening.find(isLarge) ?? opening[0]
   const topSize = top ? Math.round(top.size * 2) / 2 : 0
   const isTitle = Boolean(top && headingSizes[0] === topSize && top.size >= body * 1.3 && textOfLine(top).length <= MAX_HEADING)
   const levelSizes = isTitle ? headingSizes.slice(1) : headingSizes

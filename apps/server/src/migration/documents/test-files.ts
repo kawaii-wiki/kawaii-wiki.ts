@@ -67,6 +67,8 @@ export interface WordComment {
   readonly text: string
   readonly replyTo?: number
   readonly done?: boolean
+  /** As programs other than Word write it: its paragraph has no id. */
+  readonly plain?: boolean
 }
 
 export interface WordFile {
@@ -127,8 +129,8 @@ export const wordFile = ({ body, footnotes = {}, comments = [], links = {}, medi
     },
     {
       name: 'word/comments.xml',
-      data: xml('w:comments', comments.map(({ id, author, text }) =>
-        `<w:comment w:id="${id}" w:author="${escapeXml(author)}" w:date="2026-12-01T10:00:00Z"><w:p w14:paraId="P${id}">${run(text)}</w:p></w:comment>`).join('')),
+      data: xml('w:comments', comments.map(({ id, author, text, plain }) =>
+        `<w:comment w:id="${id}" w:author="${escapeXml(author)}" w:date="2026-12-01T10:00:00Z"><w:p${plain ? '' : ` w14:paraId="P${id}"`}>${run(text)}</w:p></w:comment>`).join('')),
     },
     {
       name: 'word/commentsExtended.xml',

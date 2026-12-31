@@ -10,7 +10,7 @@ import { replaceReferences } from '../references.ts'
 import { runScript } from '../source.ts'
 import { PNG, zipOf } from '../test-support.ts'
 import {
-  encryptedDocx, line, overExpandingPdf, paragraph, pdfDocument, run, samplePdfFile, sampleWordFile, wordFile, type PdfText,
+  commented, encryptedDocx, line, overExpandingPdf, paragraph, pdfDocument, run, samplePdfFile, sampleWordFile, wordFile, type PdfText,
 } from './test-files.ts'
 
 const TIMEOUT_MS = 60_000
@@ -177,6 +177,29 @@ describe('the documents adapter', () => {
     // All thirteen pictures look alike here, so they are one file.
     expect(page!.content.match(/!\[\]\(/g)).toHaveLength(13)
     expect(items.filter(({ kind }) => kind === 'asset').map((item) => item.externalId)).toEqual(['doc:scan.pdf!page1-1.png', 'doc:scan.pdf!original'])
+  }, TIMEOUT_MS)
+
+  test('reads what other programs than Word and simple PDF writers make', async () => {
+    // A comment of a program that does not name its paragraphs, and a heading row that is only bold.
+    const cell = (words: string, properties = '') => `<w:tc>${paragraph(run(words, properties))}</w:tc>`
+    const page = await onlyPage('x.docx', wordFile({
+      body: paragraph(commented(0, run('quoted words')))
+        + `<w:tbl><w:tr>${cell('Tool', '<w:b/>')}${cell('Use', '<w:b/>')}</w:tr><w:tr>${cell('Chat')}${cell('Talk')}</w:tr></w:tbl>`,
+      comments: [{ id: 0, author: 'Ren', text: 'Still true?', plain: true }],
+    }))
+    expect(page.comments).toEqual([expect.objectContaining({ body: 'Still true?', marked: true })])
+    expect(page.comments?.[0]?.anchor?.quote).toBe('quoted words')
+    expect(page.content).toContain('| **Tool** | **Use** |\n| --- | --- |')
+    expect(page.content).not.toContain('header=none')
+
+    // A title below a running head.
+    const office = await onlyPage('x.pdf', pdfDocument({ pages: [{ texts: [
+      { at: [72, 780], text: 'Example Ltd 2026', size: 9 },
+      { at: [72, 730], text: 'Office guide', size: 22, font: 'bold' },
+      { at: [72, 700], text: 'The front door opens with your card.' },
+    ] }] }))
+    expect(office.title).toBe('Office guide')
+    expect(office.content).toStartWith('Example Ltd 2026\n\nThe front door')
   }, TIMEOUT_MS)
 
   test('refuses what it cannot read, each with its reason', async () => {
