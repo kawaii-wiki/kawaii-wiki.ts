@@ -1,10 +1,11 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Page, PageTemplate, PublicUser, SpaceView } from '@/lib/api'
 import { ApiClientError } from '@/lib/api'
 import { movePreview, spaceView } from '@/test/spaces'
+import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
 import PageEdit from './PageEdit.vue'
@@ -24,6 +25,7 @@ const api = vi.hoisted(() => ({
   deletePage: vi.fn(),
   archivePage: vi.fn(),
   comments: vi.fn(),
+  syncedBlocks: { ofPage: vi.fn(), impact: vi.fn() },
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -35,9 +37,14 @@ vi.mock('@/composables/usePresence', () => ({
   usePresence: () => ({ viewers: [] }),
 }))
 
+const asked = vi.hoisted(() => ({ titles: [] as (string | undefined)[] }))
+
 vi.mock('@/composables/useDialogs', () => ({
   useDialogs: () => ({
-    confirm: ({ message }: { message: string }) => Promise.resolve(window.confirm(message)),
+    confirm: ({ title, message }: { title?: string; message: string }) => {
+      asked.titles.push(title)
+      return Promise.resolve(window.confirm(message))
+    },
     prompt: ({ message, defaultValue }: { message: string; defaultValue?: string }) =>
       Promise.resolve(window.prompt(message, defaultValue)),
   }),
@@ -64,7 +71,7 @@ vi.mock('vue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue')>()
   const AsyncStub = actual.defineComponent({
     name: 'EditorStub',
-    props: ['modelValue'],
+    props: ['modelValue', 'alone'],
     emits: ['update:modelValue', 'version', 'session', 'detached'],
     template: '<textarea aria-label="Editor content" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   })
@@ -121,7 +128,7 @@ const settle = async (): Promise<void> => {
 
 async function mountEdit(
   path = '/_edit/docs/source',
-  { role = 'editor', spaces = [] }: { role?: PublicUser['role']; spaces?: SpaceView[] } = {},
+  { role = 'editor', spaces = [], routed = false }: { role?: PublicUser['role']; spaces?: SpaceView[]; routed?: boolean } = {},
 ): Promise<{ wrapper: VueWrapper; router: Router }> {
   const router = createRouter({
     history: createMemoryHistory(),
@@ -138,7 +145,8 @@ async function mountEdit(
   setActivePinia(pinia)
   useAuth(pinia).user = { ...user(), role }
   useSpaces(pinia).list = spaces
-  const wrapper = mount(PageEdit, {
+  // The question about leaving is only asked of a view that the router shows.
+  const wrapper = mount(routed ? RouterView : PageEdit, {
     attachTo: document.body,
     global: { plugins: [pinia, router] },
   })
@@ -167,11 +175,12 @@ async function openSettings(wrapper: VueWrapper): Promise<void> {
 
 describe('PageEdit', () => {
   const wrappers: VueWrapper[] = []
+  const OFFERING = '<!-- kw:synced v=1 id=abcd1234 -->\n\nCall 4120\n\n<!-- /kw:synced -->\n'
 
   beforeEach(() => {
     document.body.innerHTML = ''
     vi.restoreAllMocks()
-    for (const mock of Object.values(api)) mock.mockReset()
+    for (const mock of Object.values(api).flatMap((found) => (typeof found === 'function' ? [found] : Object.values(found)))) mock.mockReset()
     api.listPages.mockResolvedValue([page()])
     api.publicSettings.mockResolvedValue({ defaultLocale: 'und', defaultEditorMode: 'markdown' })
     api.preferences.mockResolvedValue({ 'editor:mode': 'markdown' })
@@ -241,6 +250,115 @@ describe('PageEdit', () => {
     expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: '# Shared text', expectedUpdatedAt: 25 })
   })
 
+  // Only the shared editor is told which room it is in.
+  const sharedEditor = (wrapper: VueWrapper) => wrapper.find('textarea[room="docs/source"]')
+  const typeShared = async (wrapper: VueWrapper, content: string): Promise<void> => {
+    const shared = wrapper.findComponent({ name: 'EditorStub' })
+    shared.vm.$emit('session', 'session-1')
+    await settle()
+    shared.vm.$emit('update:modelValue', content)
+    await settle()
+  }
+  const unload = (): boolean => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  test('leaves without a question when shared editing has saved the text by itself', async () => {
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    const mounted = await mountEdit('/_edit/docs/source', { routed: true })
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, '# Shared text')
+
+    expect(unload()).toBe(false)
+    await mounted.router.push('/')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(mounted.router.currentRoute.value.path).toBe('/')
+  })
+
+  test('says that the automatically saved text stays when it asks about other changes', async () => {
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    const mounted = await mountEdit('/_edit/docs/source', { routed: true })
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, '# Shared text')
+    await openSettings(mounted.wrapper)
+    await mounted.wrapper.find('input[aria-label="Page title"]').setValue('Renamed')
+
+    expect(unload()).toBe(true)
+    await mounted.router.push('/')
+    expect(confirm).toHaveBeenCalledWith('What was saved automatically stays. Discard the changes that are not saved?')
+    expect(mounted.router.currentRoute.value.path).toBe('/_edit/docs/source')
+  })
+
+  test('does not share the editing of a page that offers a block, and says why', async () => {
+    api.getPage.mockResolvedValue(page({ content: OFFERING }))
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', path: 'docs/source', blocks: [] })
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    const mounted = await mountEdit('/_edit/docs/source', { routed: true })
+    wrappers.push(mounted.wrapper)
+
+    expect(sharedEditor(mounted.wrapper).exists()).toBe(false)
+    expect(mounted.wrapper.text()).toContain('is not edited together')
+    mounted.wrapper.findComponent({ name: 'EditorStub' }).vm.$emit('update:modelValue', OFFERING.replace('4120', '41'))
+    await settle()
+    await mounted.router.push('/')
+    expect(confirm).toHaveBeenCalledWith('Discard unsaved changes?')
+  })
+
+  test('leaves the others, and keeps the editor, when a block is made while editing together', async () => {
+    api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', path: 'docs/source', blocks: [] })
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, '# Shared text')
+    const editor = sharedEditor(mounted.wrapper).element
+    await typeShared(mounted.wrapper, OFFERING)
+
+    // The same editor, so that the cursor stays where the block was made.
+    expect(sharedEditor(mounted.wrapper).element).toBe(editor)
+    expect(mounted.wrapper.findComponent({ name: 'EditorStub' }).props('alone')).toBe(true)
+    expect(mounted.wrapper.text()).toContain('is not edited together')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+    expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: OFFERING, expectedUpdatedAt: 10 })
+  })
+
+  const roundTripThroughSettings = async (wrapper: VueWrapper): Promise<void> => {
+    await openSettings(wrapper)
+    await wrapper.findAll('button').find((button) => button.text() === 'Back to editor')!.trigger('click')
+    await settle()
+  }
+
+  // A new shared editor would join the others and put their older text over what is typed here.
+  test('keeps the text of a block made while editing together after the page settings, and shares it no more', async () => {
+    api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', path: 'docs/source', blocks: [] })
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, OFFERING)
+    await roundTripThroughSettings(mounted.wrapper)
+
+    expect(sharedEditor(mounted.wrapper).exists()).toBe(false)
+    // The editor in its place is the one that is not given a room.
+    expect(mounted.wrapper.get<HTMLTextAreaElement>('textarea[aria-label="Editor content"]').element.value).toBe(OFFERING)
+    expect(mounted.wrapper.text()).toContain('is not edited together')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+    expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: OFFERING, expectedUpdatedAt: 10 })
+  })
+
+  test('goes on editing together after the page settings where no block was made', async () => {
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, '# Shared text')
+    await roundTripThroughSettings(mounted.wrapper)
+    expect(sharedEditor(mounted.wrapper).exists()).toBe(true)
+  })
+
   test('shows the review date as the local day it was saved for', async () => {
     api.getPage.mockResolvedValue(page({ reviewAt: new Date('2026-12-30T00:00:00').getTime() }))
     const mounted = await mountEdit()
@@ -294,6 +412,65 @@ describe('PageEdit', () => {
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The links in 1 other page follow.'))
     expect(api.updatePage).not.toHaveBeenCalled()
     expect((pathInput(mounted.wrapper).element as HTMLInputElement).value).toBe('docs/source')
+  })
+
+  const offering = (): void => {
+    api.getPage.mockResolvedValue(page({ content: OFFERING }))
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', path: 'docs/source', blocks: [{ id: 'abcd1234', markdown: 'Call 4120', shownOn: [{ path: 'docs/a', title: 'A' }] }] })
+    api.syncedBlocks.impact.mockResolvedValue({ pages: 3, named: [{ path: 'docs/a', title: 'A' }] })
+  }
+
+  test('asks before a save that takes away a block that other pages show', async () => {
+    offering()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    mounted.wrapper.findComponent({ name: 'EditorStub' }).vm.$emit('update:modelValue', 'Gone\n')
+    await settle()
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(api.syncedBlocks.impact).toHaveBeenCalledWith(['docs/source'], { blocks: ['abcd1234'] })
+    expect(confirm.mock.calls[0]![0]).toContain('3 pages')
+    expect(confirm.mock.calls[0]![0]).toContain('Shown on: A and 2 more')
+    expect(asked.titles.at(-1)).toBe('Remove and save')
+    expect(api.updatePage).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['takes a block away', 'Gone\n', 'Saved. A synced block is no longer shown on 3 pages.'],
+    ['rewrites a block', OFFERING.replace('4120', '4130'), 'Saved, and updated on 3 pages that show its synced blocks.'],
+  ])('says after a save that %s what became of the other pages', async (_, content, said) => {
+    offering()
+    api.updatePage.mockResolvedValue(page({ content }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const toasts = useToast()
+    for (const { id } of toasts.messages.value) toasts.dismiss(id)
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    mounted.wrapper.findComponent({ name: 'EditorStub' }).vm.$emit('update:modelValue', content)
+    await settle()
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(toasts.messages.value.map(({ message }) => message)).toEqual([said])
+  })
+
+  test('says in the question about a move that other pages lose the blocks', async () => {
+    offering()
+    api.previewMove.mockResolvedValue(movePreview('docs/source', 'docs/moved', {
+      access: { gainReading: 0, loseReading: 1, gainEditing: 0, loseEditing: 0, publicBefore: false, publicAfter: false },
+    }))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await openSettings(mounted.wrapper)
+    await pathInput(mounted.wrapper).setValue('docs/moved')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(confirm.mock.calls[0]![0]).toContain('3 other pages')
+    expect(api.movePage).not.toHaveBeenCalled()
   })
 
   test('saves nothing when the new path is taken', async () => {

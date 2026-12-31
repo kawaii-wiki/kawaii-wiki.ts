@@ -24,6 +24,8 @@ interface Part {
 /** What the page says at this part, in the order of the page. */
 const wordsOf = (element: HTMLElement, text: BlockText, source: readonly ContentBlock[] | null, features: MarkdownFeatureSettings): string[] => {
   if (source) return source.map((block) => block.text)
+  // What a reference shows is the text of another page, which has its own comments.
+  if (element.dataset.mdBlock === 'synced') return []
   if (element.dataset.mdBlock === 'callout' || element.dataset.mdBlock === 'embed') {
     const holder = document.createElement('div')
     holder.append(element.cloneNode(true))

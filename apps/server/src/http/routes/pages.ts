@@ -10,6 +10,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import type { PageSummary } from '../../services/pages.ts'
+import type { SharedPage } from '../../services/shares.ts'
 import { isUserActive } from '../../services/users.ts'
 import { audit, type StructuredLogger } from '../../observability/logging.ts'
 import { HttpError, unwrap } from '../errors.ts'
@@ -64,6 +65,12 @@ const markRestricted = async <T extends { readonly path: string }>(services: Ser
 const hiddenPaths = async (services: Services, principal: Principal | null): Promise<Set<string>> => {
   const policy = principal?.policy ?? await services.authz.policy()
   return new Set((await services.pages.list()).map(({ path }) => path).filter((path) => isHidden(principal, path, policy)))
+}
+
+/** A link shows a synced block only when it opens the page that the block comes from. */
+const readThroughLink = async (services: Services, shared: SharedPage): Promise<SharedPage> => {
+  const open = new Set([shared.root.id, ...shared.pages.map(({ id }) => id)])
+  return { ...shared, page: { ...shared.page, renderedHtml: await services.syncedBlocks.inlineOpen(open, shared.page.renderedHtml) } }
 }
 
 const restrictionBody = {
@@ -368,6 +375,8 @@ export const createPageRoutes = ({
         share: unwrap(await services.shares.activeForPath(query.path, principal)),
         openedBy: unwrap(await services.shares.openedBy(query.path, principal)),
         blockedBy: unwrap(await services.shares.blockedBy(query.path, principal)),
+        // Blocks of other pages, which a link does not show unless it opens their source too.
+        borrows: await services.syncedBlocks.borrows(principal, query.path, unwrap(await services.shares.opensBelow(query.path, principal))),
       }),
       { query: t.Object({ path: t.String() }) },
     )
@@ -435,7 +444,7 @@ export const createPageRoutes = ({
         enforceShareLimit('read', request, server, null)
         // What a link opens can change at any time.
         set.headers['cache-control'] = 'private, no-store'
-        return unwrap(await services.shares.resolve(params.token))
+        return await readThroughLink(services, unwrap(await services.shares.resolve(params.token)))
       },
       { params: t.Object({ token: t.String({ minLength: 16 }) }) },
     )
@@ -444,7 +453,7 @@ export const createPageRoutes = ({
       async ({ params, services, request, server, set }) => {
         enforceShareLimit('read', request, server, null)
         set.headers['cache-control'] = 'private, no-store'
-        return unwrap(await services.shares.resolve(params.token, params.id))
+        return await readThroughLink(services, unwrap(await services.shares.resolve(params.token, params.id)))
       },
       { params: t.Object({ token: t.String({ minLength: 16 }), id: t.String() }) },
     )

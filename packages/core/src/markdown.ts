@@ -40,9 +40,10 @@ import { parseMarkdownFrontmatter } from './frontmatter.ts'
 import { renderEventCard, type MarkdownDateTimeOptions } from './calendar.ts'
 import { extractMentionedUserIdsWith } from './mentions.ts'
 import { extractPageLinksWith, installWikiLinkRule, type PageLink } from './links.ts'
-import { explicitFenceId, renderBuiltInBlock } from './blocks.ts'
+import { explicitFenceId, fenceBodies, renderBuiltInBlock } from './blocks.ts'
 import { BLOCK_ID_ATTRIBUTE, blockIdFrom, SOURCE_LINE_ATTRIBUTE } from './anchors/blocks.ts'
 import { installRichSyntax } from './rich/index.ts'
+import { readSyncedContent, remapSyncedPages, splitAtSyncedPlaces, writeOutSyncedReferences, type SyncedContent, type SyncedUse } from './rich/synced.ts'
 
 export {
   calendarEventToFence,
@@ -120,6 +121,16 @@ for (const [name, language] of Object.entries(commonHighlightLanguages)) {
   hljs.registerLanguage(name, language)
 }
 
+/**
+ * Colouring takes time that grows with the square of a line's length in several
+ * languages: one line of 96,000 characters holds it for 20 seconds. Code with a
+ * line longer than this is shown as it is.
+ */
+const LONGEST_COLOURED_LINE = 2_000
+
+const hasLongLine = (code: string): boolean =>
+  code.length > LONGEST_COLOURED_LINE && code.split('\n').some((line) => line.length > LONGEST_COLOURED_LINE)
+
 const headingLevel = (tag: string): number => Number.parseInt(tag.slice(1), 10) || 0
 
 const registeredFenceRenderers = new Map<string, FenceRenderer>()
@@ -141,7 +152,7 @@ const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): Markdo
     highlight(code, lang): string {
       if (lang && hljs.getLanguage(lang)) {
         try {
-          const out = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+          const out = hasLongLine(code) ? escapeHtml(code) : hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
           return `<pre class="hljs"><code class="language-${lang}">${out}</code></pre>`
         } catch {
           /* fall through to escaped output */
@@ -241,14 +252,42 @@ export const renderMarkdown = (content: string): RenderResult => renderMarkdownW
 /** Extract internal page links for graph/backlinks features. */
 export const extractPageLinks = (content: string): PageLink[] => extractPageLinksWith(md, content)
 
+/** The blocks that a text offers to other places, and the references to such blocks in it. */
+export const extractSyncedContent = (content: string): SyncedContent => readSyncedContent(md, content, fenceBodies)
+
+/**
+ * Whether a text offers a block to other places. What is written in one is shown
+ * on the pages that refer to it, so such a page is published by Save alone and
+ * never by the autosave of shared editing. It does not matter whether any page
+ * refers to it yet: asking that would tell about pages that the writer may not see.
+ */
+export const offersSyncedBlocks = (content: string): boolean => extractSyncedContent(content).blocks.length > 0
+
+/** The text with references to some pages naming others, as when pages are copied. */
+export const remapSyncedReferences = (content: string, newPageOf: (page: string) => string | undefined): string =>
+  remapSyncedPages(md, content, fenceBodies, newPageOf)
+
+/**
+ * The text with blocks written where they are referred to, for those that `markdownOf`
+ * answers for and that `takes` has room for.
+ */
+export const writeOutSynced = (content: string, markdownOf: (use: SyncedUse) => string | null, takes?: (characters: number) => boolean): string =>
+  writeOutSyncedReferences(md, content, fenceBodies, markdownOf, takes)
+
 export const extractMentionedUserIds = (content: string): string[] => extractMentionedUserIdsWith(md, content)
 
-/** Strip Markdown/HTML to plain text — used for search indexing & descriptions. */
-export const toPlainText = (content: string): string =>
-  renderMarkdown(content)
-    .html.replace(/<[^>]+>/g, ' ')
+/**
+ * The words of rendered HTML. Where a block of another page stands there are no words:
+ * what it says belongs to its source, and what is written there in its place is not the page's.
+ */
+const wordsOf = (html: string): string =>
+  splitAtSyncedPlaces(html).text.join(' ')
+    .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+
+/** Strip Markdown/HTML to plain text — used for search indexing & descriptions. */
+export const toPlainText = (content: string): string => wordsOf(renderMarkdown(content).html)
 
 export const createRenderer = (options: MarkdownRendererOptions = {}): MarkdownRenderer => {
   const renderer = createMarkdownIt(options)
@@ -257,11 +296,7 @@ export const createRenderer = (options: MarkdownRendererOptions = {}): MarkdownR
     markdown: renderer,
     renderMarkdown: render,
     extractPageLinks: (content: string): PageLink[] => extractPageLinksWith(renderer, content),
-    toPlainText: (content: string): string =>
-      render(content)
-        .html.replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim(),
+    toPlainText: (content: string): string => wordsOf(render(content).html),
   }
 }
 

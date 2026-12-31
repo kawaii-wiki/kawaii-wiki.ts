@@ -100,6 +100,13 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 Webhookと自動化ルールには、`space.created`、`space.updated`、`space.archived`、`space.unarchived`、`space.deleted`、`space.restored`、`space.purged` が届きます。個人スペースとそのページについては、何も届きません。
 
+## ブラウザーでのファイル
+
+セッショントークンを付けて `POST /api/auth/asset-session` を送ると `204` を返し、
+ヘッダーなしで `/assets/*` を読める Cookie を設定します。Web アプリはサインインの後に
+この Cookie を受け取ります。`DELETE /api/auth/asset-session` で削除します。詳しくは
+[ブラウザーでのファイル](PAGE_ACCESS.ja.md#ブラウザーでのファイル)を参照してください。
+
 ## ページの制限と公開リンク
 
 `/api/page/access`、`/api/page/share`、`/api/shared/{token}` の各ルートと、制限した
@@ -107,6 +114,15 @@ Webhookと自動化ルールには、`space.created`、`space.updated`、`space.
 にまとめています。`GET /api/pages` は、制限が効いているページに `restricted: true` を
 付けます。サイトとスペースのエクスポートは `restrictions` を含み、インポートで
 受け取ります。
+
+## 同期ブロック
+
+`/api/synced-blocks` のルートと応答は[同期ブロック](SYNCED_BLOCKS.ja.md#api)にまとめて
+います。`GET /api/page` とページ一覧は、ブロックへの参照を保存されたまま返します。
+`renderedHtml` にはブロックの本文ではなく、表示する場所だけが入ります。
+`GET /api/export/page?format=markdown` は `synced=references`(既定)か
+`synced=expand` を受け取り、ページがブロックを参照する場合は `x-synced-blocks`
+ヘッダーを付けます。
 
 ## シングルサインオンとプロビジョニング
 

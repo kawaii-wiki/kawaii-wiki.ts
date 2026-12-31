@@ -2,7 +2,7 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { computed, ref, watch } from 'vue'
 import { starterProperties } from '@/lib/bases'
-import { isPersonalPath } from '@kawaii-wiki/core'
+import { extractSyncedContent, isPersonalPath } from '@kawaii-wiki/core'
 import { Api, type CurrentPageShare, type Page, type PageExportFormat, type ReviewSummary, type PageInsight } from '@/lib/api'
 import WikiBreadcrumbs from '@/components/WikiBreadcrumbs.vue'
 import { useI18n } from '@/lib/i18n'
@@ -20,6 +20,7 @@ import PageAccessDialog from '@/components/PageAccessDialog.vue'
 import PageShareDialog from '@/components/PageShareDialog.vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
+import { syncedImpactLine, withImpact } from '@/lib/syncedImpact'
 
 const props = defineProps<{
   page: Page
@@ -109,11 +110,14 @@ const readingStats = computed(() => {
   }
 })
 
-async function exportPage(format: PageExportFormat): Promise<void> {
+/** A downloaded Markdown file has the text of the synced blocks, as the page does. */
+const showsSyncedBlocks = computed(() => extractSyncedContent(props.page.content).uses.length > 0)
+
+async function exportPage(format: PageExportFormat, options: { expandSynced?: boolean } = {}): Promise<void> {
   // Browsers allow a new tab during the click only, not after waiting for the address.
   const tab = format === 'print' ? window.open('', '_blank') : null
   try {
-    const url = await Api.pageExportUrl(props.page.path, format)
+    const url = await Api.pageExportUrl(props.page.path, format, options)
     ;(tab ?? window).location.assign(url)
   } catch (e) {
     tab?.close()
@@ -170,15 +174,21 @@ async function addBase(): Promise<void> {
   }
 }
 
+/** What putting this page away would take from the pages that show its blocks. */
+const goneElsewhere = async (): Promise<string> =>
+  props.page.content.includes('kw:synced') ? await syncedImpactLine([props.page.path], 'syncedImpactGone') : ''
+
 async function archivePage(): Promise<void> {
   const { title, path } = props.page
-  if (!await dialogs.confirm({ message: t('archivePageConfirm', { title, path }), confirmLabel: t('archive') })) return
+  const message = withImpact(t('archivePageConfirm', { title, path }), await goneElsewhere())
+  if (!await dialogs.confirm({ title: t('archive'), message, confirmLabel: t('archive') })) return
   await leaveAfter(Api.archivePage(path), t('pageArchived'))
 }
 
 async function trashPage(): Promise<void> {
   const { title, path } = props.page
-  if (!await dialogs.confirm({ message: t('deletePageConfirm', { title, path }), danger: true, confirmLabel: t('moveToTrash') })) return
+  const message = withImpact(t('deletePageConfirm', { title, path }), await goneElsewhere())
+  if (!await dialogs.confirm({ title: t('moveToTrash'), message, danger: true, confirmLabel: t('moveToTrash') })) return
   await leaveAfter(Api.deletePage(path), t('pageTrashed'))
 }
 
@@ -303,7 +313,7 @@ watch(() => [props.page.path, canShare.value] as const, () => {
               <RouterLink :to="'/_history/' + page.path" class="menu-item">{{ t('history') }}</RouterLink>
               <button class="menu-item" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>
               <hr class="my-1 border-[var(--c-border)]" />
-              <button class="menu-item" type="button" @click="exportPage('markdown')">{{ t('downloadMarkdown') }}</button>
+              <button class="menu-item" type="button" @click="exportPage('markdown', { expandSynced: showsSyncedBlocks })">{{ t('downloadMarkdown') }}</button>
               <button class="menu-item" type="button" @click="exportPage('html')">{{ t('downloadHtml') }}</button>
               <button class="menu-item" type="button" @click="exportPage('print')">{{ t('printPdf') }}</button>
               <template v-if="canEdit">

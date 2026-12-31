@@ -182,6 +182,13 @@ Webhooks and automation rules get `space.created`, `space.updated`,
 `space.archived`, `space.unarchived`, `space.deleted`, `space.restored`, and
 `space.purged`. They get nothing about personal spaces or the pages in them.
 
+## Files in the browser
+
+`POST /api/auth/asset-session` with a session token answers `204` and sets the
+cookie that reads `/assets/*` without the header. The web app asks for it after
+signing in. `DELETE /api/auth/asset-session` takes it away. See
+[Files in the browser](PAGE_ACCESS.md#files-in-the-browser).
+
 ## Page restrictions and public links
 
 [Page restrictions and public links](PAGE_ACCESS.md#api) lists the routes under
@@ -189,6 +196,15 @@ Webhooks and automation rules get `space.created`, `space.updated`,
 restricted page answers to people who are left out. `GET /api/pages` adds
 `restricted: true` to the pages that a restriction holds on. Site and space
 exports carry `restrictions`, and the imports take them.
+
+## Synced blocks
+
+[Synced blocks](SYNCED_BLOCKS.md#api) lists `/api/synced-blocks` and what it
+answers. `GET /api/page` and the page list return references to blocks as they
+are stored; `renderedHtml` holds a place for each, not the text of the block.
+`GET /api/export/page?format=markdown` takes `synced=references` (default) or
+`synced=expand`, and answers with the header `x-synced-blocks` when the page
+refers to blocks.
 
 ## Single sign-on and provisioning
 

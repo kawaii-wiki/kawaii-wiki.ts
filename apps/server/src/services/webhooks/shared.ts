@@ -39,7 +39,17 @@ const pinnedFetch = async (urlValue: string, init: RequestInit, address: string)
       headers: requestHeaders,
       signal: init.signal ?? undefined,
       servername: url.hostname,
-      lookup: (_hostname, _options, callback) => callback(null, address, isIP(address)),
+      // No agent: a connection kept from an earlier request would be used again for
+      // the same name, whatever address was checked this time, and no proxy of the
+      // environment comes in either.
+      agent: false,
+      // Bun asks for every address of the name (`all`), Node for one. Either way
+      // the answer is the address that was checked.
+      lookup: (_hostname, options, callback) => {
+        const family = isIP(address)
+        if (options.all) callback(null, [{ address, family }])
+        else callback(null, address, family)
+      },
     }, (res) => {
       const headers = new Headers()
       for (const [name, value] of Object.entries(res.headers)) {

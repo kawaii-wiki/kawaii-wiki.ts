@@ -12,6 +12,7 @@ import {
   type Principal,
   type PublicSettings,
   unauthorized,
+  offersSyncedBlocks,
 } from '@kawaii-wiki/core'
 import type { Env } from '../env.ts'
 import type { LdapConnector } from '../services/identity/ldap-client.ts'
@@ -45,6 +46,7 @@ import {
   type RequestIpServer,
 } from './rate-limit.ts'
 import { createBaseApp, type JwtVerifier } from './base.ts'
+import { createAssetSessions, type AssetSession } from './asset-session.ts'
 import { wasLiftedAt } from '../repositories/page-restrictions.ts'
 import { pageSnapshot } from './representations.ts'
 import { runPageWrite, sharedPageWrite, type PageChangedAction, type PageWriteEffectsInput, type SharedPageWrite } from './page-write.ts'
@@ -64,6 +66,7 @@ import { createGitRoutes } from './routes/git.ts'
 import { createMcpRoutes } from './routes/mcp.ts'
 import { createCommentRoutes } from './routes/comments.ts'
 import { createPageRoutes } from './routes/pages.ts'
+import { createSyncedBlockRoutes } from './routes/synced-blocks.ts'
 import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
 import { createNotificationRoutes } from './routes/notifications.ts'
@@ -108,6 +111,7 @@ export interface AppDeps {
 interface TokenPrincipal {
   readonly id: string
   readonly issuedAtMs: number
+  readonly expiresAt: number | null
   readonly mfaSetup: boolean
 }
 
@@ -144,7 +148,7 @@ const tokenPrincipalFromPayload = (payload: unknown): TokenPrincipal | null => {
       : typeof data.iat === 'number'
         ? data.iat * 1000
         : 0
-  return { id, issuedAtMs, mfaSetup: data.mfaSetup === true }
+  return { id, issuedAtMs, expiresAt: typeof data.exp === 'number' ? data.exp : null, mfaSetup: data.mfaSetup === true }
 }
 
 const verifyTokenPrincipal = async (jwt: JwtVerifier, token: string | null | undefined): Promise<TokenPrincipal | null> => {
@@ -325,6 +329,12 @@ export const createApp = ({
     return user ? { ...await services.authz.renewed(principal, user), sessionAt: principal.sessionAt } : null
   }
 
+  /** The person as a session that was signed in at `sessionAt` may act for them now, or null. */
+  const principalForSession = async (userId: string, sessionAt: number): Promise<SessionPrincipal | null> => {
+    const user = await userOfSession(userId, sessionAt)
+    return user ? { ...await services.authz.principalForUser(user), sessionAt } : null
+  }
+
   const principalForToken = async (jwt: JwtVerifier, token: string | null | undefined): Promise<SessionPrincipal | null> => {
     const apiKeyPrincipal = await services.apiKeys.resolve(token)
     if (apiKeyPrincipal) return apiKeyPrincipal
@@ -332,9 +342,22 @@ export const createApp = ({
     const tokenPrincipal = await verifyTokenPrincipal(jwt, token)
     if (!tokenPrincipal) return null
     if (tokenPrincipal.mfaSetup) return null
-    const user = await userOfSession(tokenPrincipal.id, tokenPrincipal.issuedAtMs)
-    if (!user) return null
-    return { ...await services.authz.principalForUser(user), sessionAt: tokenPrincipal.issuedAtMs }
+    return principalForSession(tokenPrincipal.id, tokenPrincipal.issuedAtMs)
+  }
+
+  const assetSessions = createAssetSessions(env.jwtSecret)
+
+  /** What the cookie for files is to name, from the token of a person who is signed in. API keys get none. */
+  const assetSessionForToken = async (jwt: JwtVerifier, token: string | null): Promise<AssetSession | null> => {
+    const claims = await verifyTokenPrincipal(jwt, token)
+    if (!claims || claims.mfaSetup || claims.expiresAt === null) return null
+    if (!await userOfSession(claims.id, claims.issuedAtMs)) return null
+    return { userId: claims.id, sessionAt: claims.issuedAtMs, expiresAt: claims.expiresAt }
+  }
+
+  const principalForAssetCookie = async (request: Request): Promise<SessionPrincipal | null> => {
+    const session = assetSessions.read(request)
+    return session ? principalForSession(session.userId, session.sessionAt) : null
   }
 
   const realtimeTicketRepo = database.realtimeTicketRepo
@@ -353,8 +376,7 @@ export const createApp = ({
     if (!ticket) return null
     const row = await realtimeTicketRepo.consume(ticket)
     if (!row || row.expiresAt <= Date.now()) return null
-    const user = await userOfSession(row.userId, row.createdAt)
-    return user ? { ...await services.authz.principalForUser(user), sessionAt: row.createdAt } : null
+    return principalForSession(row.userId, row.createdAt)
   }
 
   const canReadAssets = async (principal: Principal | null): Promise<boolean> =>
@@ -498,6 +520,8 @@ export const createApp = ({
     '/api/search',
     '/api/spaces',
     '/api/graph',
+    '/api/synced-blocks',
+    '/api/synced-blocks/search',
     '/api/events/index',
     '/api/assets',
     '/feed.xml',
@@ -708,6 +732,9 @@ export const createApp = ({
     persist: async (room, text, expectedUpdatedAt, author, editors) => {
       const principal = author && await renewPrincipal(author)
       const previous = await services.pages.getByPath(room)
+      // A block that other pages can show is published by Save alone. When a session comes to
+      // hold one, it ends without saving, and each editor saves what they have by hand.
+      if (offersSyncedBlocks(text) || (previous.ok && offersSyncedBlocks(previous.value.content))) return { stored: null }
       const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt, editors.map(({ id }) => id))
       if (result.ok) {
         void pageWriteEffects({
@@ -764,6 +791,7 @@ export const createApp = ({
     services,
     corsOrigin,
     principalForToken,
+    principalForAssetCookie,
     enforcePrivateAnonymousReadLimit,
     requireAdminRoute,
     logRequest,
@@ -810,6 +838,8 @@ export const createApp = ({
       enforceCredentialLimit,
       publishAutomation,
       publicOrigin: env.auth.publicOrigin,
+      assetSessions,
+      assetSessionForToken,
       oidcRedirectUri: (id) => env.auth.oidcProviders.find((provider) => provider.id === id)?.redirectUri,
     }))
     .use(createSsoRoutes({
@@ -845,6 +875,7 @@ export const createApp = ({
       enforceCommentLimit,
     }))
     .use(createBaseRoutes({ logger, pageWriteEffects, enforceBaseLimit }))
+    .use(createSyncedBlockRoutes())
     .use(createBaseFlowRoutes({
       pageWriteEffects,
       enforceFormLimit,

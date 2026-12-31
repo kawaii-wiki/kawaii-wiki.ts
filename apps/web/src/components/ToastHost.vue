@@ -8,7 +8,7 @@ const toast = useToast()
 
 <template>
   <div
-    class="pointer-events-none fixed inset-x-0 top-16 z-[70] mx-auto flex max-w-md flex-col gap-2 px-4 sm:left-auto sm:right-4 sm:mx-0 sm:w-96 sm:px-0"
+    class="pointer-events-none fixed inset-x-0 bottom-4 z-[70] mx-auto flex max-w-md flex-col gap-2 px-4 sm:left-auto sm:right-4 sm:mx-0 sm:w-96 sm:px-0"
     aria-live="polite"
     aria-relevant="additions removals"
   >

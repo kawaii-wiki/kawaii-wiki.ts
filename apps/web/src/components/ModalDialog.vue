@@ -76,7 +76,7 @@ function cleanup(): void {
 }
 
 function focusInitialControl(): void {
-  const target = focusableElements()[0] ?? panel.value
+  const target = panel.value?.querySelector<HTMLElement>('[data-autofocus]') ?? focusableElements()[0] ?? panel.value
   target?.focus()
 }
 
@@ -100,7 +100,8 @@ async function activate(): Promise<void> {
 
 function deactivate(): void {
   cleanup()
-  previousFocus?.focus()
+  // Where the page was scrolled to is where the person was. Focusing a long editor would move it to its start.
+  previousFocus?.focus({ preventScroll: true })
   previousFocus = null
 }
 

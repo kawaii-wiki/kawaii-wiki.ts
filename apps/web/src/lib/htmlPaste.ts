@@ -214,7 +214,7 @@ const blocksOf = (element: Node, reading: Reading): string[] => {
     }
     flush()
     const tag = tagOf(child)
-    if (child.hasAttribute('data-md-block') || child.hasAttribute('data-md-columns')) {
+    if (['data-md-block', 'data-md-columns', 'data-md-synced'].some((mark) => child.hasAttribute(mark))) {
       const holder = child.ownerDocument.createElement('div')
       holder.append(child.cloneNode(true))
       blocks.push(editableDomToMarkdown(holder).trimEnd())

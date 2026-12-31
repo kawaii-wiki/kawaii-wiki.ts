@@ -20,6 +20,19 @@ export const shellSecurityPolicy = (
   return `frame-src ${[...frames].join(' ')}; object-src 'none'; base-uri 'self'`
 }
 
+/**
+ * An uploaded file runs nothing and has no origin, also when it is opened by
+ * itself: it must not act with the session or the cookies of whoever opens it.
+ */
+export const FILE_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+/**
+ * A file that was sent to a signed-in reader is also framed by no other origin.
+ * Over plain HTTP, browsers send nothing that says that a neighbouring subdomain
+ * asks for the frame, and the cookie goes along.
+ */
+export const READER_FILE_SECURITY_POLICY = `${FILE_SECURITY_POLICY}; frame-ancestors 'self'`
+
 /** A saved or printed page runs nothing: it is a document with pictures and its own styles. */
 export const EXPORT_SECURITY_POLICY = "default-src 'none'; img-src * data:; style-src 'unsafe-inline'; base-uri 'none'"
 
@@ -31,6 +44,7 @@ export const EXPORT_STYLES = [
   'th{background:#f2f2f2}',
   '.kw-columns{display:flex;flex-wrap:wrap;gap:1.5rem}',
   '.kw-column{flex:var(--kw-width,1) 1 0;min-width:min(100%,14rem)}',
+  '.kw-synced{margin:1em 0;border-left:2px solid #bbb;padding-left:.9em}',
   '.kw-status{border:1px solid #777;border-radius:4px;padding:0 .35em;font-weight:600}',
   ...[
     ['gray', '#e5e7eb'], ['blue', '#dbeafe'], ['green', '#dcfce7'], ['yellow', '#fef3c7'], ['red', '#fee2e2'], ['purple', '#ede9fe'],

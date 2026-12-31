@@ -1,35 +1,18 @@
 /** A sign-in through a provider ends only in the browser that began it. */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { generateKeyPairSync, sign } from 'node:crypto'
 import { hashToken } from '../services/identity/config.ts'
 import { IDP_ENTITY_ID, IDP_SSO_URL, generateKeys } from '../services/identity/saml-test-support.ts'
 import { type Wiki, closeWikis, startWiki } from './identity-test-support.ts'
+import { ISSUER, openIdProvider } from './oidc-http-test-support.ts'
 import { samlSignIn } from './saml-http-test-support.ts'
 
 const TIMEOUT_MS = 60_000
-const ISSUER = 'https://id.example.com'
 const realFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = realFetch
   closeWikis()
 })
-
-/** An OpenID provider whose code is the nonce of the request that it answers. */
-const openIdProvider = (): void => {
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-  const part = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
-  globalThis.fetch = (async (input: string, init?: RequestInit) => {
-    if (input.endsWith('/.well-known/openid-configuration')) {
-      return Response.json({ authorization_endpoint: `${ISSUER}/auth`, token_endpoint: `${ISSUER}/token`, jwks_uri: `${ISSUER}/jwks` })
-    }
-    if (input === `${ISSUER}/jwks`) return Response.json({ keys: [publicKey.export({ format: 'jwk' })] })
-    const nonce = (init!.body as URLSearchParams).get('code')
-    const claims = { iss: ISSUER, sub: 'mallory', aud: 'wiki', exp: Date.now() / 1000 + 60, nonce, email: 'mallory@example.com' }
-    const data = `${part({ alg: 'RS256' })}.${part(claims)}`
-    return Response.json({ id_token: `${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}` })
-  }) as unknown as typeof fetch
-}
 
 const withOpenId = (redirectUri = 'http://localhost/api/auth/oidc/corp/callback'): Promise<Wiki> => startWiki({}, {
   oidcProviders: [{

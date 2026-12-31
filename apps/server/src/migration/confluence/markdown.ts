@@ -28,7 +28,7 @@ const MAX_CELLS = 50_000
 /** Fences that the wiki shows as something of its own. Code of a page does not turn into them. */
 export const RESERVED_FENCES: ReadonlySet<string> = new Set([
   'base', 'callout', 'embed', 'event', 'hero', 'infobox', 'links', 'mermaid', 'pages', 'popular', 'profile', 'recent',
-  'social', 'tabs', 'twitch', 'youtube', 'youtube-latest',
+  'social', 'synced', 'tabs', 'twitch', 'youtube', 'youtube-latest',
 ])
 
 const assertFits = (written: string | number, writing: Writing): void => {

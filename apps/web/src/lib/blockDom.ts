@@ -28,14 +28,17 @@ export const blockIdOf = (element: Element): string => element.getAttribute(BLOC
 export const blockElement = (root: ParentNode, id: string): HTMLElement | null =>
   blockElements(root).find((element) => blockIdOf(element) === id) ?? null
 
-/** A Base in the text draws its rows here. Each reader sees others of them, so they are not the text of the page. */
-const LIVE_CONTENT = 'data-wiki-base'
+/**
+ * A Base in the text draws its rows here, and a synced block the text of another page.
+ * Each reader sees others of them, so they are not the text of the page.
+ */
+const LIVE_CONTENT = ['data-wiki-base', 'data-kw-synced-page']
 
 export const readBlockText = (block: Element): BlockText => {
   let raw = ''
   const pieces: TextPiece[] = []
   const read = (parent: Element): void => {
-    if (parent.hasAttribute(LIVE_CONTENT)) return
+    if (LIVE_CONTENT.some((name) => parent.hasAttribute(name))) return
     for (const node of parent.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) {
         pieces.push({ node: node as Text, start: raw.length })

@@ -41,7 +41,13 @@ export interface DiagramRequest {
   readonly apply: (markdown: string) => void
 }
 
-export type RichRequest = StatusRequest | DateRequest | EmojiRequest | CardRequest | DiagramRequest
+/** Looking for a block of another page to show. */
+export interface SyncedRequest {
+  readonly kind: 'synced'
+  readonly apply: (markdown: string) => void
+}
+
+export type RichRequest = StatusRequest | DateRequest | EmojiRequest | CardRequest | DiagramRequest | SyncedRequest
 
 /** What the editor does with what was chosen. */
 export interface RichTargets {
