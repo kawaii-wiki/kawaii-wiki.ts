@@ -89,7 +89,9 @@ Values are not copied into the search index. They are read from the database whe
 somebody searches, with every search backend, so nothing has to be rebuilt and
 nothing can fall behind a change, a restore or a new restriction. The price is a
 read of the values for each search: on a laptop with SQLite, a search of a Base
-of 10,000 rows with 6 values each takes about 0.1 seconds.
+of 10,000 rows with 6 values each takes about 0.1 seconds for a word that no row
+has and 0.4 seconds for a word that every row has. A larger Base takes longer,
+but the server answers other requests meanwhile.
 
 ## Properties
 

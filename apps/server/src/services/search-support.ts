@@ -123,19 +123,24 @@ const titleNeedle = (query: string): string => {
   return parsed.phrases[0] ?? parsed.positive.join(' ')
 }
 
+/** `finalScore` for many rows of one search: the query is read once. */
+export const finalScorer = (query: string, now: number) => {
+  const needle = titleNeedle(query)
+  return (row: { title: string; rank: number; updatedAt: number }): number => {
+    const title = row.title.trim().toLowerCase()
+    const exactTitle = needle && title === needle ? 1 : 0
+    const prefixTitle = needle && title.startsWith(needle) ? 1 : 0
+    const ageDays = Math.max((now - row.updatedAt) / 86_400_000, 0)
+    const recencyBoost = 1 / (1 + ageDays / 30)
+    return row.rank - exactTitle * 1_000 - prefixTitle * 100 - recencyBoost * 2
+  }
+}
+
 export const finalScore = (
   row: { title: string; rank: number; updatedAt: number },
   query: string,
   now: number,
-): number => {
-  const needle = titleNeedle(query)
-  const title = row.title.trim().toLowerCase()
-  const exactTitle = needle && title === needle ? 1 : 0
-  const prefixTitle = needle && title.startsWith(needle) ? 1 : 0
-  const ageDays = Math.max((now - row.updatedAt) / 86_400_000, 0)
-  const recencyBoost = 1 / (1 + ageDays / 30)
-  return row.rank - exactTitle * 1_000 - prefixTitle * 100 - recencyBoost * 2
-}
+): number => finalScorer(query, now)(row)
 
 export const emptyResponse = (
   query: string,

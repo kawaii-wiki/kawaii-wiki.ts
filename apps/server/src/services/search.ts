@@ -7,7 +7,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { AttachmentSearch } from './attachment-search.ts'
-import type { BaseSearch } from './base-search.ts'
+import { type BaseSearch, noRows } from './base-search.ts'
 import { emptyResponse, sortHits } from './search-support.ts'
 export { buildMatchQuery, containsCjk } from './search-query.ts'
 
@@ -235,7 +235,7 @@ export const createSearchService = (indexer: SearchIndexer, attachments?: Attach
     const searchesValues = !onlyAttachments && options.values !== false && (request.scope === 'all' || request.scope === 'page')
     const rows = bases && access && searchesValues
       ? await bases.find(query, request.filters, (path) => canReadSearchPath(access, path))
-      : { hits: [], ruledOut: new Set<string>() }
+      : noRows()
     if (!onlyAttachments && files.length === 0 && rows.hits.length === 0 && rows.ruledOut.size === 0) return await searchPages(query, request, access)
 
     const end = request.offset + request.limit
@@ -244,7 +244,9 @@ export const createSearchService = (indexer: SearchIndexer, attachments?: Attach
     const pages = onlyAttachments
       ? emptyResponse(query, request)
       : await searchPages(query, { ...request, offset: 0, limit: end }, others)
-    const hits = sortHits([...pages.hits, ...rows.hits, ...files], request.sort).slice(request.offset, end)
+    const shown = sortHits([...pages.hits, ...rows.hits, ...files], request.sort).slice(request.offset, end)
+    // Only what is returned gets an excerpt.
+    const hits = await rows.addSnippets(shown)
     const total = pages.total + rows.hits.length + files.length
     return {
       ...pages,

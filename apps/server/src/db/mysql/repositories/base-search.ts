@@ -1,5 +1,5 @@
 /** MySQL implementation of the driver-neutral search in the values of Bases. */
-import { and, asc, eq, inArray, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, lte, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import type { MysqlDb } from '../client.ts'
 import { baseCells, baseProperties, baseRows, bases, pages, users } from '../schema.ts'
@@ -20,17 +20,17 @@ export const createMysqlBaseSearchRepository = (db: MysqlDb): BaseSearchReposito
     return db.select().from(baseProperties).where(inArray(baseProperties.type, [...types]))
       .orderBy(asc(baseProperties.position), asc(baseProperties.id))
   },
-  async cellsHolding(propertyIds, needles) {
-    if (!needles.length) return []
-    const found = []
-    for (const chunk of chunksOf(propertyIds)) {
-      found.push(...await db.select().from(baseCells).where(and(inArray(baseCells.propertyId, chunk), holdsAny(baseCells.value, needles))))
-    }
-    return found
+  async rowsAfter(after, limit) {
+    return db.select({ id: baseRows.pageId, baseId: baseRows.baseId }).from(baseRows)
+      .where(gt(baseRows.pageId, after)).orderBy(asc(baseRows.pageId)).limit(limit)
   },
-  async pagesTitled(needle) {
-    return db.select({ id: pages.id, path: pages.path, title: pages.title }).from(pages)
-      .where(and(eq(pages.lifecycle, 'active'), holds(pages.title, needle)))
+  async cellsBetween(after, upto, needles) {
+    return db.select().from(baseCells)
+      .where(and(gt(baseCells.rowId, after), lte(baseCells.rowId, upto), holdsAny(baseCells.value, needles)))
+  },
+  async pagesAfter(after, limit) {
+    return db.select({ id: pages.id, path: pages.path, title: pages.title, lifecycle: pages.lifecycle }).from(pages)
+      .where(gt(pages.id, after)).orderBy(asc(pages.id)).limit(limit)
   },
   async rows(rowIds) {
     const home = alias(pages, 'base_home')
@@ -50,11 +50,11 @@ export const createMysqlBaseSearchRepository = (db: MysqlDb): BaseSearchReposito
     }
     return found
   },
-  async textsHolding(pageIds, needle) {
+  async textsHolding(pageIds, needles) {
     const found = []
     for (const chunk of chunksOf(pageIds)) {
       found.push(...await db.select({ id: pages.id, content: pages.content }).from(pages)
-        .where(and(inArray(pages.id, chunk), holds(pages.content, needle))))
+        .where(and(inArray(pages.id, chunk), holdsAny(pages.content, needles))))
     }
     return found
   },
