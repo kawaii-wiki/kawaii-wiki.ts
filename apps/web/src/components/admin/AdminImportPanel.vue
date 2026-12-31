@@ -22,6 +22,8 @@ const loading = ref(false)
 const withPersonalSpaces = ref(false)
 const error = ref<string | null>(null)
 const resultMessage = ref('')
+/** The chosen files held no Markdown, as an archive from Notion does: its pages are in archives inside it. */
+const nothingFound = ref(false)
 const installingDocs = ref(false)
 
 async function exportSite(): Promise<void> {
@@ -70,9 +72,13 @@ async function importBulk(files: FileList | null): Promise<void> {
   if (!files?.length) return
   importing.value = true
   error.value = null
+  resultMessage.value = ''
+  nothingFound.value = false
   try {
     const result = await Api.importBulk([...files])
     const { failed, ...counts } = importCounts(result.results)
+    nothingFound.value = counts.total === 0
+    if (nothingFound.value) return
     resultMessage.value = failed ? t('importedFilesPartly', { ...counts, failed }) : t('importedFiles', counts)
     await pagesStore.refresh()
   } catch (e) {
@@ -158,7 +164,13 @@ async function installOfficialDocs(): Promise<void> {
       <section class="admin-full-row card p-4">
         <h3 class="font-semibold">{{ t('bulkMarkdownImport') }}</h3>
         <p class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('bulkMarkdownImportHint') }}</p>
+        <p class="mt-1 text-sm text-[var(--c-text-muted)]">
+          {{ t('bulkImportElsewhere') }} <a class="quiet-link" href="#migrations">{{ t('adminMigrations') }}</a>
+        </p>
         <FileInput class="mt-3" accept="text/markdown,.md,application/zip,.zip" multiple :disabled="importing" @change="importBulk($event)" />
+        <p v-if="nothingFound" class="mt-2 text-sm text-red-700 dark:text-red-400" role="alert">
+          {{ t('bulkImportNothing') }} <a class="quiet-link" href="#migrations">{{ t('adminMigrations') }}</a>
+        </p>
       </section>
     </div>
   </section>

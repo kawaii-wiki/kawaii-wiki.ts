@@ -24,24 +24,30 @@ job.
 ## Who may read the imported pages
 
 Neither the API nor an export says who may see a page. So every page and file
-counts as **restricted**, and is held back until an administrator includes it,
-or goes to the job's [space for restricted content](MIGRATION.md#spaces).
+counts as **restricted**, and the import job asks **Who may read the imported
+pages**:
 
-When everyone who can read the folder that you import into may see everything in
-the import, tick **Everyone who can read where the pages go may see every page**.
-This also copies what Notion shows on one page but keeps elsewhere:
+- **Put them in a space that only administrators are in**: the job's
+  [space for restricted content](MIGRATION.md#spaces).
+- **Everyone who can read where the pages go**: only when those people may see
+  everything in the import.
+
+A job made over the HTTP API with neither holds every page back until an
+administrator includes it.
+
+Choosing everyone also copies what Notion shows on one page but keeps elsewhere:
 
 - the content of a synced block whose original is on another page (API),
 - the values of formulas and rollups (API and HTML export),
 - the values in a view of a database that a page of an HTML export shows.
 
-Without it, the API writes a link for a synced block whose original is on
+Otherwise the API writes a link for a synced block whose original is on
 another page, and such a view lists its rows by title only. The values of a row
 of a [database](#databases) are its own: they come only when its page comes.
 
 An export does not mark synced blocks. What it writes on a page is imported as
-the text of that page, also when the original stands on another one, with or
-without the tick.
+the text of that page, also when the original stands on another one, whoever
+may read it.
 
 A page that you include one by one still shows the titles of the pages that it
 links to. A Markdown export does not say which values Notion computed, so the
@@ -166,8 +172,8 @@ are imported; the report lists the others by their Notion IDs.
 | Button, and kinds that are not known | Left out, and reported |
 
 A formula or rollup that cannot be made here becomes a column of text with what
-Notion showed, when you ticked that everyone may see every page. Without the
-tick it is left out. Either way the report says so: it is not restored.
+Notion showed, when you chose that everyone may read the pages. Otherwise it
+is left out. Either way the report says so: it is not restored.
 
 What this wiki has no counterpart for is kept with the import as Notion
 describes it, and the JSON report of the job shows it under `opaque`.
@@ -193,9 +199,9 @@ are not imported. Make them again in the [Base](BASES.md#automations).
 An export holds the name of each property and what each row shows, not the kind
 of the property or the views. Columns in which every value is a number, a
 checkbox, a day, an address or a link to rows of one database become those
-kinds. When you ticked that everyone may see every page, a column in which up to
+kinds. When you chose that everyone may read the pages, a column in which up to
 20 short values repeat becomes a selection of them; a selection shows its
-options to all who read the database, so without the tick it stays text. An
+options to all who read the database, so otherwise it stays text. An
 option comes with a row that has it, so a row that you leave out names none. All
 other columns are long text. Change a kind in the Base when it was taken wrong.
 

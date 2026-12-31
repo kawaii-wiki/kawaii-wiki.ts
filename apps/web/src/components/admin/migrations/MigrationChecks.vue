@@ -1,163 +1,179 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
-import { Api, type MigrationCheck, type MigrationChecks, type MigrationExpectation } from '@/lib/api'
-import { formatBytes } from '@/lib/assets'
-import { downloadBlob } from '@/lib/download'
-import { friendlyError } from '@/lib/friendlyErrors'
-import { activeLocale, useI18n } from '@/lib/i18n'
+/** What has to be looked at before a cut-over, each with what can be done about it here. */
+import { computed, ref } from 'vue'
+import type { MigrationCheck, MigrationChecks } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
 import { migrationFindingText } from '@/lib/migrations'
+import { exampleRemarks, severityLabel } from '@/lib/migrationOutcome'
+import MigrationGroups from './MigrationGroups.vue'
+import MigrationIdentities from './MigrationIdentities.vue'
 
 const props = defineProps<{
-  jobId: string
-  /** Changes whenever the items may have changed, and what was checked is out of date. */
-  version: string
-  /** The job has begun to write, so there are files in the wiki to read back. */
+  checks: MigrationChecks | null
+  running: boolean
+  error: string | null
+  /** The job has begun to write, so the numbers are what is in the wiki. */
   written: boolean
-  /** The source is read through a connection, so it shows what one account can see. */
-  connected: boolean
-  /** How often a conflict has been decided since the job was opened. */
-  decisions: number
+  /** Another attempt could write what is missing. */
+  canResume: boolean
+  /** Drafts are being published. */
+  busy: boolean
+  /** The files are too many to read them all back without being asked. */
+  canCompareFiles: boolean
+  /** Where restricted content went, which only administrators read. */
+  restrictedSpace?: string
+  /** How far publishing has come, while it runs. */
+  publishing?: { readonly done: number; readonly total: number } | null
+  /** Somebody stopped the job before it had written everything. */
+  stopped?: boolean
+  /** Restrictions of the source are carried over, to the people and groups that are connected here. */
+  mapping?: boolean
+  /** Applying would write nothing. */
+  nothing?: boolean
+  /** Nothing is published while a conflict waits to be decided. */
+  holdsConflicts?: boolean
 }>()
-const { formatDateTime, t } = useI18n()
+const emit = defineEmits<{
+  publish: []
+  stop: []
+  resume: []
+  decide: []
+  renew: [mode: 'again' | 'newer']
+  compare: [itemId: string, title: string]
+  run: [compareFiles: boolean]
+}>()
+const { formatLocalDateTime, t } = useI18n()
 
 const SHORT = 3
-const severities = { blocker: 'migrationChecksStops', warning: 'migrationWarning', info: 'migrationNote' } as const
-const kinds = {
-  pages: 'pages', files: 'migrationFiles', bytes: 'migrationChecksSize', databases: 'migrationDatabases', comments: 'comments',
-  versions: 'migrationChecksVersions',
-  restrictions: 'migrationChecksRestrictions', people: 'migrationChecksPeople', groups: 'migrationChecksGroups',
-} as const
-const statuses = {
-  matched: 'migrationChecksMatched', short: 'migrationChecksShort', unknown: 'migrationChecksUnknown', 'not-imported': 'migrationChecksNotImported',
-} as const
+// A file that is missing may be missing in the source, which no further attempt writes.
+const RETRIED: readonly string[] = ['page-failed', 'database-failed']
 
-const checks = shallowRef<MigrationChecks | null>(null)
-const compareFiles = ref(false)
-/** A decision made after the checks ran: what they say may no longer hold. */
-const isStale = ref(false)
-const running = ref(false)
-const error = ref<string | null>(null)
-let generation = 0
+/** What stops the release and what to look at are to be worked through; notes are only there to read. */
+// Where restrictions are carried over, whom nobody connects cannot read, so connecting them is work and no side note.
+const isTask = ({ code, severity }: MigrationCheck): boolean =>
+  severity !== 'info' || (Boolean(props.mapping) && (code === 'people-unconnected' || code === 'groups-unconnected'))
+const tasks = computed(() => props.checks?.findings.filter(isTask) ?? [])
+const notes = computed(() => props.checks?.findings.filter((finding) => !isTask(finding)) ?? [])
+const isHeld = computed(() => Boolean(props.holdsConflicts) && (props.checks?.findings.some(({ code }) => code === 'needs-review') ?? false))
+const lists = computed(() => [{ key: 'tasks', findings: tasks.value }, { key: 'notes', findings: notes.value }])
 
-watch(() => props.decisions, () => {
-  if (checks.value) isStale.value = true
-})
-
-watch(() => [props.jobId, props.version], () => {
-  generation += 1
-  checks.value = null
-  error.value = null
-  running.value = false
-})
-
-async function run(): Promise<void> {
-  const current = ++generation
-  running.value = true
-  error.value = null
-  checks.value = null
-  isStale.value = false
-  try {
-    const found = await Api.adminMigrationChecks(props.jobId, props.written && compareFiles.value)
-    if (current === generation) checks.value = found
-  } catch (e) {
-    if (current === generation) error.value = friendlyError(e)
-  } finally {
-    if (current === generation) running.value = false
-  }
+/** The people and groups to connect are only read once somebody opens them. */
+const opened = ref(new Set<string>())
+const toggle = (code: string, event: Event): void => {
+  if ((event.target as HTMLDetailsElement).open) opened.value = new Set([...opened.value, code])
 }
-
-async function download(): Promise<void> {
-  error.value = null
-  try {
-    downloadBlob(await Api.adminMigrationReport(props.jobId, 'csv', activeLocale(), 'checks'), `import-${props.jobId}-checks.csv`)
-  } catch (e) {
-    error.value = friendlyError(e)
-  }
-}
-
-/** Sizes that differ by less than the rounding shows are written out, so that the difference can be seen. */
-const amount = ({ of, expected, read, present }: MigrationExpectation, value: number | null): string => {
-  if (value === null) return '—'
-  if (of !== 'bytes') return String(value)
-  const sizes = [expected, read, present].filter((size) => size !== null)
-  const isRounded = new Set(sizes).size > 1 && new Set(sizes.map(formatBytes)).size === 1
-  return isRounded ? `${value} B` : formatBytes(value)
-}
-/** People and groups are not missing: nobody has said yet who they are here. */
-const stateOf = ({ of, status }: MigrationExpectation): string =>
-  t(status === 'short' && (of === 'people' || of === 'groups') ? 'migrationChecksUnconnected' : statuses[status])
-const verdictOf = ({ verdict, findings }: MigrationChecks): string => {
-  if (verdict === 'clear') return t('migrationChecksClear')
-  const severity = verdict === 'blocked' ? 'blocker' : 'warning'
-  const count = findings.filter((finding) => finding.severity === severity).length
-  return t(verdict === 'blocked' ? 'migrationChecksBlocked' : 'migrationChecksWarnings', { count })
-}
+const keyOf = ({ code, message }: MigrationCheck): string => `${code} ${message}`
+/** What can be looked at side by side: what applying replaces, and after writing what was left as it was. */
+const isCompared = ({ code }: MigrationCheck): boolean => code === 'overwrites-changed'
+  || (props.written && (code === 'conflict' || code === 'needs-review' || code === 'kept-by-decision'))
+/** Files and things of the source have no page to name, so their titles stand for them. */
+const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => path ?? title
 </script>
 
 <template>
   <section class="grid grid-cols-1 gap-3" aria-labelledby="migration-checks-heading">
     <h3 id="migration-checks-heading" class="font-semibold">{{ t('migrationChecks') }}</h3>
-    <p class="max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationChecksHint') }}</p>
-    <label v-if="written" class="flex items-start gap-2 text-sm">
-      <input v-model="compareFiles" class="mt-1" type="checkbox" />
-      <span>{{ t('migrationChecksCompareFiles') }}</span>
-    </label>
-    <div class="flex flex-wrap gap-2">
-      <button class="btn-ghost" type="button" :disabled="running" @click="run">{{ running ? t('migrationChecksRunning') : t('migrationChecksRun') }}</button>
-      <button v-if="checks" class="btn-ghost" type="button" @click="download">{{ t('migrationChecksCsv') }}</button>
-    </div>
+    <p v-if="running" class="text-sm text-[var(--c-text-muted)]" role="status">{{ t('migrationChecksRunning') }}</p>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
-    <div role="status">
-      <p v-if="checks" class="font-semibold" :class="checks.verdict === 'blocked' ? 'text-red-700 dark:text-red-400' : ''">{{ verdictOf(checks) }}</p>
-      <p v-if="checks && isStale" class="font-semibold">{{ t('migrationChecksStale') }}</p>
-    </div>
     <template v-if="checks">
-      <p class="max-w-3xl text-sm text-[var(--c-text-muted)]">
-        {{ t('migrationChecksAt', { time: formatDateTime(checks.generatedAt) }) }}
-        {{ t(connected ? 'migrationChecksVisible' : 'migrationChecksFromExport') }}
+      <!-- Who can read what came is part of the decision to switch over. -->
+      <p v-if="written && restrictedSpace" class="max-w-3xl text-sm">
+        {{ t('migrationRestrictedReaders', { name: restrictedSpace }) }}
+        <RouterLink class="quiet-link" :to="`/_spaces/${restrictedSpace}`" target="_blank">{{ t('migrationOpenSpace') }}</RouterLink>
       </p>
-      <!-- Five short columns, which wrap rather than scroll on a narrow screen. -->
-      <table class="compact-table max-w-3xl text-sm" :aria-label="t('migrationChecksCounts')">
-        <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
-          <tr>
-            <th class="py-1.5 align-bottom font-medium" scope="col">{{ t('migrationChecksWhat') }}</th>
-            <th class="whitespace-nowrap py-1.5 pl-2 text-right align-bottom font-medium" scope="col">{{ t('migrationChecksExpected') }}</th>
-            <th class="whitespace-nowrap py-1.5 pl-2 text-right align-bottom font-medium" scope="col">{{ t('migrationChecksRead') }}</th>
-            <th class="whitespace-nowrap py-1.5 pl-2 text-right align-bottom font-medium" scope="col">{{ t(checks.stage === 'plan' ? 'migrationChecksPlanned' : 'migrationChecksPresent') }}</th>
-            <th class="whitespace-nowrap py-1.5 pl-3 align-bottom font-medium" scope="col">{{ t('migrationChecksState') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in checks.expectations" :key="row.of" class="border-b border-[var(--c-border)] align-top last:border-0">
-            <th class="py-1.5 text-left font-normal" scope="row">{{ t(kinds[row.of]) }}</th>
-            <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.expected) }}</td>
-            <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.read) }}</td>
-            <td class="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{{ amount(row, row.present) }}</td>
-            <td class="break-keep py-1.5 pl-3 [overflow-wrap:normal]" :class="row.status === 'short' ? 'font-semibold' : ''">{{ stateOf(row) }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <ul v-if="checks.findings.length" class="grid max-w-3xl gap-2 text-sm" :aria-label="t('migrationChecksFindings')">
-        <li v-for="finding in checks.findings" :key="`${finding.code} ${finding.message}`">
-          <p>
-            <strong class="font-semibold">{{ t(severities[finding.severity]) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding) }} ({{ finding.count }})
-          </p>
-          <div v-if="finding.examples.length" class="break-all pl-4 text-[var(--c-text-muted)]">
-            <p v-for="(example, index) in finding.examples.slice(0, SHORT)" :key="index">
-              <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ example.path }}</RouterLink>
-              <template v-else>{{ example.path ?? example.title }}</template>
-            </p>
-            <details v-if="finding.examples.length > SHORT">
-              <summary class="cursor-pointer">{{ t('migrationChecksMore', { count: finding.examples.length - SHORT }) }}</summary>
-              <p v-for="(example, index) in finding.examples.slice(SHORT)" :key="index">
-                <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ example.path }}</RouterLink>
-                <template v-else>{{ example.path ?? example.title }}</template>
+      <p v-if="!tasks.length" class="text-sm">{{ t('migrationChecksNothing') }}</p>
+      <template v-for="{ key, findings } in lists" :key="key">
+        <component :is="key === 'notes' ? 'details' : 'div'" v-if="findings.length" class="max-w-3xl text-sm">
+          <summary v-if="key === 'notes'" class="cursor-pointer text-[var(--c-text-muted)]">{{ t('migrationChecksNotes', { count: findings.length }) }}</summary>
+          <ul class="grid divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]" :aria-label="t(key === 'notes' ? 'migrationNote' : 'migrationChecksFindings')">
+            <li v-for="finding in findings" :key="keyOf(finding)" class="grid gap-1.5 py-3">
+              <p>
+                <strong class="font-semibold" :class="finding.severity === 'blocker' ? 'text-red-700 dark:text-red-400' : ''">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding, checks.stage) }} ({{ finding.count }})
               </p>
-            </details>
-            <p v-if="finding.count > finding.examples.length">{{ t('migrationChecksRest', { count: finding.count - finding.examples.length }) }}</p>
-          </div>
-        </li>
-      </ul>
+              <ul v-if="finding.examples.length" class="grid gap-1 break-all text-[var(--c-text-muted)]">
+                <li v-for="(example, index) in finding.examples.slice(0, SHORT)" :key="index">
+                  <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ nameOf(example) }}</RouterLink>
+                  <span v-else>{{ nameOf(example) }}</span>
+                  <button
+                    v-if="isCompared(finding) && example.itemId" class="quiet-link ml-2" type="button"
+                    :aria-label="t('migrationCompareItem', { name: example.title })" @click="emit('compare', example.itemId, example.title)"
+                  >{{ t('migrationCompare') }}</button>
+                  <p v-for="(remark, at) in exampleRemarks(example)" :key="at" class="pl-4">{{ remark }}</p>
+                </li>
+              </ul>
+              <details v-if="finding.examples.length > SHORT" class="break-all text-[var(--c-text-muted)]">
+                <summary class="cursor-pointer">{{ t('migrationChecksMore', { count: finding.examples.length - SHORT }) }}</summary>
+                <ul class="grid gap-1">
+                  <li v-for="(example, index) in finding.examples.slice(SHORT)" :key="index">
+                    <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ nameOf(example) }}</RouterLink>
+                    <span v-else>{{ nameOf(example) }}</span>
+                    <button
+                      v-if="isCompared(finding) && example.itemId" class="quiet-link ml-2" type="button"
+                      :aria-label="t('migrationCompareItem', { name: example.title })" @click="emit('compare', example.itemId, example.title)"
+                    >{{ t('migrationCompare') }}</button>
+                    <p v-for="(remark, at) in exampleRemarks(example)" :key="at" class="pl-4">{{ remark }}</p>
+                  </li>
+                </ul>
+                <p v-if="finding.count > finding.examples.length">{{ t('migrationChecksRest', { count: finding.count - finding.examples.length }) }}</p>
+              </details>
+
+              <p v-if="finding.code === 'file-missing'" class="text-[var(--c-text-muted)]">{{ t('migrationFileMissingHint') }}</p>
+
+              <template v-if="finding.code === 'drafts'">
+                <p v-if="!written" v-show="!nothing" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsLater') }}</p>
+                <p v-else-if="publishing" class="flex flex-wrap items-center gap-3">
+                  <span role="status">{{ t('migrationPublishing', publishing) }}</span>
+                  <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('stop')">{{ t('migrationPublishStop') }}</button>
+                </p>
+                <p v-else-if="isHeld">{{ t('migrationPublishHeld') }}</p>
+                <template v-else-if="!stopped">
+                  <p v-if="checks.publishable || checks.changedDrafts.count" class="flex flex-wrap items-center gap-2">
+                    <button
+                      :class="checks.publishable ? 'btn-primary' : 'btn-ghost border border-[var(--c-border)]'" type="button"
+                      :disabled="busy || running" @click="emit('publish')"
+                    >{{ checks.publishable ? t('migrationPublish', { count: checks.publishable }) : t('migrationPublishOnlyChanged') }}</button>
+                  </p>
+                  <p v-if="checks.changedDrafts.count" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsChanged', { count: checks.changedDrafts.count }) }}</p>
+                  <p v-if="finding.count > checks.publishable + checks.changedDrafts.count" class="text-[var(--c-text-muted)]">
+                    {{ t('migrationDraftsKept', { count: finding.count - checks.publishable - checks.changedDrafts.count }) }}
+                  </p>
+                </template>
+              </template>
+              <p v-else-if="finding.code === 'restricted-left-out'">
+                <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', written ? 'newer' : 'again')">{{ t('migrationChooseRestricted') }}</button>
+              </p>
+              <p v-else-if="finding.code === 'space-readers-wider'">
+                <RouterLink class="quiet-link" to="/_spaces" target="_blank">{{ t('createSpace') }}</RouterLink>
+              </p>
+              <p v-else-if="finding.code === 'conflict' && !written">
+                <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('decide')">{{ t('migrationDecideConflicts') }}</button>
+              </p>
+              <p v-else-if="finding.code === 'needs-review'">
+                <button v-if="!written" class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('decide')">{{ t('migrationDecideConflicts') }}</button>
+                <button v-else class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', 'newer')">{{ t('migrationRenew') }}</button>
+              </p>
+              <p v-else-if="canResume && RETRIED.includes(finding.code)">
+                <button class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="busy" @click="emit('resume')">{{ t('migrationResume') }}</button>
+              </p>
+              <details v-else-if="finding.code === 'people-unconnected'" @toggle="toggle(finding.code, $event)">
+                <summary class="quiet-link cursor-pointer">{{ t('migrationConnectPeople') }}</summary>
+                <MigrationIdentities v-if="opened.has(finding.code)" />
+              </details>
+              <details v-else-if="finding.code === 'groups-unconnected'" @toggle="toggle(finding.code, $event)">
+                <summary class="quiet-link cursor-pointer">{{ t('migrationConnectGroups') }}</summary>
+                <MigrationGroups v-if="opened.has(finding.code)" />
+              </details>
+            </li>
+          </ul>
+        </component>
+      </template>
     </template>
+    <div class="flex flex-wrap gap-2">
+      <!-- Before anything is written, updating the preview checks again as well. -->
+      <button v-if="written || error" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', false)">{{ t('migrationChecksRun') }}</button>
+      <!-- Running it again can change nothing to see, so the time shows that it ran. -->
+      <p v-if="written && checks && !running" class="self-center text-sm text-[var(--c-text-muted)]">{{ t('migrationChecksAt', { time: formatLocalDateTime(checks.generatedAt) }) }}</p>
+      <button v-if="canCompareFiles" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', true)">{{ t('migrationChecksCompareFiles') }}</button>
+    </div>
   </section>
 </template>

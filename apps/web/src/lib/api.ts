@@ -44,6 +44,9 @@ import type {
   WaitingReview,
   MigrationAdapterView,
   MigrationChecks,
+  MigrationComparison,
+  MigrationPublished,
+  RollBackForecast,
   MigrationGroupList,
   MigrationIdentityList,
   MigrationImportedView,
@@ -108,9 +111,12 @@ export type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  CheckSeverity,
   MigrationCheck,
   MigrationChecks,
+  MigrationComparison,
   MigrationExpectation,
+  RollBackForecast,
   MigrationCapability,
   MigrationField,
   MigrationGroupList,
@@ -1888,7 +1894,7 @@ export const Api = {
   adminMapMigrationGroup: (id: string, groupKey: string | null) =>
     call<{ id: string; groupKey: string | null }>(client().api.admin['migration-groups']({ id }).put({ groupKey })),
   adminMigrationSources: () =>
-    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
+    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[]; guestsRead: boolean }>(client().api.admin['migration-sources'].get()),
   adminMigrations: (query: { limit?: number; offset?: number } = {}) =>
     call<{ total: number; jobs: MigrationJobView[] }>(client().api.admin.migrations.get({ query })),
   adminMigration: (id: string) =>
@@ -1911,9 +1917,16 @@ export const Api = {
     call<{ items: MigrationItemView[] }>(client().api.admin.migrations({ id }).items.get({ query })).then((d) => d.items),
   adminDecideMigrationItem: (id: string, itemId: string, body: { included?: boolean; path?: string; resolution?: 'source' | 'target' | null }) =>
     call<{ item: MigrationItemView }>(client().api.admin.migrations({ id }).items({ itemId }).patch(body)).then((d) => d.item),
+  adminMigrationRollBackForecast: (id: string) =>
+    call<{ forecast: RollBackForecast }>(client().api.admin.migrations({ id })['roll-back'].get()).then((d) => d.forecast),
+  /** `changedUntil`: also the drafts changed here, as they were when the checks that name them were made. */
+  adminPublishMigration: (id: string, after: number, changedUntil?: number) =>
+    call<MigrationPublished>(client().api.admin.migrations({ id }).publish.post({ after, ...(changedUntil === undefined ? {} : { changedUntil }) })),
+  adminCompareMigrationItem: (id: string, itemId: string) =>
+    call<MigrationComparison>(client().api.admin.migrations({ id }).items({ itemId }).compare.get()),
   adminMigrationLog: (id: string, query: { after?: number; limit?: number } = {}) =>
     call<{ entries: MigrationLogView[] }>(client().api.admin.migrations({ id }).log.get({ query })).then((d) => d.entries),
-  adminMigrationReport: async (id: string, format: 'html' | 'csv' | 'json' | 'log', lang: Locale, section?: 'checks'): Promise<Blob> =>
+  adminMigrationReport: async (id: string, format: 'csv' | 'json' | 'log', lang: Locale, section?: 'checks'): Promise<Blob> =>
     await (await send(`/api/admin/migrations/${id}/${format === 'log' ? 'log?format=text' : `report?format=${format}&lang=${lang}${section ? `&section=${section}` : ''}`}`)).blob(),
   /** With `files`, the server reads every imported file back, which takes as long as there is to read. */
   adminMigrationChecks: async (id: string, files = false): Promise<MigrationChecks> =>
