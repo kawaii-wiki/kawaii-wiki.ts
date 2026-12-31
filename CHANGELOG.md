@@ -5,6 +5,18 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Whoever runs the wiki can see what is slow or failing. With
+  `KAWAII_WIKI_METRICS_TOKEN`, `GET /api/metrics` gives request counts and
+  durations by route, and counts of warnings and errors by kind, in the
+  Prometheus format. With `KAWAII_WIKI_TRACING_ENDPOINT`, each request and its
+  database calls are sent as OTLP traces. Both are off by default, neither names a
+  page, a path or a person, and no package was added. See
+  `docs/CONFIGURATION.md`.
+- A webhook that was not delivered, mail that was not sent and a search index that
+  could not be updated are now written to the log.
+
 ## [1.21.0] - 2026-12-31
 
 ### Added

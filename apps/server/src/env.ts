@@ -15,6 +15,7 @@ import type { FtsTokenizer } from './db/migrate.ts'
 import type { AssetStorageConfig } from './storage/assets.ts'
 import { loadAiEnv, type AiEnv } from './ai/env.ts'
 import { loadIdentityEnv, type IdentityEnv } from './services/identity/config.ts'
+import type { TracingConfig } from './observability/tracing.ts'
 
 const LEGACY_INSECURE_JWT_SECRET = 'dev-insecure-secret-change-me'
 /** Unpredictable local fallback; local sessions intentionally reset on restart. */
@@ -48,6 +49,13 @@ export interface GitEnv {
   readonly authorEmail: string
   /** Auto-sync (pull→import→push) interval in ms; 0 disables the scheduler. */
   readonly syncIntervalMs: number
+}
+
+export interface ObservabilityEnv {
+  /** `GET /api/metrics` answers this bearer token and nobody else. Without one there is no such address. */
+  readonly metricsToken: string | null
+  /** Where traces are sent. Null sends none. */
+  readonly tracing: TracingConfig | null
 }
 
 export interface RealtimeEnv {
@@ -168,6 +176,7 @@ export interface MigrationEnv {
 }
 
 export interface Env {
+  readonly observability?: ObservabilityEnv
   readonly port: number
   readonly database: DatabaseConfig
   /** @deprecated Use database.driver/path. Kept for older tests and callers. */
@@ -571,6 +580,24 @@ const loadAuthEnv = (source: EnvSource): AuthEnv => {
   }
 }
 
+/** Short tokens can be guessed, and the address has no other guard. */
+const MIN_METRICS_TOKEN_LENGTH = 16
+
+const loadObservabilityEnv = (source: EnvSource): ObservabilityEnv => {
+  const metricsToken = optionalTrimmed(source.TS_WIKI_METRICS_TOKEN)
+  if (metricsToken !== null && metricsToken.length < MIN_METRICS_TOKEN_LENGTH) {
+    throw new Error(`KAWAII_WIKI_METRICS_TOKEN must be at least ${MIN_METRICS_TOKEN_LENGTH} characters.`)
+  }
+  const endpoint = optionalTrimmed(source.TS_WIKI_TRACING_ENDPOINT)
+  if (endpoint !== null && !(URL.canParse(endpoint) && /^https?:$/.test(new URL(endpoint).protocol))) {
+    throw new Error('KAWAII_WIKI_TRACING_ENDPOINT must be an http or https URL, such as http://localhost:4318/v1/traces.')
+  }
+  return {
+    metricsToken,
+    tracing: endpoint === null ? null : { endpoint, authorization: optionalTrimmed(source.TS_WIKI_TRACING_AUTHORIZATION) },
+  }
+}
+
 const parseDateFormat = (value: string | undefined): LocalizationEnv['dateFormat'] => {
   const format = value?.trim().toLowerCase()
   if (!format) return null
@@ -651,6 +678,7 @@ export const loadEnv = (input: EnvSource = process.env): Env => {
   }
   const auth = loadAuthEnv(source)
   return {
+    observability: loadObservabilityEnv(source),
     port: Number(source.PORT ?? 4000),
     database,
     databasePath: database.driver === 'sqlite' ? database.path : source.DATABASE_PATH ?? DEFAULT_SQLITE_PATH,

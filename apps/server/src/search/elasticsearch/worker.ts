@@ -13,6 +13,7 @@ import { pageAlias } from './index-management.ts'
 import { buildPageDocument, type PageIndexSource } from './document.ts'
 import type { SearchOutboxRepository } from '../../repositories/search-outbox.ts'
 import { unrefTimer } from '../../utils/timers.ts'
+import type { StructuredLogger } from '../../observability/logging.ts'
 
 const DEFAULT_BATCH_SIZE = 50
 const DEFAULT_MAX_ATTEMPTS = 5
@@ -25,6 +26,7 @@ export interface OutboxWorkerDeps {
   readonly indexPrefix: string
   /** Load a page's indexable source, or null if the page no longer exists. */
   readonly loadPageSource: (pageId: string) => Promise<PageIndexSource | null>
+  readonly logger?: StructuredLogger
   readonly batchSize?: number
   readonly maxAttempts?: number
   readonly backoffMs?: (attempts: number) => number
@@ -75,6 +77,7 @@ export const processOutboxBatch = async (deps: OutboxWorkerDeps, now: number): P
       failed += 1
     }
   }
+  if (failed > 0) deps.logger?.warn({ type: 'search', action: 'index_failed', pages: failed })
   return { processed, failed }
 }
 
@@ -89,9 +92,8 @@ export const startOutboxWorker = (deps: OutboxWorkerDeps, intervalMs = 1000): Ou
     if (running) return
     running = true
     Promise.resolve(processOutboxBatch(deps, Date.now()))
-      .catch(() => {
-        /* best-effort: failures are already recorded per entry via outbox.fail */
-      })
+      // Failures of single pages are recorded per entry; this is the queue itself.
+      .catch((error) => deps.logger?.warn({ type: 'search', action: 'worker_failed', error: error instanceof Error ? error.message : String(error) }))
       .finally(() => {
         running = false
       })

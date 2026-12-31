@@ -80,6 +80,8 @@ import { createSpaceRoutes } from './routes/spaces.ts'
 import { createStaticRoutes } from './routes/static.ts'
 import { createSystemRoutes } from './routes/system.ts'
 import { APP_VERSION } from '../version.ts'
+import { countProblems, processMetrics, type Metrics } from '../observability/metrics.ts'
+import { createTracer } from '../observability/tracing.ts'
 import type { MigrationAdapter } from '../migration/adapter.ts'
 import { createMigrationPlatform } from '../migration/index.ts'
 import { createMigrationTarget } from '../migration/target.ts'
@@ -108,6 +110,8 @@ export interface AppDeps {
   readonly migrationAdapters?: readonly MigrationAdapter[]
   /** Import jobs stop at a safe point when it aborts. */
   readonly stopping?: AbortSignal
+  /** What `GET /api/metrics` reports. The workers beside the app count into the same one. */
+  readonly metrics?: Metrics
 }
 
 interface TokenPrincipal {
@@ -177,8 +181,12 @@ export const createApp = ({
   rateLimiterFactory: suppliedRateLimiterFactory,
   migrationAdapters,
   stopping,
+  metrics = processMetrics,
 }: AppDeps) => {
-  const logger = createAuditLogger(database.auditLogRepo, suppliedLogger, env.audit)
+  const logger = createAuditLogger(database.auditLogRepo, countProblems(suppliedLogger, metrics), env.audit)
+  const tracing = env.observability?.tracing
+  const tracer = tracing ? createTracer(tracing, { version: APP_VERSION, logger }) : null
+  stopping?.addEventListener('abort', () => tracer?.stop(), { once: true })
   const assetStorage = suppliedAssetStorage ?? createAssetStorage(env.assetStorage)
   const services = database.createServices({
     assetUrl: assetStorage.url,
@@ -193,6 +201,7 @@ export const createApp = ({
     mailSender,
     ldapConnector,
     logger,
+    ...(tracer ? { tracer } : {}),
     webhookFetcher,
     webhookResolver,
     allowPrivateWebhookTargets: env.webhooks.allowPrivateTargets,
@@ -270,8 +279,11 @@ export const createApp = ({
     status: number,
     principal: Principal | null = null,
     error?: string,
+    route?: string,
   ): void => {
     const startedAt = requestStartedAt.get(request) ?? Date.now()
+    metrics.request({ method: request.method, route, status, seconds: (Date.now() - startedAt) / 1000 })
+    tracer?.endRequest(request, route, status)
     const url = new URL(request.url)
     // The addresses of public links and forms are secrets.
     const safePath = withoutPersonalPaths(url.pathname
@@ -812,6 +824,7 @@ export const createApp = ({
     },
     markRequestStarted: (request) => {
       requestStartedAt.set(request, Date.now())
+      tracer?.startRequest(request)
     },
     waitUntilReady: () => Promise.all([gitReady, settingsReady]).then(() => undefined),
   })
@@ -833,6 +846,7 @@ export const createApp = ({
       publicSettings,
       feedCache,
       enforceUnfurlLimit,
+      metrics,
     }))
     .use(createSetupRoutes({
       logger,

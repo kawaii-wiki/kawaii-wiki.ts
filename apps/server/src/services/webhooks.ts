@@ -183,6 +183,7 @@ export interface WebhookServiceOptions {
   readonly allowPrivateTargets?: boolean
   readonly now?: () => number
   readonly policy?: Partial<WebhookDeliveryPolicy>
+  readonly onDeliveryFailure?: (deliveryId: string, status: number | null) => void
   readonly pageService?: import('./pages.ts').PageService
   /** Who changes pages for automation rules. */
   readonly automationPrincipal?: () => Promise<Principal>
@@ -218,6 +219,7 @@ export const createWebhookService = (
     now,
     findSubscription: subscriptions.findById,
     policy: options.policy,
+    onFailure: options.onDeliveryFailure,
   })
 
   return {

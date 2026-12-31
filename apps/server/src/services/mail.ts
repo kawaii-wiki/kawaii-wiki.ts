@@ -109,7 +109,12 @@ export const createMailService = (env: MailEnv, options: MailServiceOptions = {}
         options.logger?.info({ type: 'mail', event: 'mail.unconfigured', to: message.to })
         return { sent: false }
       }
-      await sender(message)
+      try {
+        await sender(message)
+      } catch (error) {
+        options.logger?.warn({ type: 'mail', action: 'send_failed', error: error instanceof Error ? error.message : String(error) })
+        throw error
+      }
       return { sent: true }
     },
 
