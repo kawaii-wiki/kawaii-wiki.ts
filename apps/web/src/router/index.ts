@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { Api, getToken } from '@/lib/api'
+import { assetSessionSettled } from '@/lib/assetSession'
 import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
 
@@ -62,6 +63,8 @@ export const createWikiRouter = () => {
 
   router.beforeEach(async (to) => {
     const auth = useAuth()
+    // Some ways of signing in go straight on to a page, whose pictures need the cookie.
+    await assetSessionSettled()
     const needsSetup = await needsFirstRunSetup()
     if (needsSetup && to.name !== 'setup') return { name: 'setup', query: { redirect: to.fullPath } }
     if (!needsSetup && to.name === 'setup') return { path: '/' }

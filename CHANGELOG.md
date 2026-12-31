@@ -16,14 +16,29 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Schema: tables for the search index, the chats and the usage of AI. They are
   added at start.
 
+### Security
+
+- Webhooks, link previews and imports no longer reuse a kept-alive connection,
+  which could lead to another address than the one that was just checked.
+
+## [1.15.1] - 2026-12-31
+
 ### Fixed
 
 - Webhooks, link previews and imports over HTTP work again for addresses with a
   host name: every such request failed with "Invalid IP address: undefined".
-- Webhooks, link previews and imports no longer reuse a kept-alive connection,
-  which could lead to another address than the one that was just checked.
 - Changing the type of a Base column to a date no longer fails with an error
   while the rows are being read again.
+- Pictures, attachments and download links show to signed-in readers: in a
+  private wiki, and on restricted pages, drafts and members-only spaces. The
+  browser now gets a cookie that reads `/assets/*` and nothing else. See
+  [Files in the browser](docs/PAGE_ACCESS.md#files-in-the-browser) if a proxy is
+  in front or the web app has its own origin.
+
+### Security
+
+- Uploaded files are served with a sandboxing `Content-Security-Policy`, and
+  those sent to a signed-in reader are not cached.
 
 ## [1.15.0] - 2026-12-30
 

@@ -10,6 +10,7 @@ import { useMenuDismiss } from '@/composables/useMenuDismiss'
 import { useAiStatus } from '@/composables/useAiStatus'
 import { useTheme, applySiteDefault } from '@/composables/useTheme'
 import { applyBranding } from '@/lib/branding'
+import { assetSessionChanges } from '@/lib/assetSession'
 import { setMarkdownFeatureSettings } from '@/lib/markdownEnhance'
 import { shortcutLabel } from '@/lib/platform'
 import { realtimeStatus } from '@/lib/realtime'
@@ -119,7 +120,8 @@ onMounted(async () => {
       </button>
 
       <RouterLink :to="homeTo" :aria-label="settings.siteTitle" class="flex min-w-0 items-center gap-1.5 text-lg font-bold">
-        <img v-if="settings.logoUrl" :src="settings.logoUrl" alt="" class="h-7 w-7 rounded object-cover" />
+        <!-- In a private wiki the logo can be asked for before the reader may see it. -->
+        <img v-if="settings.logoUrl" :key="assetSessionChanges" :src="settings.logoUrl" alt="" class="h-7 w-7 rounded object-cover" />
         <span v-else class="brand-mark" aria-hidden="true">
           <AppIcon name="sparkles" :size="18" />
         </span>
