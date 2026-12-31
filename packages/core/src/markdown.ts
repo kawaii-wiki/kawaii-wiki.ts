@@ -121,6 +121,16 @@ for (const [name, language] of Object.entries(commonHighlightLanguages)) {
   hljs.registerLanguage(name, language)
 }
 
+/**
+ * Colouring takes time that grows with the square of a line's length in several
+ * languages: one line of 96,000 characters holds it for 20 seconds. Code with a
+ * line longer than this is shown as it is.
+ */
+const LONGEST_COLOURED_LINE = 2_000
+
+const hasLongLine = (code: string): boolean =>
+  code.length > LONGEST_COLOURED_LINE && code.split('\n').some((line) => line.length > LONGEST_COLOURED_LINE)
+
 const headingLevel = (tag: string): number => Number.parseInt(tag.slice(1), 10) || 0
 
 const registeredFenceRenderers = new Map<string, FenceRenderer>()
@@ -142,7 +152,7 @@ const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): Markdo
     highlight(code, lang): string {
       if (lang && hljs.getLanguage(lang)) {
         try {
-          const out = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+          const out = hasLongLine(code) ? escapeHtml(code) : hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
           return `<pre class="hljs"><code class="language-${lang}">${out}</code></pre>`
         } catch {
           /* fall through to escaped output */
