@@ -1,5 +1,7 @@
 /** Puts a suggestion into the page where the text that was sent still is. */
 import { addedByChange } from '@kawaii-wiki/core'
+import { cachedMarkdownFeatureSettings, defaultMarkdownFeatureSettings } from './markdownEnhance'
+import { escapeAttr, markdownToEditableHtml } from './visualMarkdown'
 
 export interface AiTarget {
   /** The whole page was sent, not a part that was selected. */
@@ -125,6 +127,17 @@ export const applySuggestion = (content: string, target: AiTarget, suggestion: s
 }
 
 /**
+ * What the visual editor would load for this page. It draws some text as a picture that the
+ * page shows as text, such as an image whose address holds a space.
+ */
+const loadedWhileEdited = (markdown: string): string => {
+  // In a template nothing loads.
+  const template = document.createElement('template')
+  template.innerHTML = markdownToEditableHtml(markdown, cachedMarkdownFeatureSettings() ?? defaultMarkdownFeatureSettings)
+  return Array.from(template.content.querySelectorAll('[src]'), (element) => `<img src="${escapeAttr(element.getAttribute('src')!)}">`).join('')
+}
+
+/**
  * The links, images and diagrams that putting a suggestion there would add to the page. The
  * server sees only the text that was sent, and what an answer to it does can depend on what
  * stands around it. What the person wrote into the suggestion is theirs, so only what the
@@ -139,8 +152,8 @@ export const addedWhereApplied = (
   // Where nothing can be put, nothing is added.
   if (after === null || asWritten === null) return []
   const asked = `${target.text}\n\n${suggestion.asked}`
-  const added = addedByChange(content, after, asked)
+  const added = addedByChange(content, after, asked, loadedWhileEdited)
   if (!added.length) return []
-  const byModel = new Set(addedByChange(content, asWritten, asked))
+  const byModel = new Set(addedByChange(content, asWritten, asked, loadedWhileEdited))
   return added.filter((one) => byModel.has(one))
 }

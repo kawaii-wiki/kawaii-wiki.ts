@@ -177,6 +177,8 @@ const inScope = (path: string, { spaceKey, pathPrefix }: AiScope): boolean => {
 }
 
 const plain = createRenderer()
+// Only headings and words are read with it, and colouring one long line of code can take seconds.
+plain.markdown.set({ highlight: () => '' })
 
 /** Pairs of letters, which find shared words also where words are not spaced. */
 const pairsOf = (text: string): Set<string> => {

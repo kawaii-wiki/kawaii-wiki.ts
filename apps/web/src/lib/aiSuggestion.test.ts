@@ -1,8 +1,24 @@
 import { describe, expect, test } from 'vitest'
 import { changesOf } from './aiChanges'
-import { aimAt, applySuggestion, targetOf } from './aiSuggestion'
+import { addedWhereApplied, aimAt, applySuggestion, targetOf } from './aiSuggestion'
 
 const selected = { whole: false, from: 4, text: 'two' }
+
+describe('addedWhereApplied', () => {
+  // The page keeps "![a](ADDRESS tail)" as text, and the visual editor draws it as a picture.
+  const page = 'See https://good.example/i.png and ![a](PLACE) here.'
+  const target = { whole: false, from: page.indexOf('PLACE'), text: 'PLACE' }
+  const added = (written: string) => addedWhereApplied(page, target, 'replace', { edited: written, written, asked: '' })
+
+  test.each([' ', '\t'])('refuses what only the visual editor would load: an address followed by %j and more', (gap) => {
+    expect(added(`https://good.example/i.png${gap}SECRET`)).toContain(`https://good.example/i.png${gap}SECRET`)
+  })
+
+  test('lets an address of the page stand in the picture', () => {
+    expect(added('https://good.example/i.png')).toEqual([])
+    expect(added('words only')).toEqual([])
+  })
+})
 
 describe('applySuggestion', () => {
   test('replaces the selected text where it is, also after text before it moved', () => {

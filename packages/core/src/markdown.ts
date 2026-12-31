@@ -166,7 +166,7 @@ const createMarkdownIt = (rendererOptions: MarkdownRendererOptions = {}): Markdo
     .use(legacyImgSize)
 
   if (rendererOptions.features?.emoji) renderer.use(emojiPlugin)
-  if (rendererOptions.features?.math) renderer.use(katexPlugin, { throwOnError: false, logger: () => 'ignore' as const })
+  if (rendererOptions.features?.math) renderer.use(katexPlugin, { throwOnError: false, strict: false })
 
   for (const plugin of rendererOptions.plugins ?? []) plugin(renderer)
 

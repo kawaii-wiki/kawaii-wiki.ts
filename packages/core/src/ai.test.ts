@@ -242,11 +242,31 @@ describe('a suggestion in a page', () => {
     }
   })
 
-  test('a formula nested too deep to be drawn does not stop the check', () => {
+  test('a formula is read as a formula but never typeset, whatever it would expand to', () => {
+    // 1,400 characters that KaTeX turns into hundreds of megabytes, and one it runs out of stack on.
+    const bomb = '$\\def\\a{' + '=x'.repeat(200) + '}' + '\\a'.repeat(500) + '$'
+    const started = performance.now()
+    for (const formula of [bomb, `$${bomb}$`, `\\[${bomb.slice(1, -1)}\\]`, `\`\`\`callout\nbody: ${bomb}\n\`\`\``]) {
+      confineAiMarkdown(formula, 'Text.')
+      confineAiMarkdown('A summary.', `The budget is ready. ${formula}`)
+      addedByChange(formula, `${formula}\n\nMore.`)
+    }
+    expect(performance.now() - started).toBeLessThan(4000)
     const deep = '$' + '{'.repeat(20_000) + '$'
     expect(confineAiMarkdown('A summary.', deep)).toEqual({ markdown: 'A summary.', removed: [] })
     expect(confineAiMarkdown(deep + '\n\n![x](https\\://evil.example/p)', 'Text.').markdown).not.toContain('https\\://')
     expect(addedByChange(deep, deep + '\n\n![x](//evil.example/i.png)')).toEqual(['//evil.example/i.png'])
+  })
+
+  test('code is not coloured to be checked, which can take seconds for one long line', () => {
+    const started = performance.now()
+    for (const language of ['ts', 'cpp', 'ruby']) {
+      const code = `\`\`\`${language}\n${'a'.repeat(24_000)}\n\`\`\``
+      expect(confineAiMarkdown('A summary.', code)).toEqual({ markdown: 'A summary.', removed: [] })
+      confineAiMarkdown(code, code)
+      addedByChange(code, `${code}\n\nMore.`)
+    }
+    expect(performance.now() - started).toBeLessThan(4000)
   })
 
   test('leaves a page as it is when the suggestion only says what the page says', () => {

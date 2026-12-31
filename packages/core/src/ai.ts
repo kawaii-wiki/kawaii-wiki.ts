@@ -36,12 +36,26 @@ export interface ConfinedMarkdown {
 
 const MAX_REPORTED = 20
 
+/**
+ * A page renderer for reading what a page would link to and load, not for showing it. A text
+ * of a few thousand characters can keep a formula being typeset or a code block being
+ * coloured for many seconds, and neither writes a link or loads anything, so both are left out.
+ */
+const reading = (features?: { readonly math: boolean; readonly emoji: boolean }): ReturnType<typeof createRenderer> => {
+  const renderer = createRenderer(features ? { features } : {})
+  renderer.markdown.set({ highlight: () => '' })
+  // Math is still parsed: it changes what is read as code or as a link.
+  renderer.markdown.renderer.rules.math_inline = () => ''
+  renderer.markdown.renderer.rules.math_block = () => ''
+  return renderer
+}
+
 // The pages can be set to read math and emoji, and always make links of addresses. What a
 // model wrote is checked with these as far apart as they can be set.
 let made: ReturnType<typeof createRenderer>[] | null = null
 // Made when first needed: most who load this module never do.
 const pageRenderers = (): ReturnType<typeof createRenderer>[] =>
-  (made ??= [createRenderer(), createRenderer({ features: { math: true, emoji: true } })])
+  (made ??= [reading(), reading({ math: true, emoji: true })])
 
 // What can stand before a fence on its line, once the text is somewhere in a page:
 // indentation, quote and list marks, and the labels of footnotes.
@@ -341,21 +355,9 @@ const calmMentions = (output: string, source: string): string =>
 const decodeEntities = (value: string): string =>
   value.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
-let withoutMath: ReturnType<typeof createRenderer> | null = null
-
-const htmlOf = (renderer: ReturnType<typeof createRenderer>, markdown: string): string => {
-  try {
-    return renderer.renderMarkdown(markdown).html
-  } catch {
-    // KaTeX runs out of stack on a formula nested thousands deep. A page that holds one
-    // cannot show its math either, so it is read without.
-    return (withoutMath ??= createRenderer({ features: { emoji: true } })).renderMarkdown(markdown).html
-  }
-}
-
 /** The HTML of pages that show these, however they are set. */
 const shown = (documents: readonly string[]): string =>
-  pageRenderers().flatMap((renderer) => documents.map((document) => htmlOf(renderer, document))).join('')
+  pageRenderers().flatMap((renderer) => documents.map((document) => renderer.renderMarkdown(document).html)).join('')
 
 /** Every address that such a page would open or load. */
 const liveAddresses = (html: string): Set<string> => {
@@ -422,11 +424,15 @@ const fetchedBy = (html: string): Map<string, string> => new Map([
  * written in `asked`. This reads the page as it will be, so the editor can tell what a
  * suggestion does where it is put.
  */
-export const addedByChange = (before: string, after: string, asked = ''): string[] => {
-  const was = shown(readings(before))
+export const addedByChange = (
+  before: string, after: string, asked = '',
+  /** The HTML of another way the page is shown, such as an editor that draws it while it is written. */
+  alsoShown: (markdown: string) => string = () => '',
+): string[] => {
+  const was = shown(readings(before)) + alsoShown(before)
   const known = addressesOf(was, new Set(writtenIn(`${before}\n\n${asked}`)))
   const had = fetchedBy(was)
-  const will = shown([after]).replace(CALENDAR_LINKS, '$1')
+  const will = shown([after]).replace(CALENDAR_LINKS, '$1') + alsoShown(after)
   return [...new Set([
     ...[...liveAddresses(will)].filter((address) => !known.has(address)),
     ...[...fetchedBy(will)].flatMap(([thing, block]) => (had.has(thing) ? [] : [block])),
