@@ -15,6 +15,8 @@ const props = defineProps<{
   written: boolean
   /** The source is read through a connection, so it shows what one account can see. */
   connected: boolean
+  /** How often a conflict has been decided since the job was opened. */
+  decisions: number
 }>()
 const { formatDateTime, t } = useI18n()
 
@@ -30,9 +32,15 @@ const statuses = {
 
 const checks = shallowRef<MigrationChecks | null>(null)
 const compareFiles = ref(false)
+/** A decision made after the checks ran: what they say may no longer hold. */
+const isStale = ref(false)
 const running = ref(false)
 const error = ref<string | null>(null)
 let generation = 0
+
+watch(() => props.decisions, () => {
+  if (checks.value) isStale.value = true
+})
 
 watch(() => [props.jobId, props.version], () => {
   generation += 1
@@ -46,6 +54,7 @@ async function run(): Promise<void> {
   running.value = true
   error.value = null
   checks.value = null
+  isStale.value = false
   try {
     const found = await Api.adminMigrationChecks(props.jobId, props.written && compareFiles.value)
     if (current === generation) checks.value = found
@@ -99,6 +108,7 @@ const verdictOf = ({ verdict, findings }: MigrationChecks): string => {
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
     <div role="status">
       <p v-if="checks" class="font-semibold" :class="checks.verdict === 'blocked' ? 'text-red-700 dark:text-red-400' : ''">{{ verdictOf(checks) }}</p>
+      <p v-if="checks && isStale" class="font-semibold">{{ t('migrationChecksStale') }}</p>
     </div>
     <template v-if="checks">
       <p class="max-w-3xl text-sm text-[var(--c-text-muted)]">
@@ -133,13 +143,13 @@ const verdictOf = ({ verdict, findings }: MigrationChecks): string => {
           </p>
           <div v-if="finding.examples.length" class="break-all pl-4 text-[var(--c-text-muted)]">
             <p v-for="(example, index) in finding.examples.slice(0, SHORT)" :key="index">
-              <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`">{{ example.path }}</RouterLink>
+              <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ example.path }}</RouterLink>
               <template v-else>{{ example.path ?? example.title }}</template>
             </p>
             <details v-if="finding.examples.length > SHORT">
               <summary class="cursor-pointer">{{ t('migrationChecksMore', { count: finding.examples.length - SHORT }) }}</summary>
               <p v-for="(example, index) in finding.examples.slice(SHORT)" :key="index">
-                <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`">{{ example.path }}</RouterLink>
+                <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ example.path }}</RouterLink>
                 <template v-else>{{ example.path ?? example.title }}</template>
               </p>
             </details>

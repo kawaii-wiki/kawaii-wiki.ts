@@ -36,7 +36,8 @@ it.
 3. Run the [checks](MIGRATION.md#checks-before-a-cut-over), with the files read
    back. See to everything that stops a release, and decide what to do with each
    warning. Compare a few pages with Confluence, and the restricted ones with
-   accounts that may and may not read them.
+   accounts that may and may not read them. Open their pictures and files too:
+   see [known limits](CONFLUENCE.md#supported-versions-and-known-limits).
 4. Edit a page of the import here and run a newer version of it with **Keep it,
    and hold the release until each conflict is decided**, so that whoever decides
    has seen a conflict before.
@@ -105,7 +106,9 @@ Go ahead when all of this holds:
 The rollback point is the backup from before the first import.
 
 - **Before others wrote here:** roll the jobs back, the newest first, or restore
-  the backup. Then lift the read-only mode of Confluence.
+  the backup. Then lift the read-only mode of Confluence. A rollback puts
+  restrictions back as they were before the job: a page that the job only
+  restricted can be read again by whoever could read it before.
 - **After others wrote here:** a rollback keeps pages that people edited or
   commented on, and everything they wrote. Restoring the backup loses what was
   written since. Decide which matters before you release, and say until when you

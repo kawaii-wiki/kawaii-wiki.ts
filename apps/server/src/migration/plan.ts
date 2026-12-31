@@ -489,6 +489,10 @@ export const createPlanner = (
     return { input: { ...input, path: item.targetPath ?? '' }, hash: sha256Hex(stableJson(defined(input))), issues }
   }
 
+  /** Whether what an import wrote to the page differs from what it would write now in the place alone. */
+  const isOnlyMoved = ({ input }: PageContent, page: PageRecord, { appliedHash }: ContentOriginRecord): boolean =>
+    input.navOrder !== undefined && sha256Hex(stableJson(defined({ ...input, path: undefined, navOrder: page.navOrder }))) === appliedHash
+
   const resolutionOf = (item: MigrationItemRecord, page: PageRecord): 'source' | 'target' | null => {
     const { resolution } = parseJson<StagedPage>(item.data)
     return resolution?.version === page.updatedAt ? resolution.take : null
@@ -517,7 +521,8 @@ export const createPlanner = (
         const isAsBefore = origin.appliedHash === content.hash || (isSameSource && content.issues.some(({ code }) => code === 'link-removed'))
         return isAsBefore ? stay('unchanged') : imported
       }
-      if (isSameSource) return stay('unchanged')
+      // Pages beside it that came or went move its place among them, which says nothing new about the page.
+      if (isSameSource || isOnlyMoved(content, imported, origin)) return stay('unchanged')
       const place = contested(item, imported, 'changed-here')
       return isPage(place) ? place : { ...place, ...at }
     }

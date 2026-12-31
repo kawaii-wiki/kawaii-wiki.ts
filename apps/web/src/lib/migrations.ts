@@ -330,6 +330,7 @@ const found: Texts = {
   'not-written': 'migrationFoundNotWritten',
   'broken-link': 'migrationFoundBrokenLink',
   'readable-by-more': 'migrationFoundReadableByMore',
+  'restriction-pending': 'migrationFoundRestrictionPending',
   'space-readers-wider': 'migrationFoundSpaceReadersWider',
   'needs-review': 'migrationFoundNeedsReview',
   'reading-incomplete': 'migrationFoundReadingIncomplete',

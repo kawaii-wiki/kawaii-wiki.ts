@@ -87,7 +87,7 @@
 
 | 重要度 | 内容 |
 | --- | --- |
-| 公開を止める | `readable-by-more`（インポート元では制限があるのに、このWikiではより多くの人が読める）、`space-readers-wider`（一部の人だけがスペースを閲覧できたのに、このWikiでは読める人を決めていない）、`reading-incomplete`（インポート元を最後まで読んでいない）、`file-missing`（インポートできていないか、取り込んだ内容のままWikiにない）、`page-failed`、`not-written`、`broken-link`（どこにもつながらないリンク。インポート元で切れていて、今は文字になったものも含む）、`needs-review`（判断を待つ競合）と、インポート元の確認で見つかった重大な問題 |
+| 公開を止める | `readable-by-more`（インポート元では制限があるのに、このWikiではより多くの人が読める）、`restriction-pending`（同じ状態だが、ジョブを実行すると制限が付く）、`space-readers-wider`（一部の人だけがスペースを閲覧できたのに、このWikiでは開いている）、`reading-incomplete`（インポート元を最後まで読んでいない）、`file-missing`（インポートできていないか、取り込んだ内容のままWikiにない）、`page-failed`、`not-written`、`broken-link`（どこにもつながらないリンク。インポート元で切れていて、今は文字になったものも含む）、`needs-review`（判断を待つ競合）と、インポート元の確認で見つかった重大な問題 |
 | 注意 | `drafts`（下書きで、編集できる人しか読めない）、`overwrites-changed`（実行すると、このWikiで直した内容が置き換わる）、`conflict`、`deleted-here`、`deleted-after-import`、`gone-from-source`、`left-out`、`link-anchor`、`simplified`、`unsupported`、`space-readers-check`（スペースのメンバーと、閲覧できた人を見比べる）、`restriction-unverified`、`details-removed`、インポート元の確認の注意（`source-…`） |
 | 補足 | `kept-by-decision`、`changed-after-import`、`people-unconnected`、`groups-unconnected` |
 

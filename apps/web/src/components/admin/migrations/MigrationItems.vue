@@ -85,7 +85,8 @@ const choiceOf = ({ kind, reason, issues }: MigrationItemView): Choice | null =>
 /** A conflict that somebody has decided, or that waits to be, is told apart from one that is only left alone. */
 const resultOf = (item: MigrationItemView): string => {
   if (item.reason === 'kept-by-review') return t('migrationResultKept')
-  return props.review && choiceOf(item) === '' ? t('migrationResultWaits') : migrationResultLabel(item.result)
+  // A page that a rollback kept names the same reason, and waits for nothing.
+  return props.review && item.result === 'conflicts' && choiceOf(item) === '' ? t('migrationResultWaits') : migrationResultLabel(item.result)
 }
 
 const editing = ref<MigrationItemView | null>(null)

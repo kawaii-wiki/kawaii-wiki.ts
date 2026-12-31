@@ -379,6 +379,12 @@ describe('AdminMigrationsPanel', () => {
 
   test('lets a conflict be decided either way, and says nothing when the choice is left alone', async () => {
     const panel = await openJob(planned(), [item('a', { action: 'none', result: 'conflicts', reason: 'changed-here' })])
+    api.adminMigrationChecks.mockResolvedValue({
+      generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {}, expectations: [], findings: [],
+    })
+    await press(panel, 'Run the cut-over checks')
+    const section = panel.get('section[aria-labelledby="migration-checks-heading"]')
+    expect(section.text()).not.toContain('Run the checks again.')
     await press(panel, 'Change a')
     const dialog = panel.get('[role="dialog"]')
     expect(dialog.get('legend').text()).toBe('What the page should be')
@@ -394,6 +400,8 @@ describe('AdminMigrationsPanel', () => {
     await panel.get('[role="dialog"] form').trigger('submit')
     await flushPromises()
     expect(api.adminDecideMigrationItem).toHaveBeenLastCalledWith('j1', 'a', { included: true, resolution: 'source' })
+    // What the checks said was before the choice.
+    expect(section.text()).toContain('A conflict has been decided since. Run the checks again.')
 
     await panel.get('select[aria-label="Show"]').setValue('conflicts')
     await flushPromises()

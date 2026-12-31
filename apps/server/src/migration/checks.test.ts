@@ -8,6 +8,7 @@ import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
 import { migrationAdapters } from './adapters/index.ts'
 import type { MigrationChecks } from './checks.ts'
 import { CLOUD, cloudSite, EMAIL, entitiesXml, TOKEN, xmlExport } from './confluence/test-space.ts'
+import { MigrationSourceError } from './errors.ts'
 import type { ReportFormat, ReportLanguage, ReportSection } from './report.ts'
 import type { MigrationJobInput } from './service.ts'
 import {
@@ -268,9 +269,11 @@ describe('what stops a release', () => {
 
     valueOf(await services.restrictions.remove(admin, 'docs/secret', true))
     expect(findingsOf(await checksOf(server, id))).toContain('blocker readable-by-more 2')
-    // The preview of a newer run looks at the wiki as it is, too.
+    // The preview of a newer run looks at the wiki as it is, too, and says that applying it closes this.
     const again = await cloudJob(server, { mapRestrictions: true }, false)
-    expect(findingsOf(await checksOf(server, again))).toContain('blocker readable-by-more 2')
+    expect(findingsOf(await checksOf(server, again))).toContain('blocker restriction-pending 2')
+    await run(server, again, 'apply')
+    expect(findingsOf(await checksOf(server, again)).join()).not.toMatch(/restriction-pending|readable-by-more/)
   }, TIMEOUT_MS)
 
   test('a page imported in the open that the source has restricted since, although nothing new is written', async () => {
@@ -299,6 +302,45 @@ describe('what stops a release', () => {
 
     valueOf(await server.wiki.services.pages.remove('docs/guide', server.wiki.admin))
     expect(findingsOf(await checksOf(server, id))).toContain('blocker readable-by-more 1')
+  }, TIMEOUT_MS)
+
+  test('until the job is applied, where applying restricts a page that it does not write', async () => {
+    let isRestricted = false
+    const site = cloudSite()
+    const restricted = cloudSite({
+      answers: {
+        '/api/v2/pages/101/restriction-state': () => ({ state: 'VIEW_RESTRICTED' }),
+        '/api/v2/pages/101/permissions': () => ({
+          results: [{ operation: 'read', principal: { principalType: 'group', principalId: 'group-hr' } }], _links: {},
+        }),
+      },
+    })
+    const server = await setup({
+      adapters: migrationAdapters,
+      fetcher: async (address, init) => await (isRestricted ? restricted : site).fetcher(address, init),
+    })
+    const { services, admin } = server.wiki
+    valueOf(await services.authz.createGroup(admin, { key: 'hr-team', name: 'HR team' }))
+    await cloudJob(server, { mapRestrictions: true })
+    const { groups } = await server.service.groups({ limit: 50, offset: 0 })
+    valueOf(await server.service.mapGroup(groups.find(({ name }) => name === 'hr')!.id, 'hr-team', admin))
+    isRestricted = true
+    const id = await cloudJob(server, { mapRestrictions: true }, false)
+    // The guide is as it was, so only the restriction is new to it, and to the picture that it shows.
+    const preview = await checksOf(server, id)
+    expect(findingsOf(preview)).toContain('blocker restriction-pending 2')
+    expect(findingsOf(preview).join()).not.toContain('readable-by-more')
+    expect(expectationsOf(preview).restrictions).toBe('3 3 3 matched')
+    await run(server, id, 'apply')
+    expect(findingsOf(await checksOf(server, id)).join()).not.toMatch(/restriction-pending|readable-by-more/)
+  }, TIMEOUT_MS)
+
+  test('not a link on a page that is left out of the import', async () => {
+    const server = await setup()
+    const { id } = await plan(server, { 'a.md': 'See [gone](gone.md).' })
+    const [item] = valueOf(await server.service.items(id, {}, { limit: 10, offset: 0 }))
+    valueOf(await server.service.decide(id, item!.id, { included: false }, server.wiki.admin))
+    expect(findingsOf(await checksOf(server, id))).toEqual(['warning left-out 1'])
   }, TIMEOUT_MS)
 
   test('a conflict that waits for a decision, and only when the job was told to wait', async () => {
@@ -338,6 +380,38 @@ describe('what stops a release', () => {
     expect(checks.delta.deletedInSource).toBe(1)
     // By the title that the page has here.
     expect(checks.findings.find(({ code }) => code === 'gone-from-source')!.examples.map(({ title }) => title)).toEqual(['Launch'])
+  }, TIMEOUT_MS)
+
+  test('not pages that a reading which stopped has not come to', async () => {
+    let isStopping = false
+    const server = await setup({
+      adapters: migrationAdapters,
+      fetcher: cloudSite().fetcher,
+      // The reading is refused after it has noted two pages of a batch.
+      wrap: (part, name) => (name !== 'jobs' ? part : new Proxy(part, {
+        get: (target, key, receiver) => (key !== 'addItems' ? Reflect.get(target, key, receiver) : async (
+          jobId: string, claimId: string, items: readonly unknown[], changes: object,
+        ) => {
+          const add = Reflect.get(target, key) as (...given: unknown[]) => Promise<boolean>
+          if (!isStopping || items.length < 3) return await add.call(target, jobId, claimId, items, changes)
+          const pages = (items as ReadonlyArray<{ kind: string }>).filter(({ kind }) => kind === 'page').slice(0, 2)
+          await add.call(target, jobId, claimId, pages, { message: null })
+          throw new MigrationSourceError('source-unauthorized', 'The token was taken back.')
+        }),
+      })),
+    })
+    await cloudJob(server)
+    isStopping = true
+    const id = await cloudJob(server, {}, false)
+    const job = valueOf(await server.service.get(id))
+    expect(job.phase).toBe('stage')
+    const noted = valueOf(await server.service.items(id, {}, { limit: 50, offset: 0 })).length
+    expect(noted).toBeGreaterThan(0)
+    expect(noted).toBeLessThan(6)
+    const checks = await checksOf(server, id)
+    expect(findingsOf(checks)).toContain('blocker reading-incomplete 1')
+    expect(findingsOf(checks).join()).not.toContain('gone-from-source')
+    expect(checks.delta.deletedInSource).toBe(0)
   }, TIMEOUT_MS)
 
   test('not pages that a later import brought, when an earlier job is looked at again', async () => {

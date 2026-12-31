@@ -221,6 +221,24 @@ describe('a conflict', () => {
     expect(await outcomeOf(server, after.id)).toEqual({ a: 'conflicts changed-here', b: 'conflicts changed-here', c: 'conflicts changed-here' })
   }, TIMEOUT_MS)
 
+  test('is not one when only the place of the page among the others moved', async () => {
+    const server = await setup()
+    // The order of pages comes with the details of an export.
+    const ordered = (places: Readonly<Record<string, number>>): Files => ({
+      'manifest.json': JSON.stringify({ manifestVersion: 1, pages: Object.entries(places).map(([path, navOrder]) => ({ path, navOrder })) }),
+      ...Object.fromEntries(Object.keys(places).map((path) => [`${path}.md`, path.toUpperCase()])),
+    })
+    await importArchive(server, ordered({ a: 1, b: 2 }))
+    await edit(server, 'a', 'A of this wiki')
+    const moved = ordered({ new: 1, a: 2, b: 3 })
+    for (const conflicts of ['review', 'replace'] as const) {
+      const staged = await planNewer(server, moved, { conflicts })
+      expect(await outcomeOf(server, staged.id)).toEqual({ a: 'unchanged unchanged', b: 'updated', new: 'created' })
+    }
+    await importNewer(server, moved, { conflicts: 'replace' })
+    expect(await contentOf(server, 'a')).toBe('A of this wiki')
+  }, TIMEOUT_MS)
+
   test('that changed again after it was decided is not overwritten', async () => {
     const { server, staged } = await conflicting('review')
     valueOf(await decide(server, staged.id, 'a', 'source'))

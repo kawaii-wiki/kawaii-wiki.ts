@@ -26,6 +26,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   folder.
 - A Confluence export no longer reports a link as broken where it was left out on
   purpose, because not everyone who reads the page may see its target.
+- A newer import no longer takes a page for a conflict when only its place among
+  its siblings moved.
 
 ## [1.15.0] - 2026-12-30
 

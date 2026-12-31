@@ -484,6 +484,12 @@ What an import does not bring, or only in part:
 - **Counts** in the [checks](MIGRATION.md#checks-before-a-cut-over) are what the
   account can see, or what the export holds. Nothing can tell what it does not
   see.
+- **Pictures and files** in a members-only space or on a restricted page are not
+  shown in the browser, because a picture is asked for without the sign-in. This
+  is so for every file in such a place, imported or not.
+- **A newer import** counts a page whose place among its siblings moved as
+  updated, unless it was changed here, which then stays. A link to a page that
+  Confluence no longer has becomes text, also when the page is still here.
 
 A later run reads the whole source again and writes only what changed. It does
 not delete what was removed in Confluence, does not change comments that are here

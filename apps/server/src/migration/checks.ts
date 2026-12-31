@@ -31,7 +31,8 @@ type Entry = readonly [severity: CheckSeverity, en: string, ja: string]
 /** In the order in which they are listed: the worst first, and among those of one severity the first one here. */
 export const CHECKS = {
   'readable-by-more': ['blocker', 'Restricted in the source, and readable by more people here.', '移行元では閲覧が制限されていて、このWikiではより多くの人が読める項目。'],
-  'space-readers-wider': ['blocker', 'Only some could view the space in the source, and nothing says who may read it here.', '移行元では一部の人だけがスペースを閲覧でき、このWikiでは読める人を決めていないスペース。'],
+  'restriction-pending': ['blocker', 'Readable by more people than in the source until this job is applied, which restricts them.', 'このジョブを実行するまで、移行元より多くの人が読める項目。実行すると制限が付きます。'],
+  'space-readers-wider': ['blocker', 'Only some could view the space in the source, and here it is open. Make a space of this key for members only, or restrict its top page and those below it.', '移行元では一部の人だけがスペースを閲覧できましたが、このWikiでは開いています。このキーのスペースをメンバーのみで作るか、先頭のページ以下に閲覧制限を付けてください。'],
   'reading-incomplete': ['blocker', 'The source was not read to the end, so nothing is known about the rest.', 'インポート元を最後まで読んでいません。読んでいない分は確認できていません。'],
   'file-missing': ['blocker', 'Files that are missing: not imported, or not in the wiki as they came.', '欠けているファイル。インポートできなかったか、取り込んだ内容のままWikiにありません。'],
   'page-failed': ['blocker', 'Pages that could not be imported.', 'インポートできなかったページ。'],
@@ -253,6 +254,11 @@ export const createInspection = (
       add('restriction-unverified')
       return true
     }
+    // Applying the plan restricts what an earlier import put here, also where it does not write the page.
+    if (!isResult && access?.kind === 'restrict' && record.reason !== 'excluded') {
+      add('restriction-pending')
+      return true
+    }
     add('readable-by-more')
     return false
   }
@@ -298,7 +304,10 @@ export const createInspection = (
       // A link that somebody has taken out of the page is no broken link any more.
       return !(there && position && !there.content.includes(position))
     })
-    if (broken.length) add('broken-link')
+    // A page that is not here, and will not be, has no links to see to.
+    const isHere = Boolean(there) || (!isResult && item.action !== 'none')
+    if (isHere && remarks.some(({ code }) => code === 'link-anchor')) add('link-anchor')
+    if (isHere && broken.length) add('broken-link')
 
     if (isPresent) {
       const existing = there ?? (!isResult && item.action === 'update' ? await target.pageById(item.targetId) : undefined)
@@ -367,14 +376,30 @@ export const createInspection = (
     }
   }
 
+  /** The page of a file, when applying the plan restricts it. */
+  const pathRestrictedByApplying = async ({ pageExternalId }: StagedAsset): Promise<string | null> => {
+    if (isResult || !chosen.mapRestrictions || !pageExternalId) return null
+    const holder = await jobs.findItem(itemIdOf(job.id, pageExternalId))
+    const [origin] = holder ? await origins.find([originIdOf(source, pageExternalId)]) : []
+    const page = origin && await target.pageById(origin.targetId)
+    if (!holder?.data || !page || holder.reason === 'excluded') return null
+    return (await planner.accessOf({ ...holder, targetPath: page.path })).kind === 'restrict' ? page.path : null
+  }
+
   /** Whether somebody can open a file whom no restriction and no space keeps out. */
-  const isOpenFile = async ({ folder, storageName }: AssetView): Promise<boolean> => {
+  const isOpenFile = async ({ folder, storageName }: AssetView, closing: string | null = null): Promise<boolean> => {
     if (await target.isPrivatePlace(folder)) return false
     // A file that pages show has their readers, and one that none shows has those of its folder.
     const paths = await target.accessPaths(storageName)
     const isOpenAt = async (path: string): Promise<boolean> =>
-      !await target.isPrivatePlace(path) && !(await target.restrictionsHolding(path)).length
+      path !== closing && !await target.isPrivatePlace(path) && !(await target.restrictionsHolding(path)).length
     return paths.length ? (await Promise.all(paths.map(isOpenAt))).includes(true) : true
+  }
+
+  /** A file that others can open than in the source, now or also after the plan is applied. */
+  const noteOpenFile = async (asset: AssetView, data: StagedAsset, add: (code: CheckCode) => void): Promise<void> => {
+    if (!await isOpenFile(asset)) return
+    add(await isOpenFile(asset, await pathRestrictedByApplying(data)) ? 'readable-by-more' : 'restriction-pending')
   }
 
   const inspectFile = async (
@@ -395,7 +420,7 @@ export const createInspection = (
       if (!data.restricted) return
       const [origin] = await origins.find([originIdOf(source, item.externalId)])
       const earlier = origin && await target.assetById(origin.targetId)
-      if (earlier && await isOpenFile(earlier)) add('readable-by-more')
+      if (earlier) await noteOpenFile(earlier, data, add)
       return
     }
     total.presentFiles += 1
@@ -406,7 +431,7 @@ export const createInspection = (
       if (data.includedByAdmin && !await target.isPrivatePlace(await planner.folderPathOf(record))) add('readable-by-more')
       return
     }
-    if (await isOpenFile(asset)) add('readable-by-more')
+    await noteOpenFile(asset, data, add)
   }
 
   const inspect = async (item: MigrationItemSummary): Promise<ItemInspection> => {
@@ -456,7 +481,6 @@ export const createInspection = (
       const data = parseJson<StagedPage>(record.data)
       if (typeof data.content === 'string') {
         const remarks = await remarksOf(item, record, issues)
-        if (remarks.some(({ code }) => code === 'link-anchor')) add('link-anchor')
         await inspectPage(item, record, data, remarks, result, add)
       }
     } else {
@@ -510,14 +534,14 @@ export const createInspection = (
     inspect,
     async finish() {
       const inventory = job.inventory === null ? null : parseJson<MigrationInventory>(job.inventory)
-      const gone = await goneFromSource(deps, job)
+      // While the source is being read, or when that stopped, what was not read says nothing.
+      const isRead = isResult || (job.phase === 'stage' && job.status === 'waiting')
+      const gone = isRead ? await goneFromSource(deps, job) : []
       for (const { externalId, url, targetId } of gone) {
         // By the name that it has here, where it is still here.
         const page = (found.get('gone-from-source')?.examples.length ?? 0) < EXAMPLES ? await target.pageById(targetId) : undefined
         note('gone-from-source', { title: page?.title ?? url ?? externalId, path: page?.path ?? null })
       }
-      // While the source is being read, or when that stopped, what was not read says nothing.
-      const isRead = isResult || (job.phase === 'stage' && job.status === 'waiting')
       if (!isRead) note('reading-incomplete')
       if (isRemoved) note('details-removed')
       const expectations = await expectationsOf(inventory)
