@@ -13,7 +13,7 @@ import {
   weekdayOf,
 } from '@kawaii-wiki/core'
 import type { BaseRowView } from './api'
-import type { MessageKey } from './i18n'
+import { type MessageKey, activeLocale } from './i18n'
 import { dateOf, valueIn } from './bases'
 
 export const viewTypeLabels: Readonly<Record<ViewType, MessageKey>> = {
@@ -74,6 +74,18 @@ export const timelineRange = (day: string, span: TimelineSpan): DayRange => {
 
 /** The number of days from one day to another. */
 export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
+
+/** A day, or a run of days, as the reader writes dates. */
+export const daysText = ({ from, to }: DayRange): string => {
+  const format = (day: string): string => new Intl.DateTimeFormat(activeLocale(), { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
+  return from === to ? format(from) : `${format(from)} – ${format(to)}`
+}
+
+/** How many days an arrow key with Shift moves something: a day to the side, a week up or down. */
+export const keyDays = (event: KeyboardEvent): number | null => {
+  if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return null
+  return ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 } as Partial<Record<string, number>>)[event.key] ?? null
+}
 
 /** The first and last day of the date in a cell, as the reader sees them. */
 const cellDays = (value: Json, timeZone: string): readonly [string, string] | null => {

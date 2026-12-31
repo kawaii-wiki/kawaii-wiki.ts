@@ -107,7 +107,7 @@ describe('layouts', () => {
     const child = wrapper.findAll('li').find((item) => item.find('a[href="/plan/child"]').exists())!
     expect(child.text()).toContain('Blocked by: design')
     expect(child.text()).toContain('Starts before this ends: design')
-    expect(child.get('button').attributes('aria-label')).toContain('child')
+    expect(child.get('[data-bar]').attributes('aria-label')).toContain('child')
     expect(wrapper.find('a[href="/plan/later"]').exists()).toBe(false)
   })
 

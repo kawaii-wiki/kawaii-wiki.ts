@@ -7,6 +7,11 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Added
 
+- A calendar and a timeline let those who may edit a row move it by dragging,
+  also with a finger after holding it, or with Shift and the arrow keys. In the
+  timeline the ends of a bar change the first and the last day, and a dialog does
+  the same without dragging. A move can be undone, and does not write over what
+  somebody else changed in the meantime. See `docs/BASES.md`.
 - The search of the wiki finds rows of Bases by their values: text, numbers,
   dates, addresses, the names of options and people, and the titles of linked
   pages and rows. The result says which value holds the word. Only those who may

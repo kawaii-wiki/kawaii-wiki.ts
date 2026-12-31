@@ -142,6 +142,29 @@ the rows that touch their days (`range` in the query), 200 at a time.
 
 The month, the quarter or the year that is shown is not part of the view.
 
+### Moving dates in a calendar and a timeline
+
+Those who may edit a row can change its date where they see it:
+
+| To | With a mouse or a pen | On a touch screen | With a keyboard |
+| --- | --- | --- | --- |
+| Move a row to other days | Drag its name in the calendar, or its bar in the timeline | Hold it for a moment, then drag | Focus it, then Shift with left or right (a day) or up or down (a week) |
+| Change the first or the last day | Drag an end of the bar in the timeline, or choose the days in the dialog | Hold an end, then drag, or use the dialog | The dialog |
+
+The dialog opens from the dates below a name in the timeline, and from **Change
+date** in the list that a narrow calendar shows. Escape ends a drag without a
+change.
+
+A move keeps the length of the row and its time of day. With `endDate`, a move
+takes both properties along. Dates that are filled in by themselves (created and
+edited time) do not move.
+
+The line below the view says what was moved and offers **Undo** (also Ctrl+Z or
+Cmd+Z inside the view), for the moves made since the view was opened. A save
+names the dates it replaces: when somebody else changed them in the meantime,
+nothing is written over, the row is shown as it is now, and the move can no
+longer be undone.
+
 ## Sub-items and dependencies
 
 A two-way relation of a Base with itself can have a role:

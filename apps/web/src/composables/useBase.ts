@@ -293,6 +293,31 @@ export const useBase = (source: () => BaseSource) => {
     return true
   }
 
+  /** Shows values on a row before they are saved, if the view shows the row. */
+  const showValues = (rowId: string, values: Record<string, Json>): void => {
+    const row = findRow(rowId)
+    if (!row) return
+    patchRow(rowId, { values: Object.fromEntries(Object.entries({ ...row.values, ...values }).filter(([, value]) => value !== null)) })
+  }
+
+  /**
+   * Saves values over those in `expected`, also of a row that the view no longer shows. What was shown
+   * before is for the caller to put back when this answers null.
+   */
+  const writeValues = async (rowId: string, values: Record<string, Json>, expected: Record<string, Json>): Promise<BaseRowView | null> => {
+    const current = base.value
+    if (!current) return null
+    showValues(rowId, values)
+    const saved = await attempt(() => Api.bases.updateRow(current.id, rowId, { values, expected }))
+    if (!saved) {
+      scheduleReload(0)
+      return null
+    }
+    accept(saved)
+    if (mattersForOrder(Object.keys(values))) scheduleReload(0)
+    return saved.row
+  }
+
   /** `setValues` for the editor of one value: answers why it did not work, or null. */
   const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
     let reason: string | null = null
@@ -490,7 +515,7 @@ export const useBase = (source: () => BaseSource) => {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
     focus, span, showDates, pressButton,
     findRow, reload, loadMore, attempt, accept, keepReferences,
-    setValues, saveValue, setTitle, addRow, moveRow, releaseRow, trashRow,
+    setValues, saveValue, showValues, writeValues, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,
   }
 }
