@@ -123,6 +123,28 @@ describe('blocks of the visual editor', () => {
     expect(wrapper.get('[role="toolbar"]').attributes('aria-label')).toBe('Column tools: Column 1 of 2')
   })
 
+  // Far down a long page the view stays where it is, and nothing says that anything was put in.
+  test('brings what was inserted out of view to the middle of the window, and leaves what is in view', async () => {
+    const scrolled = vi.fn()
+    const scrolling = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrolled
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 200, bottom: 260 } as DOMRect)
+    const { wrapper, caretIn } = open('Before\n')
+    const columns = async (): Promise<void> => {
+      await caretIn('p')
+      wrapper.getComponent(EditorToolbar).props('actions').find(({ id }) => id === 'columns')!.run()
+      await flushPromises()
+    }
+    await columns()
+    expect(scrolled).not.toHaveBeenCalled()
+
+    rect.mockReturnValue({ top: 2000, bottom: 2060 } as DOMRect)
+    await columns()
+    expect(scrolled).toHaveBeenCalledWith({ block: 'center' })
+    rect.mockRestore()
+    Element.prototype.scrollIntoView = scrolling
+  })
+
   test('changes a label with Enter and takes it away with Delete', async () => {
     const { wrapper, editor, markdown } = open('State :status[Draft]{color=yellow} today\n')
     await flushPromises()
@@ -572,6 +594,9 @@ describe('synced blocks in the visual editor', () => {
     // In the block, only the ending that applies to it is offered, among the other actions: no bar covers the text.
     expect(synced(wrapper)).toEqual(['synced', 'synced-insert', 'synced-stop'])
     expect(wrapper.find('.block-tools').exists()).toBe(false)
+    actionsOf(wrapper).find(({ id }) => id === 'synced')!.run()
+    await flushPromises()
+    expect(wrapper.text()).toContain('This is already a synced block.')
     actionsOf(wrapper).find(({ id }) => id === 'synced-stop')!.run()
     await flushPromises()
     expect(markdown()).toBe('One\n\nTwo\n\nThree\n')

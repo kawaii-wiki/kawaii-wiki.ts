@@ -56,6 +56,23 @@ describe('synced blocks on the screen', () => {
     expect(readBlockText(first!).text).toBe('')
   })
 
+  // Where it comes from is for those who write: a reader gets the block as part of the page.
+  test('names the source only to somebody who can edit it or the page that shows it', async () => {
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([shown('aaaa1111', '<p>Shared text</p>'), unavailable('bbbb2222')])
+    const reading = textWith('aaaa1111', 'bbbb2222')
+    enhanceSyncedBlocks(reading, vi.fn())
+    await flushPromises()
+    expect(reading.querySelector('.kw-synced-header')).toBeNull()
+    expect(reading.textContent).toBe(`Shared text${UNAVAILABLE}`)
+
+    const editable = textWith('aaaa1111', 'bbbb2222')
+    editable.dataset.kwEditable = ''
+    enhanceSyncedBlocks(editable, vi.fn())
+    await flushPromises()
+    expect(editable.querySelector('.kw-synced-header')!.textContent).toBe('Synced from Source <page>')
+    expect(editable.textContent).toContain('This synced block is not available.To remove it, edit this page.')
+  })
+
   test('says on a card that not every reader of this page sees the block', async () => {
     const answer = shown('aaaa1111', '<p>Draft text</p>', true)
     vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([
@@ -153,6 +170,8 @@ describe('what is around a shown block', () => {
       block === 'aaaa1111' ? shown(block, `<h2 id="outer">Outer</h2>${inner}`) : shown(block, '<p>Inner</p>')
     )))
     const root = textWith('aaaa1111')
+    // As on a page that its reader can edit.
+    root.dataset.kwEditable = ''
     const drawn = vi.fn()
     root.addEventListener(SYNCED_DRAWN, drawn)
     enhanceSyncedBlocks(root, () => {})

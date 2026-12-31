@@ -246,6 +246,7 @@ watch([content, () => props.html, byBlock, open], () => {
         ref="content"
         v-markdown-enhance="features"
         class="prose dark:prose-invert"
+        :data-kw-editable="sourcePage ? '' : undefined"
         :class="[textClass, narrow && hasBase ? 'max-w-[72ch]' : 'max-w-none']"
         v-html="html"
       ></div>

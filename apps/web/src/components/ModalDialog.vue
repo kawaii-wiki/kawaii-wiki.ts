@@ -100,7 +100,8 @@ async function activate(): Promise<void> {
 
 function deactivate(): void {
   cleanup()
-  previousFocus?.focus()
+  // Where the page was scrolled to is where the person was. Focusing a long editor would move it to its start.
+  previousFocus?.focus({ preventScroll: true })
   previousFocus = null
 }
 

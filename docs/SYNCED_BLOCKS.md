@@ -26,8 +26,10 @@ When the source is a draft, scheduled or restricted, not everybody who reads a
 page that shows its block can see it. The block says so to those who can, on the
 reference and at the source, and the search marks it.
 
-A page that shows a block names its source, and people who can edit the source
-get **Edit at source**, also for a block inside a shown one. A reference cannot be
+A page that shows a block names its source to people who can edit that page or
+the source, and those who can edit the source get **Edit at source**, also for a
+block inside a shown one. To everybody else the block reads as part of the page,
+with a line beside it. A reference cannot be
 typed into: the visual editor shows it as one thing, which is selected by a click
 or by the first Backspace or Delete beside it, and then removed by the next one or
 with **Remove from this page**. The text of an offered block is changed in its own
@@ -114,8 +116,8 @@ webhooks and live events of the referring page only know the reference.
 
 | The reader | What the place shows |
 | --- | --- |
-| Can read the source | The block, and the title and address of the source |
-| Cannot read the source, or it is in the trash, archived, or gone | "This synced block is not available." |
+| Can read the source | The block; who can edit the page or the source also gets the source's title and address |
+| Cannot read the source, or it is in the trash, archived, or gone, or the block was emptied or removed | "This synced block is not available." |
 
 The second answer is the same in every case, so it says nothing about the source:
 not its title, not that it exists, not that it changed. This follows

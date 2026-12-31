@@ -11,7 +11,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   a reference, never a copy, and each reader gets the block with their own rights
   to its source; a reader without them is told only that the block is not
   available. Public links show a block only when the link opens its source too.
-  `docs/SYNCED_BLOCKS.md` describes them.
+  `docs/SYNCED_BLOCKS.md` describes them. The source is named to those who can
+  edit it or the page that shows the block.
 - Both editors make a synced block and end it again, from the toolbar or `/`, and
   insert a block of another page by searching for it: by all the words typed, the
   likeliest first, with the number of pages that show each, and Enter takes the

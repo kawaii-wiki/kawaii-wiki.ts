@@ -251,7 +251,8 @@ export const createSyncedBlockService = ({ pages, access, markdown, policy }: Sy
       if (above.size >= MAX_SYNC_DEPTH) return { state: 'deep' }
       if (expansions >= MAX_SYNCED_EXPANSIONS || written >= MAX_SYNCED_OUTPUT || beyond(ref.page)) return { state: 'limit' }
       const text = (await sourceOf(ref.page))?.blocks.get(ref.block)
-      if (text === undefined) return { state: 'unavailable' }
+      // A block that was emptied has nothing to show, and is not there for those who refer to it.
+      if (!text?.trim()) return { state: 'unavailable' }
       let parts = rendered.get(key)
       if (!parts) {
         if (!mayRead(text)) return { state: 'limit' }

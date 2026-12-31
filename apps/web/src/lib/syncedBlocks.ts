@@ -35,6 +35,7 @@ const LIMITED = {
 /** What can be done about a block that cannot be shown. It is the same whatever the reason is. */
 const NEXT_STEP = {
   reader: 'If you need what belongs here, ask someone who edits this page.',
+  canEdit: 'To remove it, edit this page. For what belongs here, ask whoever placed it.',
   editor: 'Click it to delete it, or ask whoever placed it here what belongs here.',
 }
 
@@ -134,14 +135,26 @@ const takeRoom = (place: HTMLElement, size: number): boolean => {
   return true
 }
 
-/** Where a shown block comes from, and for those who may, the way to change it there. */
-const headerOf = (source: Extract<SyncedBlockAnswer, { state: 'shown' }>['source']): HTMLElement => {
+/** Who looks at the text that a place stands in: somebody who writes it, somebody who may, or a reader. */
+const standingIn = (place: HTMLElement): keyof typeof NEXT_STEP => {
+  if (place.closest('.visual-editor')) return 'editor'
+  return place.closest('[data-kw-editable]') ? 'canEdit' : 'reader'
+}
+
+/**
+ * Where a shown block comes from, and for those who may, the way to change it there.
+ * A reader who can edit neither page reads the block as part of this one.
+ */
+const headerOf = (source: Extract<SyncedBlockAnswer, { state: 'shown' }>['source'], place: HTMLElement): HTMLElement | null => {
   const header = element('div', 'kw-synced-header')
-  const from = element('p', '')
-  from.append(element('span', 'kw-synced-from', 'Synced from'), ' ', linkTo(`/${pathHref(source.path)}`, source.title))
-  header.append(from)
+  if (source.canEdit || standingIn(place) !== 'reader') {
+    const from = element('p', '')
+    from.append(element('span', 'kw-synced-from', 'Synced from'), ' ', linkTo(`/${pathHref(source.path)}`, source.title))
+    header.append(from)
+  }
   if (source.canEdit) header.append(linkTo(`/_edit/${pathHref(source.path)}`, 'Edit at source', 'kw-synced-edit'))
   if (source.limited) header.append(element('p', 'wiki-media-note kw-synced-limited', LIMITED[source.limited]))
+  if (!header.childElementCount) return null
   localizeBlocks(header)
   return header
 }
@@ -149,7 +162,8 @@ const headerOf = (source: Extract<SyncedBlockAnswer, { state: 'shown' }>['source
 /** A block inside a shown one has a source of its own, which is named too. */
 const nameInner = async (place: HTMLElement): Promise<void> => {
   const answer = await ask({ page: place.dataset.kwSyncedPage ?? '', block: place.dataset.kwSyncedBlock ?? '' }).catch(() => null)
-  if (answer?.state === 'shown' && !place.querySelector(':scope > .kw-synced-header')) place.prepend(headerOf(answer.source))
+  const header = answer?.state === 'shown' && !place.querySelector(':scope > .kw-synced-header') ? headerOf(answer.source, place) : null
+  if (header) place.prepend(header)
 }
 
 const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
@@ -158,16 +172,17 @@ const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
     ? found
     : { page: found.page, block: found.block, state: 'limit' }
   // The server numbers the anchors by the order it was asked in, which says nothing about a change.
+  const standing = standingIn(place)
   const shows = answer.state === 'shown'
-    ? [answer.html.replace(/sync\d+-/g, ''), answer.source.path, answer.source.title, answer.source.canEdit, answer.source.limited].join('\n')
-    : SYNCED_STATE_NOTES[answer.state]
+    ? [answer.html.replace(/sync\d+-/g, ''), answer.source.path, answer.source.title, answer.source.canEdit, answer.source.limited, standing].join('\n')
+    : [SYNCED_STATE_NOTES[answer.state], standing].join('\n')
   place.dataset.kwSyncedState = answer.state
   if (drawn.get(place) === shows) return
   drawn.set(place, shows)
   if (answer.state !== 'shown') {
-    showNote(place, shows)
+    showNote(place, SYNCED_STATE_NOTES[answer.state])
     if (answer.state === 'unavailable') {
-      place.append(element('p', 'wiki-media-note', place.closest('.visual-editor') ? NEXT_STEP.editor : NEXT_STEP.reader))
+      place.append(element('p', 'wiki-media-note', NEXT_STEP[standing]))
       localizeBlocks(place)
     }
     // What was listed from this place, as its headings, is gone with it.
@@ -178,7 +193,8 @@ const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
   const body = element('div', 'kw-synced-body')
   // The same block can stand twice on a page, and its anchors must differ.
   body.innerHTML = isolateSyncedHtml(answer.html, `kw${instances += 1}`)
-  place.replaceChildren(headerOf(answer.source), body)
+  const header = headerOf(answer.source, place)
+  place.replaceChildren(...header ? [header, body] : [body])
   enhancers.get(place)?.(body)
   for (const inner of body.querySelectorAll<HTMLElement>('.kw-synced[data-kw-synced-state="shown"]')) void nameInner(inner)
   place.dispatchEvent(new CustomEvent(SYNCED_DRAWN, { bubbles: true }))

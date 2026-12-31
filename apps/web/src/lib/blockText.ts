@@ -31,6 +31,7 @@ const fixedText: Record<string, MessageKey> = {
   'This synced block is not available.': 'syncedBlockUnavailable',
   'If you need what belongs here, ask someone who edits this page.': 'syncedUnavailableToReader',
   'Click it to delete it, or ask whoever placed it here what belongs here.': 'syncedUnavailableInEditor',
+  'To remove it, edit this page. For what belongs here, ask whoever placed it.': 'syncedUnavailableToEditor',
   'Try again': 'retry',
   'This synced block shows itself, so it is not repeated here.': 'syncedBlockCycle',
   'This synced block is nested too deeply to be shown here.': 'syncedBlockDeep',

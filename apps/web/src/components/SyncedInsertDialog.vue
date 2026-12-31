@@ -69,7 +69,8 @@ onBeforeUnmount(() => clearTimeout(timer))
 </script>
 
 <template>
-  <ModalDialog :open="open" :title="t('toolbarSyncedInsert')" panel-class="card flex max-h-[80vh] w-full max-w-lg flex-col gap-3 p-4" @close="emit('close')">
+  <!-- Held by its top, so that the field stays where it is while the list under it grows and shrinks. -->
+  <ModalDialog :open="open" :title="t('toolbarSyncedInsert')" container-class="items-start justify-center p-4 pt-[10vh]" panel-class="card flex max-h-[80vh] w-full max-w-lg flex-col gap-3 p-4" @close="emit('close')">
     <div class="flex items-center justify-between gap-3">
       <h2 class="min-w-0 font-semibold">{{ t('toolbarSyncedInsert') }}</h2>
       <button class="btn-ghost shrink-0" type="button" @click="emit('close')">{{ t('close') }}</button>

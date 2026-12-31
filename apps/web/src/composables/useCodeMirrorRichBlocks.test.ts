@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { useCodeMirrorRichBlocks } from './useCodeMirrorEditor'
 import { useDialogs } from './useDialogs'
+import { useToast } from './useToast'
 import { Api } from '@/lib/api'
 
 const SKETCH = '![Idea](/assets/1-idea.excalidraw.png "kw:excalidraw v=1")'
@@ -97,6 +98,18 @@ describe('synced blocks from the source', () => {
     const { view, run } = open('One\n\nTwo\n', 6)
     await run('synced')
     expect(view.state.doc.toString()).toMatch(/^One\n\n<!-- kw:synced v=1 id=[A-Za-z0-9_-]+ -->\n\nTwo\n\n<!-- \/kw:synced -->\n$/)
+  })
+
+  test('says so when what is selected is part of a synced block already', async () => {
+    const source = 'Before\n\n<!-- kw:synced v=1 id=abcd1234 -->\n\nShared\n\n<!-- /kw:synced -->\n'
+    const { view, run } = open(source, source.indexOf('Shared'))
+    const { messages } = useToast()
+    await run('synced')
+    expect(messages.value.at(-1)!.message).toBe('This is already a synced block.')
+    view.dispatch({ selection: { anchor: 0, head: source.indexOf('Shared') } })
+    await run('synced')
+    expect(messages.value.at(-1)!.message).toContain('The selection cannot be made a synced block.')
+    expect(view.state.doc.toString()).toBe(source)
   })
 
   test('writes out a reference only after it was confirmed', async () => {

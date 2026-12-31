@@ -670,6 +670,11 @@ html {
   overflow: auto;
 }
 
+/* Open, the list has a row of its own, so that its width does not follow what is filtered. */
+.kw-synced-bar details[open] {
+  flex-basis: 100%;
+}
+
 .kw-synced-bar details input {
   margin-block: var(--space-2xs);
   max-width: 20rem;

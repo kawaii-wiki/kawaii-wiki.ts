@@ -72,6 +72,17 @@ describe('one synced block', () => {
     expect((await resolve(admin, ref(source, 'recipe')))[0]!.revision).toBe(answers[0]!.revision)
   }, TIMEOUT_MS)
 
+  // The wiki says before a block is emptied that the other pages will not show it.
+  test('is not there for the pages that refer to it once it is emptied', async () => {
+    const { admin, addPage, save, resolve } = await setUp()
+    const source = await addPage('docs/source', block('Call 4120'))
+    await addPage('docs/page', reference(source, 'recipe'))
+    expect((await resolve(admin, ref(source, 'recipe')))[0]!.state).toBe('shown')
+
+    expect((await save('docs/source', block(''))).status).toBe(200)
+    expect((await resolve(admin, ref(source, 'recipe')))[0]).toEqual({ ...ref(source, 'recipe'), state: 'unavailable' })
+  }, TIMEOUT_MS)
+
   test('tells a reader who may not read its source nothing, on any way to it', async () => {
     const { wiki, admin, editor, outsider, addPage, save, resolve, exported, restrict } = await setUp()
     await addPage('docs/public', 'Anyone')

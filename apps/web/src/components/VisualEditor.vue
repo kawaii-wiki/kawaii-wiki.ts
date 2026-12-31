@@ -350,10 +350,20 @@ function insertMarkdownSnippet(markdown: string, range: Range | null = null): vo
   restoreSelectionRange(range)
   const block = insertBlocks(root, selectionRangeInEditor(), markdownToEditableHtml(markdown, features()))
   if (!block) return
-  root.focus()
+  root.focus({ preventScroll: true })
   enterBlock(block)
   syncFromDom()
   updateContext()
+  reveal(block)
+}
+
+/**
+ * Far down a long page, what was put in may be out of view. It is brought to the middle,
+ * so that a card also has room to fill when its content arrives.
+ */
+function reveal(block: Element): void {
+  const { top, bottom } = block.getBoundingClientRect()
+  if (top < 80 || bottom > window.innerHeight * 0.75) block.scrollIntoView?.({ block: 'center' })
 }
 
 function insertColumns(): void {
@@ -426,7 +436,9 @@ function makeSynced(): void {
   const fallback = t('syncedFallbackText')
   const frame = offerSelected(root, selectionRangeInEditor(), { id: newSyncedBlockId(), label: t('syncedSourceLabel'), fallback })
   if (!frame) {
-    notice.value = t('syncedCannotOffer')
+    const selection = window.getSelection()
+    const inside = closestIn(root, selection?.anchorNode, '[data-md-synced]')
+    notice.value = t(inside && inside.contains(selection!.focusNode) ? 'syncedAlready' : 'syncedCannotOffer')
     return
   }
   root.focus()
@@ -444,7 +456,7 @@ function chooseSynced(): void {
   rich.open({
     kind: 'synced',
     apply: (markdown) => {
-      editor.value?.focus()
+      editor.value?.focus({ preventScroll: true })
       restoreSelectionRange(range)
       pasteBlocks(markdown)
     },

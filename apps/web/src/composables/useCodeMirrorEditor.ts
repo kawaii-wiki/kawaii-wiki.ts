@@ -141,9 +141,12 @@ const syncedActions = (
     const view = currentView()
     if (!view) return
     const { from, to } = view.state.selection.main
-    const change = offerBlock(view.state.doc.toString(), from, to, t('syncedFallbackText'), newSyncedBlockId())
-    if (!change) toast.error(t('syncedCannotOffer'))
-    else apply(view, change)
+    const doc = view.state.doc.toString()
+    const change = offerBlock(doc, from, to, t('syncedFallbackText'), newSyncedBlockId())
+    if (change) return apply(view, change)
+    const [first, last] = [syncedAt(doc, from), syncedAt(doc, to)]
+    const inside = first?.kind === 'source' && last?.kind === 'source' && first.block.id === last.block.id
+    toast.error(t(inside ? 'syncedAlready' : 'syncedCannotOffer'))
   }
 
   /** Stop offering a block. Others may type while this is asked about. */
