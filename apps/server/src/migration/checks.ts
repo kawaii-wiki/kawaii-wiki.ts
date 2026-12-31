@@ -64,6 +64,7 @@ export const CHECKS = {
   unsupported: ['warning', 'Content that this wiki has no place for.', 'このWikiに対応する機能がない内容。'],
   'space-readers-check': ['warning', 'Spaces for members only: compare the members with those who could view them in the source.', 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。'],
   'restriction-unverified': ['warning', 'Restricted here, but whether as in the source cannot be told.', 'このWikiでも制限されていますが、移行元と同じ制限かは確かめられません。'],
+  'same-title': ['warning', 'Pages that have the same title, and cannot be told apart in a list.', '同じタイトルのページ。一覧で区別できません。'],
   'kept-by-decision': ['info', 'An administrator chose to keep the page of this wiki.', '管理者がこのWikiのページを残すと決めた項目。'],
   'changed-after-import': ['info', 'Changed in this wiki since the import.', 'インポートしたあと、このWikiで変更した項目。'],
   'people-unconnected': ['info', 'People of the source who are connected to no account.', 'どのアカウントにも対応づけていない移行元のユーザー。'],
@@ -81,13 +82,18 @@ export interface CheckExample {
   readonly isInWiki?: boolean
   /** What in particular it is about. */
   readonly issues?: readonly MigrationIssue[]
+  /** How many more remarks the item has than `issues` names. */
+  readonly more?: number
   /** The words of the links of the page that lead nowhere. */
   readonly links?: readonly string[]
 }
 
 /** What an example says beyond its name. */
-type CheckDetail = Pick<CheckExample, 'issues' | 'links'>
+type CheckDetail = Pick<CheckExample, 'issues' | 'links' | 'more'>
 const DETAILS = 3
+/** The first remarks, and how many are not said. */
+const detailed = (issues: readonly MigrationIssue[]): CheckDetail =>
+  ({ issues: issues.slice(0, DETAILS), ...(issues.length > DETAILS ? { more: issues.length - DETAILS } : {}) })
 
 export interface MigrationCheck {
   /** A code of `CHECKS`, or `source-` and the code of a finding of the check of the source. */
@@ -257,6 +263,8 @@ export const createInspection = (
   }
   const types = new Map<string, { read: number; present: number }>()
   const spaces = new Set<string>()
+  /** Of Word and PDF files, the pages by their title, which often comes from a form that was copied. */
+  const titled = new Map<string, CheckExample[]>()
   const people = new Set<string>()
   const groups = new Set<string>()
   const openSpaces = new Map<string, Promise<boolean>>()
@@ -551,11 +559,15 @@ export const createInspection = (
     else {
       const kind = item.kind === 'page' ? 'pages' : 'files'
       total[kind] += 1
+      if (item.kind === 'page' && job.adapter === 'documents' && result !== 'leftOut' && result !== 'failed' && item.state !== 'failed') {
+        const key = item.title.trim().toLowerCase()
+        titled.set(key, [...(titled.get(key) ?? []), example])
+      }
       countDelta(kind, result, item.reason)
     }
     if (item.state === 'failed') {
       add(item.kind === 'page' ? 'page-failed' : item.kind === 'base' ? 'database-failed' : 'file-missing',
-        { issues: item.reason ? [{ severity: 'lossy', code: item.reason, message: item.message ?? '' }] : issues.slice(0, DETAILS) })
+        item.reason ? { issues: [{ severity: 'lossy', code: item.reason, message: item.message ?? '' }] } : detailed(issues))
     }
     else if (isResult && job.status !== 'active' && item.action !== 'none' && ['staged', 'writing', 'written'].includes(item.state)) add('not-written')
     if (result === 'conflicts') {
@@ -568,9 +580,9 @@ export const createInspection = (
     if (issues.some(({ code }) => code === 'cell-changed-here')) add('conflict')
     if (result === 'leftOut') add(item.reason === 'restricted' ? 'restricted-left-out' : 'left-out')
     const simplified = issues.filter(({ severity, code }) => severity === 'lossy' && !NOT_SIMPLIFIED.has(code))
-    if (result !== 'leftOut' && result !== 'failed' && simplified.length) add('simplified', { issues: simplified.slice(0, DETAILS) })
+    if (result !== 'leftOut' && result !== 'failed' && simplified.length) add('simplified', detailed(simplified))
     const unsupported = issues.filter(({ severity }) => severity === 'unsupported')
-    if (unsupported.length) add('unsupported', { issues: unsupported.slice(0, DETAILS) })
+    if (unsupported.length) add('unsupported', detailed(unsupported))
 
     const record = await jobs.findItem(item.id) ?? null
     if (!record?.data) {
@@ -659,6 +671,7 @@ export const createInspection = (
         const page = (found.get('gone-from-source')?.examples.length ?? 0) < EXAMPLES ? await target.pageById(targetId) : undefined
         note('gone-from-source', { title: page?.title ?? url ?? externalId, path: page?.path ?? null })
       }
+      for (const same of titled.values()) if (same.length > 1) for (const example of same) note('same-title', example)
       if (!isRead) note('reading-incomplete')
       if (isRemoved) note('details-removed')
       const expectations = await expectationsOf(inventory)

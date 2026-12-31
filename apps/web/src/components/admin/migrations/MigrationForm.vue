@@ -76,13 +76,25 @@ const fileName = computed(() => (isDocuments.value ? documentsName(documents.val
 const isDocuments = computed(() => form.adapter === 'documents')
 const documentsSize = computed(() => formatBytes(documents.value.reduce((sum, { size }) => sum + size, 0)))
 /** Files are gathered from more than one folder, so another choice adds to them. The same file is there once. */
+const inOrder = (left: File, right: File): number => left.name.localeCompare(right.name, undefined, { numeric: true })
 const addDocuments = (chosen: FileList | null): void => {
   const same = (file: File): string => `${file.name}\u0000${file.size}\u0000${file.lastModified}`
   const known = new Set(documents.value.map(same))
-  documents.value = [...documents.value, ...Array.from(chosen ?? []).filter((file) => !known.has(same(file)))]
+  documents.value = [...documents.value, ...Array.from(chosen ?? []).filter((file) => !known.has(same(file)))].sort(inOrder)
 }
 const removeDocument = (index: number): void => {
   documents.value = documents.value.filter((_, at) => at !== index)
+}
+const isOldWord = ({ name }: File): boolean => /\.(doc|dot)$/i.test(name)
+/** A file let go beside the field would be opened by the browser, and what was filled in would be gone. */
+const allowDrop = (event: DragEvent): void => {
+  if (isDocuments.value && event.dataTransfer?.types.includes('Files')) event.preventDefault()
+}
+const droppedOnForm = (event: DragEvent): void => {
+  // The field has taken it already.
+  if (!isDocuments.value || event.defaultPrevented || !event.dataTransfer?.files.length) return
+  event.preventDefault()
+  if (!saving.value) addDocuments(event.dataTransfer.files)
 }
 const isArchive = computed(() => source.value?.input === 'archive')
 /** Only for an archive. What is behind a connection is known by its address. */
@@ -207,7 +219,7 @@ async function create(): Promise<void> {
 </script>
 
 <template>
-  <form ref="form$" class="card mb-4 grid gap-4 p-4" @submit.prevent="create">
+  <form ref="form$" class="card mb-4 grid gap-4 p-4" @submit.prevent="create" @dragover="allowDrop" @drop="droppedOnForm">
     <h3 ref="heading" class="scroll-mt-20 font-semibold outline-none" tabindex="-1">
       {{ prefill && chosenImport ? t('migrationNewerOf', { name: chosenImport.name ?? t('migrationImportedUnnamed') }) : t('newMigration') }}
     </h3>
@@ -225,9 +237,13 @@ async function create(): Promise<void> {
           :summary="documents.length ? t(documents.length === 1 ? 'migrationDocumentsChosenOne' : 'migrationDocumentsChosen', { count: documents.length, size: documentsSize }) : t('noFileSelected')"
           @change="addDocuments"
         />
-        <ul v-if="documents.length" class="mt-2 max-h-48 divide-y divide-[var(--c-border)] overflow-y-auto rounded-md border border-[var(--c-border)] text-sm" :aria-label="t('migrationDocumentsList')">
+        <button v-if="documents.length > 1" class="quiet-link mt-2 text-sm" type="button" :disabled="saving" @click="documents = []">{{ t('migrationDocumentsClear') }}</button>
+        <ul v-if="documents.length" class="mt-2 max-h-72 divide-y divide-[var(--c-border)] overflow-y-auto rounded-md border border-[var(--c-border)] text-sm" :aria-label="t('migrationDocumentsList')">
           <li v-for="(chosen, index) in documents" :key="`${index}:${chosen.name}`" class="flex items-center justify-between gap-2 py-1 pl-3 pr-1">
-            <span class="min-w-0 break-all">{{ chosen.name }}</span>
+            <span class="min-w-0 break-all">
+              {{ chosen.name }}
+              <span v-if="isOldWord(chosen)" class="block text-[var(--c-text-muted)]">{{ t('migrationDocumentsOldWord') }}</span>
+            </span>
             <button class="btn-ghost shrink-0" type="button" :disabled="saving" :aria-label="t('migrationDocumentsRemove', { name: chosen.name })" @click="removeDocument(index)">{{ t('migrationDocumentsTakeOut') }}</button>
           </li>
         </ul>

@@ -124,7 +124,32 @@ describe('an import of Word and PDF files', () => {
       ['flow.png', 'handbook.docx', 'new.docx', 'office.pdf', 'page1-1.png'].map((filename) => ({ filename })),
     )
     const items = valueOf(await process.service.items(other.id, { kind: 'asset' }, { limit: 50, offset: 0 }))
-    expect(items.filter(({ reason }) => reason === 'page-left').map(({ title }) => title).sort()).toEqual(['handbook.docx'])
+    expect(items.filter(({ reason }) => reason === 'page-left').map(({ title, result }) => [title, result])).toEqual([['handbook.docx', 'leftOut']])
+    expect(other.summary).toMatchObject({ assets: { failed: 0, leftOut: 1 } })
+  }, TIMEOUT_MS)
+
+  test('plans the files of a page again when its conflict is decided by another path', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    await importing(process, DOCUMENTS)
+    const staged = await stageArchive(process, zipOf({ 'team/handbook.docx': wordFile({ body: line('Changed') }) }), { adapter: 'documents' })
+    expect(staged.summary).toMatchObject({ pages: { conflicts: 1 }, assets: { created: 0 } })
+    const [page] = valueOf(await process.service.items(staged.id, { kind: 'page' }, { limit: 5, offset: 0 }))
+    valueOf(await process.service.decide(staged.id, page!.id, { included: true, path: 'team/handbook-2' }, wiki.admin))
+    expect(valueOf(await process.service.get(staged.id)).summary).toMatchObject({ pages: { created: 1, conflicts: 0 }, assets: { created: 1, leftOut: 0, failed: 0 } })
+  }, TIMEOUT_MS)
+
+  test('says before writing which pages have one title', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const titled = (words: string): Uint8Array => wordFile({ body: line('Minutes', { style: 'Title' }) + line(words) })
+    const staged = await stageArchive(process, zipOf({ 'a.docx': titled('January'), 'b.docx': titled('February'), 'c.docx': wordFile({ body: line('Other') }) }), { adapter: 'documents' })
+    let report = ''
+    for await (const part of valueOf(await process.service.report(staged.id, 'json', 'en', { section: 'checks' })).parts) report += part
+    const { checks } = JSON.parse(report) as { checks: { findings: Array<{ code: string; count: number; examples: Array<{ path: string }> }> } }
+    const same = checks.findings.find(({ code }) => code === 'same-title')
+    expect(same).toMatchObject({ count: 2 })
+    expect(same!.examples.map(({ path }) => path).sort()).toEqual(['a', 'b'])
   }, TIMEOUT_MS)
 
   test('leaves out the files of a page that somebody excludes, at once', async () => {

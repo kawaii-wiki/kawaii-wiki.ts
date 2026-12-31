@@ -83,6 +83,7 @@ const unreadable = (name: string, code: string, message: string): SourceUnreadab
 
 /** Says why a file is not what its name says, before any parser sees it. */
 const refusalOf = (kind: DocumentKind, bytes: Uint8Array): readonly [code: string, message: string] | null => {
+  if (!bytes.byteLength) return ['empty-file', 'The file is empty, so there is nothing to import.']
   if (startsWith(bytes, OLE_SIGNATURE)) {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(Buffer.from('EncryptedPackage', 'utf16le'))
       ? ['encrypted', 'The file is protected by a password. Remove the password and import it in a new import.']

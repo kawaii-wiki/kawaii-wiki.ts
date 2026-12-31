@@ -15,10 +15,15 @@ import {
   type ReadSettings,
 } from './model.ts'
 import { pngOf, type PixelKind } from './png.ts'
+import type { Rule } from './rules.ts'
 
 const MAX_PAGES = 2_000
 const MAX_CHARACTERS = 4_000_000
 const MAX_COMMENTS = 2_000
+/** Lines of one page that are looked at: more are a drawing. */
+const MAX_RULES = 3_000
+/** A filled shape this narrow is a line. */
+const THIN = 2.5
 const MAX_QUOTE = 1_000
 /** Pictures smaller than this on the page are icons and bullets. */
 const SMALLEST = 24
@@ -133,14 +138,56 @@ const scaled = (width: number, height: number, kind: PixelKind, pixels: Uint8Arr
   return { width: smallWidth, height: smallHeight, kind: kind === 'gray1' ? 'gray8' : kind, pixels: out }
 }
 
+/** The straight lines of one painted path, in the coordinates of the page. */
+const rulesOf = (OPS: Pdfjs['OPS'], paint: number, data: ArrayLike<number>, place: (x: number, y: number) => number[]): Rule[] => {
+  const isFill = paint === OPS.fill || paint === OPS.eoFill
+  const isStroke = !isFill && paint !== OPS.endPath
+  if (!isFill && !isStroke) return []
+  const shapes: number[][][] = []
+  for (let at = 0; at < data.length && shapes.length <= MAX_RULES;) {
+    const step = data[at++]
+    // moveTo, lineTo, curveTo, quadraticCurveTo, closePath
+    if (step === 0) shapes.push([place(data[at++]!, data[at++]!)])
+    else if (step === 1) shapes.at(-1)?.push(place(data[at++]!, data[at++]!))
+    else if (step === 2 || step === 3) {
+      at += step === 2 ? 6 : 4
+      shapes.pop()
+    } else if (step === 4) shapes.at(-1)?.push(shapes.at(-1)![0]!)
+    else break
+  }
+  const rules: Rule[] = []
+  const add = (x1: number, y1: number, x2: number, y2: number): void => {
+    // A stroke through one space is this short.
+    if (Math.abs(x2 - x1) >= 1 || Math.abs(y2 - y1) >= 1) rules.push({ x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2) })
+  }
+  for (const points of shapes) {
+    if (isStroke) {
+      for (let at = 1; at < points.length; at += 1) {
+        const [x1 = 0, y1 = 0] = points[at - 1]!
+        const [x2 = 0, y2 = 0] = points[at]!
+        if (Math.abs(y2 - y1) <= 0.5) add(x1, y1, x2, y1)
+        else if (Math.abs(x2 - x1) <= 0.5) add(x1, y1, x1, y2)
+      }
+      continue
+    }
+    const xs = points.map(([x]) => x!)
+    const ys = points.map(([, y]) => y!)
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+    if (bottom - top <= THIN) add(left, (top + bottom) / 2, right, (top + bottom) / 2)
+    else if (right - left <= THIN) add((left + right) / 2, top, (left + right) / 2, bottom)
+  }
+  return rules
+}
+
 const picturesOf = async (
   pdfjs: Pdfjs, page: PDFPageProxy, number: number, toView: (x: number, y: number) => number[], issues: Issues,
-): Promise<{ found: Found[]; drawn: number }> => {
+): Promise<{ found: Found[]; drawn: number; rules: Rule[] }> => {
   const operators = await page.getOperatorList({ annotationMode: 0 })
   const { OPS, Util } = pdfjs
   const found: Found[] = []
   /** Shapes and whatever else paints without being a picture. */
   let drawn = 0
+  const rules: Rule[] = []
   let matrix: Matrix = [1, 0, 0, 1, 0, 0]
   const stack: Matrix[] = []
   const load = (id: string): Promise<Pixels | null> => new Promise((resolve) => {
@@ -182,7 +229,14 @@ const picturesOf = async (
       stack.push(matrix)
       if (args?.[0]) matrix = Util.transform(matrix, args[0] as number[])
     } else if (operator === OPS.paintFormXObjectEnd) matrix = stack.pop() ?? matrix
-    else if (operator === OPS.constructPath || operator === OPS.shadingFill || operator === OPS.paintImageXObjectRepeat
+    else if (operator === OPS.constructPath && rules.length < MAX_RULES) {
+      drawn += 1
+      const data = (args?.[1] as Array<ArrayLike<number> | null> | undefined)?.[0]
+      if (data) {
+        rules.push(...rulesOf(OPS, args![0] as number, data, (x, y) =>
+          toView(matrix[0]! * x + matrix[2]! * y + matrix[4]!, matrix[1]! * x + matrix[3]! * y + matrix[5]!)).slice(0, MAX_RULES - rules.length))
+      }
+    } else if (operator === OPS.constructPath || operator === OPS.shadingFill || operator === OPS.paintImageXObjectRepeat
       || operator === OPS.paintImageMaskXObjectRepeat || operator === OPS.paintInlineImageXObjectGroup) drawn += 1
     else if (found.length >= MAX_FILES) continue
     else if (operator === OPS.paintImageXObject) place(await load(String(args?.[0])))
@@ -199,7 +253,7 @@ const picturesOf = async (
       }
     }
   }
-  return { found, drawn }
+  return { found, drawn, rules }
 }
 
 const readPage = async (
@@ -208,7 +262,7 @@ const readPage = async (
   const viewport = page.getViewport({ scale: 1 })
   const toView = (x: number, y: number): number[] => viewport.convertToViewportPoint(x, y) as number[]
   // Before the text: this also loads the fonts, which say what is bold or of one width.
-  const { found, drawn } = await picturesOf(pdfjs, page, number, toView, issues)
+  const { found, drawn, rules } = await picturesOf(pdfjs, page, number, toView, issues)
   pictures.push(...found)
 
   const annotations = await page.getAnnotations() as ReadonlyArray<Record<string, unknown>>
@@ -258,12 +312,13 @@ const readPage = async (
   const fontOf = (name: string) => {
     let known = fonts.get(name)
     if (!known) {
-      const font = page.commonObjs.has(name) ? page.commonObjs.get(name) as { name?: string; bold?: boolean; black?: boolean; italic?: boolean; isMonospace?: boolean } : null
+      const font = page.commonObjs.has(name) ? page.commonObjs.get(name) as { name?: string; bold?: boolean; black?: boolean; italic?: boolean } : null
       const written = font?.name ?? ''
       known = {
         bold: Boolean(font?.bold || font?.black) || /bold|black|heavy|semibold|[-,]bd\b|w[6-9]\b/i.test(written),
         italic: Boolean(font?.italic) || /italic|oblique/i.test(written),
-        mono: Boolean(font?.isMonospace) || /courier|consolas|menlo|sourcecode|mono(?!type)/i.test(written),
+        // Its name, not what the file says of its widths, which office programs set on any font.
+        mono: /courier|consolas|menlo|source[ -]?code|mono(?!type)|inconsolata|fira[ -]?code|typewriter|lucida[ -]?console/i.test(written),
       }
       fonts.set(name, known)
     }
@@ -332,7 +387,7 @@ const readPage = async (
       issues.add('unsupported', 'drawing-page-dropped', 'A page without any text, such as a drawing, is left out.', `p. ${number}`)
     }
   }
-  return { page: { width: viewport.width, height: viewport.height, spans: [...spans, ...filled], pictures: [] }, notes, hasScript, characters }
+  return { page: { width: viewport.width, height: viewport.height, spans: [...spans, ...filled], pictures: [], rules }, notes, hasScript, characters }
 }
 
 const open = async (bytes: Uint8Array) => {

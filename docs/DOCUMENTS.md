@@ -33,7 +33,8 @@ page that lists them.
 | --- | --- | --- |
 | Text and headings | As written | Guessed from size and position |
 | Lists and check boxes | Yes | Guessed from the marks at the start of lines |
-| Tables | Yes; merged cells are split | Guessed from text that lines up in columns |
+| Tables | Yes; merged cells are split | With drawn borders, merged cells too; else guessed from text that lines up |
+| Struck-through words | Yes | Where a line is drawn through them |
 | Pictures | PNG, JPEG, GIF, WebP and AVIF | Yes; very small and repeated ones are left out |
 | Links | Yes | Yes |
 | Footnotes and endnotes | Yes | As text where they stand |

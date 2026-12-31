@@ -415,6 +415,25 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.text()).toContain('1 file, 9 B')
     expect(panel.get('ul[aria-label="Chosen files"]').text()).toContain('office.docx')
     expect(panel.text()).not.toContain('plan.pdf')
+
+    // Let go beside the field, they are taken all the same, in the order of their numbers, and an old one is marked.
+    const beside = [new File(['x'], 'minutes 10.docx'), new File(['x'], 'minutes 2.doc')]
+    await panel.get('form h3').trigger('drop', { dataTransfer: { files: beside, types: ['Files'] } })
+    expect(panel.findAll('ul[aria-label="Chosen files"] li').map((row) => row.text())).toEqual([
+      expect.stringContaining('minutes 2.doc'), expect.stringContaining('minutes 10.docx'), expect.stringContaining('office.docx'),
+    ])
+    expect(panel.get('ul[aria-label="Chosen files"] li').text()).toContain('Cannot be read. Save it as .docx.')
+    await press(panel, 'Take out all')
+    expect(panel.find('ul[aria-label="Chosen files"]').exists()).toBe(false)
+  })
+
+  test('says of a reading that somebody stopped that it was stopped, not that the file cannot be used', async () => {
+    const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })
+    const panel = await openJob(job({ adapter: 'documents', phase: 'preflight', status: 'cancelled', actions: ['resume', 'delete'] }))
+    expect(panel.text()).not.toContain('Create again with another file or source')
+    expect(panel.text()).not.toContain('This file cannot be imported')
+    expect(panel.findAll('button.btn-primary').map((button) => button.text())).toContain('Continue')
   })
 
   test('sends Word and PDF files as one ZIP, which is the same again when the upload goes on', async () => {

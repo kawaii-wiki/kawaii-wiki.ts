@@ -125,6 +125,14 @@ const belowTitle = (entries: readonly Entry[]): readonly Entry[] => (
     : entries
 )
 
+/**
+ * What leaves something out or changes what it says comes first, and what is
+ * only looks last: before a page is written, its first remarks are the ones read.
+ */
+const weightOf = ({ severity, code }: MigrationIssue): number =>
+  (severity === 'unsupported' ? 0 : severity === 'info' ? 3 : /^(colour|highlighting|underlining)-dropped$|^ruby$/.test(code) ? 2 : 1)
+const byWeight = (issues: readonly MigrationIssue[]): MigrationIssue[] => [...issues].sort((a, b) => weightOf(a) - weightOf(b))
+
 export const assemble = (model: DocumentModel, settings: AssembleSettings): Assembled => {
   const issues = createIssues()
   const limit = settings.pageBytes
@@ -133,7 +141,7 @@ export const assemble = (model: DocumentModel, settings: AssembleSettings): Asse
   const withheld = model.withheld ?? (/\.docm$/i.test(settings.name) ? 'a format that may hold macros' : null)
   const attachOriginal = !withheld && settings.size <= settings.assetBytes
   if (withheld) {
-    issues.add('info', 'original-withheld', `The file itself is not attached to the page, because it holds ${withheld}.`)
+    issues.add('lossy', 'original-withheld', `The file itself is not attached to the page, because it holds ${withheld}.`)
   } else if (!attachOriginal) {
     issues.add('lossy', 'original-too-large', 'The file itself is larger than the wiki takes, so it is not attached to the page.')
   }
@@ -179,12 +187,12 @@ export const assemble = (model: DocumentModel, settings: AssembleSettings): Asse
     const own = createIssues()
     // The heading of the chapter is the title of its page.
     const content = complete(contentOf(model.entries.slice(chapter.from + 1, chapter.to), own), own)
-    return { key: chapter.key, title: chapter.title, content, comments: commentsIn(chapter.from, chapter.to), issues: own.list() }
+    return { key: chapter.key, title: chapter.title, content, comments: commentsIn(chapter.from, chapter.to), issues: byWeight(own.list()) }
   })
   pages.push({
     key: '', title, content: main,
     comments: chapters.length ? model.comments.filter(({ at }) => at < end).map(({ comment }) => comment) : model.comments.map(({ comment }) => comment),
-    issues: [...model.issues, ...issues.list()],
+    issues: byWeight([...model.issues, ...issues.list()]),
   }, ...chapterPages)
 
   const tooLong = pages.find((page) => Buffer.byteLength(page.content) > limit)

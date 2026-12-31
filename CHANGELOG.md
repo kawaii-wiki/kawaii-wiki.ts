@@ -23,6 +23,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - A ZIP that marks its file names as UTF-8 and writes them in Shift_JIS is read
   with the right names.
+- A reading of an import source that somebody stopped no longer says that the
+  file cannot be imported.
 
 ## [1.20.0] - 2026-12-31
 

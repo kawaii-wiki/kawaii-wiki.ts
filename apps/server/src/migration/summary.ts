@@ -34,7 +34,8 @@ export interface MigrationSummary {
 }
 
 const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted', 'kept-by-review'])
-const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open', 'base-page-missing', 'base-already-here'])
+// `page-left`: a file of a page that is kept as it is stays out on purpose.
+const LEFT_OUT = new Set(['restricted', 'excluded', 'page-left', 'restricted-space-open', 'restricted-target-open', 'base-page-missing', 'base-already-here'])
 const PLACED = new Set(['applied', 'written', 'staged', 'writing'])
 
 /** What happened to an item, or would happen to it. */

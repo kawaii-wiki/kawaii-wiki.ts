@@ -644,7 +644,8 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       }
       const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
-      if (item.kind === 'page' && next.included !== item.included) await followPage(job.value, item.externalId)
+      const isPlannedAnew = next.included !== item.included || next.targetPath !== item.targetPath || resolution !== undefined
+      if (item.kind === 'page' && isPlannedAnew) await followPage(job.value, item.externalId)
       record('decide', job.value, principal, {
         item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null,
         ...(resolution === undefined ? {} : { resolution }),

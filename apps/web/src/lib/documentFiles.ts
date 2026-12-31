@@ -13,7 +13,9 @@ const stem = (name: string): string => name.replace(/\.(docx|docm|pdf|zip)$/i, '
 
 /** What a job of these files is called where nobody names it. */
 export const documentsName = (files: readonly File[]): string => {
-  const [first] = files.map(({ name }) => stem(name)).sort()
+  // By a file that becomes a page, where there is one.
+  const readable = files.filter(({ name }) => /\.(docx|docm|pdf)$/i.test(name))
+  const [first] = (readable.length ? readable : files).map(({ name }) => stem(name)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   if (first === undefined) return ''
   return files.length === 1 ? first : t('migrationDocumentsName', { name: first, count: files.length - 1 })
 }

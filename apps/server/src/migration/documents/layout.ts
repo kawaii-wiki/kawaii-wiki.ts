@@ -5,6 +5,7 @@
  */
 import type { Block, Cell, Inline } from '../confluence/ir.ts'
 import { inlinesFrom, plainText, type Entry, type Issues, type Piece } from './model.ts'
+import { gridsOf, struckOf, type Grid, type Rule } from './rules.ts'
 
 /** A run of words as the file places them. `x` and `y` are from the top left, `y` the baseline. */
 export interface Span {
@@ -17,6 +18,7 @@ export interface Span {
   readonly italic: boolean
   readonly mono: boolean
   readonly link: string | null
+  readonly struck?: boolean
 }
 
 export interface Picture {
@@ -33,6 +35,8 @@ export interface LayoutPage {
   readonly height: number
   readonly spans: readonly Span[]
   readonly pictures: readonly Picture[]
+  /** The straight lines drawn on the page. */
+  readonly rules?: readonly Rule[]
 }
 
 export interface Layout {
@@ -49,7 +53,8 @@ interface Segment {
   readonly y: number
   readonly size: number
   readonly spans: readonly Span[]
-  readonly picture?: Picture
+  /** A picture or a ruled table, which stands by itself. */
+  readonly block?: Block
 }
 
 interface Line {
@@ -151,13 +156,13 @@ const withoutMargins = (pages: ReadonlyArray<readonly Segment[]>, sizes: readonl
   const stays = new Map<string, number>()
   pages.forEach((segments, index) => {
     for (const segment of segments) {
-      if (segment.picture || !isMargin(segment, sizes[index]!)) continue
+      if (segment.block || !isMargin(segment, sizes[index]!)) continue
       const words = wordsOf(segment.spans).trim()
       if (!stays.has(normalized(words)) || segment.y > sizes[index]!.height / 2) stays.set(normalized(words), index)
     }
   })
   return pages.map((segments, index) => segments.filter((segment) => {
-    if (segment.picture || !isMargin(segment, sizes[index]!)) return true
+    if (segment.block || !isMargin(segment, sizes[index]!)) return true
     const words = wordsOf(segment.spans).trim()
     if (PAGE_NUMBER.test(words)) return false
     if (!isRepeated(words) || stays.get(normalized(words)) === index) return true
@@ -184,7 +189,7 @@ const linesOf = (segments: readonly Segment[], page: number): Line[] => {
   const rows: Segment[][] = []
   for (const segment of [...segments].sort((a, b) => a.y - b.y || a.x - b.x)) {
     const row = rows.at(-1)
-    if (row && !segment.picture && !row[0]!.picture && segment.y - row[0]!.y <= Math.max(BASELINE_TOLERANCE, segment.size * 0.45)) row.push(segment)
+    if (row && !segment.block && !row[0]!.block && segment.y - row[0]!.y <= Math.max(BASELINE_TOLERANCE, segment.size * 0.45)) row.push(segment)
     else rows.push([segment])
   }
   return rows.map((row) => lineOf(row, page, left, edge))
@@ -192,7 +197,7 @@ const linesOf = (segments: readonly Segment[], page: number): Line[] => {
 
 /** Where a gap runs down the page between two columns of running text, if there is one. */
 const gutterOf = (segments: readonly Segment[], body: number): number | null => {
-  const words = segments.filter((segment) => !segment.picture)
+  const words = segments.filter((segment) => !segment.block)
   if (words.length < 8) return null
   const left = words.reduce((least, { x }) => Math.min(least, x), Number.POSITIVE_INFINITY)
   const right = words.reduce((most, segment) => Math.max(most, segment.right), 0)
@@ -269,7 +274,7 @@ const piecesOf = (spans: readonly Span[], isPlainBold: boolean): Piece[] => {
     if (words && span.x - right > span.size * 0.15 && spaced(words, value)) value = ` ${value}`
     words += value
     right = span.x + span.width
-    pieces.push({ kind: 'text', text: value, format: { strong: span.bold && !isPlainBold, em: span.italic, code: span.mono }, link: span.link })
+    pieces.push({ kind: 'text', text: value, format: { strong: span.bold && !isPlainBold, em: span.italic, strike: Boolean(span.struck), code: span.mono }, link: span.link })
   }
   return pieces
 }
@@ -299,7 +304,7 @@ const tableOf = (lines: readonly Line[], anchors: readonly number[]): Block => {
 
 /** How many lines from `at` on make a table, and its columns. */
 const tableAt = (flow: Flow, at: number): { length: number; anchors: number[] } | null => {
-  const isRow = (line: Line | undefined): boolean => Boolean(line && line.segments.length >= 2 && !line.segments.some(({ picture }) => picture))
+  const isRow = (line: Line | undefined): boolean => Boolean(line && line.segments.length >= 2 && !line.segments.some(({ block }) => block))
   if (!isRow(flow[at]) || !isRow(flow[at + 1])) return null
   let end = at + 2
   while (isRow(flow[end]) && flow[end]!.y - flow[end - 1]!.y <= flow[end]!.size * 3) end += 1
@@ -307,12 +312,94 @@ const tableAt = (flow: Flow, at: number): { length: number; anchors: number[] } 
   if (anchors.length < 2) return null
   // Lines that go on in a cell have one part only.
   for (let next = flow[end]; next; next = flow[end]) {
-    const inside = !next.segments.some(({ picture }) => picture) && next.y - flow[end - 1]!.y <= next.size * 1.6
+    const inside = !next.segments.some(({ block }) => block) && next.y - flow[end - 1]!.y <= next.size * 1.6
       && next.segments.every((segment) => columnOf(anchors, segment) > 0 && anchors.some((x) => Math.abs(segment.x - x) <= Math.max(6, segment.size * 0.8)))
     if (!inside && !(isRow(next) && next.y - flow[end - 1]!.y <= next.size * 3 && next.segments.every((segment) => anchors.some((x) => Math.abs(segment.x - x) <= Math.max(6, segment.size * 0.8))))) break
     end += 1
   }
   return { length: end - at, anchors }
+}
+
+// ----- ruled tables -----
+
+/** The words of a cell: the lines of a paragraph joined, and a new one after a wider step or before a mark. */
+const paragraphsOf = (spans: readonly Span[], isHeader: boolean): { blocks: Block[]; lines: number } => {
+  const lines = linesOf(segmentsOf(spans), 1)
+  const paragraphs: Piece[][] = []
+  let previous: Line | undefined
+  for (const line of lines) {
+    const pieces = piecesOf(line.segments.flatMap((segment, index) =>
+      segment.spans.map((span, inner) => (index && !inner ? { ...span, text: ` ${span.text}` } : span))), isHeader)
+    // Lines of Japanese and Chinese are set further apart than others.
+    if (previous && line.y - previous.y <= line.size * 1.9 && !markerOf(textOfLine(line))) paragraphs.push(joined(paragraphs.pop()!, pieces))
+    else paragraphs.push(pieces)
+    previous = line
+  }
+  return { blocks: paragraphs.map((pieces): Block => ({ t: 'paragraph', c: inlinesFrom(pieces) })), lines: lines.length }
+}
+
+/**
+ * The table that a grid of lines holds, with the words it took. Lines also draw
+ * frames around columns of a page and charts, which are left as they are.
+ */
+const ruledTable = (grid: Grid, spans: readonly Span[], height: number): { segment: Segment; taken: readonly Span[] } | null => {
+  const { xs, ys } = grid
+  const within = (edges: readonly number[], at: number): number => (at < edges[0]! || at >= edges.at(-1)! ? -1 : edges.findLastIndex((edge) => edge <= at))
+  const owner = new Map<number, number>()
+  grid.cells.forEach((cell, index) => {
+    for (let row = cell.row; row < cell.row + cell.rowspan; row += 1) {
+      for (let column = cell.column; column < cell.column + cell.colspan; column += 1) owner.set(row * xs.length + column, index)
+    }
+  })
+  const held: Span[][] = grid.cells.map(() => [])
+  const taken: Span[] = []
+  for (const span of spans) {
+    const column = within(xs, span.x + Math.min(span.width, span.size) / 2)
+    const row = within(ys, span.y - span.size * 0.35)
+    const cell = column < 0 || row < 0 ? undefined : owner.get(row * xs.length + column)
+    if (cell === undefined) continue
+    held[cell]!.push(span)
+    taken.push(span)
+  }
+  const contents = held.map((words, index) => paragraphsOf(words, grid.cells[index]!.row === 0))
+  const filled = contents.filter(({ blocks }) => blocks.length).length
+  if (filled < 2 || filled < grid.cells.length * 0.3) return null
+  const rows = ys.length - 1
+  const isFrame = contents.some(({ lines }) => lines > 40)
+    || (rows === 1 && contents.some(({ lines }) => lines > 6))
+    || (rows <= 2 && ys.at(-1)! - ys[0]! > height * 0.8)
+  if (isFrame) return null
+  const table: Block = {
+    t: 'table',
+    rows: Array.from({ length: rows }, (_, row): Cell[] => grid.cells.flatMap((cell, index) => (cell.row === row
+      ? [{ header: row === 0, colspan: cell.colspan, rowspan: cell.rowspan, blocks: contents[index]!.blocks }] : []))),
+  }
+  return { segment: { x: xs[0]!, right: xs.at(-1)!, y: ys[0]!, size: 0, spans: [], block: table }, taken }
+}
+
+/** The words of a page and what stands by itself there, with struck words marked and ruled tables taken whole. */
+const segmented = (page: LayoutPage): { segments: Segment[]; tabled: readonly Span[] } => {
+  const rules = page.rules ?? []
+  const spans: readonly Span[] = struckOf(page.spans, rules)
+  const used = new Set<Span>()
+  const tables: Segment[] = []
+  for (const grid of gridsOf(rules)) {
+    const table = ruledTable(grid, spans.filter((span) => !used.has(span)), page.height)
+    if (!table) continue
+    tables.push(table.segment)
+    for (const span of table.taken) used.add(span)
+  }
+  return {
+    tabled: [...used],
+    segments: [
+      ...segmentsOf(spans.filter((span) => !used.has(span))),
+      ...tables,
+      ...page.pictures.map((picture): Segment => ({
+        x: picture.x, right: picture.x + picture.width, y: picture.y, size: 0, spans: [],
+        block: { t: 'paragraph', c: [{ t: 'image', src: picture.address, alt: '' }] },
+      })),
+    ],
+  }
 }
 
 // ----- headings, lists and paragraphs -----
@@ -371,19 +458,14 @@ interface Open {
 }
 
 export const layoutOf = (pages: readonly LayoutPage[], issues: Issues): Layout => {
-  const segmented = pages.map((page) => [
-    ...segmentsOf(page.spans),
-    ...page.pictures.map((picture): Segment => ({ x: picture.x, right: picture.x + picture.width, y: picture.y, size: 0, spans: [], picture })),
-  ])
-  const kept = withoutMargins(segmented, pages, issues)
+  const read = pages.map(segmented)
+  const kept = withoutMargins(read.map(({ segments }) => segments), pages, issues)
 
-  // The size that most of the words have is the size of the running text.
+  // The size that most of the words have, those of tables too, is the size of the running text.
   const weights = new Map<number, number>()
-  for (const segment of kept.flat()) {
-    for (const span of segment.spans) {
-      const size = Math.round(span.size * 2) / 2
-      weights.set(size, (weights.get(size) ?? 0) + span.text.length)
-    }
+  for (const span of [...read.flatMap(({ tabled }) => tabled), ...kept.flat().flatMap(({ spans }) => spans)]) {
+    const size = Math.round(span.size * 2) / 2
+    weights.set(size, (weights.get(size) ?? 0) + span.text.length)
   }
   const body = [...weights].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 10
 
@@ -456,11 +538,11 @@ export const layoutOf = (pages: readonly LayoutPage[], issues: Issues): Layout =
   for (const flow of flows) {
     for (let at = 0; at < flow.length; at += 1) {
       const line = flow[at]!
-      const picture = line.segments[0]!.picture
-      if (picture) {
+      const { block } = line.segments[0]!
+      if (block) {
         close()
         endedList = true
-        emit({ kind: 'block', block: { t: 'paragraph', c: [{ t: 'image', src: picture.address, alt: '' }] } }, line)
+        emit({ kind: 'block', block }, line)
         continue
       }
       const table = tableAt(flow, at)
@@ -476,7 +558,14 @@ export const layoutOf = (pages: readonly LayoutPage[], issues: Issues): Layout =
         segment.spans.map((span, inner) => (index && !inner ? { ...span, text: ` ${span.text}` } : span)))
       if (line === top && isTitle && title === null) {
         close()
-        title = words
+        let pieces = piecesOf(spans, true)
+        // A long title takes two lines: it ran to the edge, and the rest stands close below, set alike.
+        for (let next = flow[at + 1]; next && flow[at]!.right >= flow[at]!.edge - flow[at]!.size * 4
+          && Math.round(next.size * 2) / 2 === topSize && next.y - flow[at]!.y <= next.size * 2.2 && !markerOf(textOfLine(next)); next = flow[at + 1]) {
+          pieces = joined(pieces, piecesOf(next.segments.flatMap(({ spans: more }) => more), true))
+          at += 1
+        }
+        title = plainText(inlinesFrom(pieces)).trim()
         continue
       }
 

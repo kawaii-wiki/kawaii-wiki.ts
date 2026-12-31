@@ -117,7 +117,7 @@ describe('the documents adapter', () => {
       '***',
       '[office.pdf](<asset doc:office.pdf!original>)',
     ].join('\n\n'))
-    expect(codesOf(page)).toEqual(['repeated-lines-dropped', 'pdf-layout'])
+    expect(codesOf(page)).toEqual(['pdf-layout', 'repeated-lines-dropped'])
     expect(page.comments).toEqual([expect.objectContaining({ author: { key: '', name: 'Ren' }, body: 'Is Sakura still four?' })])
     expect(page.comments?.[0]?.anchor?.quote).toBe('Sakura')
   }, TIMEOUT_MS)
@@ -155,7 +155,7 @@ describe('the documents adapter', () => {
     const { items } = await convert({ 'x.docm': tracked })
     const [page] = pagesOf(items)
     expect(page!.content).toBe('kept added')
-    expect(codesOf(page!)).toEqual(['hidden-text', 'tracked-changes', 'macros-dropped', 'original-withheld'])
+    expect(codesOf(page!)).toEqual(['macros-dropped', 'hidden-text', 'tracked-changes', 'original-withheld'])
     expect(items.filter(({ kind }) => kind === 'asset')).toEqual([])
 
     const scripted = await convert({ 'x.pdf': pdfDocument({ script: 'app.alert(1)', pages: [{ texts: [{ at: [72, 700], text: 'words' }] }] }) })
@@ -203,6 +203,55 @@ describe('the documents adapter', () => {
     ] }] }))
     expect(office.title).toBe('Office guide')
     expect(office.content).toStartWith('Example Ltd 2026\n\nThe front door')
+  }, TIMEOUT_MS)
+
+  test('reads the lines drawn on a PDF: ruled tables with merged cells, and words struck out', async () => {
+    type Line = readonly [number, number, number, number]
+    const across = (y: number, from: number, to: number): Line => [from, y, to, y]
+    const down = (x: number, from: number, to: number): Line => [x, from, x, to]
+    const page = await onlyPage('rules.pdf', pdfDocument({ pages: [{
+      texts: [
+        { at: [72, 730], text: 'A manual whose title is long enough to run on to the edge of its page', size: 16, font: 'bold' },
+        { at: [72, 708], text: 'and ends here', size: 16, font: 'bold' },
+        { at: [72, 670], text: 'The fee is' }, { at: [126, 670], text: '3000' }, { at: [156, 670], text: '4000 yen a month, from the first of next month on.' },
+        { at: [78, 630], text: 'Area' }, { at: [208, 630], text: 'What' }, { at: [388, 630], text: 'Who' },
+        { at: [78, 608], text: 'Computer' }, { at: [208, 608], text: 'Report a fault' }, { at: [388, 608], text: 'IT' },
+        // A second paragraph in the cell, further down.
+        { at: [208, 580], text: 'from nine to six' },
+        { at: [208, 558], text: 'Lend one' }, { at: [388, 558], text: 'Office' },
+        { at: [78, 536], text: 'Two in all, across the table' },
+        { at: [72, 500], text: 'In a frame of its own stands one remark.' },
+        { at: [72, 470], text: 'Section 2 of 2026', font: 'flagged' },
+      ],
+      lines: [
+        across(673.5, 126, 150),
+        across(644, 72, 480), across(622, 72, 480), across(572, 202, 480), across(550, 72, 480), across(528, 72, 480),
+        down(72, 528, 644), down(202, 550, 644), down(382, 550, 644), down(480, 528, 644),
+        // A frame, which is not a table.
+        across(516, 66, 420), across(492, 66, 420), down(66, 492, 516), down(420, 492, 516),
+      ],
+    }] }))
+    expect(page.title).toBe('A manual whose title is long enough to run on to the edge of its page and ends here')
+    expect(readable(page.content).split('\n\n').slice(0, 4)).toEqual([
+      'The fee is ~~3000~~ 4000 yen a month, from the first of next month on.',
+      [
+        '<!-- kw:table v=1 -->',
+        '| Area | What | Who |',
+        '| --- | --- | --- |',
+        '| Computer | Report a fault from nine to six | IT |',
+        '| ^ | Lend one | Office |',
+        '| Two in all, across the table | < | < |',
+      ].join('\n'),
+      'In a frame of its own stands one remark.',
+      'Section 2 of 2026',
+    ])
+  }, TIMEOUT_MS)
+
+  test('takes a page full of lines in its time', async () => {
+    const lines = Array.from({ length: 30_000 }, (_, at): readonly [number, number, number, number] =>
+      (at % 2 ? [20 + (at % 560), 20, 20 + (at % 560), 770] : [20, 20 + (at % 750), 590, 20 + (at % 750)]))
+    const page = await onlyPage('chart.pdf', pdfDocument({ pages: [{ texts: [{ at: [72, 700], text: 'A chart.' }, { at: [72, 660], text: 'Its words stay.' }], lines }] }))
+    expect(page.content).toContain('Its words stay.')
   }, TIMEOUT_MS)
 
   test('says once what stands on every sheet, and not what only repeats the title', async () => {
@@ -274,6 +323,8 @@ describe('the documents adapter', () => {
     expect(readable(blank.content)).toBe('***\n\n[Blank page.docx](<asset doc:Blank page.docx!original>)')
     const nothing = await onlyPage('nothing.pdf', pdfDocument({ pages: [{}] }))
     expect(nothing.title).toBe('nothing')
+    const hollow = await convert({ 'hollow.docx': new Uint8Array() })
+    expect(hollow.items).toEqual([expect.objectContaining({ kind: 'unreadable', code: 'empty-file' })])
   }, TIMEOUT_MS)
 
   test('makes pages of the chapters of a very long document, each with its own notes and pictures', async () => {
