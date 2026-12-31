@@ -111,6 +111,11 @@ export const baseValueSearchTests = (start: () => Promise<SearchWiki> | SearchWi
       [project]: [apollo.id],
     })
     await t.addRow(tasks, 'Write minutes', { [status]: await t.optionId(tasks, 'State', 'Done') })
+    await t.addRow(tasks, 'Paint fence', { [owner]: [(await t.wiki.account('佐藤 花')).id] })
+    // A name is found with the space between its parts, and without it.
+    for (const query of ['佐藤', '佐藤 花', '佐藤花']) {
+      expect([query, (await t.search(t.other, query)).titles]).toEqual([query, ['Paint fence']])
+    }
 
     for (const query of [
       'blocked', 'Block', 'backend', 'billing', 'kerberos', '請求書', '確認', 'москва', '100%', 'under_score', 'editha',

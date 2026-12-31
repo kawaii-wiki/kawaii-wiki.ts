@@ -141,6 +141,24 @@ describe('CommandPalette', () => {
     expect(document.querySelector('[role="option"]')?.getAttribute('aria-selected')).toBe('true')
   })
 
+  test('leaves Enter and Escape to an input method while words are being chosen', async () => {
+    api.search.mockResolvedValue({ query: 'alpha', hits: [hit('docs/alpha', 'Alpha')], total: 1, limit: 8, offset: 0, hasMore: false })
+    const router = await makeRouter()
+    mountPalette(router)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await settle()
+    await paletteInput().setValue('alpha')
+    await vi.advanceTimersByTimeAsync(140)
+    await settle()
+    for (const key of ['Enter', 'Escape']) window.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true }))
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/docs/alpha')
+  })
+
   test('offers the search of all text: below the best title, and first when no title matches', async () => {
     api.search.mockResolvedValue({ query: 'alpha', hits: [hit('docs/alpha', 'Alpha')], total: 1, limit: 8, offset: 0, hasMore: false })
     const router = await makeRouter()

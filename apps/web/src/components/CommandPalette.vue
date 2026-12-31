@@ -250,7 +250,7 @@ function onKeydown(event: KeyboardEvent): void {
     void openPalette()
     return
   }
-  if (!open.value) return
+  if (!open.value || event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     event.preventDefault()
     close()

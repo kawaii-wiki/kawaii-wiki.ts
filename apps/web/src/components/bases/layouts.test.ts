@@ -5,6 +5,7 @@ import { computed, ref, shallowRef } from 'vue'
 import type { BaseProperty, ViewConfig } from '@kawaii-wiki/core'
 import type { BaseQueryAnswer, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
+import { useDateMoves } from '@/composables/useDateMoves'
 import { calendarRange, monthWeeks, nestRows, rowDays, timelineRange } from '@/lib/baseLayouts'
 import BaseButton from './BaseButton.vue'
 import BaseCalendar from './BaseCalendar.vue'
@@ -37,6 +38,7 @@ const stateWith = (type: string, config: ViewConfig = {}, answer: Partial<BaseQu
     base: ref({ id: 'b', properties, canEdit: true, page: { path: 'plan' } }), view: ref({ id: 'v', name: 'View', type }), config: ref(config), answer: found,
     search: ref(''), loading: ref(false), references: ref(references), rows: computed(() => found.value.rows), canEditView: ref(true),
     focus: ref('2026-12-15'), span: ref('month'), showDates: vi.fn(), addRow: vi.fn(async () => row('new')), loadMore: vi.fn(), pressButton: vi.fn(async () => undefined),
+    dateMoves: useDateMoves({ showValues: vi.fn(), writeValues: vi.fn(async () => null) }),
   }
   return state as typeof state & BaseState
 }

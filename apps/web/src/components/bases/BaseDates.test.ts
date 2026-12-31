@@ -1,7 +1,7 @@
 /** Moving rows in a calendar and a timeline: with a mouse, a finger, the keyboard and the dialog. */
 import { type DOMWrapper, type VueWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import { type Json, addDays } from '@kawaii-wiki/core'
 import type { BaseDetail, BaseQueryAnswer, BaseRowView, BaseView } from '@/lib/api'
 import { type BaseState, useBase } from '@/composables/useBase'
@@ -65,16 +65,18 @@ const open = async (type: 'calendar' | 'timeline', config: BaseView['config'] = 
   bases.get.mockResolvedValue(base)
   bases.view.mockResolvedValue({ base, view })
   const opened: string[] = []
+  /** Off while another view of the Base is looked at. */
+  const shown = ref(true)
   let state!: BaseState
   const wrapper = mount(defineComponent({
     setup() {
       state = useBase(() => ({ base: 'b' }))
       const component = type === 'calendar' ? BaseCalendar : BaseTimeline
-      return () => state.view.value && state.answer.value ? h(component, { state, onOpen: (row: BaseRowView) => opened.push(row.id) }) : h('div')
+      return () => shown.value && state.view.value && state.answer.value ? h(component, { state, onOpen: (row: BaseRowView) => opened.push(row.id) }) : h('div')
     },
   }), { attachTo: document.body, global: { stubs: { RouterLink: true } } })
   await flushPromises()
-  return { wrapper, opened, state }
+  return { wrapper, opened, state, shown }
 }
 
 const chip = (wrapper: VueWrapper, id: string): DOMWrapper<HTMLElement> => wrapper.find<HTMLElement>(`td [data-row="${id}"]`)
@@ -327,7 +329,7 @@ describe('a calendar', () => {
     await later(2_000)
     await press(chip(wrapper, 'b'), 'ArrowRight')
     await settle()
-    expect(undoButton(wrapper)!.text()).toBe('Undo')
+    expect(undoButton(wrapper)!.text()).toBe('Undo move')
     await undoButton(wrapper)!.trigger('click')
     await settle()
     expect(undoButton(wrapper)!.text()).toBe('Undo the move of “A”')
@@ -341,12 +343,92 @@ describe('a calendar', () => {
     expect(wrapper.findAll('li [data-row="b"]').length).toBeGreaterThanOrEqual(3)
     const scrolled: string[] = []
     Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => document.body })
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.listDay!) }
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push((this.dataset.listDay ?? this.dataset.cell)!) }
     await wrapper.findAll('button').find((button) => button.text() === 'Today')!.trigger('click')
     await settle()
-    // Nothing is on the 15th, which is today: the list goes to the next day that has a row.
-    expect(scrolled).toEqual(['2027-03-16'])
+    // Nothing is on the 15th, which is today: it is named all the same, and gone to.
+    expect(wrapper.get('[data-list-day="2027-03-15"]').text()).toContain('Nothing on this day')
+    expect(scrolled).toEqual(['2027-03-15'])
     delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent
+  })
+
+  test('turns the month while a row is held over "next month", and drops it on a day there', async () => {
+    const { wrapper } = await open('calendar')
+    const a = chip(wrapper, 'a').element
+    let over: string = '[data-turn="1"]'
+    document.elementFromPoint = () => wrapper.element.querySelector(over)
+    pointer(a, 'pointerdown')
+    pointer(a, 'pointermove', { x: 40 })
+    await later(600)
+    expect(wrapper.find('h3').text()).toBe('March 2027')
+    await later(200)
+    expect(wrapper.find('h3').text()).toBe('April 2027')
+    // The chip that was taken has left the page with its month: the browser tells of the pointer elsewhere.
+    over = '[data-cell="2027-04-05"]'
+    pointer(document.body, 'pointermove', { x: 80 })
+    await later(3000)
+    expect(wrapper.find('h3').text()).toBe('April 2027')
+    pointer(document.body, 'pointerup', { x: 80 })
+    await settle()
+    expect(value('a')).toEqual({ start: '2027-04-05' })
+    expect(chip(wrapper, 'a').attributes('data-day')).toBe('2027-04-05')
+  })
+
+  test('turns no more once the row is let go', async () => {
+    const { wrapper } = await open('calendar')
+    const a = chip(wrapper, 'a').element
+    document.elementFromPoint = () => wrapper.element.querySelector('[data-turn="-1"]')
+    pointer(a, 'pointerdown')
+    pointer(a, 'pointermove', { x: 40 })
+    await flushPromises()
+    pointer(a, 'pointerup', { x: 40 })
+    await later(3000)
+    expect(wrapper.find('h3').text()).toBe('March 2027')
+    expect(bases.updateRow).not.toHaveBeenCalled()
+  })
+
+  test('can still take a move back after another view was looked at', async () => {
+    const { wrapper, shown } = await open('calendar')
+    await press(chip(wrapper, 'a'), 'ArrowRight')
+    await settle()
+    shown.value = false
+    await flushPromises()
+    shown.value = true
+    await flushPromises()
+    await undoButton(wrapper)!.trigger('click')
+    await settle()
+    expect(value('a')).toEqual({ start: '2027-03-10' })
+  })
+
+  test('scrolls the page under a drag towards its bottom, not under one to the side', async () => {
+    const { wrapper } = await open('calendar')
+    const scrolled = vi.fn()
+    const scroller = (document.scrollingElement ?? document.documentElement) as HTMLElement
+    scroller.scrollBy = scrolled
+    under(wrapper, () => '2027-03-12')
+    const a = chip(wrapper, 'a').element
+    pointer(a, 'pointerdown', { y: window.innerHeight - 40 })
+    pointer(a, 'pointermove', { x: 40, y: window.innerHeight - 40 })
+    await later(200)
+    expect(scrolled).not.toHaveBeenCalled()
+    pointer(a, 'pointermove', { x: 40, y: window.innerHeight - 10 })
+    await later(200)
+    expect(scrolled).toHaveBeenCalledWith(0, expect.any(Number))
+    expect(scrolled.mock.calls[0]![1]).toBeGreaterThan(0)
+    pointer(a, 'pointerup', { x: 40, y: window.innerHeight - 10 })
+    await settle()
+    const calls = scrolled.mock.calls.length
+    await later(500)
+    expect(scrolled.mock.calls.length).toBe(calls)
+  })
+
+  test('says that a move is being saved until the server has it', async () => {
+    const { wrapper } = await open('calendar')
+    server.held = []
+    await press(chip(wrapper, 'a'), 'ArrowRight')
+    expect(wrapper.find('[role="status"]').text()).toContain('(Saving…)')
+    await settle()
+    expect(wrapper.find('[role="status"]').text()).not.toContain('(Saving…)')
   })
 
   test('says nothing about dragging where no row can be moved', async () => {

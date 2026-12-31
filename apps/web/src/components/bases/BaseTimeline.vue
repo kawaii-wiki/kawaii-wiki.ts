@@ -127,6 +127,9 @@ const press = (event: PointerEvent, row: BaseRowView, edge: DateEdge | 'move'): 
   const track = (event.currentTarget as HTMLElement).parentElement
   if (movable(row) && track) drag.press(event, { row, edge, width: track.getBoundingClientRect().width })
 }
+/** How far the hold on a bar goes beyond each of its ends, where the pointer is a finger. */
+const reach = (width: number): string => `max(0px, (var(--touch, 0px) - ${width}%) / 2)`
+
 const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
   const days = keyDays(event)
   if (days === null || !movable(row)) return
@@ -176,9 +179,9 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
           <p v-if="bar.waitsFor.length" class="break-words text-[var(--c-text-muted)]">{{ t('baseWaitsFor', { names: listed(bar.waitsFor) }) }}</p>
           <p v-if="bar.tooEarly.length" class="break-words text-red-700 dark:text-red-400">{{ t('baseStartsTooEarly', { names: listed(bar.tooEarly) }) }}</p>
         </div>
-        <div class="relative h-7 min-w-[min(100%,20rem)] flex-1 rounded bg-[var(--c-surface-muted)]">
+        <div class="date-track relative h-7 min-w-[min(100%,20rem)] flex-1 rounded bg-[var(--c-surface-muted)]">
           <button
-            type="button" class="absolute inset-y-1 min-w-2 rounded-sm bg-[var(--c-accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--c-accent-text)]"
+            type="button" class="date-bar absolute inset-y-1 min-w-2 rounded-sm bg-[var(--c-accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--c-accent-text)]"
             :class="[movable(bar.row) ? 'cursor-grab select-none' : '', drag.dragging.value?.item.row.id === bar.row.id ? 'outline outline-2 outline-offset-2 outline-[var(--c-accent-text)]' : '']"
             :style="{ left: `${bar.left}%`, width: `${bar.width}%` }" :aria-label="`${bar.row.title}: ${bar.days}`" :title="bar.days" :data-bar="bar.row.id"
             @click="emit('open', bar.row)" @keydown="onBarKey($event, bar.row)"
@@ -194,11 +197,11 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
           <template v-if="movable(bar.row)">
             <span
               v-if="bar.hasStart" class="absolute inset-y-0 flex w-3 [@media(pointer:coarse)]:w-6 cursor-ew-resize select-none justify-end pr-0.5" aria-hidden="true" data-edge="start"
-              :style="{ right: `${100 - bar.left}%` }" @pointerdown="press($event, bar.row, 'start')" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
+              :style="{ right: `calc(${100 - bar.left}% + ${reach(bar.width)})` }" @pointerdown="press($event, bar.row, 'start')" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
             ><span class="my-1.5 w-1 rounded-full bg-[var(--c-text-muted)]"></span></span>
             <span
               v-if="bar.hasEnd && endMoves" class="absolute inset-y-0 flex w-3 [@media(pointer:coarse)]:w-6 cursor-ew-resize select-none pl-0.5" aria-hidden="true" data-edge="end"
-              :style="{ left: `max(${bar.left + bar.width}%, calc(${bar.left}% + 0.5rem))` }" @pointerdown="press($event, bar.row, 'end')" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
+              :style="{ left: `calc(max(${bar.left + bar.width}%, ${bar.left}% + 0.5rem) + ${reach(bar.width)})` }" @pointerdown="press($event, bar.row, 'end')" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
             ><span class="my-1.5 w-1 rounded-full bg-[var(--c-text-muted)]"></span></span>
           </template>
         </div>
@@ -211,3 +214,17 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
     <BaseDateDialog v-if="dated" :row="dated" :date="date" :end="end" @close="closeDates" @save="saveDates" />
   </div>
 </template>
+
+<style scoped>
+/* A day can be a few pixels wide. A finger gets at least this much of a bar to hold it by. */
+@media (pointer: coarse) {
+  .date-track { --touch: 2.75rem; }
+}
+.date-bar::before {
+  position: absolute;
+  inset-block: 0;
+  left: min(0px, (100% - var(--touch, 0px)) / 2);
+  right: min(0px, (100% - var(--touch, 0px)) / 2);
+  content: '';
+}
+</style>

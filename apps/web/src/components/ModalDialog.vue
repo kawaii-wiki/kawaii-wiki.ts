@@ -42,7 +42,8 @@ function close(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (!props.open) return
+  // Escape that gives up the words of an input method does not close the dialog.
+  if (!props.open || event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     if (!props.closeOnEscape) return
     event.preventDefault()

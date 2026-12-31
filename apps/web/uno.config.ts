@@ -34,7 +34,7 @@ const unoConfig = defineConfig({
     // Not `link-…`: UnoCSS reads that as the `:link` variant and leaves the shortcut out.
     'quiet-link': 'rounded-sm text-[var(--c-accent-text)] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-accent-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--c-surface)]',
     // A date that opens the dialog for choosing it, told apart from the links to pages beside it.
-    'base-date-button': 'rounded border border-[var(--c-border)] px-1.5 py-0.5 text-left text-sm text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-accent-text)]',
+    'base-date-button': 'rounded border border-[var(--c-border)] px-1.5 py-0.5 text-left text-sm text-[var(--c-text-muted)] hover:bg-[var(--c-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--c-accent-text)] [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11',
   },
 })
 

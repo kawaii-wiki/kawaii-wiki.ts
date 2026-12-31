@@ -3,13 +3,19 @@
  *
  * A mouse drags once it has moved a little, so that a click stays a click. A finger has to stay down
  * for a moment first, so that a swipe still scrolls the page. Escape or the browser taking the pointer
- * away ends the drag without a change.
+ * away ends the drag without a change. Near the top or the bottom of the window the page scrolls, so
+ * that a row can be taken to days that are not on screen.
  */
 import { onUnmounted, shallowRef } from 'vue'
 
 const SLOP = 4
 const TOUCH_SLOP = 10
 const HOLD = 350
+/** This close to the edge of the screen, a drag that goes towards it scrolls. More at the top, under the bar. */
+const TOP_EDGE = 96
+const BOTTOM_EDGE = 72
+const SCROLL_STEP = 12
+const SCROLL_EVERY = 16
 
 export interface DayDrag<T> {
   readonly item: T
@@ -20,6 +26,14 @@ export interface DayDrag<T> {
 export interface DayDragOptions<T> {
   daysAt(event: PointerEvent, item: T, from: { readonly x: number; readonly y: number }): number | null
   drop(item: T, days: number): void
+}
+
+/** What scrolls when this element is to be scrolled out of view. */
+const scrollerOf = (element: Element | null): Element => {
+  for (let node = element?.parentElement; node; node = node.parentElement) {
+    if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return node
+  }
+  return document.scrollingElement ?? document.documentElement
 }
 
 export const useDayDrag = <T>({ daysAt, drop }: DayDragOptions<T>) => {
@@ -41,7 +55,23 @@ export const useDayDrag = <T>({ daysAt, drop }: DayDragOptions<T>) => {
     if (event.button !== 0 || !event.isPrimary) return
     const from = { x: event.clientX, y: event.clientY }
     const touch = event.pointerType === 'touch'
-    const start = (): void => { dragging.value = { item, days: 0 } }
+    const scroller = scrollerOf(event.currentTarget as Element | null)
+    let last: PointerEvent | null = null
+    let scrolling: ReturnType<typeof setInterval> | null = null
+    const scroll = (): void => {
+      if (!last || !dragging.value) return
+      // Not while something there takes the row, such as "next month".
+      if (document.elementFromPoint(last.clientX, last.clientY)?.closest('[data-turn]')) return
+      const by = last.clientY > window.innerHeight - BOTTOM_EDGE && last.clientY > from.y + SLOP ? SCROLL_STEP
+        : last.clientY < TOP_EDGE && last.clientY < from.y - SLOP ? -SCROLL_STEP : 0
+      if (!by) return
+      scroller.scrollBy(0, by)
+      dragging.value = { item, days: daysAt(last, item, from) }
+    }
+    const start = (): void => {
+      dragging.value = { item, days: 0 }
+      scrolling = setInterval(scroll, SCROLL_EVERY)
+    }
     const timer = touch ? setTimeout(start, HOLD) : null
 
     const moved = (next: PointerEvent): void => {
@@ -54,6 +84,7 @@ export const useDayDrag = <T>({ daysAt, drop }: DayDragOptions<T>) => {
         start()
       }
       next.preventDefault()
+      last = next
       dragging.value = { item, days: daysAt(next, item, from) }
     }
     const up = (next: PointerEvent): void => {
@@ -86,6 +117,7 @@ export const useDayDrag = <T>({ daysAt, drop }: DayDragOptions<T>) => {
     release = () => {
       release = null
       if (timer) clearTimeout(timer)
+      if (scrolling) clearInterval(scrolling)
       dragging.value = null
       window.removeEventListener('pointermove', moved)
       window.removeEventListener('pointerup', up)

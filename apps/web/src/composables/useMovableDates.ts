@@ -8,7 +8,6 @@ import type { BaseRowView } from '@/lib/api'
 import { type DateValues, canMoveDates } from '@/lib/baseDates'
 import { type DayRange, rowDays } from '@/lib/baseLayouts'
 import type { BaseState } from './useBase'
-import { useDateMoves } from './useDateMoves'
 import { useFollowFocus } from './useFollowFocus'
 
 export interface MovableDatesOptions {
@@ -26,7 +25,7 @@ export interface MovableDatesOptions {
 }
 
 export const useMovableDates = ({ state, root, date, end, range, timeZone, changes, element }: MovableDatesOptions) => {
-  const moves = useDateMoves(state)
+  const moves = state.dateMoves
   const follow = useFollowFocus(root, changes)
   const movable = (row: BaseRowView): boolean => Boolean(date.value) && canMoveDates(row, date.value!)
   const daysOfRow = (row: BaseRowView): DayRange | null => date.value ? rowDays(row, date.value, end?.value, timeZone) : null

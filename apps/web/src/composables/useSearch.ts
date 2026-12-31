@@ -162,6 +162,8 @@ export const useListNavigation = (
     selected.value = 0
   }
   const onKeydown = (event: KeyboardEvent): boolean => {
+    // Keys that choose among the words of an input method, such as Japanese, belong to it.
+    if (event.isComposing || event.keyCode === 229) return false
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       selected.value = Math.min(selected.value + 1, Math.max(length.value - 1, 0))

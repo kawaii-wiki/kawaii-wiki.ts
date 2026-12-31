@@ -156,7 +156,9 @@ Those who may edit a row can change its date where they see it:
 
 The dialog opens from the dates below a name in the timeline, and from **Change
 date** in the list that a narrow calendar shows. Escape ends a drag without a
-change.
+change. A drag towards the top or the bottom of the window scrolls the page. In a
+calendar, a row held over **previous month** or **next month**, above the month or
+in the bar that shows while dragging, turns the month, to drop it on a day there.
 
 A move keeps the length of the row and its time of day. With `endDate`, a move
 takes both properties along. Dates that are filled in by themselves (created and
@@ -164,8 +166,9 @@ edited time) do not move. In a timeline of a year, dragging moves by whole weeks
 In the dialog the first and the last day are chosen on their own.
 
 The line at the bottom of the view says what was moved from where to where and
-offers **Undo** (also Ctrl+Z or Cmd+Z inside the view), for the moves made since
-the view was opened. After the first one, the button names the row it would move
+offers **Undo move** (also Ctrl+Z or Cmd+Z inside the view), for the moves made
+since the Base was opened, also after another of its views was looked at. It says
+while a move is still being saved. After the first one, the button names the row it would move
 back. A save
 names the dates it replaces: when somebody else changed them in the meantime,
 nothing is written over, the row is shown as it is now, and the move can no

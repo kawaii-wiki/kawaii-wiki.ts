@@ -10,7 +10,6 @@ import { computed, shallowRef } from 'vue'
 import type { Json } from '@kawaii-wiki/core'
 import type { BaseRowView } from '@/lib/api'
 import type { DateValues } from '@/lib/baseDates'
-import type { BaseState } from './useBase'
 
 /** Moves of one row that follow each other this closely are taken back together. */
 const TOGETHER = 1_500
@@ -32,6 +31,12 @@ export interface DateNews {
   readonly before: BaseRowView
 }
 
+/** What saving needs of a Base. Named here, since the state of a Base holds these moves itself. */
+interface Values {
+  showValues(rowId: string, values: Record<string, Json>): void
+  writeValues(rowId: string, values: Record<string, Json>, expected: Record<string, Json>): Promise<BaseRowView | null>
+}
+
 interface Saving {
   target: DateValues
   confirmed: DateValues
@@ -43,10 +48,12 @@ const same = (one: Json | undefined, other: Json | undefined): boolean => JSON.s
 const only = (values: Readonly<Record<string, Json>>, keys: readonly string[]): DateValues =>
   Object.fromEntries(keys.map((key) => [key, values[key] ?? null]))
 
-export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'>) => {
+export const useDateMoves = (state: Values) => {
   const saving = new Map<string, Saving>()
   const done = shallowRef<readonly DateMove[]>([])
   const news = shallowRef<DateNews | null>(null)
+  /** How many rows are on their way to the server. */
+  const unsaved = shallowRef(0)
 
   const withValues = (row: BaseRowView, values: DateValues): BaseRowView => ({ ...row, values: { ...row.values, ...values } })
 
@@ -67,6 +74,7 @@ export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'
     let finish: (saved: boolean) => void = () => {}
     const job: Saving = { target: values, confirmed: expected, done: new Promise((resolve) => { finish = resolve }) }
     saving.set(row.id, job)
+    unsaved.value += 1
     void (async () => {
       for (;;) {
         const sent = job.target
@@ -75,6 +83,7 @@ export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'
           state.showValues(row.id, job.confirmed)
           failed(row)
           saving.delete(row.id)
+          unsaved.value -= 1
           return finish(false)
         }
         job.confirmed = { ...job.confirmed, ...only(saved.values, Object.keys(sent)) }
@@ -82,6 +91,7 @@ export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'
         state.showValues(row.id, job.target)
       }
       saving.delete(row.id)
+      unsaved.value -= 1
       finish(true)
     })()
     return job.done
@@ -118,9 +128,15 @@ export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'
     move,
     undo,
     news,
+    busy: computed(() => unsaved.value > 0),
     /** The row that taking back would move next. */
     nextUndo: computed(() => done.value.at(-1)?.row ?? null),
     dismiss(): void { news.value = null },
+    /** Forgets everything, for another Base. */
+    clear(): void {
+      done.value = []
+      news.value = null
+    },
   }
 }
 

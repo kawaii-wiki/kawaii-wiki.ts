@@ -50,6 +50,9 @@ export const holdsWord = (text: string, term: string): boolean => {
   return false
 }
 
+/** A person's name is typed with or without the space between its parts, as in 佐藤 花 and 佐藤花. */
+const namesPerson = (name: string, term: string): boolean => holdsWord(name, term) || holdsWord(name.replace(/\s+/g, ''), term)
+
 /** A property together with its Base and its place among the columns. */
 type Column = BaseProperty & { readonly baseId: string; readonly position: string }
 
@@ -151,14 +154,14 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
     const readNamed = async (term: string, titled: readonly TitledPage[], matches: Matches): Promise<void> => {
       const named = new Map<string, { readonly property: Column; readonly names: ReadonlyMap<string, string> }>()
       const needles = new Set<string>()
-      const wanted = (property: Column, candidates: readonly { readonly id: string; readonly name: string }[]): void => {
-        const found = new Map(candidates.filter(({ name }) => holdsWord(name, term)).map(({ id, name }) => [id, name]))
+      const wanted = (property: Column, candidates: readonly { readonly id: string; readonly name: string }[], holds = holdsWord): void => {
+        const found = new Map(candidates.filter(({ name }) => holds(name, term)).map(({ id, name }) => [id, name]))
         if (!found.size) return
         named.set(property.id, { property, names: found })
         for (const id of found.keys()) needles.add(`"${id}"`)
       }
       for (const property of options) wanted(property, optionsOf(property))
-      for (const property of people) wanted(property, names)
+      for (const property of people) wanted(property, names, namesPerson)
       for (const property of linked) wanted(property, titled.map(({ id, title }) => ({ id, name: title })))
       if (!named.size) return
 

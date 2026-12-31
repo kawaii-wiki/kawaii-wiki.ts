@@ -24,6 +24,7 @@ import { onAccessChange, onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { type TimelineSpan, browserTimeZone, calendarRange, layoutDate, layoutEndDate, timelineRange, today } from '@/lib/baseLayouts'
 import { newId } from '@/lib/bases'
 import { t } from '@/lib/i18n'
+import { useDateMoves } from '@/composables/useDateMoves'
 import { useToast } from '@/composables/useToast'
 
 export interface BaseSource {
@@ -318,6 +319,10 @@ export const useBase = (source: () => BaseSource) => {
     return saved.row
   }
 
+  /** Moves of dates, kept here so that they can still be taken back after another view was looked at. */
+  const dateMoves = useDateMoves({ showValues, writeValues })
+  watch(() => base.value?.id, () => dateMoves.clear())
+
   /** `setValues` for the editor of one value: answers why it did not work, or null. */
   const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
     let reason: string | null = null
@@ -513,7 +518,7 @@ export const useBase = (source: () => BaseSource) => {
 
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
-    focus, span, showDates, pressButton,
+    focus, span, showDates, pressButton, dateMoves,
     findRow, reload, loadMore, attempt, accept, keepReferences,
     setValues, saveValue, showValues, writeValues, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,

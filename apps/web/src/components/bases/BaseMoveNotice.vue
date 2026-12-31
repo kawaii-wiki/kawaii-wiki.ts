@@ -37,7 +37,7 @@ const undoLabel = computed(() => {
   <!-- It stays at the bottom of the window while the view is on screen, and is there before it has something to say. -->
   <div class="pointer-events-none sticky bottom-2 z-10 flex justify-center" role="status">
     <p v-if="text" class="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] py-1 pl-3 pr-1 text-sm">
-      <span class="min-w-0 break-words">{{ text }}</span>
+      <span class="min-w-0 break-words">{{ text }}<span v-if="moves.busy.value"> {{ t('baseStillSaving') }}</span></span>
       <button v-if="undoLabel" class="btn-ghost" type="button" @click="emit('undo')">{{ undoLabel }}</button>
       <button class="btn-ghost" type="button" :aria-label="t('close')" @click="moves.dismiss()"><span aria-hidden="true">✕</span></button>
     </p>
