@@ -31,23 +31,31 @@ instead.
 
 ## Import
 
-1. **Choose the source.** Set the folder for the pages, the status of new pages,
-   and what happens when a page exists already. When the archive is a newer
-   version of one that was [imported before](#import-the-same-source-again), say
-   so. Then upload it. A connection that breaks does not matter: the upload goes
-   on where it stopped.
-2. **Check source.** The wiki counts pages and files, checks the archive, and
-   says what it cannot import. It only reads.
-3. **Preview changes.** The wiki reads everything into a space of its own and
-   lists each page and file with what would happen to it. Nothing of this is
-   visible outside the job: not in the navigation, the search, the feeds or the
-   file list. You can leave single items out, or give a page another path.
-4. **Import into the wiki.** You have to confirm that you have a backup. Pages
-   are written the same way as by people, so links, search, webhooks, automation
-   rules and the Git mirror work for them.
-   Nobody is notified because an imported text mentions them.
-5. **Read the report.** Download it as a web page, as CSV or as JSON, and run
-   the [checks](#checks-before-a-cut-over).
+1. **Create an import job.** Choose the source and, for an archive, its file. What
+   the source brings is listed as what comes, what comes in part and what does not.
+   For a source that cannot say who read its pages (Notion, and the HTML export of
+   Confluence), choose **Who may read the imported pages**. Name, folder, what
+   happens to a page that exists already and the status of new pages are only
+   there to open when you want them otherwise: the job takes the name of the file,
+   and when an export was [imported before](#import-the-same-source-again), the
+   latest of those imports is chosen as **Newer version of**.
+2. **The check and the preview run on their own.** The wiki checks the source,
+   reads everything into a space of its own and shows what would happen, counted
+   and item by item. A connection that breaks during the upload does not matter:
+   it goes on where it stopped. Nothing is written to the wiki yet, and nothing of
+   what was read is visible outside the job: not in the navigation, the search,
+   the feeds or the file list. You can leave single items out, or give a page
+   another path.
+3. **Import into the wiki.** Read what will be written, and what will be replaced
+   if anything, and confirm that you have a backup. Pages are written the same way
+   as by people, so links, search, webhooks, automation rules and the Git mirror
+   work for them. Nobody is notified because an imported text mentions them.
+4. **Work through what is left.** The [checks](#checks-before-a-cut-over) on the
+   job list what to put right and what to look at. Pages that arrived as drafts
+   can be published together from there.
+5. **Hand on the report.** **Report for the team (HTML)** is one file, in your
+   language, with whether to switch over and what is still open. There are also a
+   table (CSV) and a report for programs (JSON).
 
 ### Pages that exist already
 
@@ -70,9 +78,12 @@ A third choice, **Keep it, and hold the release until each conflict is decided**
 (`review`), writes what "Keep" writes. The [checks](#checks-before-a-cut-over) then
 stop the release until every conflict has been decided.
 
-**Deciding a conflict.** In the preview, **Change** on a page that was changed
-here, or whose path is taken, asks what it should be: **Keep what is here** or
-**Take what the source has**. This works with all three choices above. The
+**Deciding a conflict.** For a page that was changed here, or whose path is
+taken, **Compare and decide** in the list of pages shows how this wiki and the
+source differ and asks what it should be: **Keep what is here** or **Take what the
+source has**. **Take the source for all conflicts** decides those that are still
+open in one go, and replaces cells of databases that were changed here as well.
+This works with all three choices above. The
 decision is about the page as it is then; when somebody changes it again before
 the job writes, it is a conflict again. A page that was kept by decision is not
 asked about again until the source changes it once more. The one exception: a
@@ -180,9 +191,10 @@ target in the source became text, so it counts until somebody edits the page.
 Only pages are decided: an archived database, and a cell of a database that
 was changed here, show as `conflict`. A conflict is decided in a preview: once
 a job is applied, decide it in the preview of a newer import that continues
-that job. With **Also read every imported file back and compare it**, each
+that job. Once a job is applied and its files are at most 1 GiB together, each
 file is read from the storage and compared with the SHA-256 of what came from
-the source; without it, only its size is.
+the source. Above that only the sizes are compared, and **Compare the contents of
+the files too** reads them back.
 
 The reports hold the same. JSON has `checks` after `items`, and each item its
 `severity`, the codes in `checks`, the `links` of a page and the `sha256` of a
@@ -200,7 +212,8 @@ When the source is busy, the job waits and tries again by itself.
 
 ### Roll back
 
-A rollback takes back what the job brought, and nothing else.
+A rollback takes back what the job brought, and nothing else. Before it starts,
+the job says how many pages go, how many are put back, and what stays and why.
 
 | What the job did | What the rollback does |
 | --- | --- |
@@ -316,7 +329,10 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `POST /api/admin/migrations/{id}/apply` | Write to the wiki; `{"backupConfirmed": true}` |
 | `POST /api/admin/migrations/{id}/cancel` | Stop at the next item |
 | `POST /api/admin/migrations/{id}/resume` | Go on after a stop, or try failed items again |
+| `GET /api/admin/migrations/{id}/roll-back` | What a rollback would remove, put back and keep, and why |
 | `POST /api/admin/migrations/{id}/roll-back` | Take back what the job brought |
+| `POST /api/admin/migrations/{id}/publish` | Publish the pages that the job brought as drafts. Start with `{"after": -1}` and send the returned `after` until `done` |
+| `GET /api/admin/migrations/{id}/items/{itemId}/compare` | One page as it is here and as the source has it |
 | `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues`, `conflicts` (those that can be decided) |
 | `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, `path` of a page, or `resolution` of a conflict (`source`, `target` or `null`); only before the job is applied |
 | `GET /api/admin/migrations/{id}/log` | Log; `after`, `limit`, `format` (`json` or `text`) |

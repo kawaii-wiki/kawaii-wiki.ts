@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationItemView, type MigrationJobDetails } from '@/lib/api'
+import { ApiClientError, type MigrationAdapterView, type MigrationChecks, type MigrationImportedView, type MigrationItemView, type MigrationJobDetails } from '@/lib/api'
 import { useDialogs } from '@/composables/useDialogs'
 import AdminMigrationsPanel from './AdminMigrationsPanel.vue'
 
@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   adminDecideMigrationItem: vi.fn(), adminMigrationLog: vi.fn(), adminMigrationReport: vi.fn(), listPages: vi.fn(),
   adminMigrationIdentities: vi.fn(), adminMapMigrationIdentity: vi.fn(), adminUsers: vi.fn(), spaces: vi.fn(),
   adminMigrationGroups: vi.fn(), adminMapMigrationGroup: vi.fn(), adminGroups: vi.fn(), adminMigrationChecks: vi.fn(),
+  adminMigrationRollBackForecast: vi.fn(), adminPublishMigration: vi.fn(), adminCompareMigrationItem: vi.fn(),
 }))
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -24,6 +25,9 @@ const remote: MigrationAdapterView = {
   id: 'remote', version: 1, input: 'connection', capabilities: [{ feature: 'gadgets', support: 'partial' }],
   fields: [{ name: 'address', kind: 'url', required: true }, { name: 'drafts', kind: 'flag' }, { name: 'token', kind: 'secret', required: true }],
 }
+const notion: MigrationAdapterView = {
+  id: 'notion-export', version: 1, input: 'archive', fields: [{ name: 'allPagesOpen', kind: 'flag' }], capabilities: [{ feature: 'text', support: 'full' }],
+}
 const handbook: MigrationImportedView = { id: 's1', adapter: 'markdown-zip', name: 'Handbook', pathPrefix: 'team/handbook', pages: 12, assets: 3, importedAt: 1 }
 const totals = { total: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, leftOut: 0, failed: 0, open: 0, withdrawn: 0, kept: 0, lossy: 0, bytes: 0 }
 const summary = { pages: { ...totals, total: 3, created: 2, conflicts: 1, lossy: 1 }, assets: totals, bases: totals, unsupported: 1 }
@@ -32,7 +36,7 @@ const job = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails => ({
   id: 'j1', adapter: 'markdown-zip', adapterVersion: 1, name: 'Old notes', phase: 'source', status: 'waiting', outcome: null, actions: ['upload', 'delete'],
   reason: null, message: null, cancelling: false, retryAt: null, createdAt: 1, updatedAt: 1, finishedAt: null, cleanedAt: null,
   target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft' }, options: {}, continues: null, sourceSize: 0, sourceHash: null, partSize: 4, inventory: null,
-  summary: null, remaining: 0, retryable: 0, sameAs: [], ...more,
+  importedId: null, summary: null, remaining: 0, retryable: 0, sameAs: [], ...more,
 })
 const planned = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails =>
   job({ phase: 'stage', actions: ['prepare', 'apply', 'delete'], summary, ...more })
@@ -40,6 +44,12 @@ const item = (id: string, more: Partial<MigrationItemView> = {}): MigrationItemV
   id, kind: 'page', externalId: id, title: id, url: null, path: `notes/${id}`, size: 1, included: true, action: 'create', state: 'staged', result: 'created',
   fidelity: 'exact', reason: null, message: null, retryable: false, issues: [], ...more,
 })
+
+const checked = (more: Partial<MigrationChecks> = {}): MigrationChecks => ({
+  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, expectations: [], findings: [], ...more,
+})
+const finding = (code: string, more: Partial<MigrationChecks['findings'][number]> = {}): MigrationChecks['findings'][number] =>
+  ({ code, severity: 'warning', message: 'x', count: 1, examples: [], ...more })
 
 let wrapper: VueWrapper | undefined
 const mountPanel = async (): Promise<VueWrapper> => {
@@ -54,6 +64,15 @@ const press = async (panel: VueWrapper, name: string): Promise<void> => {
   const button = panel.findAll('button').filter((candidate) => (candidate.attributes('aria-label') ?? candidate.text()) === name).at(-1)
   if (!button) throw new Error(`No button "${name}" among: ${panel.findAll('button').map((candidate) => candidate.text()).join(', ')}`)
   await button.trigger('click')
+  await flushPromises()
+}
+const chooseFile = async (panel: VueWrapper, name = 'notes.zip'): Promise<void> => {
+  const input = panel.get('form input[type="file"]')
+  Object.defineProperty(input.element, 'files', { value: [new File(['abcd'], name)], configurable: true })
+  await input.trigger('change')
+}
+const submit = async (panel: VueWrapper): Promise<void> => {
+  await panel.get('form').trigger('submit')
   await flushPromises()
 }
 const openJob = async (details: MigrationJobDetails, items: MigrationItemView[] = []): Promise<VueWrapper> => {
@@ -78,6 +97,8 @@ describe('AdminMigrationsPanel', () => {
     api.spaces.mockResolvedValue([])
     api.adminMigrationGroups.mockResolvedValue({ total: 0, groups: [] })
     api.adminGroups.mockResolvedValue([])
+    api.adminMigrationChecks.mockResolvedValue(checked())
+    api.adminCompareMigrationItem.mockResolvedValue({ wiki: { path: 'notes/a', title: 'a', content: 'Kept\nOld line\n' }, source: { title: 'a', content: 'Kept\nNew line\n' }, cells: [] })
   })
   afterEach(() => {
     wrapper?.unmount()
@@ -88,18 +109,18 @@ describe('AdminMigrationsPanel', () => {
     const panel = await mountPanel()
     expect(panel.text()).toContain('There are no import jobs yet.')
     await press(panel, 'New import job')
-    expect(panel.text()).toContain('Text and formattingYes')
+    expect(panel.text()).toContain('YesText and formatting')
+    expect(panel.text()).toContain('NoComments')
     expect(panel.find('#migration-continues').exists()).toBe(false)
     await panel.get('#migration-source').setValue('remote')
-    expect(panel.text()).toContain('gadgetsIn part')
+    expect(panel.text()).toContain('In partgadgets')
     expect(panel.get('#migration-field-token').attributes('type')).toBe('password')
     await panel.get('#migration-field-address').setValue('https://example.com')
     await panel.get('#migration-field-token').setValue('secret-token')
     await panel.get('#migration-folder').setValue('notes')
 
     api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('Must be longer', 'validation', 400, undefined, 'token'))
-    await panel.get('form').trigger('submit')
-    await flushPromises()
+    await submit(panel)
     expect(panel.text()).toContain('Must be longer')
     expect(api.adminCreateMigration).toHaveBeenCalledWith({
       adapter: 'remote', name: 'remote', target: { pathPrefix: 'notes', conflicts: 'keep', defaultStatus: 'draft' },
@@ -108,8 +129,7 @@ describe('AdminMigrationsPanel', () => {
 
     api.adminCreateMigration.mockResolvedValueOnce(job())
     api.adminMigration.mockResolvedValue(job())
-    await panel.get('form').trigger('submit')
-    await flushPromises()
+    await submit(panel)
     expect(panel.get('h2').text()).toBe('Old notes')
     expect(panel.get('[role="status"]').text()).toBe('Waiting for the file')
     expect(document.activeElement).toBe(panel.get('h2').element)
@@ -124,14 +144,20 @@ describe('AdminMigrationsPanel', () => {
     await panel.get('#migration-source').setValue('remote')
     expect(panel.find('#migration-continues').exists()).toBe(false)
     await panel.get('#migration-source').setValue('markdown-zip')
+    // Without the archive there is nothing to import.
+    await submit(panel)
+    expect(panel.text()).toContain('Choose the ZIP archive.')
+    expect(api.adminCreateMigration).not.toHaveBeenCalled()
 
     const create = async (): Promise<unknown> => {
       api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It is gone', 'validation', 400, undefined, 'continues'))
-      await panel.get('form').trigger('submit')
-      await flushPromises()
+      await submit(panel)
       return api.adminCreateMigration.mock.lastCall?.[0]
     }
+    await chooseFile(panel, 'Team notes.zip')
     expect(await create()).not.toHaveProperty('continues')
+    // A job without a name of its own is called after its file.
+    expect(api.adminCreateMigration.mock.lastCall?.[0]).toMatchObject({ name: 'Team notes' })
     await panel.get('#migration-continues').setValue('s1')
     expect(await create()).toMatchObject({ continues: 's1', target: { pathPrefix: 'team/handbook' } })
     // What else the earlier job was told is filled in too.
@@ -140,13 +166,49 @@ describe('AdminMigrationsPanel', () => {
     })
     const again = await mountPanel()
     await press(again, 'New import job')
+    await chooseFile(again)
     await again.get('#migration-continues').setValue('s1')
     api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It is gone', 'validation', 400, undefined, 'continues'))
-    await again.get('form').trigger('submit')
-    await flushPromises()
+    await submit(again)
     expect(api.adminCreateMigration.mock.lastCall?.[0]).toMatchObject({ target: { conflicts: 'review', defaultStatus: 'verified' } })
     expect(panel.text()).toContain('It is gone')
     expect(panel.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  test('takes the latest earlier import of a Notion export, asks who may read, and sends the file by itself', async () => {
+    const earlier = { ...handbook, id: 'n1', adapter: 'notion-export', allPagesOpen: true }
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [earlier, { ...earlier, id: 'n0' }] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    expect((panel.get('#migration-continues').element as HTMLSelectElement).value).toBe('n1')
+    // What the earlier job was told about readers is told again.
+    expect((panel.get('input[value="open"]').element as HTMLInputElement).checked).toBe(true)
+    await panel.get('#migration-continues').setValue('')
+    expect(panel.find('input[type="checkbox"]').exists()).toBe(false)
+
+    await chooseFile(panel, 'export.zip')
+    const sent = job({ adapter: 'notion-export', name: 'export' })
+    api.adminCreateMigration.mockResolvedValue(sent)
+    api.adminMigration.mockResolvedValue(sent)
+    api.adminUploadMigrationPart.mockResolvedValue(job({ adapter: 'notion-export', sourceSize: 4 }))
+    api.adminMigrationStep.mockResolvedValue(job({ adapter: 'notion-export', phase: 'preflight', status: 'active', actions: ['cancel'] }))
+    await submit(panel)
+    expect(api.adminCreateMigration).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'export', options: { allPagesOpen: true } }))
+    await vi.waitFor(() => expect(api.adminMigrationStep).toHaveBeenCalledWith('j1', 'check'))
+    expect(api.adminUploadMigrationPart).toHaveBeenCalledWith('j1', 0, expect.any(Blob), expect.anything())
+  })
+
+  test('does not assume who may read what a source does not tell', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await chooseFile(panel)
+    await submit(panel)
+    expect(panel.text()).toContain('Choose who may read the imported pages.')
+    expect(api.adminCreateMigration).not.toHaveBeenCalled()
+    // With no space for administrators only, that way is closed, and the screen says where to make one.
+    expect(panel.get('input[value="space"]').attributes('disabled')).toBeDefined()
+    expect(panel.get('a[href="/_admin#spaces"]').text()).toBe('Spaces')
   })
 
   test('offers the spaces that could hold restricted content, for sources that have restrictions', async () => {
@@ -163,9 +225,9 @@ describe('AdminMigrationsPanel', () => {
     const select = panel.get('#migration-restricted-space')
     expect(select.findAll('option').map((option) => option.text())).toEqual(['None: hold it back', 'Vault (vault)'])
     await select.setValue('vault')
+    await chooseFile(panel)
     api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It has members', 'validation', 400, undefined, 'restrictedSpace'))
-    await panel.get('form').trigger('submit')
-    await flushPromises()
+    await submit(panel)
     expect(api.adminCreateMigration.mock.lastCall?.[0]).toMatchObject({ target: { restrictedSpace: 'vault' } })
     expect(panel.text()).toContain('It has members')
     expect(panel.find('[role="alert"]').exists()).toBe(false)
@@ -182,10 +244,10 @@ describe('AdminMigrationsPanel', () => {
       await panel.get('#migration-source').setValue(adapter)
       expect(box().exists()).toBe(offered)
     }
+    await chooseFile(panel)
     const create = async (): Promise<unknown> => {
       api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('No', 'validation', 400))
-      await panel.get('form').trigger('submit')
-      await flushPromises()
+      await submit(panel)
       return api.adminCreateMigration.mock.lastCall?.[0]
     }
     expect(await create()).not.toHaveProperty('target.mapRestrictions')
@@ -290,9 +352,23 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.get('[role="status"]').text()).toBe('Checking the source')
   })
 
-  test('shows what would change, and explains it in words', async () => {
+  test('reads a connected source and prepares the changes without being asked, once each', async () => {
+    const connected = (more: Partial<MigrationJobDetails>) => job({ adapter: 'remote', ...more })
+    api.adminMigrationStep
+      .mockResolvedValueOnce(connected({ phase: 'preflight', actions: ['check', 'prepare', 'delete'] }))
+      .mockResolvedValueOnce(connected({ phase: 'preflight', actions: ['check', 'prepare', 'delete'] }))
+    const panel = await openJob(connected({ actions: ['check', 'delete'] }))
+    await flushPromises()
+    expect(api.adminMigrationStep.mock.calls).toEqual([['j1', 'check'], ['j1', 'prepare']])
+    // What did not go on by itself can still be asked for.
+    await press(panel, 'Preview changes')
+    expect(api.adminMigrationStep).toHaveBeenLastCalledWith('j1', 'prepare')
+  })
+
+  test('shows what would come in, beside what the source has', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({ expectations: [{ of: 'pages', expected: 3, read: 3, present: 2, status: 'short' }] }))
     const panel = await openJob(planned({
-      inventory: { pages: 3, assets: 0, unsupported: 1, bytes: 2048, findings: [{ severity: 'warning', code: 'links-ignored', message: 'x', count: 2 }, { severity: 'info', code: 'new-code', message: 'From a newer server' }] },
+      inventory: { pages: 3, assets: 0, unsupported: 1, bytes: 2048, findings: [] },
       sameAs: [{ id: 'j0', name: 'Earlier', finishedAt: 1 }],
     }), [
       item('a', { issues: [{ severity: 'lossy', code: 'broken-link', message: 'x', position: 'gone.md' }] }),
@@ -302,14 +378,17 @@ describe('AdminMigrationsPanel', () => {
     ])
     const text = panel.text()
     for (const expected of [
-      'Nothing has been written yet.', 'Read from the source30', 'New20', 'Conflict, left alone10', 'With simplified content10', '1 item in the source has no place in this wiki.',
-      'Warning: Symbolic links are ignored. (2)', 'Note: From a newer server', 'This source was imported before: Earlier',
-      'choose that import under “Newer version of”',
+      'Nothing has been written yet.', 'The checks found nothing.', '1 item in the source has no place in this wiki.',
+      'This source was imported before: Earlier', 'choose that import under “Newer version of”',
     ]) expect(text).toContain(expected)
-    const rows = panel.findAll('[role="region"] tbody tr')
+    // One line for each kind of thing that the source has, and nothing that scrolls out of sight.
+    expect(panel.findAll('table[aria-label="Changes to the wiki"] tbody tr th').map((head) => head.element.parentElement!.textContent))
+      .toEqual(['Pages32New 2, Conflict, left alone 1, With simplified content 1'])
+    const rows = panel.findAll('ul[aria-label="Pages and files"] > li')
     expect(rows.map((row) => row.text())).toEqual([
-      'anotes/aNewThe target of a link does not come with this import. (gone.md)Change', 'bnotes/bConflict, left aloneAnother page of this wiki has this path.Change',
-      'cNot supportedWhiteboards have no place here.', 'dnotes/dNewChange',
+      'a — Newnotes/aThe target of a link does not come with this import. (gone.md)Change',
+      'b — Conflict, left alonenotes/bAnother page of this wiki has this path.Compare and decide',
+      'c — Not supportedWhiteboards have no place here.', 'd — Newnotes/dOpen in the sourceChange',
     ])
     expect(rows[2]!.find('a').exists()).toBe(false)
     expect(rows[3]!.get('a').attributes('href')).toBe('https://example.com/d')
@@ -319,7 +398,15 @@ describe('AdminMigrationsPanel', () => {
     expect(api.adminMigrationItems).toHaveBeenLastCalledWith('j1', { withIssues: true, limit: 51, offset: 0 })
   })
 
-  test('lists the databases of a job above its items, with what arrived in each', async () => {
+  test('links what has arrived to this wiki', async () => {
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary }), [
+      item('a', { state: 'applied', url: 'https://www.notion.so/a' }),
+    ])
+    const [row] = panel.findAll('ul[aria-label="Pages and files"] > li')
+    expect(row!.findAll('a').map((link) => [link.text(), link.attributes('href')])).toEqual([['a', '/notes/a'], ['Open in the source', 'https://www.notion.so/a']])
+  })
+
+  test('lists the databases of a job with what arrived in each', async () => {
     const tasks = item('b1', {
       kind: 'base', title: 'Tasks', path: 'work/tasks', state: 'applied', result: 'created',
       issues: [
@@ -329,10 +416,11 @@ describe('AdminMigrationsPanel', () => {
     })
     const panel = await openJob(planned({ summary: { ...summary, bases: { ...totals, total: 1, created: 1 } } }), [tasks])
     expect(api.adminMigrationItems).toHaveBeenCalledWith('j1', { kind: 'base', limit: 21, offset: 0 })
-    const list = panel.findAll('section').find((section) => section.find('h3').exists() && section.get('h3').text() === 'Databases')!
+    const list = panel.get('ul[aria-label="Databases"]')
     expect(list.get('a').attributes('href')).toBe('/work/tasks')
+    expect(list.get('summary').text()).toBe('Rows in the database here when this import finished: 320.')
     expect(list.findAll('li p').map((line) => line.text())).toEqual([
-      'Tasks: New', 'Rows in the database here when this import finished: 320.', 'Rows: 320. Column that becomes the title: Name. Columns: Due (Date)',
+      'Tasks: New', 'Rows: 320. Column that becomes the title: Name. Columns: Due (Date)',
     ])
   })
 
@@ -363,11 +451,9 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.find('[role="dialog"]').exists()).toBe(false)
   })
 
-  test('runs the checks before a cut-over, and shows what stops a release', async () => {
-    const panel = await openJob(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['roll-back', 'delete'], summary }))
-    expect(api.adminMigrationChecks).not.toHaveBeenCalled()
-    api.adminMigrationChecks.mockResolvedValue({
-      generatedAt: 1, stage: 'result', verdict: 'blocked', types: [], spaces: 1, delta: {},
+  test('checks by itself, and lists what is left to do with what can be done about it', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      stage: 'result', verdict: 'blocked', spaces: 1, publishable: 2,
       expectations: [
         { of: 'pages', expected: 5, read: 5, present: 4, status: 'short' },
         { of: 'bytes', expected: 2048, read: 2048, present: 2048, status: 'matched' },
@@ -375,46 +461,90 @@ describe('AdminMigrationsPanel', () => {
         { of: 'people', expected: 2, read: null, present: 0, status: 'short' },
       ],
       findings: [
-        {
-          code: 'broken-link', severity: 'blocker', message: 'x', count: 30,
-          examples: ['a', 'b', 'c', 'd'].map((path) => ({ title: path, path, isInWiki: path === 'a' })),
-        },
-        { code: 'source-links-ignored', severity: 'warning', message: 'x', count: 2, examples: [] },
+        finding('broken-link', { severity: 'blocker', count: 30, examples: ['a', 'b', 'c', 'd'].map((path) => ({ title: path, path, isInWiki: path === 'a' })) }),
+        finding('drafts', { count: 3 }),
+        finding('source-links-ignored', { count: 2 }),
+        finding('people-unconnected', { severity: 'info' }),
       ],
-    })
-    await panel.get('section[aria-labelledby="migration-checks-heading"] input[type="checkbox"]').setValue(true)
-    await press(panel, 'Run the cut-over checks')
+    }))
+    const panel = await openJob(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['roll-back', 'delete'], summary }))
+    // The files are few enough to be read back without being asked.
     expect(api.adminMigrationChecks).toHaveBeenCalledWith('j1', true)
+    expect(panel.get('[role="status"]').text()).toContain('1 thing has to be put right before a cut-over.')
+    expect(panel.findAll('h3').map((heading) => heading.text()).slice(0, 2)).toEqual(['Result', 'Checks before a cut-over'])
+    expect(panel.findAll('table[aria-label="Result"] tbody tr th').map((head) => head.element.parentElement!.textContent)).toEqual([
+      'Pages54New 2, Conflict, left alone 1, With simplified content 1', 'People connected to an account20Not connected',
+    ])
     const section = panel.get('section[aria-labelledby="migration-checks-heading"]')
-    expect(section.get('[role="status"]').text()).toBe('Problems that stop the release: 1.')
-    // Above the numbers of the job, and only what is there can be opened.
-    expect(panel.findAll('h3').map((heading) => heading.text()).slice(0, 2)).toEqual(['Checks before a cut-over', 'Result'])
+    expect(section.findAll('ul[aria-label="What was found"] > li > p:first-child').map((line) => line.text())).toEqual([
+      'To put right: Pages with links that lead nowhere. Open each page after the import and put them right. (30)',
+      expect.stringContaining('Warning: Pages that are drafts'), 'Warning: Symbolic links are ignored. (2)',
+    ])
+    // Only what is there can be opened.
     expect(section.findAll('a').map((link) => link.text())).toEqual(['a'])
-    expect(section.text()).toContain('The numbers of the source are what the export holds.')
-    expect(section.findAll('tbody tr').map((row) => row.text())).toEqual([
-      'Pages554Fewer', 'Size of files2 KB2 KB2 KBMatched', 'Restricted pages———Unknown', 'People connected to an account2—0Not connected',
-    ])
-    expect(section.findAll('ul[aria-label="What was found"] > li').map((finding) => finding.text())).toEqual([
-      'Stops the release: Pages with links that lead nowhere. Open the page and put them right. (30) abc1 mored'
-        + '26 more are not listed here. The CSV report of the job names them in its checks column.',
-      'Warning: Symbolic links are ignored. (2)',
-    ])
+    expect(section.text()).toContain('26 more are not listed here.')
+    // People are connected here, and only read once somebody opens that.
+    expect(api.adminMigrationIdentities).toHaveBeenCalledTimes(1)
+    const people = section.get('ul[aria-label="Note"] details')
+    ;(people.element as HTMLDetailsElement).open = true
+    await people.trigger('toggle')
+    await flushPromises()
+    expect(api.adminMigrationIdentities).toHaveBeenCalledTimes(2)
+
     api.adminMigrationReport.mockResolvedValue(new Blob(['x']))
     await press(panel, 'Checks as a table (CSV)')
     expect(api.adminMigrationReport).toHaveBeenCalledWith('j1', 'csv', 'en', 'checks')
   })
 
+  test('publishes the drafts together, after a question that says who can read them then', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({ stage: 'result', verdict: 'warnings', publishable: 2, findings: [finding('drafts', { count: 3 })] }))
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary, target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft', restrictedSpace: 'vault' } }))
+    const dialogs = useDialogs()
+    await press(panel, 'Publish 2 draft pages')
+    expect(dialogs.active.value?.message).toContain('Publishes 2 draft pages')
+    expect(dialogs.active.value?.message).toContain('“vault”')
+    expect(dialogs.active.value?.message).toContain('The other 1 stay drafts')
+    dialogs.settle(false)
+    await flushPromises()
+    expect(api.adminPublishMigration).not.toHaveBeenCalled()
+
+    api.adminPublishMigration.mockResolvedValueOnce({ published: 1, failed: 0, next: 24 }).mockResolvedValueOnce({ published: 0, failed: 1, next: null })
+    const before = api.adminMigrationChecks.mock.calls.length
+    await press(panel, 'Publish 2 draft pages')
+    dialogs.settle(true)
+    await flushPromises()
+    expect(api.adminPublishMigration.mock.calls).toEqual([['j1', -1], ['j1', 24]])
+    expect(panel.get('[role="status"]').text()).toContain('Published: 1. Could not be published and stay drafts: 1.')
+    expect(api.adminMigrationChecks.mock.calls.length).toBe(before + 1)
+  })
+
+  test('shows what differs before what was changed here is replaced', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({ verdict: 'warnings', findings: [
+      finding('overwrites-changed', { examples: [{ title: 'a', path: 'notes/a', isInWiki: true, itemId: 'a' }] }),
+    ] }))
+    api.adminCompareMigrationItem.mockResolvedValue({ wiki: { path: 'notes/a', title: 'a', content: 'Kept\nOld line\n' }, source: { title: 'b', content: 'Kept\nNew line\n' }, cells: ['Due'] })
+    const panel = await openJob(planned())
+    await press(panel, 'Compare a')
+    const dialog = panel.get('[role="dialog"]')
+    expect(api.adminCompareMigrationItem).toHaveBeenCalledWith('j1', 'a')
+    expect(dialog.findAll('ins').map((line) => line.text())).toEqual(['New line'])
+    expect(dialog.findAll('del').map((line) => line.text())).toEqual(['Old line'])
+    expect(dialog.text()).toContain('The title is “a” here and “b” in the source.')
+    expect(dialog.text()).toContain('Columns changed here: Due.')
+    await press(panel, 'Close')
+    expect(panel.find('[role="dialog"]').exists()).toBe(false)
+
+    // And the question before writing counts what is replaced.
+    await press(panel, 'Import into the wiki')
+    expect(panel.get('[role="dialog"]').text()).toContain('Items in which changes made in this wiki are replaced: 1.')
+  })
+
   test('lets a conflict be decided either way, and says nothing when the choice is left alone', async () => {
     const panel = await openJob(planned(), [item('a', { action: 'none', result: 'conflicts', reason: 'changed-here' })])
-    api.adminMigrationChecks.mockResolvedValue({
-      generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {}, expectations: [], findings: [],
-    })
-    await press(panel, 'Run the cut-over checks')
-    const section = panel.get('section[aria-labelledby="migration-checks-heading"]')
-    expect(section.text()).not.toContain('Run the checks again.')
-    await press(panel, 'Change a')
+    await press(panel, 'Compare a')
     const dialog = panel.get('[role="dialog"]')
     expect(dialog.get('legend').text()).toBe('What the page should be')
+    expect(dialog.findAll('del').map((line) => line.text())).toEqual(['Old line'])
     expect(dialog.findAll('input[type="radio"]').map((radio) => (radio.element as HTMLInputElement).checked)).toEqual([false, false])
     expect(dialog.get('a[target="_blank"]').text()).toBe('Open the page as it is in this wiki now')
     api.adminDecideMigrationItem.mockResolvedValue(item('a'))
@@ -422,17 +552,58 @@ describe('AdminMigrationsPanel', () => {
     await flushPromises()
     expect(api.adminDecideMigrationItem).toHaveBeenLastCalledWith('j1', 'a', { included: true })
 
-    await press(panel, 'Change a')
+    const before = api.adminMigrationChecks.mock.calls.length
+    await press(panel, 'Compare a')
     await panel.get('[role="dialog"] input[value="source"]').setValue(true)
     await panel.get('[role="dialog"] form').trigger('submit')
     await flushPromises()
     expect(api.adminDecideMigrationItem).toHaveBeenLastCalledWith('j1', 'a', { included: true, resolution: 'source' })
-    // What the checks said was before the choice.
-    expect(section.text()).toContain('A conflict has been decided since. Run the checks again.')
+    // What the checks said was before the choice, so they are read again.
+    expect(api.adminMigrationChecks.mock.calls.length).toBeGreaterThan(before)
 
     await panel.get('select[aria-label="Show"]').setValue('conflicts')
     await flushPromises()
     expect(api.adminMigrationItems).toHaveBeenLastCalledWith('j1', { conflicts: true, limit: 51, offset: 0 })
+  })
+
+  test('decides the conflicts that nobody has decided, all at once, after a question', async () => {
+    const conflicting = { action: 'none', result: 'conflicts' } as const
+    const panel = await openJob(planned(), [
+      item('a', { ...conflicting, reason: 'changed-here' }), item('b', { ...conflicting, reason: 'kept-by-review' }),
+      item('c', { ...conflicting, reason: 'path-taken' }),
+    ])
+    const dialogs = useDialogs()
+    expect(panel.findAll('button').map((button) => button.text())).not.toContain('Keep this wiki for all conflicts')
+    await press(panel, 'Take the source for all conflicts')
+    expect(api.adminMigrationItems).toHaveBeenLastCalledWith('j1', { conflicts: true, limit: 200, offset: 0 })
+    expect(dialogs.active.value?.message).toContain('Takes the source for this many pages: 2.')
+    api.adminDecideMigrationItem.mockResolvedValue(item('a'))
+    dialogs.settle(true)
+    await flushPromises()
+    expect(api.adminDecideMigrationItem.mock.calls).toEqual([['j1', 'a', { resolution: 'source' }], ['j1', 'c', { resolution: 'source' }]])
+    expect(panel.text()).toContain('Decided the conflicts of 2 pages.')
+  })
+
+  test('does not offer to import when nothing would come, and says why', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [] })
+    const none = { ...summary, pages: { ...totals, total: 3, leftOut: 3 }, unsupported: 0 }
+    const panel = await openJob(planned({ adapter: 'notion-export', summary: none }))
+    expect(panel.get('[role="status"]').text()).toContain('As it is, nothing would be imported')
+    expect(panel.findAll('button').map((button) => button.text())).not.toContain('Import into the wiki')
+
+    await press(panel, 'Say who may read and create again')
+    expect((panel.get('#migration-source').element as HTMLSelectElement).value).toBe('notion-export')
+    expect((panel.get('input[value="open"]').element as HTMLInputElement).checked).toBe(false)
+    expect((panel.get('#migration-name').element as HTMLInputElement).value).toBe('Old notes')
+  })
+
+  test('starts the next import from what the last one was told', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown], imported: [handbook] })
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary, importedId: 's1' }))
+    await press(panel, 'Import a newer version')
+    expect((panel.get('#migration-continues').element as HTMLSelectElement).value).toBe('s1')
+    expect((panel.get('#migration-folder').element as HTMLInputElement).value).toBe('team/handbook')
+    expect((panel.get('#migration-name').element as HTMLInputElement).value).toBe('')
   })
 
   test('writes only after a backup is confirmed, and follows the progress until the end', async () => {
@@ -456,29 +627,50 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigration.mockResolvedValue(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['resume', 'roll-back', 'delete'], summary }))
     await vi.advanceTimersByTimeAsync(2_000)
     await flushPromises()
-    expect(panel.get('[role="status"]').text()).toBe('Imported in part')
+    expect(panel.get('[role="status"] p').text()).toBe('Imported in part')
     expect(api.listPages).toHaveBeenCalledTimes(1)
     const calls = api.adminMigration.mock.calls.length
     await vi.advanceTimersByTimeAsync(10_000)
     expect(api.adminMigration.mock.calls.length).toBe(calls)
   })
 
-  test('says why a job stopped, and when it tries again', async () => {
+  test('says why a job stopped, when it tries again, and stops only after a question', async () => {
     const panel = await openJob(job({ phase: 'stage', status: 'active', actions: ['cancel'], reason: 'source-busy', message: 'x', retryAt: 1_000 }))
     expect(panel.get('[role="status"]').text()).toContain('The source is busy or does not answer.')
     expect(panel.get('[role="status"]').text()).toContain('The next attempt starts at')
+    const dialogs = useDialogs()
+    await press(panel, 'Stop')
+    expect(dialogs.active.value?.message).toContain('Nothing has been written to the wiki.')
+    dialogs.settle(false)
+    await flushPromises()
+    expect(api.adminMigrationStep).not.toHaveBeenCalled()
     api.adminMigrationStep.mockResolvedValue(job({ phase: 'stage', status: 'failed', actions: ['resume', 'delete'], reason: 'new-reason', message: 'Something new.' }))
     await press(panel, 'Stop')
+    dialogs.settle(true)
+    await flushPromises()
     expect(api.adminMigrationStep).toHaveBeenCalledWith('j1', 'cancel')
-    expect(panel.get('[role="status"]').text()).toBe('Preview failedSomething new.')
+    expect(panel.get('[role="status"]').text()).toContain('Preview failedSomething new.')
+    expect(panel.get('[role="status"]').text()).not.toContain('nothing to import')
   })
 
   test('rolls back and deletes only after a question that says what happens', async () => {
     const applied = job({ phase: 'apply', status: 'done', outcome: 'lossy', actions: ['roll-back', 'delete'], summary })
     const panel = await openJob(applied)
     const dialogs = useDialogs()
+    api.adminMigrationRollBackForecast.mockRejectedValueOnce(new Error('Not now'))
     await press(panel, 'Roll back import')
-    expect(dialogs.active.value?.message).toContain('Whatever people have changed')
+    expect(dialogs.active.value).toBeNull()
+    expect(panel.text()).toContain('Not now')
+
+    api.adminMigrationRollBackForecast.mockResolvedValue({
+      pages: { removed: 2, restored: 1 }, files: 4, databases: { removed: 0, kept: 1 },
+      kept: [{ reason: 'changed-here', count: 2, examples: [{ title: 'Plan', path: 'plan' }, { title: 'Rules', path: 'rules' }] }],
+    })
+    await press(panel, 'Roll back import')
+    expect(dialogs.active.value?.message.split('\n')).toEqual([
+      'Pages removed: 2. Pages put back as they were before: 1.', 'Files removed: 4.', '', 'These stay as they are:',
+      '• Pages edited since the import: 2 (Plan, Rules)', '• Databases with rows or columns edited or added since: 1',
+    ])
     dialogs.settle(false)
     await flushPromises()
     expect(api.adminMigrationStep).not.toHaveBeenCalled()

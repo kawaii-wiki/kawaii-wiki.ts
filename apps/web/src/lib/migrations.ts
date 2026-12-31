@@ -2,7 +2,7 @@
  * Texts for import jobs. A new kind of source adds its name, its fields and the
  * codes of its remarks here. Whatever is missing appears as the server wrote it.
  */
-import type { MigrationItemView, MigrationJobView } from '@/lib/api'
+import type { MigrationItemView, MigrationJobDetails, MigrationJobView } from '@/lib/api'
 import { typeLabel } from '@/lib/bases'
 import { t, type MessageKey } from '@/lib/i18n'
 import { localizeServerError } from '@/lib/serverErrors'
@@ -467,6 +467,20 @@ const results = {
 } as const satisfies Record<MigrationItemView['result'], MessageKey>
 
 const supports: Texts = { full: 'migrationSupportFull', partial: 'migrationSupportPartial', none: 'migrationSupportNone' }
+
+/** What a form for a new job starts from: what an earlier job of the same source was told. */
+export interface MigrationPrefill {
+  readonly adapter: string
+  readonly continues?: string
+  readonly name?: string
+  readonly pathPrefix?: string
+  readonly conflicts?: 'keep' | 'replace' | 'review'
+  readonly defaultStatus?: MigrationJobDetails['target']['defaultStatus']
+  readonly restrictedSpace?: string
+  readonly mapRestrictions?: boolean
+  /** What the adapter was told, without credentials. */
+  readonly options?: Readonly<Record<string, unknown>>
+}
 
 export const migrationSourceLabel = (adapter: string): string => textFrom(sources, adapter) ?? adapter
 export const migrationSourceHint = (adapter: string): string => textFrom(sourceHints, adapter) ?? ''

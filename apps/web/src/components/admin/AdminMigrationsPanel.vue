@@ -2,7 +2,7 @@
 import { nextTick, onActivated, ref } from 'vue'
 import { Api, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type MigrationJobView } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
-import { migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
+import { migrationSourceLabel, migrationStateLabel, type MigrationPrefill } from '@/lib/migrations'
 import { useAsyncData } from '@/composables/useAsyncData'
 import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from './AdminAsyncState.vue'
@@ -11,7 +11,7 @@ import MigrationGroups from './migrations/MigrationGroups.vue'
 import MigrationIdentities from './migrations/MigrationIdentities.vue'
 import MigrationJob from './migrations/MigrationJob.vue'
 
-const { formatDateTime, t } = useI18n()
+const { formatLocalDateTime, t } = useI18n()
 const LIMIT = 50
 
 const sources = ref<MigrationAdapterView[]>([])
@@ -19,6 +19,10 @@ const imported = ref<MigrationImportedView[]>([])
 const offset = ref(0)
 const creating = ref(false)
 const openId = ref<string | null>(null)
+/** The archive chosen with a new job, which the job sends. */
+const file = ref<File | null>(null)
+/** What an earlier job was told, while a new one is made from it. */
+const prefill = ref<MigrationPrefill | null>(null)
 const heading = ref<HTMLElement | null>(null)
 
 const { data: result, loading, error, reload } = useAsyncData<{ total: number; jobs: MigrationJobView[] }>(async () => {
@@ -33,9 +37,41 @@ function show(next: number): void {
   void reload()
 }
 
-function created(job: MigrationJobDetails): void {
+function created(job: MigrationJobDetails, chosen: File | null): void {
   creating.value = false
+  file.value = chosen
   openId.value = job.id
+}
+
+function create(): void {
+  prefill.value = null
+  creating.value = true
+}
+
+function open(id: string): void {
+  file.value = null
+  openId.value = id
+}
+
+/** A new job from an earlier one: the same source once more, a newer version of what it brought, or another file in its place. */
+async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file'): Promise<void> {
+  openId.value = null
+  creating.value = false
+  // What that job brought is listed once it has written something.
+  await reload()
+  const { adapter, name, target, options, continues, importedId } = job
+  prefill.value = {
+    adapter,
+    options,
+    ...(mode === 'again' ? { name } : {}),
+    pathPrefix: target.pathPrefix,
+    conflicts: target.conflicts,
+    defaultStatus: target.defaultStatus,
+    restrictedSpace: target.restrictedSpace,
+    mapRestrictions: target.mapRestrictions,
+    continues: (mode === 'newer' ? importedId : imported.value.find((item) => item.importedAt === continues?.importedAt)?.id) ?? '',
+  }
+  creating.value = true
 }
 
 async function close(): Promise<void> {
@@ -53,14 +89,14 @@ onActivated(() => {
 </script>
 
 <template>
-  <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" @close="close" />
+  <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" :file="file" @close="close" @renew="renew" />
   <section v-else>
     <h2 ref="heading" class="font-semibold outline-none" tabindex="-1">{{ t('adminMigrations') }}</h2>
     <p class="mb-3 mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationsDescription') }}</p>
     <AdminAsyncState :error="error" :loading="loading" @retry="reload" />
-    <MigrationForm v-if="creating" :sources="sources" :imported="imported" @created="created" @cancel="creating = false" />
+    <MigrationForm v-if="creating" :sources="sources" :imported="imported" :prefill="prefill" @created="created" @cancel="creating = false" />
     <div v-else class="mb-3 flex flex-wrap gap-2">
-      <button class="btn-primary" type="button" :disabled="!sources.length" @click="creating = true">{{ t('newMigration') }}</button>
+      <button class="btn-primary" type="button" :disabled="!sources.length" @click="create">{{ t('newMigration') }}</button>
       <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>
     </div>
     <Skeleton v-if="loading && !result.jobs.length" :label="t('loadingMigrations')" :lines="3" />
@@ -77,10 +113,10 @@ onActivated(() => {
         </thead>
         <tbody>
           <tr v-for="job in result.jobs" :key="job.id" class="border-b border-[var(--c-border)] align-top last:border-0">
-            <td class="min-w-32 break-words p-3"><button class="quiet-link text-left font-medium" type="button" @click="openId = job.id">{{ job.name }}</button></td>
+            <td class="min-w-32 break-words p-3"><button class="quiet-link text-left font-medium" type="button" @click="open(job.id)">{{ job.name }}</button></td>
             <td class="min-w-32 p-3">{{ migrationStateLabel(job) }}</td>
             <td class="min-w-32 p-3 text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }}</td>
-            <td class="whitespace-nowrap p-3 text-[var(--c-text-muted)]">{{ formatDateTime(job.updatedAt) }}</td>
+            <td class="whitespace-nowrap p-3 text-[var(--c-text-muted)]">{{ formatLocalDateTime(job.updatedAt) }}</td>
           </tr>
         </tbody>
       </table>

@@ -45,8 +45,6 @@ export interface ImportedWork {
   authorshipOf(item: MigrationItemRecord, pageId: string): Promise<ImportedAuthors | null>
   /** `written`: this job wrote the text of the page. Otherwise it was as the source has it already. */
   add(item: MigrationItemRecord, page: PageRecord, principal: Principal, written: boolean): Promise<void>
-  /** Whether every comment on the page is one that this job brought and nobody has touched. */
-  hasOnlyImportedComments(pageId: string): Promise<boolean>
   /** Removes the comments and versions that this job added. What people wrote or changed stays. */
   takeBack(pageId: string, principal: Principal): Promise<void>
 }
@@ -57,6 +55,20 @@ const currentRevisionId = (pageId: string, { provenance, times }: StagedPage): s
 
 const stateOf = ({ body, resolvedAt, updatedAt }: Pick<CommentState, 'body' | 'resolvedAt' | 'updatedAt'>): string =>
   sha256Hex(stableJson([body, resolvedAt, updatedAt]))
+
+/** What a job added to the page, and which of its comments can go. */
+export const commentsAddedBy = async ({ content, target }: Pick<ItemDeps, 'content' | 'target'>, jobId: string, pageId: string) => {
+  const attributions = (await content.listByPage(pageId)).filter((attribution) => attribution.jobId === jobId)
+  const imported = new Map(attributions.flatMap(({ kind, refId, stateHash }) => (kind === 'comment' ? [[refId, stateHash] as const] : [])))
+  const comments = await target.commentsOf(pageId)
+  const untouched = new Set(comments.filter((comment) => imported.get(comment.id) === stateOf(comment)).map(({ id }) => id))
+  // A thread in which somebody else said something stays as a whole.
+  const peoples = new Set(comments.filter(({ id }) => !untouched.has(id)).map(({ id, threadId }) => threadId ?? id))
+  const removable = comments.filter(({ id, threadId }) => untouched.has(id) && !peoples.has(threadId ?? id))
+    // Replies go first, so that no thread is left without its beginning.
+    .sort((a, b) => Number(!a.threadId) - Number(!b.threadId))
+  return { attributions, removable, isAll: removable.length === comments.length }
+}
 
 /**
  * The only place of the marked words, when they are on the page just once. The
@@ -206,19 +218,7 @@ export const createImportedWork = (
     await target.addComments(page, wanted.map(({ value }) => value), principal)
   }
 
-  /** What this job added to the page, and which of its comments can go. */
-  const addedTo = async (pageId: string) => {
-    const attributions = (await content.listByPage(pageId)).filter(({ jobId }) => jobId === run.job.id)
-    const imported = new Map(attributions.flatMap(({ kind, refId, stateHash }) => (kind === 'comment' ? [[refId, stateHash] as const] : [])))
-    const comments = await target.commentsOf(pageId)
-    const untouched = new Set(comments.filter((comment) => imported.get(comment.id) === stateOf(comment)).map(({ id }) => id))
-    // A thread in which somebody else said something stays as a whole.
-    const peoples = new Set(comments.filter(({ id }) => !untouched.has(id)).map(({ id, threadId }) => threadId ?? id))
-    const removable = comments.filter(({ id, threadId }) => untouched.has(id) && !peoples.has(threadId ?? id))
-      // Replies go first, so that no thread is left without its beginning.
-      .sort((a, b) => Number(!a.threadId) - Number(!b.threadId))
-    return { attributions, removable, isAll: removable.length === comments.length }
-  }
+  const addedTo = (pageId: string) => commentsAddedBy({ content, target }, run.job.id, pageId)
 
   return {
     async authorshipOf(item, pageId) {
@@ -258,10 +258,6 @@ export const createImportedWork = (
       if (written) await addAuthors(item, staged, page)
       await addHistory(item, staged, page)
       await addComments(staged, page, principal)
-    },
-
-    async hasOnlyImportedComments(pageId) {
-      return (await addedTo(pageId)).isAll
     },
 
     async takeBack(pageId, principal) {

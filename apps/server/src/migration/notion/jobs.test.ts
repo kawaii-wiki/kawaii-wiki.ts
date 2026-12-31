@@ -443,6 +443,51 @@ describe('a database that becomes a Base', () => {
       .toEqual([['First task', 'Done', { start: '2026-05-05' }, undefined]])
   }, TIMEOUT_MS)
 
+  test('says before applying that the source\u2019s version writes over cells changed here, and what a rollback keeps', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    const first = await apiImport(server, { allPagesOpen: true })
+    const { admin } = server.wiki
+    const before = await baseIn(server, admin)
+    const [row] = before.rows
+    const due = propertyOf(before.base, 'Due')
+    valueOf(await server.wiki.services.bases.updateRow(admin, before.base.id, row!.id, { values: { [due.id]: { start: '2026-05-05' } } }))
+
+    // The source did not change the row, and replacing still writes its values.
+    const { id } = valueOf(await server.service.create({
+      adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN }, continues: await lastImport(server),
+      target: { conflicts: 'replace' },
+    }, admin))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    let report = ''
+    for await (const part of valueOf(await server.service.report(id, 'json', 'en', { section: 'checks' })).parts) report += part
+    const { checks } = JSON.parse(report) as { checks: MigrationChecks }
+    const overwritten = checks.findings.find(({ code }) => code === 'overwrites-changed')
+    expect(overwritten?.count).toBe(1)
+    const itemId = overwritten!.examples[0]!.itemId!
+    expect(valueOf(await server.service.compare(id, itemId)).cells).toEqual(['Due'])
+
+    // Rows that an import added and somebody changed keep their page and their database.
+    const forecast = valueOf(await server.service.forecastRollBack(first.id))
+    const back = await run(server, first.id, 'rollBack')
+    const kept = (await itemsOf(server, first.id)).filter(({ state }) => state === 'kept')
+    expect(forecast.kept.reduce((sum, { count }) => sum + count, 0)).toBe(kept.filter(({ kind }) => kind === 'page').length)
+    expect(forecast.databases).toEqual({ removed: 0, kept: 1 })
+    expect(kept.filter(({ kind }) => kind === 'base')).toHaveLength(1)
+    expect(forecast.pages.removed).toBe(back.summary!.pages.withdrawn)
+  }, TIMEOUT_MS)
+
+  test('forecasts a rollback of databases that nobody touched as taking everything', async () => {
+    const server = await setup()
+    const { id, done } = await apiImport(server, { allPagesOpen: true })
+    const forecast = valueOf(await server.service.forecastRollBack(id))
+    expect(forecast.kept).toEqual([])
+    expect(forecast.databases).toEqual({ removed: 1, kept: 0 })
+    expect(forecast.pages.removed).toBe(done.summary!.pages.created)
+    expect((await run(server, id, 'rollBack')).summary).toMatchObject({ pages: { kept: 0 }, bases: { kept: 0 } })
+  }, TIMEOUT_MS)
+
   test('brings rows without values when the database is left out, and their values when a later import takes it', async () => {
     const server = await setup()
     const { admin } = server.wiki

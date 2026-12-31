@@ -21,7 +21,7 @@ import {
   TITLE_PROPERTY,
   VALUE_LIMITS,
 } from '@kawaii-wiki/core'
-import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
+import type { ContentOriginRecord, ContentOriginRepository, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { ImportedSchema } from '../services/base-imports.ts'
 import { isCovered } from './access.ts'
@@ -30,6 +30,7 @@ import { sha256Hex } from './files.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, REPLACED_BY_REVIEW, type Planner } from './plan.ts'
 import type { JobRun } from './run.ts'
+import type { MigrationTarget } from './target.ts'
 import {
   fidelityOf,
   identityIdOf,
@@ -94,6 +95,117 @@ interface FoundBase {
 const hashOf = (value: Json | undefined): string => sha256Hex(stableJson(value ?? null))
 const isPerson = (value: unknown): value is SourcePerson =>
   typeof value === 'object' && value !== null && typeof (value as SourcePerson).key === 'string'
+
+/**
+ * The cells of a row that somebody has changed here since an import wrote them, by property id. Applying a
+ * version that was chosen over this wiki's writes over them, apart from what it does to the text of the page.
+ */
+export const cellsChangedHere = async (
+  { origins, target }: { readonly origins: Pick<ContentOriginRepository, 'find'>; readonly target: Pick<MigrationTarget, 'bases'> },
+  source: string, pageExternalId: string, pageId: string,
+): Promise<string[]> => {
+  const [noted] = await origins.find([originIdOf(source, rowExternalId(pageExternalId))])
+  if (noted?.kind !== 'row' || noted.targetId !== pageId) return []
+  const row = (await target.bases.rows([pageId])).get(pageId)
+  if (!row) return []
+  return Object.entries(parseJson<RowNote>(noted.metadata).cells).filter(([id, hash]) => hashOf(row.values[id]) !== hash).map(([id]) => id)
+}
+
+/** A row that a job wrote, against how it is now. Null when the item wrote none. */
+const writtenRowOf = async (bases: MigrationTarget['bases'], item: MigrationItemRecord) => {
+  const staged = item.data ? parseJson<StagedPage>(item.data) : undefined
+  const change = staged?.rowChange
+  if (!staged || !change) return null
+  const current = (await bases.rows([item.targetId])).get(item.targetId)
+  const schema = current?.baseId === change.baseId ? await bases.schema(change.baseId) : null
+  const relations = new Set(schema?.properties.flatMap(({ id, type }) => (type === 'relation' ? [id] : [])))
+  const isAsWritten = (id: string): boolean => hashOf(current?.values[id]) === hashOf(change.after[id])
+  const ids = [...new Set([...Object.keys(current?.values ?? {}), ...Object.keys(change.after)])]
+  return { staged, change, current: schema ? current! : null, relations, isAsWritten, ids }
+}
+
+/** Why a Base that the job made stays when it holds `rows` rows that stay, or null when it can go. */
+const whyBaseStays = (
+  jobId: string, origin: ContentOriginRecord | undefined, schema: ImportedSchema, rows: number,
+): { readonly reason: string; readonly message: string | null } | null => {
+  if (origin && origin.jobId !== jobId) return { reason: 'imported-again', message: null }
+  const fingerprint = origin && parseJson<BaseNote>(origin.metadata).fingerprint
+  if (fingerprint && fingerprint !== fingerprintOf(schema)) return { reason: 'changed-here', message: null }
+  return schema.extras > 0 || rows > 0 ? { reason: 'in-use', message: 'base' } : null
+}
+
+/**
+ * What `rollBack` of a job would do with the rows and Bases that it made, without doing any of it:
+ * the pages whose row or Base goes, the pages whose Base stays, and how many Bases go and stay.
+ */
+export const foreseeBaseRollBack = async (
+  { jobs, origins, target }: Pick<ItemDeps, 'jobs' | 'origins' | 'target'>, job: { readonly id: string; readonly source: string | null },
+) => {
+  const bases = target.bases
+  const source = job.source ?? ''
+  const all = async (filter: Parameters<typeof jobs.listItems>[1]): Promise<MigrationItemRecord[]> => {
+    const found: MigrationItemRecord[] = []
+    for (let after = -1; ;) {
+      const batch = await jobs.listItems(job.id, filter, { after, limit: 200 })
+      for (const { id, position } of batch) {
+        const item = await jobs.findItem(id)
+        if (item) found.push(item)
+        after = position
+      }
+      if (!batch.length) return found
+    }
+  }
+
+  const written = []
+  for (const item of await all({ kind: 'page', states: ['applied', 'skipped'] })) {
+    const row = await writtenRowOf(bases, item)
+    if (row?.current) written.push({ item, ...row, current: row.current })
+  }
+  // Links that the job wrote are taken out first, so only the links of others keep a new row.
+  const unlinked = new Map<string, number>()
+  for (const { change, current, relations, isAsWritten, ids } of written) {
+    if (change.added && !ids.every(isAsWritten)) continue
+    for (const id of ids.filter((id) => relations.has(id) && isAsWritten(id))) {
+      for (const linked of (current.values[id] ?? []) as readonly string[]) unlinked.set(linked, (unlinked.get(linked) ?? 0) + 1)
+    }
+  }
+  const goingRows = new Set<string>()
+  const rowsGoing = new Map<string, number>()
+  for (const { item, change, current, relations, isAsWritten, ids } of written) {
+    const isGoing = change.added && current.linkedFrom <= (unlinked.get(item.targetId) ?? 0)
+      && ids.every((id) => isAsWritten(id) || (relations.has(id) && current.values[id] === undefined))
+    if (!isGoing) continue
+    goingRows.add(item.targetId)
+    rowsGoing.set(change.baseId, (rowsGoing.get(change.baseId) ?? 0) + 1)
+  }
+
+  const going = new Map<string, { readonly pageId: string; readonly related: StagedBase['related'] }>()
+  const stayingPages = new Set<string>()
+  let kept = 0
+  for (const item of await all({ kind: 'base', states: ['writing', 'written', 'applied', 'withdrawing'] })) {
+    if (item.action !== 'create') continue
+    const schema = await bases.schema(item.targetId)
+    if (!schema) continue
+    const [origin] = await origins.find([originIdOf(source, item.externalId)])
+    if (whyBaseStays(job.id, origin, schema, await bases.rowCount(schema.id) - (rowsGoing.get(schema.id) ?? 0))) {
+      kept += 1
+      stayingPages.add(schema.pageId)
+    } else going.set(schema.id, { pageId: schema.pageId, related: parseJson<StagedBase>(item.data).related })
+  }
+  for (let changed = true; changed;) {
+    changed = false
+    const ours = new Set([...going.values()].flatMap(({ related = [] }) => related.map(({ baseId, propertyId }) => `${baseId}/${propertyId}`)))
+    for (const [baseId, { pageId }] of going) {
+      const into = await bases.relationsInto(baseId)
+      if (into.every((other) => going.has(other.baseId) || ours.has(`${other.baseId}/${other.propertyId}`))) continue
+      going.delete(baseId)
+      stayingPages.add(pageId)
+      kept += 1
+      changed = true
+    }
+  }
+  return { goingRows, goingPages: new Set([...going.values()].map(({ pageId }) => pageId)), stayingPages, removed: going.size, kept }
+}
 
 const freeName = (wanted: string, taken: readonly { readonly name: string }[]): string => {
   const base = wanted.trim().slice(0, VALUE_LIMITS.propertyName) || 'Property'
@@ -843,17 +955,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
   // --- Rollback -------------------------------------------------------------
 
   /** A row that the job wrote, as it stands now, while it is still in the Base where the job put it. */
-  const writtenRow = async (item: MigrationItemRecord) => {
-    const staged = item.data ? parseJson<StagedPage>(item.data) : undefined
-    const change = staged?.rowChange
-    if (!staged || !change) return null
-    const current = (await bases.rows([item.targetId])).get(item.targetId)
-    const schema = current?.baseId === change.baseId ? await bases.schema(change.baseId) : null
-    const relations = new Set(schema?.properties.flatMap(({ id, type }) => (type === 'relation' ? [id] : [])))
-    const isAsWritten = (id: string): boolean => hashOf(current?.values[id]) === hashOf(change.after[id])
-    const ids = [...new Set([...Object.keys(current?.values ?? {}), ...Object.keys(change.after)])]
-    return { staged, change, current: schema ? current! : null, relations, isAsWritten, ids }
-  }
+  const writtenRow = (item: MigrationItemRecord) => writtenRowOf(bases, item)
 
   /** First the links of all rows: a new row can only go when nothing that stays leads to it. */
   const unlinkRow = async (item: MigrationItemRecord): Promise<void> => {
@@ -930,10 +1032,8 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
         if (origin?.targetId === item.targetId) await origins.remove(origin.id)
         return void await work.change(item, withdrawn('already-gone'))
       }
-      if (origin && origin.jobId !== run.job.id) return void await work.change(item, keep('imported-again'))
-      const fingerprint = origin && parseJson<BaseNote>(origin.metadata).fingerprint
-      if (fingerprint && fingerprint !== fingerprintOf(schema)) return void await work.change(item, keep('changed-here'))
-      if (schema.extras > 0 || await bases.rowCount(schema.id) > 0) return void await work.change(item, keep('in-use', 'base'))
+      const why = whyBaseStays(run.job.id, origin, schema, await bases.rowCount(schema.id))
+      if (why) return void await work.change(item, keep(why.reason, why.message))
       made.set(schema.id, item)
     }, () => keep('write-failed', 'The wiki could not take it back.'))
 

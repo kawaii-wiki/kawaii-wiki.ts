@@ -27,11 +27,13 @@ import { createRedactor, type CredentialBox, type MigrationSecrets } from './cre
 import { sha256Hex, SOURCE_PART_BYTES, type MigrationFiles } from './files.ts'
 import type { MigrationAdapter, MigrationField, MigrationIssue } from './adapter.ts'
 import { createPlanner, REPLACED_BY_REVIEW, RESOLVABLE } from './plan.ts'
+import { cellsChangedHere } from './bases.ts'
 import { createInspection } from './checks.ts'
 import { reportParts, type ReportFormat, type ReportLanguage, type ReportSection } from './report.ts'
+import { forecastRollBack, type RollBackForecast } from './rollback.ts'
 import type { MigrationRunner } from './runner.ts'
 import { sourcePartsOf } from './source.ts'
-import { parseJson, readSource, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
+import { parseJson, readSource, stableId, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 import {
   actionsOf,
@@ -76,6 +78,23 @@ export interface MigrationItemDecision {
   readonly resolution?: 'source' | 'target' | null
 }
 
+/** One step of making the drafts of an import readable. */
+export interface MigrationPublished {
+  readonly published: number
+  /** Pages that the wiki refused to change. */
+  readonly failed: number
+  /** What to pass to go on, or null when every page has been looked at. */
+  readonly next: number | null
+}
+
+/** A page of the wiki beside what the job would write to it. */
+export interface MigrationComparison {
+  readonly wiki: { readonly path: string; readonly title: string; readonly content: string } | null
+  readonly source: { readonly title: string; readonly content: string }
+  /** For a database row: the columns that were changed here, which writing the source's version replaces. */
+  readonly cells: readonly string[]
+}
+
 export interface MigrationReport {
   readonly filename: string
   readonly parts: AsyncIterable<string>
@@ -99,6 +118,13 @@ export interface MigrationService {
   cancel(id: string, principal: Principal): Answer<MigrationJobDetails>
   resume(id: string, principal: Principal): Answer<MigrationJobDetails>
   rollBack(id: string, principal: Principal): Answer<MigrationJobDetails>
+  forecastRollBack(id: string): Answer<RollBackForecast>
+  /**
+   * Opens the drafts that the import brought to the readers of their place, a few at a time. Drafts of the
+   * source stay drafts, as do pages that more people could read here than there.
+   */
+  publish(id: string, after: number, principal: Principal): Answer<MigrationPublished>
+  compare(id: string, itemId: string): Answer<MigrationComparison>
   /** The job, its files and its report. What it brought to the wiki stays. */
   remove(id: string, principal: Principal): Answer<{ readonly id: string }>
   items(id: string, filter: MigrationItemFilter, page: { readonly limit: number; readonly offset: number }): Answer<MigrationItemView[]>
@@ -118,6 +144,9 @@ export interface MigrationService {
   /** Says which wiki group a group is, or takes that back with null. */
   mapGroup(id: string, groupKey: string | null, principal: Principal): Answer<{ readonly id: string; readonly groupKey: string | null }>
 }
+
+/** How many pages one request of publishing looks at. */
+const PUBLISH_BATCH = 25
 
 export interface MigrationIdentityList {
   readonly total: number
@@ -255,6 +284,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       const known = views.get(source) ?? {
         id: sha256Hex(source), ...read, name: job?.name ?? null, pages: 0, assets: 0, importedAt: 0,
         ...(job ? { settings: settingsOf(job) } : {}),
+        ...(job && parseJson<JobOptions>(job.options).source.allPagesOpen === true ? { allPagesOpen: true } : {}),
       }
       // Bases and their rows are not counted apart.
       const counted = kind === 'page' ? { pages: items } : kind === 'asset' ? { assets: items } : {}
@@ -450,6 +480,60 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     async rollBack(id, principal) {
       const job = await allowed(id, 'roll-back')
       return job.ok ? await start('roll-back', job.value, { phase: 'rollback', checkpoint: null }, principal) : job
+    },
+
+    async forecastRollBack(id) {
+      const job = await allowed(id, 'roll-back')
+      return job.ok ? ok(await forecastRollBack(deps, job.value)) : job
+    },
+
+    async publish(id, after, principal) {
+      // What may be rolled back is what the job wrote, so that is what may be published.
+      const job = await allowed(id, 'roll-back')
+      if (!job.ok) return job
+      const inspection = createInspection(deps, job.value)
+      const items = await jobs.listItems(id, { kind: 'page' }, { after, limit: PUBLISH_BATCH })
+      let published = 0
+      let failed = 0
+      for (const item of items) {
+        const page = (await inspection.inspect(item)).publishable
+        if (!page) continue
+        const changed = await deps.target.updatePage(page, { status: 'verified', description: page.description }, principal)
+        if (!changed.ok) {
+          failed += 1
+          continue
+        }
+        // What an import knew as it left the page is still so, apart from who can read it.
+        for (const origin of await deps.origins.listByTargets([page.id])) {
+          if (origin.targetVersion === page.updatedAt) await deps.origins.save({ ...origin, targetVersion: changed.value.updatedAt })
+        }
+        await deps.target.announcePage({
+          action: 'updated', path: page.path, page: changed.value, jobId: id, eventId: stableId(`${id}\npublish\n${item.id}\n${page.updatedAt}`),
+          repeated: false,
+        }, principal)
+        published += 1
+      }
+      if (published) record('publish', job.value, principal, { published })
+      const last = items.at(-1)
+      return ok({ published, failed, next: last && items.length === PUBLISH_BATCH ? last.position : null })
+    },
+
+    async compare(id, itemId) {
+      const job = await find(id)
+      if (!job.ok) return job
+      const item = await itemOf(id, itemId)
+      if (!item || item.kind !== 'page' || !item.data) return err(notFound('Import job not found'))
+      const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job.value)
+      const page = await planner.pageMetBy(item)
+      const { input } = await planner.contentOf(item, true)
+      const changed = page ? await cellsChangedHere(deps, job.value.source ?? '', item.externalId, page.id) : []
+      const current = page && changed.length ? (await deps.target.bases.rows([page.id])).get(page.id) : undefined
+      const schema = current ? await deps.target.bases.schema(current.baseId) : null
+      return ok({
+        wiki: page ? { path: page.path, title: page.title, content: page.content } : null,
+        source: { title: input.title, content: input.content ?? '' },
+        cells: changed.map((cell) => schema?.properties.find((property) => property.id === cell)?.name ?? cell),
+      })
     },
 
     async remove(id, principal) {

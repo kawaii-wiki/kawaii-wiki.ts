@@ -7,6 +7,12 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Added
 
+- On the page of an import job: what comes and what does not, what is left to do
+  before the switch, publishing all the draft pages of the job at once, comparing
+  a conflict line by line, deciding all open conflicts in one go, what a rollback
+  would remove and keep before it starts, and a report for the team in your
+  language. API: `GET …/{id}/roll-back`, `POST …/{id}/publish` and
+  `GET …/{id}/items/{itemId}/compare`.
 - Checks before a cut-over for import jobs: how many pages, files, comments,
   versions, restrictions, people and groups the source has against what is here,
   and what should stop a release, such as broken links, missing files and pages
@@ -35,6 +41,14 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Changed
 
+- A new import job asks who may read pages of a source that cannot say so,
+  instead of holding every page back when nothing is ticked. It takes the file
+  in the same step, chooses the latest earlier import of an export, and checks
+  and previews without being asked.
+- Cancelling an import job asks first.
+- The bulk import of pages says so when a ZIP file brought nothing, and points
+  to the import jobs.
+- A table of a database says when there are more columns to the right.
 - A newer import never brings back a page or a file that was deleted here,
   also not one that was moved into a personal space, whatever the job does with
   conflicts.

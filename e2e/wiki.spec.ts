@@ -586,21 +586,22 @@ test('an archive is previewed, imported and rolled back from the administration'
   await page.goto('/_admin#migrations')
 
   await page.getByRole('button', { name: 'New import job' }).click()
+  await page.getByText('Name, folder, conflicts and status').click()
   await page.getByLabel('Name', { exact: true }).fill('Old notes')
   await page.getByLabel('Folder for the pages').fill('archive')
-  expect(await barriers()).toEqual([])
-  await page.getByRole('button', { name: 'Create import job' }).click()
-  await expect(page.getByRole('heading', { name: 'Old notes' })).toBeFocused()
-
   await page.getByLabel('ZIP archive').setInputFiles({
     name: 'notes.zip', mimeType: 'application/zip',
     buffer: Buffer.from(zipOf({ 'start.md': '# Start\n\n![Logo](logo.png) [Next](next.md)', 'next.md': '# Next', 'logo.png': PNG, 'tool.exe': 'x' })),
   })
-  await page.getByRole('button', { name: 'Upload and check' }).click()
-  await page.getByRole('button', { name: 'Preview changes' }).click()
+  expect(await barriers()).toEqual([])
+  await page.getByRole('button', { name: 'Create import job' }).click()
+  await expect(page.getByRole('heading', { name: 'Old notes' })).toBeFocused()
+
+  // The file is sent, checked and previewed without being asked, and nothing is written.
   await expect(page.getByText('Nothing has been written yet.')).toBeVisible()
-  await expect(page.getByRole('row', { name: 'New 2 1' })).toBeVisible()
-  await expect(page.getByRole('row', { name: /tool\.exe/ })).toContainText('Not supported')
+  await expect(page.getByRole('table', { name: 'Changes to the wiki' }).getByRole('row', { name: /^Pages 2 2 New 2/ })).toBeVisible()
+  const items = page.getByRole('list', { name: 'Pages and files' })
+  await expect(items.getByRole('listitem').filter({ hasText: 'tool.exe' })).toContainText('Not supported')
   expect(await importedPage()).toBe(404)
 
   await page.setViewportSize({ width: 320, height: 720 })
@@ -609,7 +610,7 @@ test('an archive is previewed, imported and rolled back from the administration'
   expect(await barriers()).toEqual([])
   await change.getByLabel('Path').fill('archive/second')
   await change.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('row', { name: /archive\/second/ })).toHaveCount(1)
+  await expect(items.getByRole('listitem').filter({ hasText: 'archive/second' })).toHaveCount(1)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
 
   await page.getByRole('button', { name: 'Import into the wiki' }).click()
@@ -619,8 +620,14 @@ test('an archive is previewed, imported and rolled back from the administration'
   await confirm.getByRole('button', { name: 'Import into the wiki' }).click()
   await expect(page.getByText('Imported, some content simplified')).toBeVisible()
   expect(await importedPage()).toBe(200)
+
+  // The pages arrive as drafts, and are published together from the checks.
+  await page.getByRole('button', { name: 'Publish 2 draft pages' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish 2 draft pages' }).click()
+  await expect(page.getByText('Published 2 pages.')).toBeVisible()
+  expect(await barriers()).toEqual([])
   const report = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'Report to read (HTML)' }).click()
+  await page.getByRole('button', { name: 'Report for the team (HTML)' }).click()
   expect((await report).suggestedFilename()).toMatch(/^import-.*\.html$/)
 
   await page.getByRole('button', { name: 'All import jobs' }).click()

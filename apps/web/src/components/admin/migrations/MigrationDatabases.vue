@@ -40,8 +40,8 @@ async function load(): Promise<void> {
 watch(() => props.version, () => void load(), { immediate: true })
 
 const isInWiki = ({ state }: MigrationItemView): boolean => state === 'applied' || state === 'kept'
-// How many rows arrived is read first.
-const rank = ({ code }: { code: string }): number => (code === 'base-rows-held' ? 0 : 1)
+// How many rows arrived is read first, then what the database holds.
+const rank = ({ code }: { code: string }): number => (code === 'base-rows-held' ? 0 : code === 'base-columns' ? 1 : 2)
 const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => [
   ...(reason || message ? [migrationRemark({ code: reason, message })] : []),
   ...[...issues].sort((left, right) => rank(left) - rank(right)).map(migrationRemark),
@@ -49,18 +49,21 @@ const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => 
 </script>
 
 <template>
-  <section v-if="databases.length || error" class="grid grid-cols-1 gap-2">
-    <h3 class="font-semibold">{{ t('migrationDatabases') }}</h3>
+  <div v-if="databases.length || error" class="grid grid-cols-1 gap-2">
+    <h4 class="text-sm font-medium">{{ t('migrationDatabases') }}</h4>
     <AdminAsyncState :error="error" :loading="loading" @retry="load" />
-    <ul class="grid max-w-3xl gap-3 text-sm">
+    <ul class="grid max-w-3xl gap-2 text-sm" :aria-label="t('migrationDatabases')">
       <li v-for="item in databases" :key="item.id">
         <p class="break-words">
           <RouterLink v-if="isInWiki(item)" class="quiet-link font-semibold" :to="`/${item.path}`">{{ item.title }}</RouterLink>
           <strong v-else class="font-semibold">{{ item.title }}</strong>{{ t('labelSeparator') }}{{ migrationResultLabel(item.result) }}
         </p>
-        <p v-for="(remark, index) in remarksOf(item)" :key="index" class="break-words text-[var(--c-text-muted)]">{{ remark }}</p>
+        <details v-if="remarksOf(item).length" class="text-[var(--c-text-muted)]">
+          <summary class="cursor-pointer break-words">{{ remarksOf(item)[0] }}</summary>
+          <p v-for="(remark, index) in remarksOf(item).slice(1)" :key="index" class="break-words">{{ remark }}</p>
+        </details>
       </li>
     </ul>
     <p v-if="hasMore" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationMoreDatabases') }}</p>
-  </section>
+  </div>
 </template>

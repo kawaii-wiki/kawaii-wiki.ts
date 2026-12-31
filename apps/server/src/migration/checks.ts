@@ -11,8 +11,9 @@ import type {
 } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { isCovered } from './access.ts'
+import { cellsChangedHere } from './bases.ts'
 import type { MigrationAdapter, MigrationInventory, MigrationIssue } from './adapter.ts'
-import { createPlanner, KEPT_BY_REVIEW, RESTRICTION_MAPPED, STAGED_RESTRICTED } from './plan.ts'
+import { createPlanner, KEPT_BY_REVIEW, REPLACED_BY_REVIEW, RESTRICTION_MAPPED, STAGED_RESTRICTED } from './plan.ts'
 import {
   identityIdOf, itemIdOf, originIdOf, parseJson, peopleInCells, SHARED_COPY, stableId, type JobOptions, type StagedAsset, type StagedPage,
 } from './staged.ts'
@@ -51,7 +52,7 @@ export const CHECKS = {
     '判断を待っている競合。予行で決めます。実行したあとは、このインポートを更新する新しいインポートの予行で決めます。',
   ],
   drafts: ['warning', 'Pages that are drafts: only those who can edit them can read them.', '下書きのページ。編集できる人しか読めません。'],
-  'overwrites-changed': ['warning', 'Changes made in this wiki that applying replaces with the version of the source.', '実行すると、このWikiで直した内容が移行元の内容に置き換わるページ。'],
+  'overwrites-changed': ['warning', 'Changes made in this wiki that applying replaces with the version of the source.', '実行すると、このWikiで直した内容が移行元の内容に置き換わるページ。データベースの行は、直したセルも置き換わります。'],
   conflict: ['warning', 'Left as this wiki has them, which is not what the source has.', '移行元と違う、このWikiの内容のままにした項目。'],
   'deleted-here': ['warning', 'Deleted here, and not brought back.', 'このWikiで削除したため、戻していない項目。'],
   'deleted-after-import': ['warning', 'Imported, and not in the wiki any more.', 'インポートしたあと、Wikiからなくなった項目。'],
@@ -73,6 +74,8 @@ export type CheckCode = keyof typeof CHECKS
 export interface CheckExample {
   readonly title: string
   readonly path: string | null
+  /** The item of the job, to open what it would write. */
+  readonly itemId?: string
   /** There is a page at the path now. */
   readonly isInWiki?: boolean
 }
@@ -118,6 +121,8 @@ export interface MigrationChecks {
   /** Kinds of content of the source, such as blog posts. */
   readonly types: ReadonlyArray<{ readonly type: string; readonly read: number; readonly present: number }>
   readonly spaces: number
+  /** Drafts that this import brought and that publishing would open to the readers of their place. */
+  readonly publishable: number
   readonly delta: { readonly pages: MigrationDelta; readonly files: MigrationDelta; readonly deletedInSource: number }
   readonly findings: readonly MigrationCheck[]
 }
@@ -136,6 +141,11 @@ export interface ItemInspection {
   readonly codes: readonly string[]
   /** The item with its staged content, for the report. */
   readonly record: MigrationItemRecord | null
+  /**
+   * The page of the item, when it is a draft that can be published: brought by this import, not a draft in the
+   * source, and not one that more people could read here than there.
+   */
+  readonly publishable?: PageRecord
 }
 
 export interface MigrationInspection {
@@ -183,6 +193,8 @@ const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
   'cell-changed-here',
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
+/** What makes publishing a page open it to people whom the source did not let see it, or may. */
+const EXPOSING: readonly CheckCode[] = ['readable-by-more', 'restriction-pending', 'space-readers-wider', 'restriction-unverified']
 
 const ORDER: readonly string[] = Object.keys(CHECKS)
 /** Where a finding is listed among those of its severity. What the check of the source found comes last. */
@@ -223,6 +235,7 @@ export const createInspection = (
   const openSpaces = new Map<string, Promise<boolean>>()
   let hasCappedComments = false
   let isRemoved = false
+  let publishable = 0
 
   const countDelta = (kind: 'pages' | 'files', result: MigrationResult, reason: string | null): void => {
     if (result === 'created') delta[kind].new += 1
@@ -280,10 +293,11 @@ export const createInspection = (
       ? (await planner.contentOf(record, true)).issues
       : issues)
 
+  /** Resolves to the page when it is a draft that this import brought and the source does not call one. */
   const inspectPage = async (
     item: MigrationItemSummary, record: MigrationItemRecord, data: StagedPage, remarks: readonly MigrationIssue[],
     result: MigrationResult, add: (code: CheckCode) => void,
-  ): Promise<void> => {
+  ): Promise<PageRecord | undefined> => {
     const isWritten = !isResult || item.state === 'applied' || item.state === 'skipped'
     // A page that was kept may be one that no import brought, at a path that the source wanted.
     const isKept = item.reason === KEPT_BY_REVIEW
@@ -329,6 +343,10 @@ export const createInspection = (
         const [known] = await origins.find([originIdOf(source, item.externalId)])
         if (known?.targetId !== existing.id || known.targetVersion !== existing.updatedAt) add('overwrites-changed')
       }
+      // The values of a row are written apart from the text of its page, also where the source left that alone.
+      if (!isResult && data.row && existing
+        && (chosen.conflicts === 'replace' || remarks.some(({ code }) => code === REPLACED_BY_REVIEW))
+        && (await cellsChangedHere(deps, source, item.externalId, existing.id)).length) add('overwrites-changed')
     }
 
     const { metadata = {}, spaceReaders, provenance } = data
@@ -385,6 +403,7 @@ export const createInspection = (
       if (!isOpen) openSpaces.set(key, isOpen = target.isOpenSpace(key))
       add(await isOpen ? 'space-readers-wider' : 'space-readers-check')
     }
+    return page?.status === 'draft' && data.status !== 'draft' && origin?.targetId === page.id ? page : undefined
   }
 
   /** The page of a file, when applying the plan restricts it. */
@@ -461,17 +480,22 @@ export const createInspection = (
   const inspect = async (item: MigrationItemSummary): Promise<ItemInspection> => {
     const codes = new Set<CheckCode>()
     // A database is found by the path of its page.
-    const example: CheckExample = { title: item.title, path: item.kind === 'page' || item.kind === 'base' ? item.targetPath : null }
+    const example: CheckExample = { title: item.title, path: item.kind === 'page' || item.kind === 'base' ? item.targetPath : null, itemId: item.id }
     const add = (code: CheckCode): void => {
       if (codes.has(code)) return
       codes.add(code)
       note(code, example)
     }
-    const done = (record: MigrationItemRecord | null): ItemInspection => ({
-      severity: [...codes].map((code) => CHECKS[code][0]).sort((a, b) => RANK[b] - RANK[a])[0] ?? null,
-      codes: [...codes],
-      record,
-    })
+    const done = (record: MigrationItemRecord | null, draft?: PageRecord): ItemInspection => {
+      const open = draft && !EXPOSING.some((code) => codes.has(code)) ? draft : undefined
+      if (open) publishable += 1
+      return {
+        severity: [...codes].map((code) => CHECKS[code][0]).sort((a, b) => RANK[b] - RANK[a])[0] ?? null,
+        codes: [...codes],
+        record,
+        ...(open ? { publishable: open } : {}),
+      }
+    }
     if (item.kind === 'other') {
       add('unsupported')
       return done(null)
@@ -508,18 +532,19 @@ export const createInspection = (
     }
     // What could not be read has no content to look at.
     if (item.state === 'failed' && !item.targetPath) return done(record)
+    let draft: PageRecord | undefined
     if (item.kind === 'base') await inspectDatabase(item, result, add)
     else if (item.kind === 'page') {
       const data = parseJson<StagedPage>(record.data)
       if (typeof data.content === 'string') {
         const remarks = await remarksOf(item, record, issues)
-        await inspectPage(item, record, data, remarks, result, add)
+        draft = await inspectPage(item, record, data, remarks, result, add)
       }
     } else {
       const data = parseJson<StagedAsset>(record.data)
       if (data.filename) await inspectFile(item, record, data, result, add)
     }
-    return done(record)
+    return done(record, draft)
   }
 
   const connected = async <T>(ids: ReadonlySet<string>, find: (part: string[]) => Promise<T[]>, isConnected: (one: T) => boolean): Promise<number> => {
@@ -605,6 +630,7 @@ export const createInspection = (
         expectations,
         types: [...types].map(([type, counts]) => ({ type, ...counts })).sort((a, b) => a.type.localeCompare(b.type)),
         spaces: spaces.size,
+        publishable,
         delta: { ...delta, deletedInSource: gone.length },
         findings,
       }

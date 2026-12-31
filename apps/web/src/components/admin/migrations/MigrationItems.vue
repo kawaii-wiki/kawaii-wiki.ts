@@ -5,9 +5,11 @@ import type { MigrationItemQuery } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { migrationRemark, migrationResultLabel } from '@/lib/migrations'
+import { useDialogs } from '@/composables/useDialogs'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
 import AdminAsyncState from '../AdminAsyncState.vue'
+import MigrationCompare from './MigrationCompare.vue'
 
 const props = defineProps<{
   jobId: string
@@ -18,23 +20,30 @@ const props = defineProps<{
   withDatabases?: boolean
   /** The job was told to wait for a decision on every conflict. */
   review: boolean
+  /** Pages that differ on both sides. */
+  conflicts: number
 }>()
 const emit = defineEmits<{ decided: [] }>()
 const { t } = useI18n()
+const dialogs = useDialogs()
 
 const LIMIT = 50
-const SHORT = 3
+/** The most that the server gives at once. */
+const ALL_AT_ONCE = 200
+const SHORT = 2
 const filters = {
   all: { label: 'all', query: {} },
+  created: { label: 'migrationCreated', query: { action: 'create' } },
+  updated: { label: 'migrationUpdated', query: { action: 'update' } },
+  conflicts: { label: 'migrationShowConflicts', query: { conflicts: true } },
+  issues: { label: 'migrationShowIssues', query: { withIssues: true } },
+  idle: { label: 'migrationShowIdle', query: { action: 'none' } },
+  failed: { label: 'migrationFailed', query: { state: 'failed' } },
+  kept: { label: 'migrationKept', query: { state: 'kept' } },
   pages: { label: 'pages', query: { kind: 'page' } },
   files: { label: 'migrationFiles', query: { kind: 'asset' } },
   databases: { label: 'migrationDatabases', query: { kind: 'base' } },
   unsupported: { label: 'migrationUnsupported', query: { kind: 'other' } },
-  idle: { label: 'migrationShowIdle', query: { action: 'none' } },
-  issues: { label: 'migrationShowIssues', query: { withIssues: true } },
-  conflicts: { label: 'migrationShowConflicts', query: { conflicts: true } },
-  failed: { label: 'migrationFailed', query: { state: 'failed' } },
-  kept: { label: 'migrationKept', query: { state: 'kept' } },
 } as const satisfies Record<string, { label: string; query: MigrationItemQuery }>
 
 const items = ref<MigrationItemView[]>([])
@@ -43,6 +52,7 @@ const offset = ref(0)
 const hasMore = ref(false)
 const loading = ref(false)
 const error = ref<string | null>(null)
+const heading = ref<HTMLElement | null>(null)
 let generation = 0
 
 async function load(): Promise<void> {
@@ -69,11 +79,23 @@ function show(next: number): void {
 
 watch(() => props.version, () => void load(), { immediate: true })
 
-const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] =>
-  [...(reason || message ? [migrationRemark({ code: reason, message })] : []), ...issues.map(migrationRemark)]
+/** For what points here from above, such as a check that waits for decisions. */
+function showConflicts(): void {
+  filter.value = 'conflicts'
+  show(0)
+  heading.value?.scrollIntoView?.({ block: 'start' })
+  heading.value?.focus({ preventScroll: true })
+}
+defineExpose({ showConflicts })
+
+const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => [
+  // The result already says that nothing changed.
+  ...((reason || message) && reason !== 'unchanged' ? [migrationRemark({ code: reason, message })] : []),
+  ...issues.map(migrationRemark),
+]
 const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /^https?:\/\//i.test(url) ? url : undefined)
 // A database stands on a page, so its path leads there.
-const isInWiki = ({ kind, state }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && (state === 'applied' || state === 'kept')
+const isInWiki = ({ kind, state, path }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && Boolean(path) && (state === 'applied' || state === 'kept')
 const canDecide = (item: MigrationItemView): boolean => props.editable && item.state === 'staged'
 
 type Choice = '' | 'source' | 'target'
@@ -98,7 +120,10 @@ const included = ref(true)
 const choice = ref<Choice>('')
 const saving = ref(false)
 const decideError = ref<string | null>(null)
-const title = computed(() => (editing.value ? t('migrationDecideItem', { name: editing.value.title }) : ''))
+const title = computed(() => {
+  const item = editing.value
+  return item ? t(choiceOf(item) === null ? 'migrationDecideItem' : 'migrationCompareItem', { name: item.title }) : ''
+})
 
 function edit(item: MigrationItemView): void {
   editing.value = item
@@ -128,80 +153,124 @@ async function decide(): Promise<void> {
     saving.value = false
   }
 }
+
+/** How far a decision for all conflicts has come. */
+const deciding = ref<{ done: number; total: number } | null>(null)
+const decidedAll = ref('')
+
+const conflictsToDecide = async (resolution: 'source' | 'target'): Promise<MigrationItemView[]> => {
+  const found: MigrationItemView[] = []
+  for (let from = 0; ; from += ALL_AT_ONCE) {
+    const batch = await Api.adminMigrationItems(props.jobId, { conflicts: true, limit: ALL_AT_ONCE, offset: from })
+    found.push(...batch)
+    if (batch.length < ALL_AT_ONCE) break
+  }
+  // Only what nobody has decided: what was chosen one by one stays as chosen.
+  return found.filter((item) => canDecide(item) && choiceOf(item) === '' && resolution !== choiceOf(item))
+}
+
+async function decideAll(resolution: 'source' | 'target'): Promise<void> {
+  error.value = null
+  decidedAll.value = ''
+  try {
+    const open = await conflictsToDecide(resolution)
+    if (!open.length) {
+      decidedAll.value = t('migrationDecideAllNone')
+      return
+    }
+    const confirmLabel = t(resolution === 'source' ? 'migrationDecideAllTake' : 'migrationDecideAllKeep')
+    const message = t(resolution === 'source' ? 'migrationDecideAllTakeConfirm' : 'migrationDecideAllKeepConfirm', { count: open.length })
+    if (!await dialogs.confirm({ message, confirmLabel, danger: resolution === 'source' })) return
+    deciding.value = { done: 0, total: open.length }
+    for (const item of open) {
+      await Api.adminDecideMigrationItem(props.jobId, item.id, { resolution })
+      deciding.value.done += 1
+    }
+    decidedAll.value = t('migrationDecidedAll', { count: open.length })
+  } catch (e) {
+    error.value = friendlyError(e)
+  } finally {
+    const changed = deciding.value !== null
+    deciding.value = null
+    if (changed) {
+      emit('decided')
+      await load()
+    }
+  }
+}
 </script>
 
 <template>
-  <section>
-    <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
-      <h3 class="font-semibold">{{ t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems') }}</h3>
+  <section class="grid grid-cols-1 gap-2" aria-labelledby="migration-items-heading">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h3 id="migration-items-heading" ref="heading" class="scroll-mt-20 font-semibold outline-none" tabindex="-1">
+        {{ t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems') }}
+      </h3>
       <select v-model="filter" class="input w-auto max-w-full" :aria-label="t('migrationShow')" @change="show(0)">
         <option v-for="(item, key) in filters" :key="key" :value="key">{{ t(item.label) }}</option>
       </select>
     </div>
-    <AdminAsyncState :error="error" :loading="loading" @retry="load" />
-    <div class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems')">
-      <table class="w-full min-w-[640px] text-sm" :aria-busy="loading">
-        <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
-          <tr>
-            <th class="p-3 font-medium" scope="col">{{ t('migrationItemTitle') }}</th>
-            <th class="p-3 font-medium" scope="col">{{ t('path') }}</th>
-            <th class="p-3 font-medium" scope="col">{{ t('migrationResult') }}</th>
-            <th class="p-3 font-medium" scope="col">{{ t('migrationRemarks') }}</th>
-            <th v-if="editable" class="p-3 font-medium" scope="col">{{ t('actions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="!items.length"><td class="p-3 text-[var(--c-text-muted)]" :colspan="editable ? 5 : 4">{{ loading ? t('loading') : t('migrationNoItems') }}</td></tr>
-          <tr v-for="item in items" :key="item.id" class="border-b border-[var(--c-border)] align-top last:border-0">
-            <td class="max-w-64 break-words p-3">
-              <a v-if="webAddress(item)" class="quiet-link" :href="webAddress(item)" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
-              <template v-else>{{ item.title }}</template>
-              <!-- A database has the title and the path of the page that holds it. -->
-              <span v-if="item.kind === 'base'" class="block whitespace-nowrap text-[var(--c-text-muted)]">{{ t('migrationDatabase') }}</span>
-            </td>
-            <td class="max-w-64 break-words p-3">
-              <RouterLink v-if="isInWiki(item)" class="quiet-link" :to="`/${item.path}`">{{ item.path }}</RouterLink>
-              <template v-else>{{ item.path }}</template>
-            </td>
-            <td class="p-3">{{ resultOf(item) }}</td>
-            <td class="p-3 text-[var(--c-text-muted)]">
-              <p v-for="(remark, index) in remarksOf(item).slice(0, SHORT)" :key="index" class="break-words">{{ remark }}</p>
-              <details v-if="remarksOf(item).length > SHORT">
-                <summary class="cursor-pointer">{{ t('migrationMoreRemarks', { count: remarksOf(item).length - SHORT }) }}</summary>
-                <p v-for="(remark, index) in remarksOf(item).slice(SHORT)" :key="index" class="break-words">{{ remark }}</p>
-              </details>
-            </td>
-            <td v-if="editable" class="p-3">
-              <button v-if="canDecide(item)" class="btn-ghost whitespace-nowrap" type="button" :aria-label="t('migrationDecideItem', { name: item.title })" @click="edit(item)">{{ t('migrationDecide') }}</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="editable && conflicts > 0" class="flex flex-wrap items-center gap-2">
+      <button class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="deciding !== null" @click="decideAll('source')">{{ t('migrationDecideAllTake') }}</button>
+      <button v-if="review" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="deciding !== null" @click="decideAll('target')">{{ t('migrationDecideAllKeep') }}</button>
+      <p v-if="deciding" class="text-sm" role="status">{{ t('migrationProgress', deciding) }}</p>
+      <p v-else-if="decidedAll" class="text-sm" role="status">{{ decidedAll }}</p>
     </div>
-    <div v-if="offset > 0 || hasMore" class="mt-2 flex flex-wrap justify-end gap-2">
+    <AdminAsyncState :error="error" :loading="loading" @retry="load" />
+    <p v-if="!items.length" class="text-sm text-[var(--c-text-muted)]">{{ loading ? t('loading') : t('migrationNoItems') }}</p>
+    <ul v-else class="card divide-y divide-[var(--c-border)] text-sm" :aria-label="t(withDatabases ? 'migrationItemsWithDatabases' : 'migrationItems')" :aria-busy="loading">
+      <li v-for="item in items" :key="item.id" class="grid gap-x-4 gap-y-1 p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div class="min-w-0">
+          <p class="break-words">
+            <RouterLink v-if="isInWiki(item)" class="quiet-link font-medium" :to="`/${item.path}`">{{ item.title }}</RouterLink>
+            <span v-else class="font-medium">{{ item.title }}</span>
+            <!-- A database has the title and the path of the page that holds it. -->
+            <span v-if="item.kind === 'base'" class="text-[var(--c-text-muted)]"> {{ t('migrationDatabaseNote') }}</span>
+            <span> — {{ resultOf(item) }}</span>
+          </p>
+          <p v-if="item.path" class="break-all text-[var(--c-text-muted)]">{{ item.path }}</p>
+          <p v-for="(remark, index) in remarksOf(item).slice(0, SHORT)" :key="index" class="break-words text-[var(--c-text-muted)]">{{ remark }}</p>
+          <details v-if="remarksOf(item).length > SHORT" class="text-[var(--c-text-muted)]">
+            <summary class="cursor-pointer">{{ t('migrationMoreRemarks', { count: remarksOf(item).length - SHORT }) }}</summary>
+            <p v-for="(remark, index) in remarksOf(item).slice(SHORT)" :key="index" class="break-words">{{ remark }}</p>
+          </details>
+        </div>
+        <div class="flex flex-wrap items-start gap-x-3 gap-y-1 sm:justify-end">
+          <a v-if="webAddress(item)" class="quiet-link whitespace-nowrap" :href="webAddress(item)" target="_blank" rel="noopener noreferrer" :aria-label="t('migrationOpenSourceOf', { name: item.title })">{{ t('migrationOpenSource') }}</a>
+          <button
+            v-if="canDecide(item)" class="btn-ghost whitespace-nowrap border border-[var(--c-border)]" type="button"
+            :aria-label="t(choiceOf(item) === null ? 'migrationDecideItem' : 'migrationCompareItem', { name: item.title })" @click="edit(item)"
+          >{{ t(choiceOf(item) === null ? 'migrationDecide' : 'migrationCompareDecide') }}</button>
+        </div>
+      </li>
+    </ul>
+    <div v-if="offset > 0 || hasMore" class="flex flex-wrap justify-end gap-2">
       <button class="btn-ghost" type="button" :disabled="loading || offset === 0" @click="show(offset - LIMIT)">{{ t('previous') }}</button>
       <button class="btn-ghost" type="button" :disabled="loading || !hasMore" @click="show(offset + LIMIT)">{{ t('next') }}</button>
     </div>
 
-    <ModalDialog :open="editing !== null" :title="title" panel-class="card max-h-full w-full max-w-lg overflow-y-auto p-4" @close="editing = null">
-      <form v-if="editing" class="grid gap-4" @submit.prevent="decide">
+    <ModalDialog :open="editing !== null" :title="title" :panel-class="`card max-h-full w-full overflow-y-auto p-4 ${editing && choiceOf(editing) !== null ? 'max-w-3xl' : 'max-w-lg'}`" @close="editing = null">
+      <form v-if="editing" class="grid grid-cols-1 gap-4" @submit.prevent="decide">
         <h2 class="break-words text-lg font-semibold">{{ title }}</h2>
-        <fieldset v-if="choiceOf(editing) !== null" class="grid gap-2 text-sm" aria-describedby="migration-conflict-hint">
-          <legend class="mb-1 font-medium">{{ t('migrationConflictChoice') }}</legend>
-          <label class="flex items-start gap-2">
-            <input v-model="choice" class="mt-1" type="radio" name="migration-conflict" value="target" />
-            <span>{{ t('migrationConflictKeep') }}</span>
-          </label>
-          <label class="flex items-start gap-2">
-            <input v-model="choice" class="mt-1" type="radio" name="migration-conflict" value="source" />
-            <span>{{ t('migrationConflictTake') }}</span>
-          </label>
-          <p id="migration-conflict-hint" class="text-[var(--c-text-muted)]">{{ t('migrationConflictChoiceHint') }}</p>
-          <p v-if="editing.path">
-            <!-- In another tab, so that what was chosen here stays. -->
-            <RouterLink class="quiet-link" :to="`/${editing.path}`" target="_blank">{{ t('migrationConflictOpen') }}</RouterLink>
-          </p>
-        </fieldset>
+        <template v-if="choiceOf(editing) !== null">
+          <MigrationCompare :job-id="jobId" :item-id="editing.id" />
+          <fieldset class="grid gap-2 text-sm" aria-describedby="migration-conflict-hint">
+            <legend class="mb-1 font-medium">{{ t('migrationConflictChoice') }}</legend>
+            <label class="flex items-start gap-2">
+              <input v-model="choice" class="mt-1" type="radio" name="migration-conflict" value="target" />
+              <span>{{ t('migrationConflictKeep') }}</span>
+            </label>
+            <label class="flex items-start gap-2">
+              <input v-model="choice" class="mt-1" type="radio" name="migration-conflict" value="source" />
+              <span>{{ t('migrationConflictTake') }}</span>
+            </label>
+            <p id="migration-conflict-hint" class="text-[var(--c-text-muted)]">{{ t('migrationConflictChoiceHint') }}</p>
+            <p v-if="editing.path">
+              <!-- In another tab, so that what was chosen here stays. -->
+              <RouterLink class="quiet-link" :to="`/${editing.path}`" target="_blank">{{ t('migrationConflictOpen') }}</RouterLink>
+            </p>
+          </fieldset>
+        </template>
         <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path">
           <input id="migration-item-path" v-model.trim="path" class="input" maxlength="500" required />
         </FormField>
