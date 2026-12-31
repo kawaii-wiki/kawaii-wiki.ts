@@ -42,6 +42,8 @@ const emit = defineEmits<{
   renew: [mode: 'again' | 'newer']
   compare: [itemId: string, title: string]
   run: [compareFiles: boolean]
+  /** Somebody of the source has been connected among the findings, or not any more. */
+  connected: []
 }>()
 const { formatLocalDateTime, t } = useI18n()
 
@@ -94,7 +96,10 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
           <ul class="grid divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]" :aria-label="t(label)">
             <li v-for="finding in findings" :key="keyOf(finding)" class="grid gap-1.5 py-3">
               <p>
-                <strong class="font-semibold" :class="finding.severity === 'blocker' ? 'text-red-700 dark:text-red-400' : ''">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding, checks.stage) }} ({{ finding.count }})
+                <!-- Connecting is a step to take, not a remark of some weight. -->
+                <template v-if="key !== 'connect'">
+                  <strong class="font-semibold" :class="finding.severity === 'blocker' ? 'text-red-700 dark:text-red-400' : ''">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}
+                </template>{{ migrationFindingText(finding, checks.stage) }} ({{ finding.count }})
               </p>
               <ul v-if="finding.examples.length" class="grid gap-1 break-all text-[var(--c-text-muted)]">
                 <li v-for="(example, index) in finding.examples.slice(0, SHORT)" :key="index">
@@ -166,11 +171,11 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
               </p>
               <details v-else-if="finding.code === 'people-unconnected'" @toggle="toggle(finding.code, $event)">
                 <summary class="quiet-link cursor-pointer">{{ t('migrationConnectPeople') }}</summary>
-                <MigrationIdentities v-if="opened.has(finding.code)" @changed="emit('run', false)" />
+                <MigrationIdentities v-if="opened.has(finding.code)" @changed="emit('connected')" />
               </details>
               <details v-else-if="finding.code === 'groups-unconnected'" @toggle="toggle(finding.code, $event)">
                 <summary class="quiet-link cursor-pointer">{{ t('migrationConnectGroups') }}</summary>
-                <MigrationGroups v-if="opened.has(finding.code)" @changed="emit('run', false)" />
+                <MigrationGroups v-if="opened.has(finding.code)" @changed="emit('connected')" />
               </details>
             </li>
           </ul>

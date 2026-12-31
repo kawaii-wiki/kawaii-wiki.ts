@@ -328,6 +328,16 @@ describe('an import that carries space permissions over', () => {
     }
   }, TIMEOUT_MS)
 
+  test('says that not everybody who was signed in can open a space, where the source let them all', async () => {
+    const server = await setup()
+    const jobId = (await imported(server, exportOf({ ...PERMISSIONS, 'signed-in': VIEW }), ['ren'])).id
+    const [found] = (await checksOf(server, jobId)).spaceAccess!
+    expect(found!.isForAllLeftOut).toBe(true)
+    expect((await checksOf(server, jobId)).findings.map(({ code }) => code)).toContain('space-members-missing')
+    valueOf(await server.wiki.services.spaces.setMember(server.wiki.admin, 'docs', { subjectType: 'everyone', subjectId: null }, 'viewer'))
+    expect((await checksOf(server, jobId)).spaceAccess![0]!.isForAllLeftOut).toBe(false)
+  }, TIMEOUT_MS)
+
   test('takes whoever is in a space for members only, where everybody who was signed in could view it', async () => {
     for (const other of ['signed-in', 'anonymous']) {
       const server = await setup()

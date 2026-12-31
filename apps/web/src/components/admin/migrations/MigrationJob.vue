@@ -11,7 +11,8 @@ import { downloadBlob } from '@/lib/download'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
 import {
-  blockerCount, changedRowCount, countOf, readableChecks, severityLabel, teamReport, teamTable, verdictText, type MigrationJsonReport, spaceOpeningLines,
+  blockerCount, changedRowCount, countOf, readableChecks, severityLabel, spaceOpeningLines, teamReport, teamTable, verdictText,
+  type MigrationJsonReport, type SpaceOpening,
 } from '@/lib/migrationOutcome'
 import { migrationRemark, migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
 import { useDialogs } from '@/composables/useDialogs'
@@ -446,7 +447,10 @@ const isReadByMembers = computed(() => isAllApart.value
 /** How many spaces the question before writing names. The rest are in the list of the checks. */
 const NAMED_SPACES = 8
 /** Each space that takes pages, with who opens it. */
-const applySpaces = computed(() => (checks.value?.spaceAccess ?? []).filter(({ readers }) => readers !== 'none')
+const needsLook = ({ readers, extra, missing, isForAllLeftOut }: SpaceOpening): number =>
+  Number(readers !== 'members' || extra.length > 0 || missing.length > 0 || isForAllLeftOut)
+// Those that somebody has to look at come first, because only so many are named.
+const applySpaces = computed(() => [...checks.value?.spaceAccess ?? []].sort((left, right) => needsLook(right) - needsLook(left))
   .map((space) => ({ key: space.key, name: space.name, lines: spaceOpeningLines(space, false).filter(({ tone }) => tone !== 'note') })))
 /** Where it goes and who reads it there, which cannot be seen from the counts. */
 const applyNotes = computed(() => {
@@ -478,6 +482,13 @@ const applying = ref(false)
 const hasBackup = ref(false)
 
 const isOpening = ref(false)
+/** The job as it was when somebody was connected below: its counts and what it leaves out are from before that. */
+const connectedAt = ref<number | null>(null)
+const isBehind = computed(() => isPlan.value && job.value?.status === 'waiting' && connectedAt.value === job.value.updatedAt)
+function onConnected(): void {
+  connectedAt.value = job.value!.updatedAt
+  void runChecks()
+}
 async function openApply(): Promise<void> {
   if (isOpening.value) return
   isOpening.value = true
@@ -485,13 +496,15 @@ async function openApply(): Promise<void> {
     // Who is connected may have changed since the list was made, and with that who reads what comes.
     await runChecks()
     hasBackup.value = false
-    applying.value = true
+    applying.value = can('apply')
   } finally {
     isOpening.value = false
   }
 }
 
 async function apply(): Promise<void> {
+  // A second press of the button that closes the question writes nothing more.
+  if (!applying.value) return
   applying.value = false
   await act(() => Api.adminApplyMigration(props.id, hasBackup.value))
 }
@@ -591,7 +604,7 @@ onBeforeUnmount(() => {
           <button v-if="isRepeat" class="btn-primary" type="button" :disabled="busy" @click="renewRepeat">{{ t('migrationRenewRepeat') }}</button>
           <button
             v-if="can('apply') && !isEmptyPlan && !isStillLooking" :class="isRepeat || isUnrelated ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'"
-            type="button" :disabled="busy" @click="openApply"
+            type="button" :disabled="busy || isOpening" @click="openApply"
           >{{ t('migrationApply') }}</button>
           <button v-if="isHeld" class="btn-primary" type="button" :disabled="busy" @click="emit('renew', job, 'again')">{{ t('migrationCreateAgain') }}</button>
           <button v-if="needsOtherFile" class="btn-primary" type="button" :disabled="busy" @click="emit('renew', job, 'other-file')">{{ t('migrationOtherFile') }}</button>
@@ -615,13 +628,15 @@ onBeforeUnmount(() => {
       </MigrationContents>
 
       <!-- What was rolled back is not going to be released. -->
+      <p v-if="isBehind" class="text-sm" role="status">{{ t('migrationConnectedSince') }}</p>
+
       <MigrationChecks
         v-if="hasChecks && !job.newer"
         :nothing="isEmptyPlan" :mapping="job.target.mapRestrictions || job.target.mapSpacePermissions" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
         :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall" :restricted-space="job.target.restrictedSpace"
         :publishing="publishing" :stopped="job.status === 'cancelled'" :holds-conflicts="job.target.conflicts === 'review'"
         @publish="askPublish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="(mode) => emit('renew', job!, mode)"
-        @compare="(itemId, title) => comparing = { itemId, title }" @run="runChecks"
+        @compare="(itemId, title) => comparing = { itemId, title }" @run="runChecks" @connected="onConnected"
       />
 
       <section class="grid grid-cols-1 gap-3" aria-labelledby="migration-after-heading">

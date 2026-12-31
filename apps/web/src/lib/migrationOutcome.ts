@@ -179,11 +179,23 @@ export const spaceOpeningLines = (space: SpaceOpening, isWritten: boolean): Spac
     say(t('migrationSpaceAccessNone'))
     if (space.held && !space.isHeld) say(t(isWritten ? 'migrationSpaceAccessNewer' : 'migrationSpaceAccessAgain'))
   }
-  if (space.extra.length) say(t('migrationSpaceAccessExtra', { names: listed(space.extra.map(subjectName)) }), 'alert')
-  if (space.missing.length) {
-    const names = listed(space.missing.map(({ name, isConnected }) => (isConnected ? name : t('migrationSpaceAccessUnconnected', { name }))))
-    say(t(space.readers === 'none' ? 'migrationSpaceAccessSource' : 'migrationSpaceAccessMissing', { names }))
-    if (space.readers === 'members' && isWritten) say(t('migrationSpaceAccessMissingHow'), 'note')
+  if (space.extra.length) {
+    const names = listed(space.extra.map(subjectName))
+    // While somebody of the source is connected to nobody, a member here may be that very person.
+    if (space.missing.some(({ isConnected }) => !isConnected)) say(t('migrationSpaceAccessUnmatched', { names }))
+    else say(t('migrationSpaceAccessExtra', { names }), 'alert')
+  }
+  const missing = [
+    ...(space.isForAllLeftOut ? [t('migrationSpaceAccessSignedIn')] : []),
+    ...space.missing.map(({ name, isConnected, role }) => {
+      if (!isConnected) return t('migrationSpaceAccessUnconnected', { name })
+      return role ? t('migrationSpaceAccessMember', { name, role: t(ROLES[role]) }) : name
+    }),
+  ]
+  if (missing.length) {
+    say(t(space.readers === 'none' ? 'migrationSpaceAccessSource' : 'migrationSpaceAccessMissing', { names: listed(missing) }))
+    // Neither a newer version nor a member of its own adds everybody, which the remark about them says.
+    if (space.readers === 'members' && isWritten && space.missing.length) say(t('migrationSpaceAccessMissingHow'), 'note')
   }
   if (space.shownElsewhere) say(t('migrationSpaceAccessShownElsewhere', { count: space.shownElsewhere }), 'note')
   for (const remark of space.remarks) say(migrationRemark(remark), 'note')

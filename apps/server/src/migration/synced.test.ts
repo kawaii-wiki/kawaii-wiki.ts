@@ -218,6 +218,19 @@ describe('an import from Confluence', () => {
     expect(await shownOn(server, 'docs/whole')).toEqual(['Before.', 'Other words.', 'After.'])
   }, TIMEOUT_MS)
 
+  test('says among the checks which pages will follow an edit of another', async () => {
+    const server = await setup()
+    const job = await imported(server, [
+      ...PAGES,
+      { id: '104', title: 'Uses', body: shows('Nowhere') },
+    ])
+    let text = ''
+    for await (const part of valueOf(await server.service.report(job.id, 'json', 'en', { section: 'checks' })).parts) text += part
+    const { checks } = JSON.parse(text) as { checks: { findings: Array<{ code: string; examples: Array<{ path: string }> }> } }
+    expect(checks.findings.find(({ code }) => code === 'synced-places')!.examples.map(({ path }) => path).sort())
+      .toEqual(['docs/excerpted', 'docs/whole'])
+  }, TIMEOUT_MS)
+
   test('takes the excerpt that is named, and the first one without a name', async () => {
     const server = await setup()
     await imported(server, [

@@ -79,8 +79,8 @@ const CHUNK = 400
 
 const BLOCKS: Readonly<Record<SpaceBlock, (key: string) => string>> = {
   'not-closable': (key) => `The space “${key}” cannot be for members only here: it holds the home page, or the server uses that name.`,
-  'in-use': (key) => `There are pages in “${key}” already that did not come from this source, so it is not closed around them. To bring these, make “${key}” a space for members only under Spaces, with nobody whom the source leaves out, and preview again.`,
-  'other-members': (key) => `The space “${key}” is there already and lets in others than the source does. Make it a space for members only, with nobody whom the source leaves out, and preview again.`,
+  'in-use': (key) => `There are pages in “${key}” already that did not come from this source, so it is not closed around them. To bring these, make “${key}” a space for members only under Spaces, let in only those whom the source let in, and preview again.`,
+  'other-members': (key) => `The space “${key}” is there already and lets in others than the source does. Make it a space for members only that lets in only those whom the source let in, and preview again.`,
   opened: (key) => `The space “${key}” was closed by an import and has been opened here since, so nothing more goes into it.`,
   outside: (key) => `This would not be in the space “${key}”, whose members are those of its space in the source.`,
   'not-prepared': (key) => `The space “${key}” could not be closed, so nothing goes into it.`,

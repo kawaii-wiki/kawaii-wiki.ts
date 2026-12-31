@@ -11,6 +11,7 @@ import type {
 } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findSyncedPlaces } from './synced.ts'
+import { SYNCED_CODES } from './synced-places.ts'
 import { isCovered } from './access.ts'
 import { cellsChangedHere, isRowChangedInSource } from './bases.ts'
 import type { MigrationAdapter, MigrationInventory, MigrationIssue } from './adapter.ts'
@@ -66,11 +67,12 @@ export const CHECKS = {
   simplified: ['warning', 'Came in part only.', '一部だけを取り込んだ項目。'],
   unsupported: ['warning', 'Content that this wiki has no place for.', 'このWikiに対応する機能がない内容。'],
   'space-members-missing': ['warning', 'Spaces that some whom the source let in are not members of. They are named in the list of spaces above.', '移行元で開けた相手の一部が、メンバーになっていないスペース。上のスペースの一覧に名前があります。'],
-  'space-members-extra': ['warning', 'Spaces with members whom the source did not let in. They are named in the list of spaces above.', '移行元で開けなかった相手がメンバーにいるスペース。上のスペースの一覧に名前があります。'],
+  'space-members-extra': ['warning', 'Spaces with members who match nobody the source let in. They are named in the list of spaces above.', '移行元の相手に当たらないメンバーがいるスペース。上のスペースの一覧に名前があります。'],
   'space-readers-check': ['warning', 'Spaces for members only: compare the members with those who could view them in the source.', 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。'],
   'restriction-unverified': ['warning', 'Restricted here, but whether as in the source cannot be told.', 'このWikiでも制限されていますが、移行元と同じ制限かは確かめられません。'],
   'kept-by-decision': ['info', 'An administrator chose to keep the page of this wiki.', '管理者がこのWikiのページを残すと決めた項目。'],
   'changed-after-import': ['info', 'Changed in this wiki since the import.', 'インポートしたあと、このWikiで変更した項目。'],
+  'synced-places': ['info', 'Pages that show content written on another page: an edit there shows here as well.', '別のページに書いた内容を表示するページ。元のページを直すと、ここも変わります。'],
   'people-unconnected': ['info', 'People of the source who are connected to no account.', 'どのアカウントにも対応づけていない移行元のユーザー。'],
   'groups-unconnected': ['info', 'Groups of the source that are connected to no group here.', 'このWikiのグループに対応づけていない移行元のグループ。'],
 } as const satisfies Record<string, Entry>
@@ -148,9 +150,11 @@ export interface SpaceAccess {
   /** For a space that is there and whose members applying the job changes: those that it has until then. */
   readonly current?: readonly SpaceAccessMember[]
   /** Those whom the source let in who are not members of it: not connected, or not added to it. */
-  readonly missing: ReadonlyArray<{ readonly name: string; readonly isConnected: boolean }>
+  readonly missing: ReadonlyArray<{ readonly name: string; readonly isConnected: boolean; readonly role?: SpaceRole }>
   /** Applying the job writes to the space that is there: its members, or what a later import compares them with. */
   readonly isToWrite: boolean
+  /** The source let everybody who was signed in there view it, and here not everybody can. */
+  readonly isForAllLeftOut: boolean
   /** Members of it whom the source did not let in. */
   readonly extra: ReadonlyArray<{ readonly type: SpaceSubjectType; readonly name: string | null }>
   /** Pages of it that only some of its members can read. */
@@ -658,16 +662,19 @@ export const createInspection = (
     if (item.kind === 'base') await inspectDatabase(item, result, add)
     else if (item.kind === 'page') {
       const data = parseJson<StagedPage>(record.data)
+      const places = typeof data.content === 'string' ? findSyncedPlaces(data.content).map(({ page }) => page) : []
+      const isComing = result !== 'leftOut' && result !== 'failed'
+      // A place that could not be brought as one has its own remark.
+      if (isComing && places.length && !issues.some(({ code }) => SYNCED_CODES.has(code))) add('synced-places')
       if (planner.mapsSpaces && data.space) {
         const counted = sourceSpaces.get(data.space.key) ?? { record, pages: 0, held: 0, restricted: 0 }
         sourceSpaces.set(data.space.key, counted)
         spaceOfPage.set(item.externalId, data.space.key)
         if (item.reason === 'restricted' && issues.some(({ code }) => SPACE_BLOCK_CODES.has(code))) counted.held += 1
-        else if (result !== 'leftOut' && result !== 'failed') {
+        else if (isComing) {
           counted.pages += 1
           if (item.reason === RESTRICTION_MAPPED) counted.restricted += 1
-          const pages = typeof data.content === 'string' ? findSyncedPlaces(data.content).map(({ page }) => page) : []
-          if (pages.length) shown.push({ from: data.space.key, pages })
+          if (places.length) shown.push({ from: data.space.key, pages: places })
         }
       }
       if (typeof data.content === 'string') {
@@ -707,7 +714,7 @@ export const createInspection = (
     }
     const found: Array<Omit<SpaceAccess, 'members' | 'current' | 'missing' | 'extra'> & {
       members: readonly Member[]; current: readonly Member[] | undefined
-      absent: readonly Subject[]; unconnected: readonly string[]; others: readonly Subject[]
+      absent: readonly Member[]; unconnected: readonly string[]; others: readonly Subject[]
     }> = []
     for (const [sourceKey, { record, pages, held, restricted }] of sourceSpaces) {
       const decision = pages || held ? await spaceDecisionOf(sourceKey, record) : null
@@ -738,6 +745,7 @@ export const createInspection = (
         exists: Boolean(space),
         isHeld: Boolean(decision.why),
         isToWrite: !isResult && !decision.why && Boolean(space && decision.write),
+        isForAllLeftOut: isKnown && decision.isForEverybody && !isForAll && (Boolean(members) || !pages),
         readers: !pages ? 'none' : members ? 'members' : 'open',
         members: listed(members ?? []),
         current: planned && space && pages ? listed(space.members) : undefined,
@@ -748,6 +756,8 @@ export const createInspection = (
         remarks: decision.report.filter(({ code }) => !(
           code === 'space-members' || code === 'space-members-none' || code === 'space-members-left-out'
           || (code === 'space-members-narrowed' && (absent.length || codes.has('space-members-existing')))
+          // Who of the source a member is cannot be told while somebody of it is connected to nobody.
+          || (code === 'space-other-members' && others.length && unconnected.length)
           || (code === 'space-members-anonymous' && isForAll)
           || (code === 'space-members-signed-in' && (isForAll || codes.has('space-members-anonymous'))))),
       })
@@ -765,7 +775,7 @@ export const createInspection = (
         members: after,
         ...(before ? { current: before } : {}),
         missing: [
-          ...absent.map(() => ({ name: named() ?? '', isConnected: true })),
+          ...absent.map(({ role }) => ({ name: named() ?? '', isConnected: true, role })),
           ...unconnected.map((name) => ({ name, isConnected: false })),
         ],
         extra: others.map(({ subjectType }) => ({ type: subjectType, name: named() })),
@@ -831,9 +841,9 @@ export const createInspection = (
       if (isRemoved) note('details-removed')
       const expectations = await expectationsOf(inventory)
       const access = planner.mapsSpaces ? await spaceAccess() : undefined
-      for (const { key, name, readers, missing, extra } of access ?? []) {
+      for (const { key, name, readers, missing, extra, isForAllLeftOut } of access ?? []) {
         if (readers !== 'members') continue
-        if (missing.length) note('space-members-missing', { title: name, path: key })
+        if (missing.length || isForAllLeftOut) note('space-members-missing', { title: name, path: key })
         if (extra.length) note('space-members-extra', { title: name, path: key })
       }
       // Which of the examples can be opened: in a preview, not every path has a page yet.
