@@ -48,6 +48,8 @@ const edit = async ({ wiki }: Setup, path: string, content: string) => valueOf(a
 const itemsOf = async ({ service }: TestProcess, id: string): Promise<MigrationItemView[]> => valueOf(await service.items(id, {}, { limit: 200, offset: 0 }))
 const results = async (server: TestProcess, id: string): Promise<Record<string, string | null>> =>
   Object.fromEntries((await itemsOf(server, id)).map(({ title, state, reason }) => [title, reason ? `${state}: ${reason}` : state]))
+const remarksOf = async (server: TestProcess, id: string): Promise<Array<[string, string[]]>> =>
+  (await itemsOf(server, id)).flatMap(({ title, issues }) => (issues.length ? [[title, issues.map(({ code }) => code)]] : []))
 type Files = Readonly<Record<string, string | Uint8Array>>
 const importArchive = async (server: Setup, files: Files, target = {}, continues?: string) =>
   await run(server, (await stageArchive(server, zipOf(files), { target, continues })).id, 'apply')
@@ -153,7 +155,7 @@ describe('an archive', () => {
     expect(await contentOf(server, 'readme')).toBeNull()
   }, TIMEOUT_MS)
 
-  test('brings a file again that has been deleted since the preview', async () => {
+  test('does not bring back a file that was deleted here since the preview, or ever', async () => {
     const server = await setup()
     const files = { 'a.md': '![x](x.png)', 'x.png': PNG }
     await importArchive(server, files)
@@ -161,10 +163,12 @@ describe('an archive', () => {
     expect(job.summary?.assets).toMatchObject({ unchanged: 1 })
     const { id: old } = rows(server, 'SELECT id FROM assets')[0]!
     valueOf(await server.wiki.services.assets.remove(String(old), server.wiki.admin))
-    expect(await run(server, job.id, 'apply')).toMatchObject({ outcome: 'complete', summary: { pages: { updated: 1 }, assets: { created: 1 } } })
-    const [file] = rows(server, 'SELECT id FROM assets WHERE deleted_at IS NULL')
-    expect(file!.id).not.toBe(old)
-    expect(await contentOf(server, 'a')).toContain(String(file!.id))
+    const before = await contentOf(server, 'a')
+    expect(await run(server, job.id, 'apply')).toMatchObject({ outcome: 'partial', summary: { pages: { unchanged: 1 }, assets: { conflicts: 1, created: 0 } } })
+    expect(rows(server, 'SELECT id FROM assets WHERE deleted_at IS NULL')).toEqual([])
+    expect(await contentOf(server, 'a')).toBe(before)
+    // The page is not written again, and the report says what its link has lost.
+    expect(await remarksOf(server, job.id)).toContainEqual(['a', ['link-removed']])
   }, TIMEOUT_MS)
 })
 

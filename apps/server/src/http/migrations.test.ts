@@ -486,10 +486,11 @@ describe('import jobs and spaces', () => {
     expect((await itemsOf(fixture, without.id)).map(({ path, issues }) => [path, issues.map(({ code }) => code)])).toEqual([['guide/start', ['link-removed']]])
     expect(await contentOf(fixture, 'guide/start')).toContain('[home](../home.md)')
 
+    // It is not brought back where others can read it, and its file does not come a second time.
     const second = await act(fixture, staged.id, 'apply', { backupConfirmed: true })
-    expect(second).toMatchObject({ outcome: 'complete', summary: { pages: { created: 1, updated: 1 }, assets: { created: 1 } } })
-    expect(paths(fixture)).toEqual(['guide/start', 'home', `${space.key}/home`])
-    expect(await contentOf(fixture, 'guide/start')).toContain('[home](/home)')
+    expect(second).toMatchObject({ outcome: 'partial', summary: { pages: { updated: 1, conflicts: 1 }, assets: { conflicts: 1 } } })
+    expect(paths(fixture)).toEqual(['guide/start', `${space.key}/home`])
+    expect(await contentOf(fixture, 'guide/start')).toContain('[home](../home.md)')
 
     // The page and its file are no longer the business of the first import.
     await act(fixture, first.id, 'roll-back')
@@ -497,7 +498,7 @@ describe('import jobs and spaces', () => {
       ['Getting started', 'kept', 'imported-again'], ['home', 'withdrawn', 'already-gone'], ['logo.png', 'withdrawn', 'already-gone'],
     ])
     expect(await mine()).toEqual(before)
-    expect(db.$client.prepare('SELECT count(*) AS n FROM assets WHERE deleted_at IS NULL').get()).toEqual({ n: 2 })
+    expect(db.$client.prepare('SELECT count(*) AS n FROM assets WHERE deleted_at IS NULL').get()).toEqual({ n: 1 })
     for (const { id } of [first, without, second]) expect(await wordsOf(fixture, id)).not.toContain(space.key)
 
     // Every administrator can read a job, so none goes into a personal space, not even their own.

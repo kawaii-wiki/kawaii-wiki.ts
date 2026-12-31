@@ -108,6 +108,7 @@ export type {
   MigrationLogView,
 } from './migration/views.ts'
 export type { MigrationGroupList, MigrationIdentityList } from './migration/service.ts'
+export type { CheckSeverity, MigrationCheck, MigrationChecks, MigrationExpectation } from './migration/checks.ts'
 export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
 export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'
 export type {

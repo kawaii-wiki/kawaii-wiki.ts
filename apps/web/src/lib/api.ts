@@ -43,6 +43,7 @@ import type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  MigrationChecks,
   MigrationGroupList,
   MigrationIdentityList,
   MigrationImportedView,
@@ -107,6 +108,9 @@ export type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  MigrationCheck,
+  MigrationChecks,
+  MigrationExpectation,
   MigrationCapability,
   MigrationField,
   MigrationGroupList,
@@ -204,7 +208,7 @@ export const forgetToken = (refused: string): void => {
 export interface MigrationJobInput {
   adapter: string
   name?: string
-  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean }
+  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace' | 'review'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean }
   /** Id of the earlier import that the source is a newer version of. */
   continues?: string
   options?: Record<string, string | boolean>
@@ -216,6 +220,8 @@ export interface MigrationItemQuery {
   state?: MigrationItemView['state']
   action?: MigrationItemView['action']
   withIssues?: boolean
+  /** Items that an administrator can decide either way. */
+  conflicts?: boolean
   limit?: number
   offset?: number
 }
@@ -1925,10 +1931,13 @@ export const Api = {
     call<{ id: string }>(client().api.admin.migrations({ id }).delete()),
   adminMigrationItems: (id: string, query: MigrationItemQuery = {}) =>
     call<{ items: MigrationItemView[] }>(client().api.admin.migrations({ id }).items.get({ query })).then((d) => d.items),
-  adminDecideMigrationItem: (id: string, itemId: string, body: { included?: boolean; path?: string }) =>
+  adminDecideMigrationItem: (id: string, itemId: string, body: { included?: boolean; path?: string; resolution?: 'source' | 'target' | null }) =>
     call<{ item: MigrationItemView }>(client().api.admin.migrations({ id }).items({ itemId }).patch(body)).then((d) => d.item),
   adminMigrationLog: (id: string, query: { after?: number; limit?: number } = {}) =>
     call<{ entries: MigrationLogView[] }>(client().api.admin.migrations({ id }).log.get({ query })).then((d) => d.entries),
-  adminMigrationReport: async (id: string, format: 'html' | 'csv' | 'json' | 'log', lang: Locale): Promise<Blob> =>
-    await (await send(`/api/admin/migrations/${id}/${format === 'log' ? 'log?format=text' : `report?format=${format}&lang=${lang}`}`)).blob(),
+  adminMigrationReport: async (id: string, format: 'html' | 'csv' | 'json' | 'log', lang: Locale, section?: 'checks'): Promise<Blob> =>
+    await (await send(`/api/admin/migrations/${id}/${format === 'log' ? 'log?format=text' : `report?format=${format}&lang=${lang}${section ? `&section=${section}` : ''}`}`)).blob(),
+  /** With `files`, the server reads every imported file back, which takes as long as there is to read. */
+  adminMigrationChecks: async (id: string, files = false): Promise<MigrationChecks> =>
+    ((await (await send(`/api/admin/migrations/${id}/report?section=checks${files ? '&files=hash' : ''}`)).json()) as { checks: MigrationChecks }).checks,
 }

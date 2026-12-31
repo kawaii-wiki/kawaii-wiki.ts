@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
+import { and, asc, count, countDistinct, desc, eq, exists, getTableColumns, gt, gte, inArray, isNull, like, lt, lte, ne, or, sql, type Column, type SQL } from 'drizzle-orm'
 import type { DB } from '../client.ts'
 import {
   baseCells,
@@ -41,6 +41,7 @@ const matching = (jobId: string, filter: MigrationItemFilter): SQL | undefined =
     filter.kind ? eq(migrationItems.kind, filter.kind) : undefined,
     filter.action ? eq(migrationItems.action, filter.action) : undefined,
     filter.reason ? eq(migrationItems.reason, filter.reason) : undefined,
+    filter.reasons ? inArray(migrationItems.reason, [...filter.reasons]) : undefined,
     filter.targetPath ? eq(migrationItems.targetPath, filter.targetPath) : undefined,
     filter.sourceHash ? eq(migrationItems.sourceHash, filter.sourceHash) : undefined,
     filter.withIssues ? gt(migrationItems.issueCount, 0) : undefined,
@@ -224,8 +225,8 @@ export const createSqliteContentOriginRepository = (db: DB): ContentOriginReposi
       : []
   },
   async listSources() {
-    const { source, kind, importedAt } = contentOrigins
-    return db.select({ source, kind, items: count(), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind).all()
+    const { source, kind, importedAt, targetId } = contentOrigins
+    return db.select({ source, kind, items: countDistinct(targetId), importedAt: sql<number>`max(${importedAt})` }).from(contentOrigins).groupBy(source, kind).all()
   },
   async listBySource(source, kind) {
     return db.select().from(contentOrigins).where(and(eq(contentOrigins.source, source), eq(contentOrigins.kind, kind)))

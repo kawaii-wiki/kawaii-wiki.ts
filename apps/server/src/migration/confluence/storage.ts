@@ -80,7 +80,8 @@ const macroOf = (element: XmlElement, reading: Reading, inLine: boolean): Macro 
 const linkedWords = (found: Link, words: readonly Node[], reading: Reading, element: XmlElement, suffix = ''): Node[] => {
   const label = words.length ? toInlines(words) : [text(found.title)]
   if (found.href) return [link(found.href + suffix, label)]
-  reading.context.notes.issue('lossy', 'link-broken', `A link leads nowhere in this import: ${found.title}`, reading.at(element))
+  // What is held back on purpose is noted as such, and is not a link that was broken in the source.
+  if (!found.isWithheld) reading.context.notes.issue('lossy', 'link-broken', `A link leads nowhere in this import: ${found.title}`, reading.at(element))
   return label
 }
 
