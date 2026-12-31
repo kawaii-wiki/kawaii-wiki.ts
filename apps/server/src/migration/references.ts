@@ -11,21 +11,27 @@ export interface MigrationReference {
   readonly fallback: string
   /** Added to the address, such as `#heading`. */
   readonly suffix?: string
+  /**
+   * The target is nowhere but in the import, such as a picture inside a document. Where it does not come, there is
+   * nothing to link to: the words of the link stay, and the link goes.
+   */
+  readonly onlyHere?: boolean
 }
 
+const ONLY_HERE = 'only-here'
 const PLACEHOLDER = /kwref:([A-Za-z0-9_-]+)~/g
 const WIKI_LINK = /\[\[(kwref:[A-Za-z0-9_-]+~)\|([^\]|]+)\]\]/g
 
 /** A placeholder to use where a link address goes. It survives Markdown and HTML unchanged. */
-export const migrationReference = ({ kind, externalId, fallback, suffix = '' }: MigrationReference): string =>
-  `kwref:${Buffer.from(JSON.stringify([kind, externalId, fallback, suffix])).toString('base64url')}~`
+export const migrationReference = ({ kind, externalId, fallback, suffix = '', onlyHere }: MigrationReference): string =>
+  `kwref:${Buffer.from(JSON.stringify([kind, externalId, fallback, suffix, ...(onlyHere ? [ONLY_HERE] : [])])).toString('base64url')}~`
 
 const parseReference = (encoded: string): MigrationReference | null => {
   try {
     const value: unknown = JSON.parse(Buffer.from(encoded, 'base64url').toString())
-    if (!Array.isArray(value) || value.length !== 4 || value.some((part) => typeof part !== 'string')) return null
-    const [kind, externalId, fallback, suffix] = value as [string, string, string, string]
-    return kind === 'page' || kind === 'asset' ? { kind, externalId, fallback, suffix } : null
+    if (!Array.isArray(value) || value.length < 4 || value.length > 5 || value.some((part) => typeof part !== 'string')) return null
+    const [kind, externalId, fallback, suffix, flag] = value as [string, string, string, string, string?]
+    return kind === 'page' || kind === 'asset' ? { kind, externalId, fallback, suffix, ...(flag === ONLY_HERE ? { onlyHere: true } : {}) } : null
   } catch {
     return null
   }
@@ -67,8 +73,21 @@ const replacePlaceholders = (text: string, addressOf: (reference: MigrationRefer
     return reference ? addressOf(reference) : match
   })
 
+// A link or a picture whose label has no bracket of its own, escaped ones aside.
+const PLAIN_LINK = /!?\[((?:\\.|[^[\]\\\n]){0,500})\]\((kwref:[A-Za-z0-9_-]+~)\)/g
+
+/** Takes out the links to what is only in the import and does not come. */
+const withoutDeadLinks = (text: string, addressOf: (reference: MigrationReference) => string): string =>
+  text.replace(PLAIN_LINK, (match, label: string, placeholder: string) => {
+    const reference = referencesIn(placeholder)[0]
+    if (!reference?.onlyHere) return match
+    // What did not come is answered with the fallback.
+    const address = addressOf(reference)
+    return address === reference.fallback ? label : match.replace(placeholder, () => address)
+  })
+
 export const replaceReferences = (text: string, addressOf: (reference: MigrationReference) => string): string =>
-  replacePlaceholders(text.replace(WIKI_LINK, (_match, placeholder: string, label: string) => {
+  replacePlaceholders(withoutDeadLinks(text, addressOf).replace(WIKI_LINK, (_match, placeholder: string, label: string) => {
     const address = replacePlaceholders(placeholder, addressOf)
     // Without this, a page would not come back from an export exactly as it was.
     return address === label ? `[[${label}]]` : `[[${address}|${label}]]`

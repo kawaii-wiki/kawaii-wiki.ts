@@ -10,12 +10,15 @@ const props = withDefaults(defineProps<{
   ariaLabel?: string
   /** Files can also be dropped on it. */
   droppable?: boolean
+  /** Said instead of the names, by one who lists what was chosen. */
+  summary?: string
 }>(), {
   accept: undefined,
   multiple: false,
   disabled: false,
   ariaLabel: undefined,
   droppable: false,
+  summary: undefined,
 })
 
 const emit = defineEmits<{ change: [files: FileList | null] }>()
@@ -74,7 +77,7 @@ const dropped = (event: DragEvent): void => {
       <AppIcon name="upload" :size="16" />{{ t(multiple ? 'chooseFiles' : 'chooseFile') }}
     </button>
     <span class="min-w-0 max-w-full truncate text-sm text-[var(--c-text-muted)]">
-      {{ selectedNames.length ? selectedNames.join(', ') : t('noFileSelected') }}
+      {{ summary ?? (selectedNames.length ? selectedNames.join(', ') : t('noFileSelected')) }}
     </span>
   </div>
 </template>

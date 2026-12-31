@@ -12,8 +12,8 @@ export const chapterId = (path: string, key: string): string => (key ? `doc:${pa
 export const fileId = (path: string, key: string): string => `doc:${path}!${key}`
 
 export const addressesFor = (path: string) => ({
-  fileAddress: (key: string, filename: string): string =>
-    migrationReference({ kind: 'asset', externalId: fileId(path, key), fallback: harmless(filename) }),
+  fileAddress: (key: string): string =>
+    migrationReference({ kind: 'asset', externalId: fileId(path, key), fallback: harmless(posix.basename(key)), onlyHere: true }),
   fileKey: (externalId: string): string | null => (externalId.startsWith(fileId(path, '')) ? externalId.slice(fileId(path, '').length) : null),
   chapterAddress: (key: string, title: string): string =>
     migrationReference({ kind: 'page', externalId: chapterId(path, key), fallback: harmless(title) }),

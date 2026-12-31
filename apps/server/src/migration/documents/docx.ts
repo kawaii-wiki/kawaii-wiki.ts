@@ -23,6 +23,7 @@ const MAX_DEPTH = 200
 const MAX_NODES = 3_000_000
 const MAX_COMMENTS = 2_000
 const MAX_QUOTE = 1_000
+const MAX_AROUND = 10
 const MAX_STYLE_STEPS = 20
 const MAX_OPEN_FIELDS = 50
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp|avif)$/i
@@ -364,7 +365,7 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
 
   const fileFor = (part: string, filename: string, problem: (code: string, message: string) => void): string | null => {
     const known = wanted.get(part)
-    if (known) return settings.fileAddress(known.key, known.filename)
+    if (known) return settings.fileAddress(known.key)
     const size = sizes.get(part)
     if (size === undefined) {
       problem('picture-missing', 'A picture or file that the document names is not in it.')
@@ -381,7 +382,7 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     }
     const key = part.replace(/^word\//, '')
     wanted.set(part, { key, part, filename })
-    return settings.fileAddress(key, filename)
+    return settings.fileAddress(key)
   }
 
   const picture = (story: Story, paragraph: Paragraph, id: string | undefined, alt: string, link: string | null): void => {
@@ -868,27 +869,34 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
 
   // ----- what stands around the pages -----
 
-  let around = ''
+  // A page of the wiki has no sheets to repeat them on, so each line is said once: of the headers above the
+  // text, of the footers below it. A mark such as “confidential” must not get lost.
+  const around: Record<'header' | 'footer', string[]> = { header: [], footer: [] }
   for (const relationship of relationships.values()) {
     if ((relationship.type !== 'header' && relationship.type !== 'footer') || relationship.external) continue
     const root = await readPart(archive, relationship.target)
     if (!root) continue
-    const fields: string[] = []
+    const lines = around[relationship.type]
     let inField = 0
-    for (const node of descendants(root, (name) => name === 't' || name === 'fldChar' || name === 'textpath')) {
-      const name = local(node.name)
-      if (name === 'fldChar') {
-        const type = attr(node, 'fldCharType')
-        if (type === 'begin') inField += 1
-        else if (type === 'end') inField -= 1
-      } else if (name === 'textpath') fields.push(attr(node, 'string') ?? '')
-      else if (inField <= 0) fields.push(textOf(node))
+    for (const paragraph of descendants(root, (name) => name === 'p')) {
+      const parts: string[] = []
+      for (const node of descendants(paragraph, (name) => name === 't' || name === 'tab' || name === 'fldChar' || name === 'textpath')) {
+        const name = local(node.name)
+        if (name === 'fldChar') {
+          const type = attr(node, 'fldCharType')
+          if (type === 'begin') inField += 1
+          else if (type === 'end') inField -= 1
+        } else if (name === 'textpath') parts.push(attr(node, 'string') ?? '')
+        else if (inField <= 0) parts.push(name === 'tab' ? ' ' : textOf(node))
+      }
+      const line = parts.join('').replace(/\s+/g, ' ').trim()
+      // Page numbers alone say nothing.
+      if (!line.replace(/[\d\s\-–—/|.]+|page|of/gi, '')) continue
+      if (lines.length < MAX_AROUND && !lines.includes(line)) lines.push(shorten(line, 300))
     }
-    // Page numbers alone say nothing.
-    const words = fields.join('').replace(/[\d\s\-–—/|.]+|page|of/gi, '')
-    if (words && !around) around = fields.join(' ')
   }
-  if (around) issues.add('lossy', 'header-footer', 'Headers and footers are not part of the page.', `“${shorten(around, 60)}”`)
+  const [besides] = [...around.header, ...around.footer]
+  if (besides) issues.add('info', 'header-footer', 'The text of headers and footers is at the top and the bottom of the page, once.', `“${shorten(besides, 60)}”`)
 
   if (trackedChanges) issues.add('lossy', 'tracked-changes', 'Tracked changes are imported as if they were accepted.')
   if (archive.entries.some(({ name }) => /(^|\/)vbaProject\.bin$/i.test(name))) {
@@ -914,6 +922,8 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
   return {
     title,
     entries: title ? entries.slice(1) : entries,
+    header: around.header,
+    footer: around.footer,
     notes: noteBlocks,
     comments: title ? comments.map(({ at, comment }) => ({ at: Math.max(0, at - 1), comment })) : comments,
     files,

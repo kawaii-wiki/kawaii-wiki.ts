@@ -379,6 +379,44 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.get('[role="status"]').text()).toBe('Checking the source')
   })
 
+  test('shows a page that is not written yet as it will be read, not as its source', async () => {
+    api.adminCompareMigrationItem.mockResolvedValue({
+      wiki: null, cells: [], source: { title: 'a', content: '## Rooms\n\n**Quiet** room\n\n![The floor](/assets/not-yet.png)\n\n[plan](https://example.com/plan)\n' },
+    })
+    const panel = await openJob(planned(), [item('a')])
+    await press(panel, 'Text of a')
+    const dialog = panel.get('[role="dialog"]')
+    expect(dialog.get('h2 + div h2').text()).toContain('Rooms')
+    expect(dialog.get('strong').text()).toBe('Quiet')
+    expect(dialog.text()).not.toContain('**')
+    // The picture is not there yet, and the link would leave the import.
+    await dialog.get('img').trigger('error')
+    expect(dialog.text()).toContain('Picture: The floor')
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    await dialog.get('a[href="https://example.com/plan"]').trigger('click')
+    expect(opened).toHaveBeenCalledWith('https://example.com/plan', '_blank', 'noopener,noreferrer')
+    opened.mockRestore()
+  })
+
+  test('adds what is chosen again to the Word and PDF files, and takes one out', async () => {
+    const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('documents')
+    const drop = async (...files: File[]): Promise<void> => {
+      await panel.get('form .border-dashed').trigger('drop', { dataTransfer: { files, types: ['Files'] } })
+    }
+    const plan = new File(['%PDF-plan'], 'plan.pdf', { lastModified: 1 })
+    await drop(plan)
+    await drop(plan, new File(['PK office'], 'office.docx', { lastModified: 1 }))
+    expect(panel.text()).toContain('2 files, 18 B')
+    await press(panel, 'Take out plan.pdf')
+    expect(panel.text()).toContain('1 file, 9 B')
+    expect(panel.get('ul[aria-label="Chosen files"]').text()).toContain('office.docx')
+    expect(panel.text()).not.toContain('plan.pdf')
+  })
+
   test('sends Word and PDF files as one ZIP, which is the same again when the upload goes on', async () => {
     const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [{ feature: 'pdf-layout', support: 'partial' }] }
     api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })

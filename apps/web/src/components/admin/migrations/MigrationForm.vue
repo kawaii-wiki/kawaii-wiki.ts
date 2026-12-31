@@ -75,6 +75,15 @@ const source = computed(() => props.sources.find(({ id }) => id === form.adapter
 const fileName = computed(() => (isDocuments.value ? documentsName(documents.value) : file.value?.name.replace(/\.zip$/i, '') ?? ''))
 const isDocuments = computed(() => form.adapter === 'documents')
 const documentsSize = computed(() => formatBytes(documents.value.reduce((sum, { size }) => sum + size, 0)))
+/** Files are gathered from more than one folder, so another choice adds to them. The same file is there once. */
+const addDocuments = (chosen: FileList | null): void => {
+  const same = (file: File): string => `${file.name}\u0000${file.size}\u0000${file.lastModified}`
+  const known = new Set(documents.value.map(same))
+  documents.value = [...documents.value, ...Array.from(chosen ?? []).filter((file) => !known.has(same(file)))]
+}
+const removeDocument = (index: number): void => {
+  documents.value = documents.value.filter((_, at) => at !== index)
+}
 const isArchive = computed(() => source.value?.input === 'archive')
 /** Only for an archive. What is behind a connection is known by its address. */
 const earlier = computed(() => (isArchive.value ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
@@ -211,8 +220,17 @@ async function create(): Promise<void> {
       </FormField>
       <MigrationCapabilities v-if="source" :capabilities="source.capabilities" />
       <FormField v-if="isDocuments" :label="t('migrationDocuments')" :hint="t('migrationDocumentsHint')" :error="errorFor('file')">
-        <FileInput droppable multiple :accept="DOCUMENT_TYPES" :aria-label="t('migrationDocuments')" :disabled="saving" @change="documents = Array.from($event ?? [])" />
-        <p v-if="documents.length > 1" class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('migrationDocumentsChosen', { count: documents.length, size: documentsSize }) }}</p>
+        <FileInput
+          droppable multiple :accept="DOCUMENT_TYPES" :aria-label="t('migrationDocuments')" :disabled="saving"
+          :summary="documents.length ? t(documents.length === 1 ? 'migrationDocumentsChosenOne' : 'migrationDocumentsChosen', { count: documents.length, size: documentsSize }) : t('noFileSelected')"
+          @change="addDocuments"
+        />
+        <ul v-if="documents.length" class="mt-2 max-h-48 divide-y divide-[var(--c-border)] overflow-y-auto rounded-md border border-[var(--c-border)] text-sm" :aria-label="t('migrationDocumentsList')">
+          <li v-for="(chosen, index) in documents" :key="`${index}:${chosen.name}`" class="flex items-center justify-between gap-2 py-1 pl-3 pr-1">
+            <span class="min-w-0 break-all">{{ chosen.name }}</span>
+            <button class="btn-ghost shrink-0" type="button" :disabled="saving" :aria-label="t('migrationDocumentsRemove', { name: chosen.name })" @click="removeDocument(index)">{{ t('migrationDocumentsTakeOut') }}</button>
+          </li>
+        </ul>
       </FormField>
       <FormField v-else-if="isArchive" :key="form.adapter" :label="t('migrationArchive')" :error="errorFor('file')">
         <FileInput accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="saving" @change="file = $event?.[0] ?? null" />
@@ -309,7 +327,7 @@ async function create(): Promise<void> {
           <FormField :label="t('migrationFolder')" for-id="migration-folder" :hint="t('migrationFolderHint')" :error="errorFor('pathPrefix')">
             <input id="migration-folder" v-model.trim="form.pathPrefix" class="input" maxlength="200" />
           </FormField>
-          <FormField :label="t('migrationConflicts')" for-id="migration-conflicts" :hint="t('migrationConflictsHint')">
+          <FormField :label="t('migrationConflicts')" for-id="migration-conflicts" :hint="t(isDocuments ? 'migrationFilesConflictsHint' : 'migrationConflictsHint')">
             <select id="migration-conflicts" v-model="form.conflicts" class="input">
               <option value="keep">{{ t('migrationConflictsKeep') }}</option>
               <option value="replace">{{ t('migrationConflictsReplace') }}</option>

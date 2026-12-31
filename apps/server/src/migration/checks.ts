@@ -541,7 +541,7 @@ export const createInspection = (
       }
     }
     if (item.kind === 'other') {
-      add('unsupported')
+      add('unsupported', item.reason ? { issues: [{ severity: 'unsupported', code: item.reason, message: item.message ?? '' }] } : {})
       return done(null)
     }
 
@@ -620,7 +620,9 @@ export const createInspection = (
     // Sizes of files are added up from their content.
     const bytes = isRemoved ? null : total.bytes
     // The Markdown ZIP adapter counts the pages in too, so there only the files that it lists can be added up.
-    const sizes = job.adapter === 'markdown-zip' ? bytes : inventory && (inventory.bytes > 0 || inventory.assets === 0) ? inventory.bytes : null
+    // Of Word and PDF files the pictures come out and some originals stay behind, so their sizes say nothing.
+    const listed = job.adapter !== 'documents' && inventory && (inventory.bytes > 0 || inventory.assets === 0) ? inventory.bytes : null
+    const sizes = job.adapter === 'markdown-zip' ? bytes : listed
     const hasHistory = supports('history') && !(adapter?.fields.some(({ name }) => name === 'history') && options.history !== true)
     const isUnknownAccess = !supports('restrictions') || inventory?.findings.some(({ code }) => code === 'restrictions-unknown')
     const peopleCount = await connected(people, (ids) => content.findIdentities(ids), ({ userId }) => userId !== null)

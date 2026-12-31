@@ -41,6 +41,9 @@ export interface DocumentModel {
   /** Null: the name of the file is the title. */
   readonly title: string | null
   readonly entries: readonly Entry[]
+  /** Lines that stood above and below every sheet of the document. */
+  readonly header?: readonly string[]
+  readonly footer?: readonly string[]
   /** The text of the footnotes by the number of their mark. */
   readonly notes: ReadonlyMap<number, readonly Block[]>
   readonly comments: readonly DocumentComment[]
@@ -53,7 +56,7 @@ export interface DocumentModel {
 /** What a reader needs from whoever asked for the file to be read. */
 export interface ReadSettings {
   /** The address to write for a picture or an attached file of this document. */
-  readonly fileAddress: (key: string, filename: string) => string
+  readonly fileAddress: (key: string) => string
   /** The address to write for a link to another document of the import. */
   readonly documentAddress: (href: string) => string | null
   /** Largest file that the wiki takes. */

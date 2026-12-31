@@ -86,12 +86,37 @@ describe('an import of Word and PDF files', () => {
     expect([countOf(wiki, 'pages'), countOf(wiki, 'assets'), countOf(wiki, 'page_comments')]).toEqual([2, 4, 3])
   }, TIMEOUT_MS)
 
+  test('of two files with one content adds nothing the next time', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const same = zipOf({ 'a.docx': sampleWordFile(), 'copy/b.docx': sampleWordFile() })
+    await importing(process, same)
+    const before = pagesOf(wiki)
+    const assets = countOf(wiki, 'assets')
+    const again = await importing(process, same)
+    expect(again).toMatchObject({ status: 'done', summary: { pages: { unchanged: 2, conflicts: 0, failed: 0 }, assets: { failed: 0, created: 0 } } })
+    expect(pagesOf(wiki)).toEqual(before)
+    expect(countOf(wiki, 'assets')).toBe(assets)
+  }, TIMEOUT_MS)
+
+  test('takes a file that it brought before, among other files, as there already', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    await importing(process, DOCUMENTS)
+    const before = pagesOf(wiki)
+    const other = await importing(process, zipOf({ 'team/handbook.docx': sampleWordFile(), 'team/new.docx': wordFile({ body: line('New') }) }))
+    expect(other).toMatchObject({ status: 'done', summary: { pages: { unchanged: 1, created: 1, conflicts: 0 }, assets: { created: 1, unchanged: 2, failed: 0 } } })
+    expect(pagesOf(wiki).filter((page) => !page.includes('team/new'))).toEqual(before)
+    expect([countOf(wiki, 'pages'), countOf(wiki, 'assets')]).toEqual([3, 5])
+  }, TIMEOUT_MS)
+
   test('leaves the files of a page that it does not write', async () => {
     const wiki = await createWiki()
     const process = createTestProcess(wiki)
     await importing(process, DOCUMENTS)
-    // Some of the same files among others: a different set, so the wiki asks before it touches a page.
-    const other = await importing(process, zipOf({ 'team/handbook.docx': sampleWordFile(), 'team/new.docx': wordFile({ body: line('New') }) }))
+    // Another version of a file among others: a different set, so the wiki asks before it touches a page.
+    const changed = wordFile({ body: line('Changed'), media: {} })
+    const other = await importing(process, zipOf({ 'team/handbook.docx': changed, 'team/new.docx': wordFile({ body: line('New') }) }))
     expect(other).toMatchObject({ summary: { pages: { conflicts: 1, created: 1 } } })
     expect(countOf(wiki, 'pages')).toBe(3)
     // Only the new document brought its file.
@@ -99,7 +124,39 @@ describe('an import of Word and PDF files', () => {
       ['flow.png', 'handbook.docx', 'new.docx', 'office.pdf', 'page1-1.png'].map((filename) => ({ filename })),
     )
     const items = valueOf(await process.service.items(other.id, { kind: 'asset' }, { limit: 50, offset: 0 }))
-    expect(items.filter(({ reason }) => reason === 'page-left').map(({ title }) => title).sort()).toEqual(['flow.png', 'handbook.docx'])
+    expect(items.filter(({ reason }) => reason === 'page-left').map(({ title }) => title).sort()).toEqual(['handbook.docx'])
+  }, TIMEOUT_MS)
+
+  test('leaves out the files of a page that somebody excludes, at once', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const staged = await stageArchive(process, DOCUMENTS, { adapter: 'documents' })
+    const items = valueOf(await process.service.items(staged.id, { kind: 'page' }, { limit: 50, offset: 0 }))
+    const handbook = items.find(({ path }) => path === 'team/handbook')!
+    valueOf(await process.service.decide(staged.id, handbook.id, { included: false }, wiki.admin))
+    expect(valueOf(await process.service.get(staged.id)).summary).toMatchObject({ pages: { created: 1, leftOut: 1 }, assets: { created: 2, leftOut: 2, failed: 0 } })
+    // And back again.
+    valueOf(await process.service.decide(staged.id, handbook.id, { included: true }, wiki.admin))
+    expect(valueOf(await process.service.get(staged.id)).summary).toMatchObject({ pages: { created: 2 }, assets: { created: 4, leftOut: 0 } })
+    valueOf(await process.service.decide(staged.id, handbook.id, { included: false }, wiki.admin))
+    const done = await run(process, staged.id, 'apply')
+    expect(done).toMatchObject({ status: 'done', summary: { pages: { created: 1, leftOut: 1 }, assets: { created: 2, leftOut: 2, failed: 0 } } })
+  }, TIMEOUT_MS)
+
+  test('writes no link to a file that somebody excludes', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const staged = await stageArchive(process, DOCUMENTS, { adapter: 'documents' })
+    const files = valueOf(await process.service.items(staged.id, { kind: 'asset' }, { limit: 50, offset: 0 }))
+    for (const file of files.filter(({ title }) => title === 'handbook.docx' || title === 'flow.png')) {
+      valueOf(await process.service.decide(staged.id, file.id, { included: false }, wiki.admin))
+    }
+    await run(process, staged.id, 'apply')
+    const [page] = rows(wiki, "SELECT content FROM pages WHERE path = 'team/handbook'") as Array<{ content: string }>
+    // The words stay: the name of the file, and what the picture showed.
+    expect(page!.content).toContain('\nThe release flow\n')
+    expect(page!.content.trimEnd()).toContain('***\n\nhandbook.docx')
+    expect(page!.content).not.toMatch(/\]\(handbook\.docx\)|\]\(flow\.png\)|kwref:/)
   }, TIMEOUT_MS)
 
   test('of a newer version updates the pages that changed', async () => {

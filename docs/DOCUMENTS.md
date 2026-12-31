@@ -11,16 +11,19 @@ is.
 ## Import
 
 1. **Admin → Import jobs → New import job**, source **Word and PDF files**.
-2. Choose the files, or drop them on the field. To keep folders, put them in one
-   ZIP and choose that.
+2. Choose the files, or drop them on the field; another choice adds to them, and
+   each can be taken out. To keep folders, put them in one ZIP and choose that.
 3. Check the preview. Each item lists what is lost, with the heading or the page
-   number where it was found.
+   number where it was found, and **Read the text** shows a new page as it will
+   be read. A file that cannot be read is listed with the reason. A page that you
+   leave out takes its files with it.
 4. Import. The pages arrive as drafts unless you chose another status; publish
    them together from the job.
 
 A page takes its title from the document: the **Title** style or the only first
 heading of a Word file, the largest heading on the first page of a PDF, and else
-the name of the file. Its path comes from the name of the file and its folder.
+the name of the file. The headings below the title start one level down, under
+it. Its path comes from the name of the file and its folder.
 A very long document with 2 to 40 chapters becomes one page per chapter below a
 page that lists them.
 
@@ -37,12 +40,12 @@ page that lists them.
 | Comments | Yes, with replies | Notes and highlights |
 | Colours, fonts, alignment, page layout | No | No |
 | Charts, SmartArt, drawn shapes | No | No |
-| Headers and footers | No | Repeated lines are removed |
+| Headers and footers | Their text once, at the top and the bottom | Repeated lines once; page numbers not |
 | Tracked changes | Imported as accepted | — |
 | Hidden text | No | — |
 
-The **file itself** is attached to its page, so that it can be compared. It is
-not attached when it holds something that the page leaves out on purpose
+The **file itself** is attached to its page, so that it can be compared; who
+reads the page can open it. It is not attached when it holds something that the page leaves out on purpose
 (macros or other programs, scripts, files inside a PDF, hidden text, tracked
 changes), or when it is larger than the wiki accepts.
 
@@ -58,13 +61,16 @@ a list or a table, so compare it with the file.
   them through a tool for text recognition first if you need the words.
 - **Macros and scripts never run**, and nothing that a document links to is
   fetched.
-- **Word 97–2003 files** (`.doc`) are not read: save them as `.docx`.
+- **Word 97–2003 files** (`.doc`) are not read: they are listed, and you save
+  them as `.docx` and import those in a new import.
 - **Files with a password** are refused: remove the password first.
 - Merging several files into one page.
 
 ## Import again
 
-The same files again make no new pages or files. For newer versions of the files,
+The same files again make no new pages or files, also when you choose only some
+of them or add others: a file that was imported before, byte for byte, is left as
+it is. For newer versions of the files,
 choose the earlier import as **Newer version of**: pages are matched by the name
 and folder of their file, updated where the file changed, and kept where somebody
 edited them in the wiki. Without that choice, a page whose path exists is a

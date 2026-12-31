@@ -2,8 +2,12 @@
 import { storedZip } from '@kawaii-wiki/core'
 import { t } from '@/lib/i18n'
 
-/** What the file chooser offers. Anything that is dropped is sent too, and the job says what it left. */
-export const DOCUMENT_TYPES = '.docx,.docm,.pdf,.zip'
+/**
+ * What the file chooser offers. A .doc cannot be read, and is offered so that
+ * the job says so: hidden, it would stay behind without a word. Anything that is
+ * dropped is sent too.
+ */
+export const DOCUMENT_TYPES = '.docx,.docm,.pdf,.doc,.zip'
 
 const stem = (name: string): string => name.replace(/\.(docx|docm|pdf|zip)$/i, '')
 

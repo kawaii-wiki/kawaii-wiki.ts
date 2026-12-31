@@ -135,7 +135,10 @@ const segmentsOf = (spans: readonly Span[]): Segment[] => {
 
 const normalized = (words: string): string => words.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()
 
-/** Takes out what repeats at the top or bottom of the pages, and page numbers. */
+/**
+ * Takes out page numbers, and says once what repeats at the top or bottom of the pages: a head where it first
+ * stands, a foot where it last does. A mark such as “confidential” must not get lost.
+ */
 const withoutMargins = (pages: ReadonlyArray<readonly Segment[]>, sizes: readonly LayoutPage[], issues: Issues): Segment[][] => {
   const isMargin = (segment: Segment, page: LayoutPage): boolean => segment.y < page.height * 0.09 || segment.y > page.height * 0.91
   const seen = new Map<string, number>()
@@ -144,12 +147,21 @@ const withoutMargins = (pages: ReadonlyArray<readonly Segment[]>, sizes: readonl
     for (const words of own) seen.set(words, (seen.get(words) ?? 0) + 1)
   })
   const often = Math.max(2, Math.ceil(pages.length * 0.6))
+  const isRepeated = (words: string): boolean => pages.length > 1 && (seen.get(normalized(words)) ?? 0) >= often
+  const stays = new Map<string, number>()
+  pages.forEach((segments, index) => {
+    for (const segment of segments) {
+      if (segment.picture || !isMargin(segment, sizes[index]!)) continue
+      const words = wordsOf(segment.spans).trim()
+      if (!stays.has(normalized(words)) || segment.y > sizes[index]!.height / 2) stays.set(normalized(words), index)
+    }
+  })
   return pages.map((segments, index) => segments.filter((segment) => {
     if (segment.picture || !isMargin(segment, sizes[index]!)) return true
     const words = wordsOf(segment.spans).trim()
     if (PAGE_NUMBER.test(words)) return false
-    if (pages.length < 2 || (seen.get(normalized(words)) ?? 0) < often) return true
-    issues.add('info', 'repeated-lines-dropped', 'Lines that repeat at the top or bottom of the pages are left out.', `“${words.slice(0, 60)}”`)
+    if (!isRepeated(words) || stays.get(normalized(words)) === index) return true
+    issues.add('info', 'repeated-lines-dropped', 'Lines that repeat at the top or bottom of the pages are kept only once.', `“${words.slice(0, 60)}”`)
     return false
   }))
 }
@@ -532,5 +544,12 @@ export const layoutOf = (pages: readonly LayoutPage[], issues: Issues): Layout =
     }
   }
   close()
+  // A running head that only says the title again would stand on the page twice.
+  const [start] = entries
+  const bare = (words: string): string => words.toLowerCase().replace(/\s+/g, '')
+  if (title !== null && start?.kind === 'text' && bare(plainText(start.inlines)) === bare(title)) {
+    entries.shift()
+    places.shift()
+  }
   return { title, entries, places }
 }

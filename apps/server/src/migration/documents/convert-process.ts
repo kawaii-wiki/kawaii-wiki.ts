@@ -25,7 +25,7 @@ const beFirstToGo = (): void => {
 }
 
 const ARCHIVE_CODES: Readonly<Record<string, readonly [code: string, message: string]>> = {
-  'archive-encrypted': ['encrypted', 'The file is protected by a password. Remove the password and import it again.'],
+  'archive-encrypted': ['encrypted', 'The file is protected by a password. Remove the password and import it in a new import.'],
   'expansion-ratio': ['document-too-large', 'The file unpacks to far more than its size, so it is not read.'],
   'expanded-size': ['document-too-large', 'The file unpacks to more than one document can take.'],
   'too-many-files': ['document-too-large', 'The file holds too many parts.'],

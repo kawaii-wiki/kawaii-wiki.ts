@@ -14,6 +14,7 @@ import type {
   MigrationBatch,
   MigrationFinding,
   MigrationInventory,
+  MigrationIssue,
   MigrationItem,
   SourceAsset,
   SourcePage,
@@ -84,8 +85,8 @@ const unreadable = (name: string, code: string, message: string): SourceUnreadab
 const refusalOf = (kind: DocumentKind, bytes: Uint8Array): readonly [code: string, message: string] | null => {
   if (startsWith(bytes, OLE_SIGNATURE)) {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(Buffer.from('EncryptedPackage', 'utf16le'))
-      ? ['encrypted', 'The file is protected by a password. Remove the password and import it again.']
-      : ['legacy-word', 'This is a file of Word 97–2003. Save it as .docx and import it again.']
+      ? ['encrypted', 'The file is protected by a password. Remove the password and import it in a new import.']
+      : ['legacy-word', 'This is a file of Word 97–2003. Save it as .docx and import that in a new import.']
   }
   if (kind === 'docx') return startsWith(bytes, ZIP_SIGNATURE) ? null : ['corrupt', 'The file is damaged or is not a Word document.']
   return Buffer.from(bytes.subarray(0, 1_024)).includes('%PDF-') ? null : ['corrupt', 'The file is damaged or is not a PDF.']
@@ -102,7 +103,9 @@ const resultOf = (output: string): Conversion => {
   return { ok: false, code: 'corrupt', message: 'The file is damaged or cannot be read.' }
 }
 
-const readDocument = async (context: Context, name: string, copyOf: string | undefined): Promise<MigrationItem[]> => {
+const readDocument = async (
+  context: Context, name: string, copyOf: string | undefined, namesake: string | undefined,
+): Promise<MigrationItem[]> => {
   const { archive, limits, signal, isolated } = context
   const kind = kindOf(name)
   let bytes: Uint8Array
@@ -123,6 +126,14 @@ const readDocument = async (context: Context, name: string, copyOf: string | und
   const fileSha256 = createHash('sha256').update(bytes).digest('hex')
   const path = name.replace(DOCUMENT, '')
   const provenance = { importer: IMPORTER, file: name }
+  const about: MigrationIssue[] = [
+    ...(copyOf === undefined
+      ? []
+      : [{ severity: 'info' as const, code: 'same-content', message: `Another file of this import has the same content: ${copyOf}` }]),
+    ...(namesake === undefined
+      ? []
+      : [{ severity: 'info' as const, code: 'same-name', message: `Another file of this import has the same name, so both pages get it: ${namesake}` }]),
+  ]
   const pages = conversion.pages.map((page, index): SourcePage => ({
     kind: 'page',
     externalId: chapterId(name, page.key),
@@ -131,9 +142,7 @@ const readDocument = async (context: Context, name: string, copyOf: string | und
     ...(page.key ? { parent: { externalId: documentId(name), rest: page.key } } : {}),
     content: page.content,
     comments: page.comments,
-    issues: index === 0 && copyOf !== undefined
-      ? [{ severity: 'info', code: 'same-content', message: `Another file of this import has the same content: ${copyOf}` }, ...page.issues]
-      : page.issues,
+    issues: index === 0 ? [...about, ...page.issues] : page.issues,
     metadata: { ...provenance, fileSha256 },
   }))
   const files = conversion.files.map((file): SourceAsset => {
@@ -159,14 +168,31 @@ const unsupported = (name: string): SourceUnsupported => ({
   kind: 'unsupported',
   externalId: documentId(name),
   title: baseOf(name),
-  ...(OLD_WORD.test(name)
-    ? { code: 'legacy-word', message: 'This is a file of Word 97–2003. Save it as .docx and import it again.' }
-    : { code: 'not-a-document', message: 'Only Word (.docx) and PDF files are imported.' }),
+  code: 'not-a-document',
+  message: 'Only Word (.docx) and PDF files are imported.',
 })
+
+/** A Word file of before 2007: a document that somebody wants as a page, and that cannot be read. */
+const oldWord = (name: string): SourceUnreadable =>
+  unreadable(name, 'legacy-word', 'This is a file of Word 97–2003. Save it as .docx and import that in a new import.')
+
+/** Files of one folder that differ only in their ending would become pages of one name. */
+const namesakesAmong = (context: Context): ReadonlyMap<string, string> => {
+  const byName = new Map<string, string[]>()
+  for (const { name } of entriesOf(context)) {
+    if (!DOCUMENT.test(name)) continue
+    const key = name.replace(DOCUMENT, '').toLowerCase()
+    byName.set(key, [...(byName.get(key) ?? []), name])
+  }
+  return new Map([...byName.values()].flatMap((names) => (names.length < 2
+    ? []
+    : names.map((name): [string, string] => [name, names.find((other) => other !== name)!]))))
+}
 
 async function* read(context: Context, cursor: string | null): AsyncGenerator<MigrationBatch> {
   const entries = entriesOf(context)
   let copies: ReadonlyMap<string, string> | null = null
+  const namesakes = namesakesAmong(context)
   let items: MigrationItem[] = []
   for (let at = Number(cursor ?? 0); at < entries.length; at += 1) {
     context.signal.throwIfAborted()
@@ -174,8 +200,8 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
     const isDocument = DOCUMENT.test(name)
     if (isDocument) {
       copies ??= await copiesAmong(context)
-      items.push(...await readDocument(context, name, copies.get(name)))
-    } else items.push(unsupported(name))
+      items.push(...await readDocument(context, name, copies.get(name), namesakes.get(name)))
+    } else items.push(OLD_WORD.test(name) ? oldWord(name) : unsupported(name))
     // Each document is a batch of its own, so that an interrupted job reads none of them twice.
     if (!isDocument && items.length < BATCH_ITEMS && at < entries.length - 1) continue
     yield { items, cursor: String(at + 1) }
@@ -185,7 +211,7 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
 
 const preflight = async (context: Context): Promise<MigrationInventory> => {
   const entries = entriesOf(context)
-  const documents = entries.filter(({ name }) => DOCUMENT.test(name))
+  const documents = entries.filter(({ name }) => DOCUMENT.test(name) || OLD_WORD.test(name))
   const lines: string[] = []
   for (const { name } of documents) lines.push(`${name}\u0000${await hashOf(context, name)}`)
 
@@ -209,11 +235,12 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
   if (!documents.length) {
     findings.push({ severity: 'blocker', code: 'no-documents', message: 'There are no Word (.docx) or PDF files.' })
   }
+  // Each of these files is named with its reason once they are read, so here the counts are only to know.
   if (counts.unreadable) {
-    findings.push({ severity: 'warning', code: 'documents-unreadable', message: 'Some files cannot be read, such as those with a password, and will not come.', count: counts.unreadable })
+    findings.push({ severity: 'info', code: 'documents-unreadable', message: 'Some files cannot be read, such as those with a password, and will not come.', count: counts.unreadable })
   }
   if (counts.scanned) {
-    findings.push({ severity: 'warning', code: 'documents-scanned', message: 'Some pages are scans: they come as pictures, without their words. Text recognition (OCR) is not done.', count: counts.scanned })
+    findings.push({ severity: 'info', code: 'documents-scanned', message: 'Some pages are scans: they come as pictures, so their words cannot be searched.', count: counts.scanned })
   }
   return {
     // The files say what they are, so the same files again update the same pages and add none.

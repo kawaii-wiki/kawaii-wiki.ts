@@ -14,6 +14,16 @@ Versioning; API compatibility details are in `docs/API.md`.
   itself come along; the same files again add nothing. Scanned pages stay
   pictures: there is no text recognition. See `docs/DOCUMENTS.md`.
 
+### Changed
+
+- The preview of an import shows a new page as it will be read, not as its
+  Markdown.
+
+### Fixed
+
+- A ZIP that marks its file names as UTF-8 and writes them in Shift_JIS is read
+  with the right names.
+
 ## [1.20.0] - 2026-12-31
 
 ### Added

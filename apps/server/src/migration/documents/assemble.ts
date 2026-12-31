@@ -53,7 +53,7 @@ export interface AssembleSettings {
   readonly assetBytes: number
   /** Size of the file itself. */
   readonly size: number
-  readonly fileAddress: (key: string, filename: string) => string
+  readonly fileAddress: (key: string) => string
   /** The key of the file that an external id written by `fileAddress` is about, or null. */
   readonly fileKey: (externalId: string) => string | null
   readonly chapterAddress: (key: string, title: string) => string
@@ -117,6 +117,14 @@ const chaptersOf = (entries: readonly Entry[], length: number): Part[] => {
   })
 }
 
+const bare = (words: string): string => words.toLowerCase().replace(/\s+/g, '')
+
+const belowTitle = (entries: readonly Entry[]): readonly Entry[] => (
+  entries.some((entry) => entry.kind === 'heading' && entry.level === 1)
+    ? entries.map((entry) => (entry.kind === 'heading' ? { ...entry, level: Math.min(6, entry.level + 1) } : entry))
+    : entries
+)
+
 export const assemble = (model: DocumentModel, settings: AssembleSettings): Assembled => {
   const issues = createIssues()
   const limit = settings.pageBytes
@@ -130,7 +138,8 @@ export const assemble = (model: DocumentModel, settings: AssembleSettings): Asse
     issues.add('lossy', 'original-too-large', 'The file itself is larger than the wiki takes, so it is not attached to the page.')
   }
 
-  const contentOf = (entries: readonly Entry[], pageIssues: Issues): string => written(blocksFrom(entries), pageIssues, limit)
+  // The title stands above the page at the largest size, so the sections of the document start one level below it.
+  const contentOf = (entries: readonly Entry[], pageIssues: Issues): string => written(blocksFrom(belowTitle(entries)), pageIssues, limit)
   // Without a limit first: a text that is too long for one page may fit into chapters.
   const length = writeMarkdown(blocksFrom(model.entries)).length
   const chapters = chaptersOf(model.entries, length)
@@ -144,12 +153,16 @@ export const assemble = (model: DocumentModel, settings: AssembleSettings): Asse
   const originalLink = (): string => {
     if (!attachOriginal) return ''
     const filename = settings.name.split('/').at(-1)!
-    return `***\n\n${written([{ t: 'paragraph', c: [{ t: 'link', href: settings.fileAddress(ORIGINAL, filename), c: [{ t: 'text', v: filename }] }] }], issues, limit)}`
+    return `***\n\n${written([{ t: 'paragraph', c: [{ t: 'link', href: settings.fileAddress(ORIGINAL), c: [{ t: 'text', v: filename }] }] }], issues, limit)}`
   }
+
+  // What stood around the sheets. A line that only repeats the title of the page would be said twice.
+  const aroundOf = (lines: readonly string[] = []): string => written(
+    lines.filter((line) => bare(line) !== bare(title)).map((line) => ({ t: 'paragraph', c: [{ t: 'text', v: line }] })), issues, limit)
 
   const pages: AssembledPage[] = []
   const end = chapters[0]?.from ?? model.entries.length
-  let main = complete(contentOf(model.entries.slice(0, end), issues), issues)
+  let main = complete([aroundOf(model.header), contentOf(model.entries.slice(0, end), issues), aroundOf(model.footer)].filter(Boolean).join('\n\n'), issues)
   if (chapters.length) {
     const list = written([{
       t: 'list', ordered: false, start: 1,

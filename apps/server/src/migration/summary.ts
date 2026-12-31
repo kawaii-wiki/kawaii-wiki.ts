@@ -44,7 +44,7 @@ export const resultOf = ({ state, action, reason }: Pick<MigrationItemCount, 'st
   if (state === 'withdrawn' || state === 'kept' || state === 'failed') return state
   if (action === 'none') {
     // A second copy of a file is not needed: links lead to the first one.
-    if (reason === 'unchanged' || reason === 'duplicate') return 'unchanged'
+    if (reason === 'unchanged' || reason === 'duplicate' || reason === 'already-here') return 'unchanged'
     if (CONFLICTS.has(reason ?? '')) return 'conflicts'
     return LEFT_OUT.has(reason ?? '') ? 'leftOut' : 'failed'
   }

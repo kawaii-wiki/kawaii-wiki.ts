@@ -49,7 +49,7 @@ describe('the documents adapter', () => {
         'broken.pdf': 'not a PDF',
       }),
     })
-    expect(reading.inventory).toMatchObject({ pages: 3, assets: 4, unsupported: 2 })
+    expect(reading.inventory).toMatchObject({ pages: 4, assets: 4, unsupported: 1 })
     expect(reading.items.map(({ kind, externalId }) => `${kind} ${externalId}`)).toEqual([
       'page doc:team/handbook.docx',
       'asset doc:team/handbook.docx!media/flow.png',
@@ -58,7 +58,7 @@ describe('the documents adapter', () => {
       'asset doc:team/office.pdf!page1-1.png',
       'asset doc:team/office.pdf!original',
       'unsupported doc:team/photo.png',
-      'unsupported doc:old.doc',
+      'unreadable doc:old.doc',
       'unreadable doc:broken.pdf',
     ])
   }, TIMEOUT_MS)
@@ -68,12 +68,14 @@ describe('the documents adapter', () => {
     expect(page).toMatchObject({ title: 'Release handbook', path: 'team/handbook', metadata: { importer: 'documents 1', file: 'team/handbook.docx' } })
     expect(page.metadata?.fileSha256).toMatch(/^[0-9a-f]{64}$/)
     expect(readable(page.content)).toBe([
+      // The head of the sheets, once.
+      'Example Ltd — internal',
       'How we ship. **Read this first.**[^1]',
-      '# Checklist',
+      '## Checklist',
       '- Write the notes\n  - Ask a second reader',
       '1. Tag the commit\n2. Watch the build',
       '- [x] Backups checked\n- [ ] Announcement sent',
-      '## Who does what',
+      '### Who does what',
       '| Role | Name |\n| --- | --- |\n| Author | Aoi |\n| Reviewer | Ren |',
       'The [status page](https://status.example.com/) is public.',
       'Never release on Friday. It is a rule.',
@@ -87,7 +89,7 @@ describe('the documents adapter', () => {
     expect(page.issues).toEqual([
       { severity: 'unsupported', code: 'chart', message: expect.any(String) as string, position: 'Who does what › “A chart:”' },
       { severity: 'lossy', code: 'colour-dropped', message: expect.any(String) as string, position: 'Who does what › “Red warning”' },
-      { severity: 'lossy', code: 'header-footer', message: expect.any(String) as string, position: '“Example Ltd — internal”' },
+      { severity: 'info', code: 'header-footer', message: expect.any(String) as string, position: '“Example Ltd — internal”' },
     ])
     expect(page.comments).toEqual([
       expect.objectContaining({ key: '0', author: { key: '', name: 'Ren' }, body: 'Also not before a holiday.', marked: true }),
@@ -100,16 +102,17 @@ describe('the documents adapter', () => {
     const page = await onlyPage('office.pdf', samplePdfFile())
     expect(page).toMatchObject({ title: 'Office guide', path: 'office' })
     expect(readable(page.content)).toBe([
-      '# Getting in',
+      'Example Ltd internal',
+      '## Getting in',
       'The front door opens with your card from eight in the morning until the last person leaves. Visitors wait at the desk.',
       '- Carry your card\n- Close the door behind you even when it is warm',
       '1. Sign in\n2. Sign out',
-      '# Rooms',
+      '## Rooms',
       '| Room | Seats |\n| --- | --- |\n| Sakura | 4 |\n| Momiji | 12 |',
       'The floor [plan is on the intranet.](https://intranet.example.com/plan)',
       '日本語の段落は、行の終わりで空白を入れずに次の行へとつながるように組みます。長い文はここで折り返されます。',
       '![](<asset doc:office.pdf!page1-1.png>)',
-      '# Kitchen',
+      '## Kitchen',
       `${[1, 2, 3, 4, 5, 6].map((number) => `left column line ${number} of the kitchen rules`).join(' ')} ${[1, 2, 3, 4, 5, 6].map((number) => `right column line ${number} about the dishwasher`).join(' ')}`,
       '***',
       '[office.pdf](<asset doc:office.pdf!original>)',
@@ -200,6 +203,30 @@ describe('the documents adapter', () => {
     ] }] }))
     expect(office.title).toBe('Office guide')
     expect(office.content).toStartWith('Example Ltd 2026\n\nThe front door')
+  }, TIMEOUT_MS)
+
+  test('says once what stands on every sheet, and not what only repeats the title', async () => {
+    const word = await onlyPage('guide.docx', wordFile({ body: line('Office guide', { style: 'Title' }) + line('Words.'), header: 'Office guide' }))
+    expect(word.content).not.toStartWith('Office guide')
+    const marked = await onlyPage('memo.docx', wordFile({ body: line('Words.'), header: 'Confidential' }))
+    expect(marked.content).toStartWith('Confidential\n\nWords.')
+
+    const sheet = (words: string, number: number): { texts: PdfText[] } => ({ texts: [
+      { at: [72, 780], text: 'Confidential', size: 9 },
+      { at: [72, 700], text: words },
+      { at: [72, 40], text: 'Example Ltd', size: 9 },
+      { at: [300, 20], text: String(number), size: 9 },
+    ] })
+    const pdf = await onlyPage('memo.pdf', pdfDocument({ pages: [sheet('The first sheet.', 1), sheet('The second sheet.', 2), sheet('The third sheet.', 3)] }))
+    const written = readable(pdf.content).split('\n\n')
+    expect(written).toEqual(['Confidential', 'The first sheet.', 'The second sheet.', 'The third sheet.', 'Example Ltd', expect.any(String) as string, expect.any(String) as string])
+  }, TIMEOUT_MS)
+
+  test('says of files with one name that both become pages', async () => {
+    const pages = pagesOf((await convert({ 'team/office.docx': sampleWordFile(), 'team/office.pdf': samplePdfFile(), 'other/office.pdf': samplePdfFile() })).items)
+    expect(pages.map(({ externalId, issues }) => [externalId, issues?.some(({ code }) => code === 'same-name')])).toEqual([
+      ['doc:team/office.docx', true], ['doc:team/office.pdf', true], ['doc:other/office.pdf', false],
+    ])
   }, TIMEOUT_MS)
 
   test('refuses what it cannot read, each with its reason', async () => {

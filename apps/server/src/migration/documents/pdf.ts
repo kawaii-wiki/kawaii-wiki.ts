@@ -358,7 +358,7 @@ const open = async (bytes: Uint8Array) => {
   } catch (error) {
     await task.destroy().catch(() => undefined)
     if (error instanceof Error && error.name === 'PasswordException') {
-      throw new DocumentError('encrypted', 'The file is protected by a password. Remove the password and import it again.')
+      throw new DocumentError('encrypted', 'The file is protected by a password. Remove the password and import it in a new import.')
     }
     throw new DocumentError('corrupt', 'The file is damaged or is not a PDF.')
   }
@@ -416,7 +416,7 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
         total += png.byteLength
         const key = `page${found.page}-${files.length + 1}.png`
         files.push({ key, filename: key, bytes: png })
-        address = settings.fileAddress(key, key)
+        address = settings.fileAddress(key)
         addresses.set(found.hash, address)
       }
       const { left, top, right, bottom } = found.rect
