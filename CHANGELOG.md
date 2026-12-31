@@ -5,6 +5,23 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- A column of a Base can be limited to people and groups, under **Who can see
+  this column** in the settings of a property. Whoever manages the space sees it
+  too. To everyone else the Base behaves as if it did not have the column, also
+  in formulas and rollups that read it, filters, sorts and totals, CSV files,
+  backups, templates, automations, the search, AI and MCP. Audit entries and
+  webhooks say that it changed and not what it holds. Without a limit nothing
+  changes. See `docs/BASES.md`.
+- API: `access` on properties, and `GET /api/bases/:id/access-candidates`.
+
+### Changed
+
+- Moving a page to another space, restoring a Base, taking a row out of one and
+  deleting one are refused to someone who cannot see a limited column that the
+  change would destroy, replace or hand to others.
+
 ## [1.21.0] - 2026-12-31
 
 ### Added
