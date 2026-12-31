@@ -18,9 +18,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Fixed
 
-- Webhooks, link previews and imports over HTTP from a host name failed with
-  "Invalid IP address: undefined", because the check of the address answered
-  Bun's lookup in the wrong form.
+- Webhooks, link previews and imports over HTTP work again for addresses with a
+  host name: every such request failed with "Invalid IP address: undefined".
 - Changing the type of a Base column to a date no longer fails with an error
   while the rows are being read again.
 
