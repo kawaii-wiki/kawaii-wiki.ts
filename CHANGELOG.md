@@ -58,6 +58,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   longer repeats a paragraph of the callout as its title.
 - In the visual editor, pasting over a selection that reaches into a table no
   longer moves its cells: what is selected of them is emptied.
+- Webhooks, link previews and imports no longer reuse a kept-alive connection,
+  which could lead to another address than the one that was just checked.
 
 ## [1.15.1] - 2026-12-31
 
