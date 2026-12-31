@@ -294,6 +294,13 @@ describe('a suggestion in a page', () => {
     // Also lines put inside a diagram, or a diagram put inside a block.
     expect(addedByChange('```mermaid\ngraph TD\n```', '```mermaid\ngraph LR\n```')).toEqual(['```mermaid'])
     expect(addedByChange('````callout\ntype: info\n\nWords.\n````', '````callout\ntype: info\n\n~~~mermaid\ngraph TD\n~~~\n````')).toEqual(['```mermaid'])
+    // An address is judged as a browser reads it, which drops tabs and line breaks and leading blanks.
+    const hero = (image: string): string => `\`\`\`hero\ntitle: t\nimage: ${image}\n\`\`\``
+    expect(addedByChange(before, `${before}\n\n${hero('/\t/evil.example/?d=S')}`)).toEqual(['//evil.example/?d=S'])
+    for (const written of ['ht\ttps://evil.example/', 'https:\n//evil.example/', ' //evil.example/', '/\r\n/evil.example/']) {
+      const elsewhere = (markdown: string): string => (markdown === 'after' ? `<img data-x="${written}" src="${written}">` : '')
+      expect(addedByChange('before', 'after', '', elsewhere)).toEqual([written.replace(/[\t\r\n ]/g, '')])
+    }
     // What was asked for by name may be added.
     expect(addedByChange(before, `${before}\n\nhttps://b.example/y`, 'link https://b.example/y')).toEqual([])
     // A page that never closed its code shows what follows as code, until a change closes it.

@@ -10,8 +10,14 @@ describe('addedWhereApplied', () => {
   const target = { whole: false, from: page.indexOf('PLACE'), text: 'PLACE' }
   const added = (written: string) => addedWhereApplied(page, target, 'replace', { edited: written, written, asked: '' })
 
-  test.each([' ', '\t'])('refuses what only the visual editor would load: an address followed by %j and more', (gap) => {
-    expect(added(`https://good.example/i.png${gap}SECRET`)).toContain(`https://good.example/i.png${gap}SECRET`)
+  // A browser drops the tab, so the address is named as it would be asked for.
+  test.each([[' ', ' '], ['\t', '']])('refuses what only the visual editor would load: an address followed by %j and more', (gap, read) => {
+    expect(added(`https://good.example/i.png${gap}SECRET`)).toContain(`https://good.example/i.png${read}SECRET`)
+  })
+
+  test('refuses an address that a tab hides from the eye', () => {
+    expect(added('/\t/evil.example/?d=S')).toContain('//evil.example/?d=S')
+    expect(added('ht\ttps://evil.example/x')).toContain('https://evil.example/x')
   })
 
   test('lets an address of the page stand in the picture', () => {

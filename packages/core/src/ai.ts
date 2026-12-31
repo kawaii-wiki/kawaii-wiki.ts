@@ -364,7 +364,8 @@ const liveAddresses = (html: string): Set<string> => {
   const live = new Set<string>()
   for (const [tag] of html.matchAll(/<[a-z][^>]*>/gi)) {
     for (const [, name, raw] of tag.matchAll(/\s([a-z][\w:-]*)="([^"]*)"/gi)) {
-      const value = slashed(decodeEntities(raw!))
+      // As a browser reads an address: without tabs and line breaks, and without blanks before it.
+      const value = slashed(decodeEntities(raw!)).replace(/[\t\r\n]/g, '').replace(/^[\u0000-\u0020]+/, '')
       const isAddress = /^(?:href|src|srcset|poster|action|formaction|xlink:href)$/i.test(name!)
         ? ELSEWHERE.test(value) || value.startsWith('/_u/')
         : name!.startsWith('data-')
