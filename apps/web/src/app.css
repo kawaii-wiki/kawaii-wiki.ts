@@ -647,8 +647,21 @@ html {
 }
 
 .kw-synced-bar details,
+.kw-synced-bar details p,
 .kw-synced-bar ul {
   margin: 0;
+}
+
+.kw-synced-bar details p {
+  color: var(--c-text-muted);
+}
+
+/* Said on its own line: not everybody who reads the page sees the block. */
+.kw-synced-header > .kw-synced-limited,
+.kw-synced-bar > .kw-synced-limited {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--c-text-muted);
 }
 
 /* However many pages show a block, the list takes a bounded part of the page. */

@@ -51,18 +51,26 @@ export const useSyncedSources = (content: Ref<HTMLElement | null>, page: () => S
       list.append(item)
       return { item, words: `${place.title} /${place.path}`.toLocaleLowerCase(locale.value) }
     })
-    details.append(summary)
+    // Pages that this person cannot open are not among them, which is said where the names are.
+    const counted = document.createElement('p')
+    counted.textContent = t('syncedCountNote')
+    details.append(summary, counted)
     if (items.length > FILTERED_ABOVE) {
       const filter = document.createElement('input')
       filter.type = 'search'
       filter.className = 'input'
       filter.placeholder = t('syncedShownFilter')
       filter.setAttribute('aria-label', t('syncedShownFilter'))
+      const none = document.createElement('p')
+      none.textContent = t('syncedShownNoMatch')
+      none.setAttribute('role', 'status')
+      none.hidden = true
       filter.addEventListener('input', () => {
         const wanted = filter.value.trim().toLocaleLowerCase(locale.value)
         for (const { item, words } of items) item.hidden = !words.includes(wanted)
+        none.hidden = items.some(({ item }) => !item.hidden)
       })
-      details.append(filter)
+      details.append(filter, none)
     }
     details.append(list)
     return details
@@ -100,7 +108,15 @@ export const useSyncedSources = (content: Ref<HTMLElement | null>, page: () => S
     }))
     const offered = await Api.syncedBlocks.ofPage(source.path).catch(() => null)
     if (current !== run || offered?.page !== source.id) return
-    for (const block of offered.blocks) bars.get(block.id)?.append(shownOn(block.shownOn))
+    for (const block of offered.blocks) {
+      const bar = bars.get(block.id)
+      bar?.append(shownOn(block.shownOn))
+      if (!offered.limited) continue
+      const limit = document.createElement('p')
+      limit.className = 'kw-synced-limited'
+      limit.textContent = t(offered.limited === 'unpublished' ? 'syncedSourceOnlyEditors' : 'syncedSourceOnlyAllowed')
+      bar?.append(limit)
+    }
   }
 
   watch([content, html, () => page()?.id, locale], () => void mark(), { flush: 'post' })

@@ -38,6 +38,8 @@ const fixedText: Record<string, MessageKey> = {
   'The synced block could not be loaded.': 'syncedBlockFailed',
   'Synced from': 'syncedBlockFrom',
   'Edit at source': 'syncedBlockEdit',
+  'Its source is a draft or not published yet, so only people who can edit it see this.': 'syncedOnlyEditors',
+  'Its source is restricted, so only people who can open it see this.': 'syncedOnlyAllowed',
   'This table is shown in the wiki.': 'blockBaseNote',
   'Twitch embed': 'blockTwitchEmbed',
   'Watch stream': 'blockWatchStream',

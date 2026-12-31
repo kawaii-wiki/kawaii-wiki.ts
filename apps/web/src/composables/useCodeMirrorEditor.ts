@@ -156,7 +156,7 @@ const syncedActions = (
     }
     const shown = await synced?.warning([found.block.id], 'syncedImpactStop') ?? ''
     // When no other page shows it, there is nothing to ask about.
-    if (shown && !await dialogs.confirm({ message: withImpact(shown, t('syncedWithdrawConfirm')), confirmLabel: t('toolbarSyncedStop'), danger: true })) return
+    if (shown && !await dialogs.confirm({ title: t('toolbarSyncedStop'), message: withImpact(shown, t('syncedWithdrawConfirm')), confirmLabel: t('toolbarSyncedStop'), danger: true })) return
     const active = currentView()
     const now = active && here(active)
     if (!active || now?.kind !== 'source' || now.block.id !== found.block.id) return
@@ -178,7 +178,7 @@ const syncedActions = (
       toast.error(t('syncedCannotWriteOut'))
       return
     }
-    if (!await dialogs.confirm({ message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarSyncedWriteOut') })) return
+    if (!await dialogs.confirm({ title: t('toolbarSyncedWriteOut'), message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarSyncedWriteOut') })) return
     const active = currentView()
     const now = active && here(active)
     if (active && now?.kind === 'reference' && now.use.page === ref.page && now.use.block === ref.block) {
@@ -198,7 +198,7 @@ const syncedActions = (
   /** In a shared session, a change that takes a shown block away is made only after a yes. */
   const askBeforeRemoving = async (blocks: string[], transaction: Transaction): Promise<void> => {
     const shown = await synced!.warning(blocks, 'syncedImpactNow')
-    if (shown && !await dialogs.confirm({ message: shown, confirmLabel: t('syncedRemoveAnyway'), danger: true })) return
+    if (shown && !await dialogs.confirm({ title: t('syncedRemoveTitle'), message: shown, confirmLabel: t('syncedRemoveAnyway'), danger: true })) return
     const view = currentView()
     if (!view) return
     // The change was made for the text as it was then.

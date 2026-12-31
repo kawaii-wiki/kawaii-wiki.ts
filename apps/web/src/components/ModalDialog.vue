@@ -76,7 +76,7 @@ function cleanup(): void {
 }
 
 function focusInitialControl(): void {
-  const target = focusableElements()[0] ?? panel.value
+  const target = panel.value?.querySelector<HTMLElement>('[data-autofocus]') ?? focusableElements()[0] ?? panel.value
   target?.focus()
 }
 

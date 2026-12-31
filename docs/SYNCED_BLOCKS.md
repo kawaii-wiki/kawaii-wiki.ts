@@ -13,12 +13,18 @@ than they may read there.
 1. In either editor, put the cursor in a paragraph, or select lines, and choose
    **Make synced block** in the toolbar or with `/`.
 2. Show it on another page in one of two ways. Write that page and choose
-   **Insert synced block**, then search for the block by its words or by the name
-   of its page. Or choose **Copy to paste on another page**, on the source page or
+   **Insert synced block**, then search for the block by words of it or of the
+   name of its page. A block has to hold all the words. Those whose page name
+   matches come first, then those that more pages show, and Enter takes the first
+   one. Each row says on how many pages the block is shown. Or choose **Copy to paste on another page**, on the source page or
    beside the block in the editor, and paste into the other page. Pasting over
    selected text replaces it.
 3. Save. The source page says on how many pages each block is shown, with their
    places, and in the editor the block says the same.
+
+When the source is a draft, scheduled or restricted, not everybody who reads a
+page that shows its block can see it. The block says so to those who can, on the
+reference and at the source, and the search marks it.
 
 A page that shows a block names its source, and people who can edit the source
 get **Edit at source**, also for a block inside a shown one. A reference cannot be
@@ -33,12 +39,14 @@ warning below.
 
 ## Before something disappears from other pages
 
-When other pages show a block, these say on how many of them and can be
-cancelled: removing or emptying the block (on saving, or at once in shared
-Markdown editing), **Stop sharing this block**, trashing or archiving the source
-page, restricting it, making it a draft or scheduling it, and restoring a version
-of it without the block. A save that
-changes a shown block says how many pages were updated. The share dialog of a page
+When other pages show a block, these say on how many of them, name up to five of
+them, and can be cancelled: removing or emptying the block (on saving, or at once
+in shared Markdown editing), **Stop syncing this block**, trashing or archiving
+the source page, restricting or moving it so that somebody can no longer read it,
+making it a draft or scheduling it, and restoring a version of it without the
+block. Opening a page to more readers, as by lifting a restriction, says that its
+blocks show to them on the other pages too. A save says how many pages were
+updated, and on how many a block is no longer shown. The share dialog of a page
 says when its public link would leave out blocks of other pages.
 
 The count is of pages that you can open. Somebody else's page that you cannot open
@@ -61,7 +69,7 @@ ordinary text.
 Ending it means one of two things, and only the one that applies is offered.
 **Turn into ordinary text**, on a reference, writes the text of the block into the
 page after asking: from then on everybody who can read that page reads the text,
-and later changes do not reach it. **Stop sharing this block**, in the source,
+and later changes do not reach it. **Stop syncing this block**, in the source,
 removes the two comments, keeps the text, and the references stop showing it.
 
 Text that was pasted on many pages before there was a block is not replaced for
@@ -201,16 +209,18 @@ inside a place that shows a block: the source page shows who is editing it.
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/synced-blocks/resolve` | `blocks`: up to 100 of `page`, `block`. Answers each with `state` (`shown`, `unavailable`, `cycle`, `deep`, `limit`), and if shown with `html`, `markdown`, `revision` and `source` (`path`, `title`, `canEdit`) |
-| `GET /api/synced-blocks?path=` | The blocks that a page offers, with the pages that show them, as far as you may read those |
-| `POST /api/synced-blocks/impact` | `paths`, and optionally `subtree` and `blocks`: how many other pages, among those you may read, show these blocks |
-| `GET /api/synced-blocks/search?q=` | Signed in only. Up to 20 blocks that you may read, by their words or the name of their page: `page`, `block`, `path`, `title`, `excerpt` (from the start of the block) |
+| `POST /api/synced-blocks/resolve` | `blocks`: up to 100 of `page`, `block`. Answers each with `state` (`shown`, `unavailable`, `cycle`, `deep`, `limit`), and if shown with `html`, `markdown`, `revision` and `source` (`path`, `title`, `canEdit`, and `limited` when not every reader of other pages sees it: `unpublished` or `restricted`) |
+| `GET /api/synced-blocks?path=` | The blocks that a page offers, with the pages that show them, as far as you may read those, and `limited` as above |
+| `POST /api/synced-blocks/impact` | `paths`, and optionally `subtree` and `blocks`: how many other pages, among those you may read, show these blocks (`pages`), and up to five of them (`named`: `path`, `title`) |
+| `GET /api/synced-blocks/search?q=&except=` | Signed in only. Up to 20 blocks that you may read which hold all the words, in their text or the name of their page, except those of the page `except`. `blocks`: `page`, `block`, `path`, `title`, `excerpt` (from the start of the block), `shownOn`, `limited`. `total` counts the matches and `offered` all blocks |
 | `GET /api/export/page?path=&format=markdown&synced=expand` | Markdown with the blocks written out. `lang` sets the language of the note in an HTML export |
 
 `PUT /api/page` with `collabSession` answers `syncedProblem` (`reason`, `line`)
 beside `page` when it saved a reference that will not be shown.
 `GET /api/page/share` answers `borrows` (`page`, `subpages`): whether a public
 link would show a place whose source it does not open.
+`POST /api/page/access/preview` answers `publicBefore` and `publicAfter`: whether
+visitors who are not signed in can read the page as it is and with the change.
 
 The `synced-blocks` routes need the permission `page:read`. `revision` changes
 when the block does, and only then. `GET /api/page` returns references as stored.

@@ -11,7 +11,7 @@ import { useSpaces } from '@/stores/spaces'
 import { usePresence } from '@/composables/usePresence'
 import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import { assetFolderFromPagePath, attachmentsForPage } from '@/lib/assets'
-import { moveEffects, restrictionObstacle } from '@/lib/pageMove'
+import { losesReaders, moveEffects, restrictionObstacle } from '@/lib/pageMove'
 import { baseInsertionKey } from '@/lib/editorActions'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useDialogs } from '@/composables/useDialogs'
@@ -610,8 +610,8 @@ async function save(): Promise<void> {
   error.value = null
   syncedProblem.value = null
   let problem: SyncedProblem | null = null
-  /** How many pages show what this save changes in the blocks of the page. */
-  let reached = 0
+  /** How many other pages show blocks that this save changes, and blocks that it takes from them. */
+  let reached = { updated: 0, dropped: 0 }
   try {
     if (!isEdit.value && !path.value) path.value = createPathPreview.value
     if (isEdit.value) {
@@ -625,10 +625,8 @@ async function save(): Promise<void> {
           error.value = restrictionObstacle(preview.restrictionProblem)
           return
         }
-        const effects = moveEffects(preview, spaces.nameOf).map(({ text }) => text)
-        // Who can no longer read this page no longer sees its blocks in other pages either.
-        const unseen = preview.access.loseReading ? await syncedImpactLine([originalPath.value], 'syncedImpactRestrict') : ''
-        if (unseen) effects.splice(-1, 0, unseen)
+        const unseen = losesReaders(preview) ? await syncedImpactLine([originalPath.value], 'syncedImpactRestrict') : ''
+        const effects = moveEffects(preview, spaces.nameOf, unseen).map(({ text }) => text)
         // The last one is about the old address. On its own it is no reason to ask.
         if (effects.length > 1 && !await dialogs.confirm({
           title: t('movePage'),
@@ -643,16 +641,18 @@ async function save(): Promise<void> {
       // A draft, and a page that is scheduled for later, show their blocks to those who can edit them only.
       const hides = edits.status === 'draft' || (edits.publishAt ?? 0) > Date.now()
       const hidden = hides && savedContent.value.includes('kw:synced') ? await syncedImpactLine([originalPath.value], 'syncedImpactDraft') : ''
-      if (hidden && !await dialogs.confirm({ message: hidden, confirmLabel: t('save') })) return
+      if (hidden && !await dialogs.confirm({ title: t('save'), message: hidden, confirmLabel: t('save') })) return
       const session = useCollaborativeMarkdown.value ? collabSession.value : null
       if (edits.content !== undefined) {
         const { gone, changed } = offeredDifference(savedContent.value, edits.content)
         // A shared session asked when the text was changed, which was saved as it was typed.
         const unasked = session ? [] : gone.filter((block) => !synced.accepted.has(block))
         const shown = unasked.length ? await synced.warning(unasked, 'syncedImpactSave') : ''
-        if (shown && !await dialogs.confirm({ message: shown, confirmLabel: t('syncedSaveAnyway'), danger: true })) return
-        const touched = [...gone, ...changed]
-        if (touched.length) reached = await Api.syncedBlocks.impact([originalPath.value], { blocks: touched }).catch(() => 0)
+        if (shown && !await dialogs.confirm({ title: t('syncedSaveAnyway'), message: shown, confirmLabel: t('syncedSaveAnyway'), danger: true })) return
+        const pagesOf = async (blocks: readonly string[]): Promise<number> => blocks.length
+          ? (await Api.syncedBlocks.impact([originalPath.value], { blocks }).catch(() => ({ pages: 0 }))).pages
+          : 0
+        reached = { updated: await pagesOf(changed), dropped: await pagesOf(gone) }
       }
       if (Object.keys(edits).length) {
         const updated = await Api.updatePage(originalPath.value, {
@@ -696,7 +696,7 @@ async function save(): Promise<void> {
       syncedProblem.value = problem
       return
     }
-    toast.success(reached ? t('pageSavedSynced', { count: reached }) : t('pageSaved'))
+    toast.success(savedMessage(reached))
     router.push('/' + path.value)
   } catch (e) {
     const apiError = e instanceof ApiClientError ? e : null
@@ -732,6 +732,14 @@ async function save(): Promise<void> {
   }
 }
 
+/** What became of the pages that show blocks of this one, beside that it is saved. */
+const savedMessage = ({ updated, dropped }: { updated: number; dropped: number }): string => {
+  if (!dropped) return updated ? t('pageSavedSynced', { count: updated }) : t('pageSaved')
+  return updated
+    ? `${t('pageSavedSynced', { count: updated })} ${t('syncedAlsoGone', { count: dropped })}`
+    : t('pageSavedSyncedGone', { count: dropped })
+}
+
 function restoreConflictDraft(): void {
   if (!conflictDraft.value) return
   applyDraft(conflictDraft.value)
@@ -749,7 +757,7 @@ async function remove(): Promise<void> {
   const targetPath = originalPath.value
   const shown = await goneElsewhere(targetPath)
   const message = withImpact(t('deletePageConfirm', { title: title.value, path: targetPath }), shown)
-  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
+  if (!await dialogs.confirm({ title: t('moveToTrash'), message, danger: true, confirmLabel: t('moveToTrash') })) return
   try {
     await Api.deletePage(targetPath)
     await pagesStore.refresh()
@@ -764,7 +772,7 @@ async function archive(): Promise<void> {
   const targetPath = originalPath.value
   const shown = await goneElsewhere(targetPath)
   const message = withImpact(t('archivePageConfirm', { title: title.value, path: targetPath }), shown)
-  if (!await dialogs.confirm({ message, confirmLabel: t('archive') })) return
+  if (!await dialogs.confirm({ title: t('archive'), message, confirmLabel: t('archive') })) return
   try {
     await Api.archivePage(targetPath)
     await pagesStore.refresh()

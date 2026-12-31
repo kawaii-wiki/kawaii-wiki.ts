@@ -27,6 +27,11 @@ const SETTLE_MS = 500
 /** The fixed words are written in English and translated like those of rendered pages, also after a change of language. */
 const LOADING = 'Loading...'
 const FAILED = 'The synced block could not be loaded.'
+/** Said on a block that not everybody who reads this page can see. */
+const LIMITED = {
+  unpublished: 'Its source is a draft or not published yet, so only people who can edit it see this.',
+  restricted: 'Its source is restricted, so only people who can open it see this.',
+}
 /** What can be done about a block that cannot be shown. It is the same whatever the reason is. */
 const NEXT_STEP = {
   reader: 'If you need what belongs here, ask someone who edits this page.',
@@ -136,6 +141,7 @@ const headerOf = (source: Extract<SyncedBlockAnswer, { state: 'shown' }>['source
   from.append(element('span', 'kw-synced-from', 'Synced from'), ' ', linkTo(`/${pathHref(source.path)}`, source.title))
   header.append(from)
   if (source.canEdit) header.append(linkTo(`/_edit/${pathHref(source.path)}`, 'Edit at source', 'kw-synced-edit'))
+  if (source.limited) header.append(element('p', 'wiki-media-note kw-synced-limited', LIMITED[source.limited]))
   localizeBlocks(header)
   return header
 }
@@ -153,7 +159,7 @@ const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
     : { page: found.page, block: found.block, state: 'limit' }
   // The server numbers the anchors by the order it was asked in, which says nothing about a change.
   const shows = answer.state === 'shown'
-    ? [answer.html.replace(/sync\d+-/g, ''), answer.source.path, answer.source.title, answer.source.canEdit].join('\n')
+    ? [answer.html.replace(/sync\d+-/g, ''), answer.source.path, answer.source.title, answer.source.canEdit, answer.source.limited].join('\n')
     : SYNCED_STATE_NOTES[answer.state]
   place.dataset.kwSyncedState = answer.state
   if (drawn.get(place) === shows) return

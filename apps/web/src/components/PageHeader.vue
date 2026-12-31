@@ -181,14 +181,14 @@ const goneElsewhere = async (): Promise<string> =>
 async function archivePage(): Promise<void> {
   const { title, path } = props.page
   const message = withImpact(t('archivePageConfirm', { title, path }), await goneElsewhere())
-  if (!await dialogs.confirm({ message, confirmLabel: t('archive') })) return
+  if (!await dialogs.confirm({ title: t('archive'), message, confirmLabel: t('archive') })) return
   await leaveAfter(Api.archivePage(path), t('pageArchived'))
 }
 
 async function trashPage(): Promise<void> {
   const { title, path } = props.page
   const message = withImpact(t('deletePageConfirm', { title, path }), await goneElsewhere())
-  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
+  if (!await dialogs.confirm({ title: t('moveToTrash'), message, danger: true, confirmLabel: t('moveToTrash') })) return
   await leaveAfter(Api.deletePage(path), t('pageTrashed'))
 }
 

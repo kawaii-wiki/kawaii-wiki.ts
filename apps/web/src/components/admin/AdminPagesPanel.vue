@@ -53,7 +53,7 @@ async function load(reset = false): Promise<void> {
 
 async function archivePage(page: AdminPageView): Promise<void> {
   const message = withImpact(t('archivePathConfirm', { path: page.path }), await syncedImpactLine([page.path], 'syncedImpactGone'))
-  if (!await dialogs.confirm({ message, confirmLabel: t('archive') })) return
+  if (!await dialogs.confirm({ title: t('archive'), message, confirmLabel: t('archive') })) return
   error.value = null
   try {
     await Api.archivePage(page.path)
@@ -65,7 +65,7 @@ async function archivePage(page: AdminPageView): Promise<void> {
 
 async function deletePage(page: AdminPageView): Promise<void> {
   const message = withImpact(t('trashPathConfirm', { path: page.path }), await syncedImpactLine([page.path], 'syncedImpactGone'))
-  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
+  if (!await dialogs.confirm({ title: t('moveToTrash'), message, danger: true, confirmLabel: t('moveToTrash') })) return
   error.value = null
   try {
     await Api.deletePage(page.path)

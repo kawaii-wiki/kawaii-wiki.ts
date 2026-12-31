@@ -1,11 +1,13 @@
 /** The blocks of the visual editor, worked with the keyboard. */
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { ref } from 'vue'
 import AssetPicker from './AssetPicker.vue'
 import EditorToolbar from './EditorToolbar.vue'
 import RichBlockDialogs from './RichBlockDialogs.vue'
 import VisualEditor from './VisualEditor.vue'
 import { Api } from '@/lib/api'
+import { syncedEditingKey } from '@/composables/useSyncedEditing'
 
 const TABLE = 'Before\n\n| a | b |\n| --- | --- |\n| c | d |\n\nAfter\n'
 
@@ -559,7 +561,7 @@ describe('synced blocks in the visual editor', () => {
     actionsOf(wrapper).map(({ id }) => id).filter((id) => id.startsWith('synced'))
 
   test('makes the selected lines a synced block, and ends sharing it under that name', async () => {
-    const { wrapper, editor, markdown, tool } = await untouched('One\n\nTwo\n\nThree\n')
+    const { wrapper, editor, markdown } = await untouched('One\n\nTwo\n\nThree\n')
     const [one, two] = lines(editor.element)
     await selectLines(one!, two!)
     expect(synced(wrapper)).toEqual(['synced', 'synced-insert'])
@@ -567,10 +569,30 @@ describe('synced blocks in the visual editor', () => {
     await flushPromises()
     expect(markdown()).toMatch(/^<!-- kw:synced v=1 id=[\w-]+ -->\n\nOne\n\nTwo\n\n<!-- \/kw:synced -->\n\nThree\n$/)
 
-    // In the block, only the ending that applies to it is offered.
+    // In the block, only the ending that applies to it is offered, among the other actions: no bar covers the text.
     expect(synced(wrapper)).toEqual(['synced', 'synced-insert', 'synced-stop'])
-    await tool('Stop sharing this block')
+    expect(wrapper.find('.block-tools').exists()).toBe(false)
+    actionsOf(wrapper).find(({ id }) => id === 'synced-stop')!.run()
+    await flushPromises()
     expect(markdown()).toBe('One\n\nTwo\n\nThree\n')
+  })
+
+  test('offers to copy the block with the cursor once the page is saved', async () => {
+    const written = vi.fn().mockResolvedValue(undefined)
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(written)
+    const editing = { pageId: () => 'p1', counts: ref(new Map()), accepted: new Set(), accept: () => {}, warning: async () => '' }
+    const wrapper = mount(VisualEditor, {
+      props: { modelValue: '<!-- kw:synced v=1 id=abcd1234 -->\n\nOffered\n\n<!-- /kw:synced -->\n' },
+      attachTo: document.body,
+      global: { provide: { [syncedEditingKey as symbol]: editing } },
+    })
+    await flushPromises()
+    const line = wrapper.get('.visual-editor p').element
+    await selectLines(line, line)
+
+    actionsOf(wrapper).find(({ id }) => id === 'synced-copy')!.run()
+    await flushPromises()
+    expect(written).toHaveBeenCalledWith('```synced\npage: p1\nblock: abcd1234\n```')
   })
 
   test('puts a pasted reference in place of the selected text', async () => {

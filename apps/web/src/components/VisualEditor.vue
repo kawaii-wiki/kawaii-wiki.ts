@@ -411,6 +411,8 @@ function syncedActions(): EditorAction[] {
     action('synced', 'toolbarSynced', 'toolbarSyncedDetail', ['reuse', '再利用', '共有'], makeSynced),
     action('synced-insert', 'toolbarSyncedInsert', 'toolbarSyncedInsertDetail', ['insert', '挿入'], chooseSynced),
     ...(writable ? [action('synced-write-out', 'toolbarSyncedWriteOut', 'toolbarSyncedWriteOutDetail', ['unsync', '解除'], () => void writeOutCard(writable))] : []),
+    // What is done to the block with the cursor stands with the other actions: a bar below the text would cover it.
+    ...(!reference && frame && synced?.pageId() ? [action('synced-copy', 'syncedCopyReference', 'toolbarSyncedCopyDetail', ['copy', 'コピー'], () => void copyReference(frame))] : []),
     ...(!reference && frame ? [action('synced-stop', 'toolbarSyncedStop', 'toolbarSyncedStopDetail', ['unsync', '解除', '共有'], () => void stopSharing(frame))] : []),
   ]
 }
@@ -453,7 +455,7 @@ async function stopSharing(frame: HTMLElement): Promise<void> {
   const id = frame.dataset.mdSynced ?? ''
   const shown = await synced?.warning([id], 'syncedImpactStop') ?? ''
   // When no other page shows it, there is nothing to ask about.
-  if (shown && !await dialogs.confirm({ message: withImpact(shown, t('syncedWithdrawConfirm')), confirmLabel: t('toolbarSyncedStop'), danger: true })) return
+  if (shown && !await dialogs.confirm({ title: t('toolbarSyncedStop'), message: withImpact(shown, t('syncedWithdrawConfirm')), confirmLabel: t('toolbarSyncedStop'), danger: true })) return
   if (!editor.value?.contains(frame)) return
   releaseFrame(frame)
   synced?.accept(id)
@@ -470,7 +472,7 @@ async function writeOutCard(card: HTMLElement): Promise<void> {
     notice.value = t('syncedCannotWriteOut')
     return
   }
-  if (!await dialogs.confirm({ message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarSyncedWriteOut') })) return
+  if (!await dialogs.confirm({ title: t('toolbarSyncedWriteOut'), message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarSyncedWriteOut') })) return
   if (!editor.value?.contains(card)) return
   const template = document.createElement('template')
   template.innerHTML = markdownToEditableHtml(answer.markdown, features())
@@ -980,39 +982,29 @@ const columnLabel = computed(() => {
 
 const diagramTools = computed<BlockTool[]>(() => (context.value.image ? [tool('edit', 'diagramEdit'), tool('remove', 'diagramRemove')] : []))
 
+/** The tools of a selected block of another page. */
 const syncedTools = computed<BlockTool[]>(() => {
-  const { frame, reference } = context.value
-  if (reference) {
-    void drawnCards.value
-    const shown = reference.dataset.kwSyncedState === 'shown'
-    return [
-      ...(shown ? [
-        tool('open', reference.querySelector('.kw-synced-edit') ? 'syncedBlockEdit' : 'syncedOpenSource'),
-        tool('write-out', 'toolbarSyncedWriteOut'),
-      ] : []),
-      tool('remove', 'syncedRemoveReference'),
-    ]
-  }
-  if (!frame) return []
-  return [...(synced?.pageId() ? [tool('copy', 'syncedCopyReference')] : []), tool('stop', 'toolbarSyncedStop')]
-})
-
-const syncedLabel = computed(() => {
-  const { frame, reference } = context.value
-  if (reference) return t('syncedReferenceTools')
-  const count = synced?.counts.value.get(frame?.dataset.mdSynced ?? '')
-  return count ? t('syncedSourceShown', { count }) : t('syncedSourceLabel')
+  const { reference } = context.value
+  if (!reference) return []
+  void drawnCards.value
+  const shown = reference.dataset.kwSyncedState === 'shown'
+  return [
+    ...(shown ? [
+      tool('open', reference.querySelector('.kw-synced-edit') ? 'syncedBlockEdit' : 'syncedOpenSource'),
+      tool('write-out', 'toolbarSyncedWriteOut'),
+    ] : []),
+    tool('remove', 'syncedRemoveReference'),
+  ]
 })
 
 function runSyncedTool(id: string): void {
-  const { frame, reference } = context.value
-  if (id === 'copy' && frame) void copyReference(frame)
-  else if (id === 'stop' && frame) void stopSharing(frame)
-  else if (id === 'write-out' && reference) void writeOutCard(reference)
-  else if (id === 'open' && reference) {
+  const { reference } = context.value
+  if (!reference) return
+  if (id === 'write-out') void writeOutCard(reference)
+  else if (id === 'open') {
     const link = reference.querySelector('.kw-synced-edit') ?? reference.querySelector('.kw-synced-header a')
     if (link) openAside(link)
-  } else if (id === 'remove' && reference) {
+  } else if (id === 'remove') {
     context.value = NO_CONTEXT
     editor.value?.focus()
     removeBlock(reference)
@@ -1427,7 +1419,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         :active="activeMention"
         @choose="chooseMention"
       />
-      <div v-if="context.table || context.column || context.image || context.frame || context.reference" ref="tools" class="block-tools" @focusout="markCells(false)" @focusin="markCells(true)">
+      <div v-if="context.table || context.column || context.image || context.reference" ref="tools" class="block-tools" @focusout="markCells(false)" @focusin="markCells(true)">
         <BlockToolbar v-if="context.table" ref="tableBar" :label="t('tableTools')" :tools="tableTools" @run="runTableTool" @leave="leaveTools">
           <label class="flex items-center gap-1">
             <span>{{ t('tableCellColor') }}</span>
@@ -1444,7 +1436,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         </BlockToolbar>
         <BlockToolbar v-if="context.column" ref="columnBar" :label="columnLabel" :tools="columnTools" @run="runColumnTool" @leave="leaveTools" />
         <BlockToolbar v-if="context.image" ref="diagramBar" :label="t('diagramTools')" :tools="diagramTools" @run="runDiagramTool" @leave="leaveTools" />
-        <BlockToolbar v-if="context.frame || context.reference" ref="syncedBar" :label="syncedLabel" :tools="syncedTools" @run="runSyncedTool" @leave="leaveTools" />
+        <BlockToolbar v-if="context.reference" ref="syncedBar" :label="t('syncedReferenceTools')" :tools="syncedTools" @run="runSyncedTool" @leave="leaveTools" />
       </div>
     </div>
     <RichBlockDialogs :request="rich.request.value" :folder="props.assetFolder" :drawio-url="rich.markdownFeatures.value.drawioUrl" @close="rich.request.value = null" />

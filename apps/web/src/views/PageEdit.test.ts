@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Page, PageTemplate, PublicUser, SpaceView } from '@/lib/api'
 import { ApiClientError } from '@/lib/api'
 import { movePreview, spaceView } from '@/test/spaces'
+import { useToast } from '@/composables/useToast'
 import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
 import PageEdit from './PageEdit.vue'
@@ -36,9 +37,14 @@ vi.mock('@/composables/usePresence', () => ({
   usePresence: () => ({ viewers: [] }),
 }))
 
+const asked = vi.hoisted(() => ({ titles: [] as (string | undefined)[] }))
+
 vi.mock('@/composables/useDialogs', () => ({
   useDialogs: () => ({
-    confirm: ({ message }: { message: string }) => Promise.resolve(window.confirm(message)),
+    confirm: ({ title, message }: { title?: string; message: string }) => {
+      asked.titles.push(title)
+      return Promise.resolve(window.confirm(message))
+    },
     prompt: ({ message, defaultValue }: { message: string; defaultValue?: string }) =>
       Promise.resolve(window.prompt(message, defaultValue)),
   }),
@@ -301,7 +307,7 @@ describe('PageEdit', () => {
   const offering = (): void => {
     api.getPage.mockResolvedValue(page({ content: OFFERING }))
     api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', path: 'docs/source', blocks: [{ id: 'abcd1234', markdown: 'Call 4120', shownOn: [{ path: 'docs/a', title: 'A' }] }] })
-    api.syncedBlocks.impact.mockResolvedValue(3)
+    api.syncedBlocks.impact.mockResolvedValue({ pages: 3, named: [{ path: 'docs/a', title: 'A' }] })
   }
 
   test('asks before a save that takes away a block that other pages show', async () => {
@@ -316,7 +322,28 @@ describe('PageEdit', () => {
 
     expect(api.syncedBlocks.impact).toHaveBeenCalledWith(['docs/source'], { blocks: ['abcd1234'] })
     expect(confirm.mock.calls[0]![0]).toContain('3 pages')
+    expect(confirm.mock.calls[0]![0]).toContain('Shown on: A and 2 more')
+    expect(asked.titles.at(-1)).toBe('Remove and save')
     expect(api.updatePage).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['takes a block away', 'Gone\n', 'Saved. A synced block is no longer shown on 3 pages.'],
+    ['rewrites a block', OFFERING.replace('4120', '4130'), 'Saved, and updated on 3 pages that show its synced blocks.'],
+  ])('says after a save that %s what became of the other pages', async (_, content, said) => {
+    offering()
+    api.updatePage.mockResolvedValue(page({ content }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const toasts = useToast()
+    for (const { id } of toasts.messages.value) toasts.dismiss(id)
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    mounted.wrapper.findComponent({ name: 'EditorStub' }).vm.$emit('update:modelValue', content)
+    await settle()
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(toasts.messages.value.map(({ message }) => message)).toEqual([said])
   })
 
   test('says in the question about a move that other pages lose the blocks', async () => {

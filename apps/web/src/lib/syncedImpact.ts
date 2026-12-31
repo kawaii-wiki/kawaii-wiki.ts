@@ -13,11 +13,13 @@ export interface SyncedImpactOptions {
   readonly blocks?: readonly string[]
 }
 
-/** A sentence for the question that is asked, or '' when no page that can be opened shows a block. */
+/** A sentence for the question that is asked, with the names of some of the pages, or '' when no page that can be opened shows a block. */
 export const syncedImpactLine = async (paths: readonly string[], key: MessageKey, options: SyncedImpactOptions = {}): Promise<string> => {
   try {
-    const count = await Api.syncedBlocks.impact(paths, options)
-    return count ? t(key, { count }) : ''
+    const { pages, named } = await Api.syncedBlocks.impact(paths, options)
+    if (!pages) return ''
+    const rest = pages > named.length ? ` ${t('andMore', { count: pages - named.length })}` : ''
+    return `${t(key, { count: pages })}\n${t('syncedImpactNames', { names: named.map(({ title }) => title).join(t('listSeparator')) + rest })}`
   } catch {
     return t('syncedImpactUnknown')
   }

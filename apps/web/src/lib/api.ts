@@ -64,9 +64,10 @@ import type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
-  FoundSyncedBlock,
+  FoundSyncedBlocks,
   PageSyncedBlocks,
   SyncedBlockAnswer,
+  SyncedImpact,
   IdentityLinkRequestView,
   IdentityOverview,
   LdapSyncReport,
@@ -122,7 +123,7 @@ export type {
   SpaceSubjectView,
   SpaceView,
 } from '@kawaii-wiki/server/contracts'
-export type { FoundSyncedBlock, PageSyncedBlocks, SyncedBlockAnswer } from '@kawaii-wiki/server/contracts'
+export type { FoundSyncedBlock, FoundSyncedBlocks, PageSyncedBlocks, SyncedBlockAnswer, SyncedImpact, SyncedLimit } from '@kawaii-wiki/server/contracts'
 export type {
   AccessCheck, ActivePageShareView, PageShareView, RestrictionImpact, RestrictionSubjectView, RestrictionView, ShareBlock, SharedTreeEntry,
 } from '@kawaii-wiki/server/contracts'
@@ -1554,13 +1555,14 @@ export const Api = {
       call<{ blocks: SyncedBlockAnswer[] }>(client().api['synced-blocks'].resolve.post({ blocks })).then((d) => d.blocks),
     /** The blocks that a page offers, and where each is shown. */
     ofPage: (path: string) => call<PageSyncedBlocks>(client().api['synced-blocks'].get({ query: { path } })),
-    /** How many pages that this person can open show blocks of these pages. */
+    /** The pages that this person can open that show blocks of these pages: how many, and some names. */
     impact: (paths: readonly string[], options: { subtree?: boolean; blocks?: readonly string[] } = {}) =>
-      call<{ pages: number }>(client().api['synced-blocks'].impact.post({
+      call<SyncedImpact>(client().api['synced-blocks'].impact.post({
         paths: [...paths], subtree: options.subtree, ...(options.blocks ? { blocks: [...options.blocks] } : {}),
-      })).then((d) => d.pages),
-    search: (words: string) =>
-      call<{ blocks: FoundSyncedBlock[] }>(client().api['synced-blocks'].search.get({ query: { q: words } })).then((d) => d.blocks),
+      })),
+    /** Blocks to show in the page `except`, which is the one being written. */
+    search: (words: string, except?: string) =>
+      call<FoundSyncedBlocks>(client().api['synced-blocks'].search.get({ query: { q: words, ...(except ? { except } : {}) } })),
   },
   // Bases
   bases: {

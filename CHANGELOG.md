@@ -13,15 +13,22 @@ Versioning; API compatibility details are in `docs/API.md`.
   available. Public links show a block only when the link opens its source too.
   `docs/SYNCED_BLOCKS.md` describes them.
 - Both editors make a synced block and end it again, from the toolbar or `/`, and
-  insert a block of another page by searching for it. A pasted reference takes the
-  place of the selected text.
+  insert a block of another page by searching for it: by all the words typed, the
+  likeliest first, with the number of pages that show each, and Enter takes the
+  first. A pasted reference takes the place of the selected text.
 - A page says how many pages show each of its blocks and where, counting the pages
   that the reader can open.
+- When a source is a draft, scheduled or restricted, its block says to those who
+  see it that not everybody will.
 - Before blocks disappear from other pages (removing or emptying one, ending its
-  sharing, trashing, archiving, restricting or scheduling its page, making it a
-  draft, restoring an older version), the wiki says on how many pages and asks.
-  After saving a shown block it says how many pages were updated.
+  syncing, trashing, archiving, scheduling its page, making it a draft, restoring
+  an older version, restricting or moving it so that somebody can no longer read
+  it), the wiki says on how many pages, names some, and asks. Opening a page to
+  more readers says that its blocks show to them elsewhere too. After saving, it
+  says on how many pages a block was updated and on how many it is gone.
 - The share dialog says when a public link would leave out blocks of other pages.
+- The preview of an access change says whether visitors who are not signed in can
+  read the page before and after it, also when a restriction is lifted.
 - In the visual editor, typing and deleting do not carry text into or out of a
   block; moving text there takes a cut and a paste.
 - Blocks cannot be saved showing each other, and at most three stand on each
@@ -33,7 +40,13 @@ Versioning; API compatibility details are in `docs/API.md`.
 - API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`,
   `POST /api/synced-blocks/impact`, `GET /api/synced-blocks/search` (signed in), `synced` and
   `lang` on the export of a page, `syncedProblem` on a shared save, `borrows` on
-  `GET /api/page/share`, and `syncedBlocks` in the MCP tool `get_page`.
+  `GET /api/page/share`, `publicBefore` and `publicAfter` on
+  `POST /api/page/access/preview`, and `syncedBlocks` in the MCP tool `get_page`.
+
+### Changed
+
+- Notices such as "Page saved" appear at the bottom of the window, where they do
+  not cover the buttons at the top.
 
 ### Fixed
 

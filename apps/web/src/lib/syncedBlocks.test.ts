@@ -56,6 +56,19 @@ describe('synced blocks on the screen', () => {
     expect(readBlockText(first!).text).toBe('')
   })
 
+  test('says on a card that not every reader of this page sees the block', async () => {
+    const answer = shown('aaaa1111', '<p>Draft text</p>', true)
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([
+      { ...answer, source: { ...(answer as Extract<SyncedBlockAnswer, { state: 'shown' }>).source, limited: 'unpublished' } } as SyncedBlockAnswer,
+    ])
+    const root = textWith('aaaa1111')
+    enhanceSyncedBlocks(root, vi.fn())
+    await flushPromises()
+
+    expect(root.querySelector('.kw-synced-header .kw-synced-limited')!.textContent)
+      .toBe('Its source is a draft or not published yet, so only people who can edit it see this.')
+  })
+
   test('shows no more of other pages than one answer may hold, however often it is referred to', async () => {
     vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([shown('aaaa1111', `<p>${'x'.repeat(900_000)}</p>`)])
     const root = textWith('aaaa1111', 'aaaa1111', 'aaaa1111')

@@ -17,7 +17,8 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', () => ({ Api: api }))
 
-const nothing = { lockout: { read: false, edit: false, manage: false }, loseReading: 0, loseEditing: 0, gainReading: 0, gainEditing: 0, endsLinks: 0 }
+const nothing = { lockout: { read: false, edit: false, manage: false }, loseReading: 0, loseEditing: 0, gainReading: 0, gainEditing: 0, endsLinks: 0, publicBefore: false, publicAfter: false }
+const shownOn = (pages: number) => ({ pages, named: [{ path: 'docs/a', title: 'Night desk' }] })
 const open: RestrictionView = { path: 'docs/plan', restriction: null, inherited: [], canManage: true }
 
 const show = async () => {
@@ -65,13 +66,28 @@ describe('PageAccessDialog', () => {
   })
 
   test('says on how many other pages the blocks of the page would be gone', async () => {
-    api.syncedBlocks.impact.mockResolvedValue(3)
+    api.syncedBlocks.impact.mockResolvedValue(shownOn(3))
     const wrapper = await show()
     await button(wrapper, 'Restrict this page').trigger('click')
     await settle()
 
     expect(api.syncedBlocks.impact).toHaveBeenCalledWith(['docs/plan'], { subtree: false })
     expect(wrapper.text()).toContain('3 other pages')
+    expect(wrapper.text()).toContain('Shown on: Night desk and 2 more')
+  })
+
+  test('says that lifting a restriction lets visitors read it, and its blocks in other pages', async () => {
+    api.pageAccess.mockResolvedValue({ ...open, restriction: { scope: 'page', members: [{ subjectType: 'user', subjectId: 'me', role: 'full', name: 'Me', active: true }] } })
+    api.previewPageAccess.mockResolvedValue({ ...nothing, publicAfter: true })
+    api.syncedBlocks.impact.mockResolvedValue(shownOn(1))
+    const wrapper = await show()
+    await button(wrapper, 'Remove restriction').trigger('click')
+    await settle()
+
+    expect(api.previewPageAccess).toHaveBeenLastCalledWith('docs/plan', null)
+    expect(wrapper.text()).toContain('People who are not signed in can read it.')
+    expect(wrapper.text()).toContain('Whoever can newly open this will see them there too.')
+    expect(wrapper.text()).not.toContain('Nobody gains or loses access.')
   })
 
   test('saves a change that takes something from its maker only when they say so', async () => {
