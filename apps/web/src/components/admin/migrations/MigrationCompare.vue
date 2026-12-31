@@ -1,10 +1,15 @@
 <script setup lang="ts">
-/** What the wiki has beside what the source has, line by line, before one of them is chosen. */
+/**
+ * What the wiki has beside what the source has, line by line, before one of them
+ * is chosen. A page that is not there yet is shown as it will be read.
+ */
 import { diffLines } from 'diff'
 import { computed, ref, watch } from 'vue'
 import { Api, type MigrationComparison } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
+import { vMarkdownEnhance } from '@/lib/markdownEnhance'
+import { useMarkdownFeatures } from '@/composables/useMarkdownFeatures'
 import AdminAsyncState from '../AdminAsyncState.vue'
 
 const props = defineProps<{ jobId: string; itemId: string }>()
@@ -52,6 +57,28 @@ const lines = computed<Array<Line | { readonly skipped: number }> | null>(() => 
     return skipped > 1 ? [...own.slice(0, before), { skipped }, ...own.slice(own.length - after)] : own
   })
 })
+const { markdownFeatures, markdownRenderer } = useMarkdownFeatures()
+const preview = computed(() => (comparison.value && !comparison.value.wiki
+  ? markdownRenderer.value.renderMarkdown(comparison.value.source.content).html : ''))
+
+/** A picture that is not written yet has nothing to show, so words stand where it will be. */
+function imageFailed(event: Event): void {
+  const image = event.target
+  if (!(image instanceof HTMLImageElement)) return
+  const words = document.createElement('span')
+  words.className = 'text-[var(--c-text-muted)]'
+  words.textContent = image.alt ? t('migrationPreviewImage', { name: image.alt }) : t('migrationPreviewImagePlain')
+  image.replaceWith(words)
+}
+
+/** Following a link here would leave the import. One that leads out of the wiki opens beside it. */
+function followed(event: MouseEvent): void {
+  const link = event.target instanceof Element ? event.target.closest('a') : null
+  if (!link) return
+  event.preventDefault()
+  if (/^https?:$/.test(link.protocol) && link.origin !== window.location.origin) window.open(link.href, '_blank', 'noopener,noreferrer')
+}
+
 const titles = computed(() => {
   const { wiki, source } = comparison.value ?? {}
   return wiki && source && wiki.title !== source.title ? { wiki: wiki.title, source: source.title } : null
@@ -64,7 +91,11 @@ const titles = computed(() => {
     <template v-if="comparison">
       <template v-if="!comparison.wiki">
         <p>{{ t('migrationCompareNoPage') }}</p>
-        <p class="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-[var(--c-border)] p-3 font-mono" role="region" tabindex="0" :aria-label="comparison.source.title">{{ comparison.source.content }}</p>
+        <div
+          v-markdown-enhance="markdownFeatures"
+          class="prose dark:prose-invert max-h-[60vh] max-w-none overflow-auto break-words rounded-md border border-[var(--c-border)] p-4"
+          role="region" tabindex="0" :aria-label="comparison.source.title" v-html="preview" @error.capture="imageFailed" @click="followed"
+        ></div>
       </template>
       <p v-if="titles" class="break-words">{{ t('migrationCompareTitles', titles) }}</p>
       <template v-if="!comparison.wiki" />

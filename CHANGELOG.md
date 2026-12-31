@@ -25,8 +25,34 @@ Versioning; API compatibility details are in `docs/API.md`.
 - The date filters of the search page no longer move by a day when the page is
   reloaded, nor does the review date of a page template when it is saved again.
 - A search that failed, or has not run yet, no longer says that there are no
-  results, and offers to try again. The date filters have visible names. A failed "load more" keeps the count and the button, and a slow answer
-  no longer replaces the answer to a later search.
+  results, and offers to try again. The date filters have visible names. A failed
+  "load more" keeps the count and the button, and a slow answer no longer
+  replaces the answer to a later search.
+
+## [1.22.0] - 2026-12-31
+
+### Added
+
+- Import jobs for Word (`.docx`) and PDF files: choose or drop several of them,
+  see before anything is written which pages they become and what of each file
+  does not come, then import and check the report. Pictures, tables, links,
+  footnotes, comments and, where nothing in it is left out on purpose, the file
+  itself come along; the same files again add nothing. Scanned pages stay
+  pictures: there is no text recognition. See `docs/DOCUMENTS.md`.
+
+### Changed
+
+- The preview of an import shows a new page as it will be read, not as its
+  Markdown.
+
+### Fixed
+
+- A ZIP that marks its file names as UTF-8 and writes them in Shift_JIS is read
+  with the right names.
+- A reading of an import source that somebody stopped no longer says that the
+  file cannot be imported.
+- A comment imported from Confluence or Notion can no longer open a code, video
+  or embed block, which would load content from another site for its readers.
 
 ## [1.21.0] - 2026-12-31
 

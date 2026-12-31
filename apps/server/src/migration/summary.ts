@@ -34,7 +34,8 @@ export interface MigrationSummary {
 }
 
 const CONFLICTS = new Set(['changed-here', 'path-taken', 'path-in-trash', 'target-deleted', 'kept-by-review'])
-const LEFT_OUT = new Set(['restricted', 'excluded', 'restricted-space-open', 'restricted-target-open', 'base-page-missing', 'base-already-here'])
+// `page-left`: a file of a page that is kept as it is stays out on purpose.
+const LEFT_OUT = new Set(['restricted', 'excluded', 'page-left', 'restricted-space-open', 'restricted-target-open', 'base-page-missing', 'base-already-here'])
 const PLACED = new Set(['applied', 'written', 'staged', 'writing'])
 
 /** What happened to an item, or would happen to it. */
@@ -44,7 +45,7 @@ export const resultOf = ({ state, action, reason }: Pick<MigrationItemCount, 'st
   if (state === 'withdrawn' || state === 'kept' || state === 'failed') return state
   if (action === 'none') {
     // A second copy of a file is not needed: links lead to the first one.
-    if (reason === 'unchanged' || reason === 'duplicate') return 'unchanged'
+    if (reason === 'unchanged' || reason === 'duplicate' || reason === 'already-here') return 'unchanged'
     if (CONFLICTS.has(reason ?? '')) return 'conflicts'
     return LEFT_OUT.has(reason ?? '') ? 'leftOut' : 'failed'
   }

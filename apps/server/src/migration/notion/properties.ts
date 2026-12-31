@@ -40,6 +40,7 @@ export const shownText = (inlines: readonly Inline[]): string => inlines.map((in
     case 'math': return inline.v
     case 'break': return '\n'
     case 'image': return inline.alt
+    case 'note': return ''
     default: return shownText(inline.c)
   }
 }).join('')

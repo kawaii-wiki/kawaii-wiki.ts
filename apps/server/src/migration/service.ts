@@ -34,7 +34,9 @@ import { reportParts, type ReportFormat, type ReportLanguage, type ReportSection
 import { forecastRollBack, type RollBackForecast } from './rollback.ts'
 import type { MigrationRunner } from './runner.ts'
 import { sourcePartsOf } from './source.ts'
-import { parseJson, readSource, stableId, type ContinuedSource, type JobOptions, type StageCheckpoint, type TargetOptions } from './staged.ts'
+import {
+  parseJson, readSource, stableId, type ContinuedSource, type JobOptions, type StageCheckpoint, type StagedAsset, type TargetOptions,
+} from './staged.ts'
 import type { MigrationTarget } from './target.ts'
 import {
   actionsOf,
@@ -307,6 +309,23 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
   const continuedSource = async (adapter: MigrationAdapter, id: string): Promise<ContinuedSource | null> => {
     const found = (await importedSources()).find(({ view }) => view.id === id && view.adapter === adapter.id)
     return found ? { source: found.source, name: found.view.name, importedAt: found.view.importedAt } : null
+  }
+
+  /** The files that are part of a page follow it at once, so that the counts say what will be written. */
+  const followPage = async (job: MigrationJobRecord, pageExternalId: string): Promise<void> => {
+    const planner = createPlanner({ jobs, origins: deps.origins, content: deps.content, target: deps.target }, job)
+    const limit = 200
+    for (let after = -1; ;) {
+      const files = await jobs.listItems(job.id, { kind: 'asset', states: ['staged'] }, { after, limit })
+      for (const { id } of files) {
+        const file = await jobs.findItem(id)
+        const staged = file && parseJson<StagedAsset>(file.data)
+        if (!file || !staged?.withPage || staged.pageExternalId !== pageExternalId) continue
+        await jobs.decideItem(job.id, file.id, { ...await planner.decideAsset(file), updatedAt: Date.now() })
+      }
+      if (files.length < limit) return
+      after = files.at(-1)!.position
+    }
   }
 
   const itemOf = async (jobId: string, itemId: string) => {
@@ -625,6 +644,8 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       }
       const next = { included: changed.included, targetPath: changed.targetPath, data, ...plan, updatedAt: Date.now() }
       if (!await jobs.decideItem(id, itemId, next)) return err(notNow())
+      const isPlannedAnew = next.included !== item.included || next.targetPath !== item.targetPath || resolution !== undefined
+      if (item.kind === 'page' && isPlannedAnew) await followPage(job.value, item.externalId)
       record('decide', job.value, principal, {
         item: item.externalId, included: next.included, path: item.kind === 'page' ? next.targetPath : null,
         ...(resolution === undefined ? {} : { resolution }),

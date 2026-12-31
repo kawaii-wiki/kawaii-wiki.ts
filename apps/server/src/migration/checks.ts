@@ -60,10 +60,12 @@ export const CHECKS = {
   'restricted-left-out': ['warning', 'Not imported, because only some people could read them in the source.', '移行元では一部の人しか読めないため、取り込まない項目。'],
   'left-out': ['warning', 'Held back or excluded from the import.', '保留した項目と、対象から外した項目。'],
   'link-anchor': ['warning', 'Links to sections that are not there.', '存在しない節へのリンク。'],
+  'original-not-attached': ['warning', 'The file itself is not attached to these pages: keep your copy of it.', '元のファイルを添付しないページ。元のファイルは手元に残してください。'],
   simplified: ['warning', 'Came in part only.', '一部だけを取り込んだ項目。'],
   unsupported: ['warning', 'Content that this wiki has no place for.', 'このWikiに対応する機能がない内容。'],
   'space-readers-check': ['warning', 'Spaces for members only: compare the members with those who could view them in the source.', 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。'],
   'restriction-unverified': ['warning', 'Restricted here, but whether as in the source cannot be told.', 'このWikiでも制限されていますが、移行元と同じ制限かは確かめられません。'],
+  'same-title': ['warning', 'Pages that have the same title, and cannot be told apart in a list.', '同じタイトルのページ。一覧で区別できません。'],
   'kept-by-decision': ['info', 'An administrator chose to keep the page of this wiki.', '管理者がこのWikiのページを残すと決めた項目。'],
   'changed-after-import': ['info', 'Changed in this wiki since the import.', 'インポートしたあと、このWikiで変更した項目。'],
   'people-unconnected': ['info', 'People of the source who are connected to no account.', 'どのアカウントにも対応づけていない移行元のユーザー。'],
@@ -81,13 +83,18 @@ export interface CheckExample {
   readonly isInWiki?: boolean
   /** What in particular it is about. */
   readonly issues?: readonly MigrationIssue[]
+  /** How many more remarks the item has than `issues` names. */
+  readonly more?: number
   /** The words of the links of the page that lead nowhere. */
   readonly links?: readonly string[]
 }
 
 /** What an example says beyond its name. */
-type CheckDetail = Pick<CheckExample, 'issues' | 'links'>
+type CheckDetail = Pick<CheckExample, 'issues' | 'links' | 'more'>
 const DETAILS = 3
+/** The first remarks, and how many are not said. */
+const detailed = (issues: readonly MigrationIssue[]): CheckDetail =>
+  ({ issues: issues.slice(0, DETAILS), ...(issues.length > DETAILS ? { more: issues.length - DETAILS } : {}) })
 
 export interface MigrationCheck {
   /** A code of `CHECKS`, or `source-` and the code of a finding of the check of the source. */
@@ -214,6 +221,8 @@ const LINK_CODES: ReadonlySet<string> = new Set([...PLANNED_LINK_CODES, 'link-br
 const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
   ...LINK_CODES, 'link-anchor', 'restricted-since-import', 'view-restriction-mapped', 'edit-restriction-mapped', 'space-readers-unmapped',
   'cell-changed-here',
+  // Has a finding of its own.
+  'original-withheld', 'original-too-large',
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
 /** What makes publishing a page open it to people whom the source did not let see it, or may. */
@@ -257,6 +266,8 @@ export const createInspection = (
   }
   const types = new Map<string, { read: number; present: number }>()
   const spaces = new Set<string>()
+  /** Of Word and PDF files, the pages by their title, which often comes from a form that was copied. */
+  const titled = new Map<string, CheckExample[]>()
   const people = new Set<string>()
   const groups = new Set<string>()
   const openSpaces = new Map<string, Promise<boolean>>()
@@ -541,7 +552,7 @@ export const createInspection = (
       }
     }
     if (item.kind === 'other') {
-      add('unsupported')
+      add('unsupported', item.reason ? { issues: [{ severity: 'unsupported', code: item.reason, message: item.message ?? '' }] } : {})
       return done(null)
     }
 
@@ -551,13 +562,20 @@ export const createInspection = (
     else {
       const kind = item.kind === 'page' ? 'pages' : 'files'
       total[kind] += 1
+      if (item.kind === 'page' && job.adapter === 'documents' && result !== 'leftOut' && result !== 'failed' && item.state !== 'failed') {
+        const key = item.title.trim().toLowerCase()
+        const same = titled.get(key)
+        if (same) same.push(example)
+        else titled.set(key, [example])
+      }
       countDelta(kind, result, item.reason)
     }
     if (item.state === 'failed') {
       add(item.kind === 'page' ? 'page-failed' : item.kind === 'base' ? 'database-failed' : 'file-missing',
-        { issues: item.reason ? [{ severity: 'lossy', code: item.reason, message: item.message ?? '' }] : issues.slice(0, DETAILS) })
+        item.reason ? { issues: [{ severity: 'lossy', code: item.reason, message: item.message ?? '' }] } : detailed(issues))
     }
     else if (isResult && job.status !== 'active' && item.action !== 'none' && ['staged', 'writing', 'written'].includes(item.state)) add('not-written')
+    if (issues.some(({ code }) => code === 'original-withheld' || code === 'original-too-large')) add('original-not-attached')
     if (result === 'conflicts') {
       if (item.reason === 'target-deleted') add('deleted-here')
       else if (item.reason === KEPT_BY_REVIEW) add('kept-by-decision')
@@ -568,9 +586,9 @@ export const createInspection = (
     if (issues.some(({ code }) => code === 'cell-changed-here')) add('conflict')
     if (result === 'leftOut') add(item.reason === 'restricted' ? 'restricted-left-out' : 'left-out')
     const simplified = issues.filter(({ severity, code }) => severity === 'lossy' && !NOT_SIMPLIFIED.has(code))
-    if (result !== 'leftOut' && result !== 'failed' && simplified.length) add('simplified', { issues: simplified.slice(0, DETAILS) })
+    if (result !== 'leftOut' && result !== 'failed' && simplified.length) add('simplified', detailed(simplified))
     const unsupported = issues.filter(({ severity }) => severity === 'unsupported')
-    if (unsupported.length) add('unsupported', { issues: unsupported.slice(0, DETAILS) })
+    if (unsupported.length) add('unsupported', detailed(unsupported))
 
     const record = await jobs.findItem(item.id) ?? null
     if (!record?.data) {
@@ -620,7 +638,9 @@ export const createInspection = (
     // Sizes of files are added up from their content.
     const bytes = isRemoved ? null : total.bytes
     // The Markdown ZIP adapter counts the pages in too, so there only the files that it lists can be added up.
-    const sizes = job.adapter === 'markdown-zip' ? bytes : inventory && (inventory.bytes > 0 || inventory.assets === 0) ? inventory.bytes : null
+    // Of Word and PDF files the pictures come out and some originals stay behind, so their sizes say nothing.
+    const listed = job.adapter !== 'documents' && inventory && (inventory.bytes > 0 || inventory.assets === 0) ? inventory.bytes : null
+    const sizes = job.adapter === 'markdown-zip' ? bytes : listed
     const hasHistory = supports('history') && !(adapter?.fields.some(({ name }) => name === 'history') && options.history !== true)
     const isUnknownAccess = !supports('restrictions') || inventory?.findings.some(({ code }) => code === 'restrictions-unknown')
     const peopleCount = await connected(people, (ids) => content.findIdentities(ids), ({ userId }) => userId !== null)
@@ -657,6 +677,7 @@ export const createInspection = (
         const page = (found.get('gone-from-source')?.examples.length ?? 0) < EXAMPLES ? await target.pageById(targetId) : undefined
         note('gone-from-source', { title: page?.title ?? url ?? externalId, path: page?.path ?? null })
       }
+      for (const same of titled.values()) if (same.length > 1) for (const example of same) note('same-title', example)
       if (!isRead) note('reading-incomplete')
       if (isRemoved) note('details-removed')
       const expectations = await expectationsOf(inventory)
