@@ -5,7 +5,6 @@ import {
   type BaseProperty,
   type FormulaProperty,
   type OptionColor,
-  type PropertyAccess,
   type PropertyConfig,
   type SelectOption,
   type StatusGroup,
@@ -28,7 +27,6 @@ import { useI18n, type MessageKey } from '@/lib/i18n'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
 import BaseButtonSettings from './BaseButtonSettings.vue'
-import BaseColumnAccess from './BaseColumnAccess.vue'
 import BaseFormulaEditor from './BaseFormulaEditor.vue'
 import BaseLinkSettings from './BaseLinkSettings.vue'
 
@@ -45,6 +43,7 @@ const emit = defineEmits<{
   changed: [base: BaseDetail, property: BaseProperty]
   /** Somebody else was faster: the Base has to be read again. */
   stale: []
+  access: [property: BaseProperty]
 }>()
 const { t } = useI18n()
 
@@ -69,7 +68,6 @@ const expression = ref('')
 const link = ref<Record<string, unknown>>({})
 const button = shallowRef<Record<string, unknown>>({})
 /** Who may see the column; `null` is everyone who may see the row. */
-const access = ref<PropertyAccess | null>(null)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const preview = ref<PropertyChange | null>(null)
@@ -106,7 +104,6 @@ watch(() => [props.open, props.property] as const, ([open]) => {
   name.value = props.property?.name ?? ''
   type.value = props.property?.type ?? 'text'
   useConfig(props.property?.config ?? {})
-  access.value = props.property?.config.access ?? null
   error.value = null
   preview.value = null
 }, { immediate: true })
@@ -120,12 +117,8 @@ watch(type, (next, before) => {
 watch([options, name], () => { preview.value = null }, { deep: true })
 
 const limitable = computed(() => canLimit({ type: type.value }))
-/** Sent only when it is to change. A type that cannot be limited takes the limit off, which the dialog says. */
-const accessChange = (): { access?: PropertyAccess | null } => {
-  const before = props.property?.config.access ?? null
-  const next = limitable.value ? access.value : null
-  return JSON.stringify(next) === JSON.stringify(before) ? {} : { access: next }
-}
+/** Whoever decides who sees it, and whoever may want to look that up. */
+const showsAudience = computed(() => Boolean(props.property && limitable.value && (props.base.canLimit || props.property.limited)))
 
 const config = computed<PropertyConfig | Record<string, unknown>>(() => {
   if (isLinked.value) return link.value
@@ -154,7 +147,7 @@ const save = async (): Promise<void> => {
   error.value = null
   try {
     if (!props.property) {
-      const added = await Api.bases.addProperty(props.base.id, { name: name.value, type: type.value, ...(isPropertyType(type.value) ? { config: config.value } : {}), ...accessChange(), expectedVersion: props.base.schemaVersion })
+      const added = await Api.bases.addProperty(props.base.id, { name: name.value, type: type.value, ...(isPropertyType(type.value) ? { config: config.value } : {}), expectedVersion: props.base.schemaVersion })
       emit('changed', added.base, added.property)
       return
     }
@@ -163,7 +156,6 @@ const save = async (): Promise<void> => {
     const patch = {
       name: name.value,
       ...(fixedType.value ? hasOwnSettings.value ? { config: config.value } : {} : { type: type.value, ...(madeOfTexts ? {} : { config: config.value }) }),
-      ...accessChange(),
       expectedVersion: openedVersion,
     }
     if (!preview.value) {
@@ -247,7 +239,10 @@ const save = async (): Promise<void> => {
       />
       <BaseLinkSettings v-if="isLinked" :key="type" :base="base" :property="property" :type="type === 'relation' ? 'relation' : 'rollup'" @update:model-value="link = $event" />
 
-      <BaseColumnAccess v-if="open && limitable" v-model="access" :base-id="base.id" />
+      <div v-if="showsAudience" class="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span>{{ t(property?.limited ? 'baseAccessLineChosen' : 'baseAccessLineAll') }}</span>
+        <button class="btn-ghost" type="button" @click="emit('access', property!)">{{ t('baseWhoSeesMenu') }}</button>
+      </div>
       <p v-else-if="property?.config.access" class="text-sm text-amber-800 dark:text-amber-200" role="alert">{{ t('baseAccessDropped') }}</p>
       <p v-else-if="type === 'file'" class="text-sm text-[var(--c-text-muted)]">{{ t('baseAccessFiles') }}</p>
 

@@ -94,6 +94,7 @@ export type {
   BaseTemplate,
   BaseView,
   PressedRow,
+  PropertyAudience,
   PropertyChange,
 } from './services/bases.ts'
 export type { FormClosed, FormPublication, FormQuestion, FormToFill } from './services/base-forms.ts'

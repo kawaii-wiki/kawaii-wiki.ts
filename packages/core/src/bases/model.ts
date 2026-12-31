@@ -173,6 +173,8 @@ export interface BaseProperty {
   /** A type this version does not know is kept with its values, and cannot be edited. */
   readonly type: string
   readonly config: PropertyConfig
+  /** Told to readers, not kept: only some see this property, by its own limit or that of one it shows. */
+  readonly limited?: boolean
 }
 
 /** `2026-12-29`, or a wall-clock time in a named time zone: `2026-12-29T09:30` with `Asia/Tokyo`. */

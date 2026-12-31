@@ -184,6 +184,7 @@ const text = (event: Event): string => (event.target as HTMLInputElement).value
               @click="change({ fields: fields.filter((other) => other.property !== field.property) })"
             >×</button>
           </div>
+          <p v-if="propertyOf(field.property)?.limited" class="text-sm text-amber-800 dark:text-amber-200">{{ t('baseAccessFormNote') }}</p>
           <label class="grid gap-1">
             <span>{{ t('formQuestion') }}</span>
             <input class="input" :value="field.label ?? ''" :maxlength="FORM_LIMITS.label" :placeholder="nameOf(field.property)" @change="changeField(field.property, { label: text($event) })" />

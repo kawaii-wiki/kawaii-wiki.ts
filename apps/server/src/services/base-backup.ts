@@ -24,7 +24,7 @@ import {
   parseValue,
   positionsAfter,
   readViewConfig,
-  validationError,
+  validationError, managesSpaceAt,
 } from '@kawaii-wiki/core'
 import type { BaseAutomationRecord, BaseFlowRepository } from '../repositories/base-flows.ts'
 import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowWrite, BaseTemplateRecord } from '../repositories/bases.ts'
@@ -278,7 +278,7 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
       const current = existing ? (await repository.listProperties(backup.id)).map(toProperty) : []
       // What one does not see, one does not replace.
       if (!everything && (await limitedProperties(principal, backup.id, current, repository)).size) {
-        return err(conflict('Columns of this Base that you cannot see would be replaced; ask someone who can see every column to restore it'))
+        return err(conflict('Properties of this Base that you cannot see would be replaced; ask whoever manages this space to restore it'))
       }
       // A limited column that the file does not have may be one that its maker could not see: it stays, with what
       // it holds. A backup of the whole site has every column.
@@ -345,9 +345,14 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
       }
       restoredProperties.push(...stay.filter(({ id }) => !restoredProperties.some((other) => other.id === id)))
       // A restore never takes a limit off: a file from before it must not show what has been limited since.
+      // And only whoever manages the space decides who sees a property that is there: a file is no way around that.
+      const decides = everything || managesSpaceAt(principal, backup.page)
       for (const [index, property] of restoredProperties.entries()) {
-        const limit = current.find(({ id }) => id === property.id)?.config.access
-        if (limit && !property.config.access) restoredProperties[index] = { ...property, config: withAccess(property.config, limit) }
+        const present = current.find(({ id }) => id === property.id)
+        const limit = present?.config.access
+        if (present && (!decides || (limit && !property.config.access))) {
+          restoredProperties[index] = { ...property, config: withAccess(property.config, limit) }
+        }
       }
 
       /** The cells of relations that lose some of what the file links, by property and row. */

@@ -842,7 +842,7 @@ export const createPageService = (
     const [inTheWay] = conflicts
     if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
     if (restrictionProblem) return err(restrictionError(restrictionProblem))
-    if (movesUnseenColumns) return err(conflict('Columns that you cannot see would move with a Base; ask someone who can see every column to move this page'))
+    if (movesUnseenColumns) return err(conflict('Properties that you cannot see would move with a Base; ask whoever manages this space to move this page'))
 
     const crossesSpaces = spaceKeyOf(from) !== spaceKeyOf(to)
     const rewrites = relinked.map(({ page, content }) => ({ page, content, ...renderPageMarkdown(content) }))

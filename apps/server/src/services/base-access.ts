@@ -66,14 +66,8 @@ const readsOf = (baseId: string, { type, config }: BaseProperty, own: ReadonlyMa
 
 export type LimitSource = Pick<BaseRepository, 'find' | 'findPages' | 'listProperties'>
 
-/**
- * The properties of a Base that this reader is not to see because of a limit: their own, or that of
- * something they build on. `properties` are those of the Base as they are, or are about to be. With
- * nobody as the reader, these are all that are limited in any way.
- */
-export const limitedProperties = async (
-  principal: Principal | null, baseId: string, properties: readonly BaseProperty[], repository: LimitSource,
-): Promise<Set<string>> => {
+/** One property and everything that it leads to, however far, each with the Base that it is in. */
+const readerOfBases = (baseId: string, properties: readonly BaseProperty[], repository: LimitSource) => {
   const byBase = new Map<string, Promise<ReadonlyMap<string, BaseProperty>>>()
   const mapOf = (list: readonly BaseProperty[]) => new Map(list.map((property) => [property.id, property]))
   byBase.set(baseId, Promise.resolve(mapOf(properties)))
@@ -86,6 +80,34 @@ export const limitedProperties = async (
     return known
   }
 
+  return async (propertyId: string): Promise<{ readonly base: string; readonly property: BaseProperty }[]> => {
+    const seen = new Set<string>()
+    const open: Reference[] = [[baseId, propertyId]]
+    const reached: { readonly base: string; readonly property: BaseProperty }[] = []
+    while (open.length) {
+      const [base, id] = open.pop()!
+      const key = `${base}/${id}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const own = await propertiesOf(base)
+      const property = own.get(id)
+      if (!property) continue
+      reached.push({ base, property })
+      open.push(...readsOf(base, property, own))
+    }
+    return reached
+  }
+}
+
+/**
+ * The properties of a Base that this reader is not to see because of a limit: their own, or that of
+ * something they build on. `properties` are those of the Base as they are, or are about to be. With
+ * nobody as the reader, these are all that are limited in any way.
+ */
+export const limitedProperties = async (
+  principal: Principal | null, baseId: string, properties: readonly BaseProperty[], repository: LimitSource,
+): Promise<Set<string>> => {
+  const reach = readerOfBases(baseId, properties, repository)
   const homes = new Map<string, Promise<string | null>>()
   const homeOf = (id: string): Promise<string | null> => {
     let known = homes.get(id)
@@ -96,28 +118,33 @@ export const limitedProperties = async (
     return known
   }
 
-  /** Whether anything that this property leads to, however far, is closed to the reader. */
-  const closed = async (propertyId: string): Promise<boolean> => {
-    const seen = new Set<string>()
-    const open: Reference[] = [[baseId, propertyId]]
-    while (open.length) {
-      const [base, id] = open.pop()!
-      const key = `${base}/${id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const own = await propertiesOf(base)
-      const property = own.get(id)
-      if (!property) continue
-      const { access } = property.config
-      if (access && !passesLimit(principal, principal ? await homeOf(base) : null, access)) return true
-      open.push(...readsOf(base, property, own))
-    }
-    return false
-  }
-
   const found = new Set<string>()
-  for (const { id } of properties) if (await closed(id)) found.add(id)
+  for (const { id } of properties) {
+    for (const { base, property } of await reach(id)) {
+      const { access } = property.config
+      if (!access || passesLimit(principal, principal ? await homeOf(base) : null, access)) continue
+      found.add(id)
+      break
+    }
+  }
   return found
+}
+
+/**
+ * The names of the limited properties that this one shows, whose limits hold for it too, and of the
+ * properties of the Base that show it, which are limited with it.
+ */
+export const limitLinks = async (
+  baseId: string, propertyId: string, properties: readonly BaseProperty[], repository: LimitSource,
+): Promise<{ readonly shows: string[]; readonly shownIn: string[] }> => {
+  const reach = readerOfBases(baseId, properties, repository)
+  const itself = (base: string, id: string): boolean => base === baseId && id === propertyId
+  const shows = (await reach(propertyId)).filter(({ base, property }) => property.config.access && !itself(base, property.id)).map(({ property }) => property.name)
+  const shownIn: string[] = []
+  for (const { id, name } of properties) {
+    if (id !== propertyId && (await reach(id)).some(({ base, property }) => itself(base, property.id))) shownIn.push(name)
+  }
+  return { shows, shownIn }
 }
 
 /**

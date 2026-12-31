@@ -9,6 +9,7 @@ import { canGroupBoard, conditionsIn, orderedColumns, titleProperty } from '@/li
 import { intervalLabels } from '@/lib/baseLayouts'
 import { useI18n } from '@/lib/i18n'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import BaseFilterEditor from './BaseFilterEditor.vue'
 import BaseLayoutSettings from './BaseLayoutSettings.vue'
 
@@ -140,7 +141,7 @@ const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === op
 
       <div v-else class="grid gap-1">
         <div v-for="(column, index) in columns" :key="column.property.id" class="flex items-center gap-1">
-          <label class="flex min-w-0 flex-1 items-center gap-2 px-2 py-1"><input type="checkbox" :checked="!column.hidden" @change="toggleColumn(column.property.id)" /><span class="truncate">{{ column.property.name }}</span></label>
+          <label class="flex min-w-0 flex-1 items-center gap-2 px-2 py-1"><input type="checkbox" :checked="!column.hidden" @change="toggleColumn(column.property.id)" /><span class="truncate">{{ column.property.name }}</span><span v-if="column.property.limited" class="shrink-0 text-[var(--c-text-muted)]" :title="t('baseColumnLimited')"><AppIcon name="lock" :size="14" /><span class="sr-only">{{ t('baseColumnLimited') }}</span></span></label>
           <button class="btn-ghost" type="button" :disabled="index === 0" :aria-label="t('baseMoveUp', { name: column.property.name })" @click="moveColumn(index, -1)">↑</button>
           <button class="btn-ghost" type="button" :disabled="index === columns.length - 1" :aria-label="t('baseMoveDown', { name: column.property.name })" @click="moveColumn(index, 1)">↓</button>
         </div>

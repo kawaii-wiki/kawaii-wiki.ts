@@ -7,14 +7,16 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Added
 
-- A column of a Base can be limited to people and groups, under **Who can see
-  this column** in the settings of a property. Whoever manages the space sees it
-  too. To everyone else the Base behaves as if it did not have the column, also
-  in formulas and rollups that read it, filters, sorts and totals, CSV files,
-  backups, templates, automations, the search, AI and MCP. Audit entries and
-  webhooks say that it changed and not what it holds. Without a limit nothing
-  changes. See `docs/BASES.md`.
-- API: `access` on properties, and `GET /api/bases/:id/access-candidates`.
+- A property of a Base can be limited to people and groups: whoever manages the
+  space chooses **Who can see this…** in the menu of the column. To everyone
+  else the Base behaves as if it did not have the property, also in formulas and
+  rollups that read it, filters, sorts and totals, CSV files, backups,
+  templates, automations, the search, AI and MCP. Audit entries and webhooks say
+  that it changed and not what it holds. Without a limit nothing changes. See
+  `docs/BASES.md`.
+- API: `access` on properties, `limited` on those that only some see, `canLimit`
+  on a Base, `partial` on a view that is shown without a part of it, and
+  `GET /api/bases/:id/properties/:propertyId/access`.
 
 ### Changed
 

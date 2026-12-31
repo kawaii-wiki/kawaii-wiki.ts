@@ -29,7 +29,7 @@ const saverFor = (property: BaseProperty): SaveValue => {
       <dt class="min-w-0 break-words px-2 py-1.5 text-[var(--c-text-muted)]">
         {{ property.name }}
         <!-- Said where one writes: whether others will read it is what they want to know then. -->
-        <span v-if="property.config.access" class="inline-block align-[-2px]" :title="t('baseColumnLimited')">
+        <span v-if="property.limited" class="inline-block align-[-2px]" :title="t('baseColumnLimited')">
           <AppIcon name="lock" :size="13" />
           <span class="sr-only">{{ t('baseColumnLimited') }}</span>
         </span>

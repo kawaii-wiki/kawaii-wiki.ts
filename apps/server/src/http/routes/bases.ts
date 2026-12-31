@@ -74,8 +74,8 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
     })
     .delete('/api/bases/:id', async ({ params, services, principal }) => unwrap(await services.bases.remove(principal, params.id)), { params: baseId })
 
-    .get('/api/bases/:id/access-candidates', async ({ params, services, principal }) =>
-      ({ candidates: unwrap(await services.bases.accessCandidates(principal, params.id)) }), { params: baseId })
+    .get('/api/bases/:id/properties/:propertyId/access', async ({ params, services, principal }) =>
+      unwrap(await services.bases.audience(principal, params.id, params.propertyId)), { params: propertyId })
     .post('/api/bases/:id/properties', async ({ params, body, services, principal }) =>
       unwrap(await services.bases.addProperty(principal, params.id, body)), {
       params: baseId,

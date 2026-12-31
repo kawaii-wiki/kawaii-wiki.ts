@@ -361,31 +361,96 @@ export const baseColumnAccessTests = (start: () => Promise<Wiki> | Wiki): void =
     expect((await t.properties(list)).map(({ id }) => id)).toContain(pay)
   }, TIMEOUT_MS)
 
-  test('a limit names people and groups that are there, and keeps the column with whoever sets it', async () => {
+  test('a limit names people and groups that are there', async () => {
     const t = await setUp(start)
-    const change = async (account: Account, id: string, access: unknown): Promise<number> =>
-      (await t.wiki.request('PATCH', `/api/bases/${t.people}/properties/${id}`, account.token, { access, expectedVersion: await t.version(t.people) })).status
-    expect(await change(t.admin, t.team, { users: ['nobody'], groups: [] })).toBe(422)
-    expect(await change(t.admin, t.team, { users: [], groups: ['nobody'] })).toBe(422)
-    expect(await change(t.admin, t.team, 'everyone')).toBe(422)
-    // Sam would lock themselves out.
-    expect(await change(t.staff, t.team, { users: [t.hr.id], groups: [] })).toBe(422)
-    expect(await change(t.staff, t.team, { users: [t.staff.id], groups: [] })).toBe(200)
+    const change = async (id: string, access: unknown): Promise<number> =>
+      (await t.wiki.request('PATCH', `/api/bases/${t.people}/properties/${id}`, t.admin.token, { access, expectedVersion: await t.version(t.people) })).status
+    expect(await change(t.team, { users: ['nobody'], groups: [] })).toBe(422)
+    expect(await change(t.team, { users: [], groups: ['nobody'] })).toBe(422)
+    // Nobody who is not signed in is ever let in, so their group is not one to name.
+    expect(await change(t.team, { users: [], groups: ['guests'] })).toBe(422)
+    expect(await change(t.team, 'everyone')).toBe(422)
     for (const type of ['created_at', 'file']) {
-      expect(await change(t.admin, await t.addProperty(t.people, type, type), { users: [t.hr.id], groups: [] })).toBe(422)
+      expect(await change(await t.addProperty(t.people, type, type), { users: [t.hr.id], groups: [] })).toBe(422)
     }
     // Nor does a change of type take a limit off by the way.
     const retype = await t.wiki.request('PATCH', `/api/bases/${t.people}/properties/${t.note}`, t.admin.token, { type: 'file', expectedVersion: await t.version(t.people) })
     expect(retype.status).toBe(422)
     // An empty list leaves it to those who manage the space.
-    expect(await change(t.admin, t.team, { users: [], groups: [] })).toBe(200)
+    expect(await change(t.team, { users: [], groups: [] })).toBe(200)
     for (const account of [t.hr, t.lead, t.staff]) expect(JSON.stringify(await t.properties(t.people, account.token))).not.toContain(t.team)
-    expect(await change(t.admin, t.team, null)).toBe(200)
+    expect(await change(t.team, null)).toBe(200)
     expect(JSON.stringify(await t.properties(t.people, t.staff.token))).toContain(t.team)
+  }, TIMEOUT_MS)
 
-    const candidates = await t.wiki.must('GET', `/api/bases/${t.people}/access-candidates`, t.staff.token)
-    expect((candidates.candidates as Json[]).map(({ name }) => name)).toEqual(expect.arrayContaining(['Hanna', 'Payroll']))
-    expect(JSON.stringify(candidates)).not.toContain('example.test')
+  test('only whoever manages the space decides who sees a column', async () => {
+    const t = await setUp(start)
+    const patch = async (account: Account, id: string, body: Json): Promise<number> =>
+      (await t.wiki.request('PATCH', `/api/bases/${t.people}/properties/${id}`, account.token, { ...body, expectedVersion: await t.version(t.people) })).status
+    // Hanna sees the column and may change the Base, which is not enough.
+    expect(await patch(t.hr, t.salary, { access: null })).toBe(403)
+    expect(await patch(t.hr, t.salary, { access: { users: [t.hr.id, t.staff.id], groups: ['payroll'] } })).toBe(403)
+    // Saying what it already is changes nothing.
+    expect(await patch(t.hr, t.salary, { name: 'Salary', access: { users: [t.hr.id], groups: ['payroll'] } })).toBe(200)
+    // Nor may Sam take a column that everyone sees away from the others, or start one for themselves.
+    expect(await patch(t.staff, t.team, { access: { users: [t.staff.id], groups: [] } })).toBe(403)
+    expect((await t.wiki.request('POST', `/api/bases/${t.people}/properties`, t.staff.token, {
+      name: 'Own', type: 'text', access: { users: [t.staff.id], groups: [] }, expectedVersion: await t.version(t.people),
+    })).status).toBe(403)
+
+    await t.wiki.must('PUT', '/api/spaces/docs/members', t.admin.token, { subjectType: 'user', subjectId: t.hr.id, role: 'full' })
+    expect((await t.detail(t.people, t.hr.token)).canLimit).toBe(true)
+    expect(await patch(t.hr, t.salary, { access: null })).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('a name that one does not see stays taken, so that nothing is typed into the wrong column', async () => {
+    const t = await setUp(start)
+    const add = async (account: Account, name: string) => t.wiki.request('POST', `/api/bases/${t.people}/properties`, account.token, {
+      name, type: 'number', expectedVersion: await t.version(t.people),
+    })
+    const taken = await add(t.staff, 'Salary')
+    expect(taken.status).toBe(422)
+    expect(JSON.stringify(taken.body)).toContain('cannot see')
+    const renamed = await t.wiki.request('PATCH', `/api/bases/${t.people}/properties/${t.team}`, t.staff.token, { name: 'Private note', expectedVersion: await t.version(t.people) })
+    expect(renamed.status).toBe(422)
+    expect((await add(t.staff, 'Bonus')).status).toBe(200)
+  }, TIMEOUT_MS)
+
+  test('a reader is told which columns only some see, and where a view lacks what it goes by', async () => {
+    const t = await setUp(start)
+    const seen = await t.detail(t.people, t.hr.token)
+    const marked = (seen.properties as Json[]).filter(({ limited }) => limited).map(({ id }) => id)
+    // Also the formula and the button, which have no limit of their own.
+    expect(marked.sort()).toEqual([t.salary, t.note, t.doubled, t.raise].sort())
+    expect(seen.canLimit).toBe(false)
+    expect((await t.detail(t.people)).canLimit).toBe(true)
+    const partial = async (account: Account): Promise<unknown> =>
+      ((await t.detail(t.people, account.token)).views as Json[]).find(({ id }) => id === t.rich)!.partial
+    expect(await partial(t.hr)).toBeUndefined()
+    expect(await partial(t.staff)).toBe(true)
+  }, TIMEOUT_MS)
+
+  test('who sees a column is told to those who see it, and who can be chosen to those who decide', async () => {
+    const t = await setUp(start)
+    const ask = (account: Account, id: string) => t.wiki.request('GET', `/api/bases/${t.people}/properties/${id}/access`, account.token)
+    const names = (answer: Json): unknown[] => (answer.choices as Json[]).map(({ name }) => name)
+
+    const decides = (await ask(t.admin, t.salary)).body as Json
+    expect(decides.canChange).toBe(true)
+    expect(names(decides)).toEqual(expect.arrayContaining(['Hanna', 'Sam', 'Payroll']))
+    expect(names(decides)).not.toContain('Guests')
+    expect((decides.choices as Json[]).find(({ id }) => id === 'payroll')!.members).toBe(1)
+    expect((decides.always as unknown[]).length).toBeGreaterThan(0)
+    expect((decides.shownIn as string[]).sort()).toEqual(['Doubled', 'Raise'])
+    expect(JSON.stringify(decides)).not.toContain('example.test')
+    expect(((await ask(t.admin, t.doubled)).body as Json).shows).toEqual(['Salary'])
+
+    const sees = (await ask(t.hr, t.salary)).body as Json
+    expect(sees.canChange).toBe(false)
+    expect(names(sees).sort()).toEqual(['Hanna', 'Payroll'])
+
+    expect((await ask(t.staff, t.salary)).status).toBe(404)
+    expect((await t.wiki.request('GET', `/api/bases/${t.people}/properties/${t.team}/access`)).status).toBeGreaterThanOrEqual(401)
   }, TIMEOUT_MS)
 
   test('a key of the site is nobody who is named, and nobody who is not signed in sees anything', async () => {

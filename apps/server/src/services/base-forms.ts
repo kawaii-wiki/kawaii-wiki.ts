@@ -357,7 +357,7 @@ export const createBaseFormService = ({
 
   /** Why this person cannot open the form for this audience, if they cannot. */
   const refusalFor = async (view: BaseViewRecord, opened: OpenBase, audience: FormAudience): Promise<AppError | null> => {
-    if (asksUnseen(view, opened)) return forbidden('This form asks about columns that you cannot see; ask someone who can see them to open it')
+    if (asksUnseen(view, opened)) return forbidden('This form asks about properties that you cannot see; ask whoever manages this space to open it')
     if (audience === 'members') return null
     const blocked = await publicBlock(opened.home.path)
     if (blocked === 'site') return forbidden('Public links are turned off on this site')
