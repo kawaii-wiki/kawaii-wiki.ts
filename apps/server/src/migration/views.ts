@@ -85,6 +85,8 @@ export interface MigrationJobDetails extends MigrationJobView {
   readonly remaining: number
   /** Items that another attempt could write. */
   readonly retryable: number
+  /** The latest job after this one that wrote a newer version of the same source. */
+  readonly newer: { readonly id: string; readonly name: string } | null
   /** Earlier jobs that applied the same source with the same options. */
   readonly sameAs: ReadonlyArray<{ readonly id: string; readonly name: string; readonly finishedAt: number | null }>
 }
@@ -169,6 +171,7 @@ export const jobView = (job: MigrationJobRecord, isArchive: boolean, retryable =
 
 export const jobDetails = (
   job: MigrationJobRecord, isArchive: boolean, counts: readonly MigrationItemCount[], same: readonly MigrationJobRecord[],
+  newer: MigrationJobRecord | null = null,
 ): MigrationJobDetails => {
   const options = parseJson<JobOptions>(job.options)
   const retryable = retryableIn(counts)
@@ -185,6 +188,7 @@ export const jobDetails = (
     summary: counts.length ? summarize(counts) : null,
     remaining: job.phase === 'apply' || job.phase === 'rollback' ? remainingIn(job.phase, counts) : 0,
     retryable,
+    newer: newer && { id: newer.id, name: newer.name },
     sameAs: same.filter(({ id, phase, status }) => id !== job.id && phase === 'apply' && status === 'done')
       .map(({ id, name, finishedAt }) => ({ id, name, finishedAt })),
   }

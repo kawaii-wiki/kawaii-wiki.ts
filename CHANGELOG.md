@@ -9,9 +9,11 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - On the page of an import job: what comes and what does not, what is left to do
   before the switch, publishing all the draft pages of the job at once, comparing
-  a conflict line by line, deciding all open conflicts in one go, what a rollback
-  would remove and keep before it starts, and a report for the team in your
-  language. API: `GET …/{id}/roll-back`, `POST …/{id}/publish` and
+  a conflict line by line, deciding all open conflicts in one go, reading the
+  text of a page before it is written, what a rollback would remove, keep and
+  turn back into drafts before it starts, and a report for the team in your
+  language. Where the job holds the release for conflicts, its drafts are not
+  published while one is undecided. API: `GET …/{id}/roll-back`, `POST …/{id}/publish` and
   `GET …/{id}/items/{itemId}/compare`.
 - Checks before a cut-over for import jobs: how many pages, files, comments,
   versions, restrictions, people and groups the source has against what is here,
@@ -46,6 +48,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   in the same step, chooses the latest earlier import of an export, and checks
   and previews without being asked.
 - Cancelling an import job asks first.
+- The import question says where the pages go and who reads them there.
+- The administration panel “Import” is named “Backup and import”.
 - The bulk import of pages says so when a ZIP file brought nothing, and points
   to the import jobs.
 - A table of a database says when there are more columns to the right.

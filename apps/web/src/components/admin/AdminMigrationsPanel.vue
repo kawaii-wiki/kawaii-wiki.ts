@@ -54,7 +54,7 @@ function open(id: string): void {
 }
 
 /** A new job from an earlier one: the same source once more, a newer version of what it brought, or another file in its place. */
-async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file'): Promise<void> {
+async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file' | 'untested'): Promise<void> {
   openId.value = null
   creating.value = false
   // What that job brought is listed once it has written something.
@@ -62,7 +62,7 @@ async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-
   const { adapter, name, target, options, continues, importedId } = job
   prefill.value = {
     adapter,
-    options,
+    options: mode === 'untested' ? { ...options, allowUntested: true } : options,
     ...(mode === 'again' ? { name } : {}),
     pathPrefix: target.pathPrefix,
     conflicts: target.conflicts,
@@ -89,7 +89,7 @@ onActivated(() => {
 </script>
 
 <template>
-  <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" :file="file" @close="close" @renew="renew" />
+  <MigrationJob v-if="openId" :id="openId" :key="openId" :sources="sources" :file="file" @close="close" @open="open" @renew="renew" />
   <section v-else>
     <h2 ref="heading" class="font-semibold outline-none" tabindex="-1">{{ t('adminMigrations') }}</h2>
     <p class="mb-3 mt-1 max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationsDescription') }}</p>
@@ -106,17 +106,21 @@ onActivated(() => {
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>
             <th class="p-3 font-medium" scope="col">{{ t('name') }}</th>
-            <th class="p-3 font-medium" scope="col">{{ t('status') }}</th>
-            <th class="p-3 font-medium" scope="col">{{ t('migrationSource') }}</th>
-            <th class="p-3 font-medium" scope="col">{{ t('updatedColumn') }}</th>
+            <th class="hidden p-3 font-medium sm:table-cell" scope="col">{{ t('status') }}</th>
+            <th class="hidden p-3 font-medium sm:table-cell" scope="col">{{ t('migrationSource') }}</th>
+            <th class="hidden p-3 font-medium md:table-cell" scope="col">{{ t('updatedColumn') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="job in result.jobs" :key="job.id" class="border-b border-[var(--c-border)] align-top last:border-0">
-            <td class="min-w-32 break-words p-3"><button class="quiet-link text-left font-medium" type="button" @click="open(job.id)">{{ job.name }}</button></td>
-            <td class="min-w-32 p-3">{{ migrationStateLabel(job) }}</td>
-            <td class="min-w-32 p-3 text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }}</td>
-            <td class="whitespace-nowrap p-3 text-[var(--c-text-muted)]">{{ formatLocalDateTime(job.updatedAt) }}</td>
+            <td class="break-all p-3 sm:min-w-32 sm:break-words">
+              <button class="quiet-link text-left font-medium" type="button" @click="open(job.id)">{{ job.name }}</button>
+              <!-- A narrow screen has no room for a column of its own. -->
+              <p class="break-words sm:hidden">{{ migrationStateLabel(job) }}</p>
+            </td>
+            <td class="hidden p-3 sm:table-cell sm:min-w-32">{{ migrationStateLabel(job) }}</td>
+            <td class="hidden min-w-32 p-3 text-[var(--c-text-muted)] sm:table-cell">{{ migrationSourceLabel(job.adapter) }}</td>
+            <td class="hidden whitespace-nowrap p-3 text-[var(--c-text-muted)] md:table-cell">{{ formatLocalDateTime(job.updatedAt) }}</td>
           </tr>
         </tbody>
       </table>

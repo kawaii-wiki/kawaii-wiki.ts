@@ -218,8 +218,16 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     const job = await jobs.findJob(id)
     return job ? ok(job) : err(notFound('Import job not found'))
   }
-  const detailsOf = async (job: MigrationJobRecord): Promise<MigrationJobDetails> =>
-    jobDetails(job, isArchive(job), await jobs.countItems(job.id), job.fingerprint ? await jobs.listByFingerprint(job.fingerprint) : [])
+  /** Newest first, so the first that fits is the one to look at. */
+  const newerThan = async ({ id, source, phase, createdAt }: MigrationJobRecord): Promise<MigrationJobRecord | null> =>
+    source && phase === 'apply'
+      ? (await jobs.listJobs(RECENT_JOBS, 0)).find((other) =>
+        other.id !== id && other.source === source && other.phase === 'apply' && other.createdAt > createdAt) ?? null
+      : null
+  const detailsOf = async (job: MigrationJobRecord): Promise<MigrationJobDetails> => jobDetails(
+    job, isArchive(job), await jobs.countItems(job.id), job.fingerprint ? await jobs.listByFingerprint(job.fingerprint) : [],
+    await newerThan(job),
+  )
   const get = async (id: string): Answer<MigrationJobDetails> => {
     const job = await find(id)
     return job.ok ? ok(await detailsOf(job.value)) : job
@@ -491,6 +499,11 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       // What may be rolled back is what the job wrote, so that is what may be published.
       const job = await allowed(id, 'roll-back')
       if (!job.ok) return job
+      // The job may have been told to release nothing while a conflict waits to be decided.
+      if (parseJson<JobOptions>(job.value.options).target.conflicts === 'review' && (await jobs.countItems(id))
+        .some(({ kind, reason }) => kind === 'page' && (reason === 'changed-here' || reason === 'path-taken'))) {
+        return err(conflict('Conflicts wait to be decided. Nothing is published until they are.'))
+      }
       const inspection = createInspection(deps, job.value)
       const items = await jobs.listItems(id, { kind: 'page' }, { after, limit: PUBLISH_BATCH })
       let published = 0

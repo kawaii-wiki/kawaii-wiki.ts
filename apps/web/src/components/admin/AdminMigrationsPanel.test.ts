@@ -36,7 +36,7 @@ const job = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails => ({
   id: 'j1', adapter: 'markdown-zip', adapterVersion: 1, name: 'Old notes', phase: 'source', status: 'waiting', outcome: null, actions: ['upload', 'delete'],
   reason: null, message: null, cancelling: false, retryAt: null, createdAt: 1, updatedAt: 1, finishedAt: null, cleanedAt: null,
   target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft' }, options: {}, continues: null, sourceSize: 0, sourceHash: null, partSize: 4, inventory: null,
-  importedId: null, summary: null, remaining: 0, retryable: 0, sameAs: [], ...more,
+  importedId: null, summary: null, remaining: 0, retryable: 0, sameAs: [], newer: null, ...more,
 })
 const planned = (more: Partial<MigrationJobDetails> = {}): MigrationJobDetails =>
   job({ phase: 'stage', actions: ['prepare', 'apply', 'delete'], summary, ...more })
@@ -46,7 +46,7 @@ const item = (id: string, more: Partial<MigrationItemView> = {}): MigrationItemV
 })
 
 const checked = (more: Partial<MigrationChecks> = {}): MigrationChecks => ({
-  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, expectations: [], findings: [], ...more,
+  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, expectations: [], findings: [], changedRows: {}, ...more,
 })
 const finding = (code: string, more: Partial<MigrationChecks['findings'][number]> = {}): MigrationChecks['findings'][number] =>
   ({ code, severity: 'warning', message: 'x', count: 1, examples: [], ...more })
@@ -109,6 +109,9 @@ describe('AdminMigrationsPanel', () => {
     const panel = await mountPanel()
     expect(panel.text()).toContain('There are no import jobs yet.')
     await press(panel, 'New import job')
+    // No source is assumed.
+    expect(panel.text()).not.toContain('Text and formatting')
+    await panel.get('#migration-source').setValue('markdown-zip')
     expect(panel.text()).toContain('YesText and formatting')
     expect(panel.text()).toContain('NoComments')
     expect(panel.find('#migration-continues').exists()).toBe(false)
@@ -139,6 +142,7 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigrationSources.mockResolvedValue({ sources: [markdown, remote], imported: [handbook, { ...handbook, id: 's2', name: null, pages: 1 }] })
     const panel = await mountPanel()
     await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('markdown-zip')
     const choices = panel.get('#migration-continues').findAll('option').map((option) => option.text())
     expect(choices).toEqual(['No earlier import', expect.stringMatching(/^Handbook, .+, 12 pages$/), expect.stringMatching(/^Earlier import, .+, 1 page$/)])
     await panel.get('#migration-source').setValue('remote')
@@ -166,6 +170,7 @@ describe('AdminMigrationsPanel', () => {
     })
     const again = await mountPanel()
     await press(again, 'New import job')
+    await again.get('#migration-source').setValue('markdown-zip')
     await chooseFile(again)
     await again.get('#migration-continues').setValue('s1')
     api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('It is gone', 'validation', 400, undefined, 'continues'))
@@ -177,9 +182,11 @@ describe('AdminMigrationsPanel', () => {
 
   test('takes the latest earlier import of a Notion export, asks who may read, and sends the file by itself', async () => {
     const earlier = { ...handbook, id: 'n1', adapter: 'notion-export', allPagesOpen: true }
-    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [earlier, { ...earlier, id: 'n0' }] })
+    // One whose job is gone has no name, and is not chosen for anybody.
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [{ ...earlier, id: 'gone', name: null }, earlier, { ...earlier, id: 'n0' }] })
     const panel = await mountPanel()
     await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('notion-export')
     expect((panel.get('#migration-continues').element as HTMLSelectElement).value).toBe('n1')
     // What the earlier job was told about readers is told again.
     expect((panel.get('input[value="open"]').element as HTMLInputElement).checked).toBe(true)
@@ -202,6 +209,7 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [] })
     const panel = await mountPanel()
     await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('notion-export')
     await chooseFile(panel)
     await submit(panel)
     expect(panel.text()).toContain('Choose who may read the imported pages.')
@@ -379,16 +387,16 @@ describe('AdminMigrationsPanel', () => {
     const text = panel.text()
     for (const expected of [
       'Nothing has been written yet.', 'The checks found nothing.', '1 item in the source has no place in this wiki.',
-      'This source was imported before: Earlier', 'choose that import under “Newer version of”',
+      'This source was imported before: Earlier', 'press “Import as a newer version instead”',
     ]) expect(text).toContain(expected)
     // One line for each kind of thing that the source has, and nothing that scrolls out of sight.
     expect(panel.findAll('table[aria-label="Changes to the wiki"] tbody tr th').map((head) => head.element.parentElement!.textContent))
       .toEqual(['Pages32New 2, Conflict, left alone 1, With simplified content 1'])
     const rows = panel.findAll('ul[aria-label="Pages and files"] > li')
     expect(rows.map((row) => row.text())).toEqual([
-      'a — Newnotes/aThe target of a link does not come with this import. (gone.md)Change',
+      'a — Newnotes/aThe target of a link does not come with this import. (gone.md)Read the textChange',
       'b — Conflict, left alonenotes/bAnother page of this wiki has this path.Compare and decide',
-      'c — Not supportedWhiteboards have no place here.', 'd — Newnotes/dOpen in the sourceChange',
+      'c — Not supportedWhiteboards have no place here.', 'd — Newnotes/dRead the textOpen in the sourceChange',
     ])
     expect(rows[2]!.find('a').exists()).toBe(false)
     expect(rows[3]!.get('a').attributes('href')).toBe('https://example.com/d')
@@ -470,7 +478,8 @@ describe('AdminMigrationsPanel', () => {
     const panel = await openJob(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['roll-back', 'delete'], summary }))
     // The files are few enough to be read back without being asked.
     expect(api.adminMigrationChecks).toHaveBeenCalledWith('j1', true)
-    expect(panel.get('[role="status"]').text()).toContain('1 thing has to be put right before a cut-over.')
+    // Counted by item, so that the number goes down as each is put right.
+    expect(panel.get('[role="status"]').text()).toContain('30 things have to be put right before a cut-over.')
     expect(panel.findAll('h3').map((heading) => heading.text()).slice(0, 2)).toEqual(['Result', 'Checks before a cut-over'])
     expect(panel.findAll('table[aria-label="Result"] tbody tr th').map((head) => head.element.parentElement!.textContent)).toEqual([
       'Pages54New 2, Conflict, left alone 1, With simplified content 1', 'People connected to an account20Not connected',
@@ -491,9 +500,10 @@ describe('AdminMigrationsPanel', () => {
     await flushPromises()
     expect(api.adminMigrationIdentities).toHaveBeenCalledTimes(2)
 
-    api.adminMigrationReport.mockResolvedValue(new Blob(['x']))
-    await press(panel, 'Checks as a table (CSV)')
-    expect(api.adminMigrationReport).toHaveBeenCalledWith('j1', 'csv', 'en', 'checks')
+    api.adminMigrationReport.mockResolvedValue(new Blob(['{"job":{},"items":[],"checks":{"findings":[]}}']))
+    await press(panel, 'Report as a table (CSV)')
+    // The table is made here, in the language of the screen.
+    expect(api.adminMigrationReport).toHaveBeenCalledWith('j1', 'json', 'en')
   })
 
   test('publishes the drafts together, after a question that says who can read them then', async () => {
@@ -627,7 +637,7 @@ describe('AdminMigrationsPanel', () => {
     api.adminMigration.mockResolvedValue(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['resume', 'roll-back', 'delete'], summary }))
     await vi.advanceTimersByTimeAsync(2_000)
     await flushPromises()
-    expect(panel.get('[role="status"] p').text()).toBe('Imported in part')
+    expect(panel.get('[role="status"] p').text()).toBe('Imported, with some left out')
     expect(api.listPages).toHaveBeenCalledTimes(1)
     const calls = api.adminMigration.mock.calls.length
     await vi.advanceTimersByTimeAsync(10_000)
@@ -664,12 +674,14 @@ describe('AdminMigrationsPanel', () => {
 
     api.adminMigrationRollBackForecast.mockResolvedValue({
       pages: { removed: 2, restored: 1 }, files: 4, databases: { removed: 0, kept: 1 },
+      unpublished: { count: 1, examples: [{ title: 'Guide', path: 'guide' }] },
       kept: [{ reason: 'changed-here', count: 2, examples: [{ title: 'Plan', path: 'plan' }, { title: 'Rules', path: 'rules' }] }],
     })
     await press(panel, 'Roll back import')
     expect(dialogs.active.value?.message.split('\n')).toEqual([
-      'Pages removed: 2. Pages put back as they were before: 1.', 'Files removed: 4.', '', 'These stay as they are:',
-      '• Pages edited since the import: 2 (Plan, Rules)', '• Databases with rows or columns edited or added since: 1',
+      'Pages removed: 2. Pages put back as they were before: 1.',
+      'Pages that become drafts again, read only by those who can edit them: 1 (Guide).', 'Files removed: 4.', '', 'These stay as they are:',
+      '• Pages edited since the import: 2 (Plan, Rules)', '• Databases whose rows or columns changed since, here or by a later import: 1',
     ])
     dialogs.settle(false)
     await flushPromises()

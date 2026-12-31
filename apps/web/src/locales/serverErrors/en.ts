@@ -4,6 +4,7 @@
  */
 export const en = [
   // Accounts and signing in
+  'Conflicts wait to be decided. Nothing is published until they are.',
   'Invalid username or password',
   'Single sign-on failed',
   'Your email domain is not allowed for this sign-in method',

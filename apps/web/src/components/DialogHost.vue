@@ -44,7 +44,7 @@ const submit = (): void => {
         <span>{{ dialogs.active.value.inputLabel || t('inputValue') }}</span>
         <input ref="input" v-model="value" class="input" :required="dialogs.active.value.required" />
       </label>
-      <div class="flex justify-end gap-2">
+      <div class="flex flex-wrap justify-end gap-2">
         <button class="btn-ghost" type="button" @click="dialogs.settle(dialogs.active.value.kind === 'confirm' ? false : null)">
           {{ dialogs.active.value.cancelLabel || t('cancel') }}
         </button>

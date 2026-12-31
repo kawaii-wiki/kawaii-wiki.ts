@@ -111,6 +111,15 @@ export const cellsChangedHere = async (
   return Object.entries(parseJson<RowNote>(noted.metadata).cells).filter(([id, hash]) => hashOf(row.values[id]) !== hash).map(([id]) => id)
 }
 
+/** Whether the source has other values for a row than the last import had, so that its cells are written again. */
+export const isRowChangedInSource = async (
+  origins: Pick<ContentOriginRepository, 'find'>, source: string, pageExternalId: string, pageId: string,
+  values: Readonly<Record<string, unknown>>,
+): Promise<boolean> => {
+  const [noted] = await origins.find([originIdOf(source, rowExternalId(pageExternalId))])
+  return noted?.kind === 'row' && noted.targetId === pageId && noted.sourceHash !== hashOf(values as unknown as Json)
+}
+
 /** A row that a job wrote, against how it is now. Null when the item wrote none. */
 const writtenRowOf = async (bases: MigrationTarget['bases'], item: MigrationItemRecord) => {
   const staged = item.data ? parseJson<StagedPage>(item.data) : undefined

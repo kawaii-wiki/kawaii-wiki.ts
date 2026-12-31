@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { Api, type MigrationItemView } from '@/lib/api'
+import { Api, type MigrationChecks, type MigrationItemView } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
+import { changedRowsText } from '@/lib/migrationOutcome'
 import { migrationRemark, migrationResultLabel } from '@/lib/migrations'
 import AdminAsyncState from '../AdminAsyncState.vue'
 
@@ -10,6 +11,7 @@ const props = defineProps<{
   jobId: string
   /** Changes whenever the items may have changed. */
   version: string
+  checks: MigrationChecks | null
 }>()
 const { t } = useI18n()
 
@@ -42,8 +44,14 @@ watch(() => props.version, () => void load(), { immediate: true })
 const isInWiki = ({ state }: MigrationItemView): boolean => state === 'applied' || state === 'kept'
 // How many rows arrived is read first, then what the database holds.
 const rank = ({ code }: { code: string }): number => (code === 'base-rows-held' ? 0 : code === 'base-columns' ? 1 : 2)
+/** The database can be as before while its rows are not. */
+const outcomeOf = ({ externalId, result }: MigrationItemView): string => {
+  const rows = props.checks?.changedRows?.[externalId] ?? 0
+  return [migrationResultLabel(result), ...(rows ? [changedRowsText(props.checks!, rows)] : [])].join(t('listSeparator'))
+}
 const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => [
-  ...(reason || message ? [migrationRemark({ code: reason, message })] : []),
+  // The result already says that nothing changed.
+  ...((reason || message) && reason !== 'unchanged' ? [migrationRemark({ code: reason, message })] : []),
   ...[...issues].sort((left, right) => rank(left) - rank(right)).map(migrationRemark),
 ]
 </script>
@@ -56,7 +64,7 @@ const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => 
       <li v-for="item in databases" :key="item.id">
         <p class="break-words">
           <RouterLink v-if="isInWiki(item)" class="quiet-link font-semibold" :to="`/${item.path}`">{{ item.title }}</RouterLink>
-          <strong v-else class="font-semibold">{{ item.title }}</strong>{{ t('labelSeparator') }}{{ migrationResultLabel(item.result) }}
+          <strong v-else class="font-semibold">{{ item.title }}</strong>{{ t('labelSeparator') }}{{ outcomeOf(item) }}
         </p>
         <details v-if="remarksOf(item).length" class="text-[var(--c-text-muted)]">
           <summary class="cursor-pointer break-words">{{ remarksOf(item)[0] }}</summary>

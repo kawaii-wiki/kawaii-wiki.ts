@@ -110,6 +110,70 @@ describe('publishing the drafts of an import', () => {
     for (const { path } of others) expect((await page(server, path!)).status).toBe('verified')
   }, TIMEOUT_MS)
 
+  test('does not call a link cut in the preview when its target is on the way into the space for restricted content', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    valueOf(await server.wiki.services.spaces.create(admin, { name: 'Vault', key: 'vault', access: 'members' }))
+    const [first, last] = [ID.home, ID.guide].map((id) => id.replaceAll('-', '')) as [string, string]
+    const files = { [`A first ${first}.md`]: `# A first\n\n[Later](Z%20later%20${last}.md)`, [`Z later ${last}.md`]: '# Z later\n\nText' }
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-export', target: { restrictedSpace: 'vault' } }, admin))
+    valueOf(await server.service.upload(id, 0, markdownExport(files)))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    const codes = async () => (await itemsOf(server, id)).flatMap(({ issues }) => issues.map(({ code }) => code))
+    expect(await codes()).not.toContain('link-restricted')
+    await run(server, id, 'apply')
+    expect(await codes()).not.toContain('link-restricted')
+    expect((await page(server, 'vault/a-first')).content).toContain('(/vault/z-later)')
+  }, TIMEOUT_MS)
+
+  test('names the words of a link that leads nowhere, before and after writing', async () => {
+    const server = await setup()
+    const [id, gone] = [ID.home, ID.guide].map((value) => value.replaceAll('-', '')) as [string, string]
+    const files = { [`Rules ${id}.md`]: `# Rules\n\nSee [the old rules](Old%20${gone}.md).` }
+    const job = valueOf(await server.service.create({ adapter: 'notion-export', options: { allPagesOpen: true } }, server.wiki.admin))
+    valueOf(await server.service.upload(job.id, 0, markdownExport(files)))
+    await run(server, job.id, 'check')
+    await run(server, job.id, 'prepare')
+    const linksOf = async () => (await checksOf(server, job.id)).findings.find(({ code }) => code === 'broken-link')?.examples[0]?.links
+    expect(await linksOf()).toEqual(['the old rules'])
+    await run(server, job.id, 'apply')
+    expect(await linksOf()).toEqual(['the old rules'])
+    // The list of items says the words too, not an address that nobody knows.
+    expect((await itemsOf(server, job.id)).flatMap(({ issues }) => issues.map(({ message }) => message)))
+      .toContain('The target of a link did not come with this import: “the old rules”')
+  }, TIMEOUT_MS)
+
+  test('publishes nothing while a conflict waits to be decided, when the job was told to wait', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    await imported(server, { 'a.md': 'A' })
+    valueOf(await server.wiki.services.pages.update('a', { content: 'A here' }, admin))
+    const newer = await imported(server, { 'a.md': 'A from the source', 'b.md': 'B' }, { conflicts: 'review' }, await lastImport(server))
+    expect((await server.service.publish(newer.id, -1, admin)).ok).toBe(false)
+    expect((await page(server, 'b')).status).toBe('draft')
+
+    // Told to leave what is here, the same conflict stops nothing.
+    const left = await imported(server, { 'a.md': 'A once more', 'c.md': 'C' }, {}, await lastImport(server))
+    expect((await publishAll(server, left.id)).published).toBeGreaterThan(0)
+  }, TIMEOUT_MS)
+
+  test('says before a rollback which pages are drafts again after it, and after it that a newer job exists', async () => {
+    const server = await setup()
+    const first = await imported(server, { 'a.md': 'A', 'b.md': 'B' })
+    const second = await imported(server, { 'a.md': 'A, newer', 'b.md': 'B' }, {}, await lastImport(server))
+    await publishAll(server, second.id)
+    expect((await page(server, 'a')).status).toBe('verified')
+    expect(valueOf(await server.service.get(first.id)).newer).toEqual({ id: second.id, name: second.name })
+    expect(valueOf(await server.service.get(second.id)).newer).toBeNull()
+
+    const forecast = valueOf(await server.service.forecastRollBack(second.id))
+    expect(forecast.pages).toEqual({ removed: 0, restored: 1 })
+    expect(forecast.unpublished).toEqual({ count: 1, examples: [{ title: 'a', path: 'a' }] })
+    await run(server, second.id, 'rollBack')
+    expect((await page(server, 'a')).status).toBe('draft')
+  }, TIMEOUT_MS)
+
   test('is refused before anything is written', async () => {
     const server = await setup()
     const job = await stageArchive(server, zipOf({ 'a.md': 'A' }))

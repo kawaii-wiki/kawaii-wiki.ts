@@ -586,6 +586,7 @@ test('an archive is previewed, imported and rolled back from the administration'
   await page.goto('/_admin#migrations')
 
   await page.getByRole('button', { name: 'New import job' }).click()
+  await page.getByLabel('Source', { exact: true }).selectOption('markdown-zip')
   await page.getByText('Name, folder, conflicts and status').click()
   await page.getByLabel('Name', { exact: true }).fill('Old notes')
   await page.getByLabel('Folder for the pages').fill('archive')
@@ -632,6 +633,7 @@ test('an archive is previewed, imported and rolled back from the administration'
 
   await page.getByRole('button', { name: 'All import jobs' }).click()
   await page.getByRole('button', { name: 'New import job' }).click()
+  await page.getByLabel('Source', { exact: true }).selectOption('markdown-zip')
   await page.getByLabel('Newer version of').selectOption({ index: 1 })
   await expect(page.getByLabel('Newer version of').locator('option:checked')).toHaveText(/^\s*Old notes, .*, 2 pages\s*$/)
   await expect(page.getByLabel('Folder for the pages')).toHaveValue('archive')

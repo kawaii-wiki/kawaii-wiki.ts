@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import type { MigrationChecks, MigrationItemView } from '@/lib/api'
-import { contentRows, teamReport, type MigrationJsonReport } from './migrationOutcome'
+import type { MigrationChecks } from '@/lib/api'
+import { contentRows, teamReport, teamTable, type MigrationJsonReport } from './migrationOutcome'
 
 const totals = { total: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, leftOut: 0, failed: 0, open: 0, withdrawn: 0, kept: 0, lossy: 0, bytes: 0 }
 const summary = { pages: { ...totals, total: 2, created: 1, leftOut: 1 }, assets: { ...totals, total: 1, created: 1 }, bases: totals, unsupported: 0 }
 const checks = {
-  generatedAt: 1, stage: 'result', verdict: 'blocked', types: [], spaces: 1, delta: {} as MigrationChecks['delta'], publishable: 0,
+  generatedAt: 1, stage: 'result', verdict: 'blocked', types: [], spaces: 1, delta: {} as MigrationChecks['delta'], publishable: 0, changedRows: {},
   expectations: [
     { of: 'pages', expected: 2, read: 2, present: 1, status: 'short' }, { of: 'files', expected: 1, read: 1, present: 1, status: 'matched' },
     { of: 'comments', expected: 0, read: 0, present: 0, status: 'matched' }, { of: 'bytes', expected: 10, read: 10, present: 10, status: 'matched' },
@@ -17,7 +17,7 @@ const checks = {
     { code: 'kept-by-decision', severity: 'info', message: 'x', count: 1, examples: [] },
   ],
 } satisfies MigrationChecks
-const item = (more: Partial<MigrationItemView>): MigrationItemView => ({
+const item = (more: Partial<MigrationJsonReport['items'][number]>): MigrationJsonReport['items'][number] => ({
   id: '1', kind: 'page', externalId: '1', title: 'Page', url: null, path: 'team/page', size: 1, included: true, action: 'create', state: 'applied', result: 'created',
   fidelity: 'exact', reason: null, message: null, retryable: false, issues: [], ...more,
 })
@@ -27,6 +27,11 @@ describe('contentRows', () => {
     expect(contentRows(summary, checks, null).map(({ of, source, here, isShort }) => [of, source, here, isShort])).toEqual([
       ['pages', '2', '1', true], ['files', '1', '1', false], ['versions', '4', '—', false],
     ])
+  })
+
+  test('says how many rows get new values beside the pages, which can be unchanged', () => {
+    const [pages] = contentRows(summary, { ...checks, changedRows: { tasks: 2, items: 1 } }, null)
+    expect(pages!.detail).toContain('Rows given new values 3')
   })
 
   test('says what is not known before anything has been counted', () => {
@@ -60,5 +65,23 @@ describe('teamReport', () => {
     expect(html).toContain('and 2 more')
     expect(html).not.toContain('An administrator chose')
     expect(html).toContain('This report names restricted pages too.')
+  })
+})
+
+describe('teamTable', () => {
+  const report = {
+    job: {}, checks,
+    items: [
+      item({ title: '=SUM(A1)', path: 'team/a', severity: 'blocker', checks: ['page-failed'] }),
+      item({ id: '2', title: 'Say "no"', state: 'skipped', action: 'none', result: 'leftOut', reason: 'restricted' }),
+    ],
+  } as unknown as MigrationJsonReport
+  const [head, first, second] = teamTable(report, 'https://wiki.example.com').split('\r\n')
+
+  test('is a spreadsheet in the language of the screen that runs no formula from the source', () => {
+    expect(head).toBe('\uFEFF"Kind","Name","Result","In this wiki","In the source","Severity","Checks before a cut-over","Remarks"')
+    expect(first).toContain('"\'=SUM(A1)","New","https://wiki.example.com/team/a","","To put right"')
+    expect(second).toContain('"Say ""no"""')
+    expect(second).toContain('It is treated as restricted.')
   })
 })

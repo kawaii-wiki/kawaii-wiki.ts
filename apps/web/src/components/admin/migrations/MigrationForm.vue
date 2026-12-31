@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Api, ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type Page, type SpaceView } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
@@ -29,18 +29,28 @@ const defaults = () => ({
   restrictedSpace: '',
   mapRestrictions: false,
 })
-const form = reactive({ adapter: props.prefill?.adapter ?? props.sources[0]?.id ?? '', name: '', ...defaults() })
+// No source is assumed: an export read as the wrong one brings nothing, and does not say why.
+const form = reactive({ adapter: props.prefill?.adapter ?? '', name: '', ...defaults() })
 /** Who may read the pages of a source that does not say. Nothing is assumed: holding everything back would import nothing. */
 const access = ref<'' | 'open' | 'space'>('')
 /** Spaces for members only. The server says whether only administrators are in one. */
 const privateSpaces = ref<SpaceView[]>([])
-onMounted(async () => {
+async function loadSpaces(): Promise<void> {
   try {
     privateSpaces.value = (await Api.spaces()).filter(({ type, access, state }) => type === 'team' && access === 'members' && state === 'active')
   } catch (e) {
     failure.value = { message: friendlyError(e) }
   }
+}
+// A space that was made in another tab is offered on coming back.
+const onReturn = (): void => {
+  if (!privateSpaces.value.length) void loadSpaces()
+}
+onMounted(() => {
+  void loadSpaces()
+  window.addEventListener('focus', onReturn)
 })
+onBeforeUnmount(() => window.removeEventListener('focus', onReturn))
 const values = ref<Record<string, string | boolean>>({})
 const file = ref<File | null>(null)
 const saving = ref(false)
@@ -56,7 +66,16 @@ const isArchive = computed(() => source.value?.input === 'archive')
 /** Only for an archive. What is behind a connection is known by its address. */
 const earlier = computed(() => (isArchive.value ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
 const asksAccess = computed(() => source.value?.fields.some(({ name }) => name === 'allPagesOpen') ?? false)
-const fields = computed(() => source.value?.fields.filter(({ name }) => name !== 'allPagesOpen') ?? [])
+/** A field that the chosen way of signing in does not use is not asked for. */
+const isUsed = (name: string): boolean => !(name === 'email' && values.value.auth === 'bearer')
+  && !(name === 'cloudId' && values.value.auth !== 'bearer') && !(name === 'username' && values.value.auth === 'token')
+const fields = computed(() => source.value?.fields.filter(({ name }) => name !== 'allPagesOpen' && isUsed(name)) ?? [])
+const form$ = ref<HTMLFormElement | null>(null)
+/** The button is at the end of a long form, and what is wrong may be out of sight. */
+async function showFailure(): Promise<void> {
+  await nextTick()
+  form$.value?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: 'center' })
+}
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
 /** Where what only some people could see in the source can go: Confluence says which pages that is, Notion says nothing. */
 const hasRestrictions = computed(() => !asksAccess.value && ['confluence-', 'notion-'].some((source) => form.adapter.startsWith(source)))
@@ -87,7 +106,8 @@ watch(source, (next, previous) => {
   failure.value = null
   const given = previous === undefined ? props.prefill : null
   if (!given) {
-    if (next && KNOWN_BY_ID.includes(next.id)) form.continues = earlier.value[0]?.id ?? ''
+    // An import whose job is gone has no name to tell what it was, so it is not chosen for anybody.
+    if (next && KNOWN_BY_ID.includes(next.id)) form.continues = earlier.value.find((item) => item.name)?.id ?? ''
     return
   }
   const { options = {}, continues = '', name = '', pathPrefix = '', conflicts, defaultStatus, restrictedSpace = '', mapRestrictions = false } = given
@@ -108,11 +128,11 @@ async function create(): Promise<void> {
   failure.value = null
   if (isArchive.value && !file.value) {
     failure.value = { message: t('migrationFileRequired'), field: 'file' }
-    return
+    return await showFailure()
   }
   if (asksAccess.value && (!access.value || (access.value === 'space' && !form.restrictedSpace))) {
     failure.value = { message: t('migrationAccessRequired'), field: 'access' }
-    return
+    return await showFailure()
   }
   saving.value = true
   try {
@@ -134,6 +154,7 @@ async function create(): Promise<void> {
     emit('created', job, isArchive.value ? file.value : null)
   } catch (e) {
     failure.value = { message: friendlyError(e), field: e instanceof ApiClientError ? e.field : undefined }
+    void showFailure()
   } finally {
     saving.value = false
   }
@@ -141,11 +162,12 @@ async function create(): Promise<void> {
 </script>
 
 <template>
-  <form class="card mb-4 grid gap-4 p-4" @submit.prevent="create">
+  <form ref="form$" class="card mb-4 grid gap-4 p-4" @submit.prevent="create">
     <h3 ref="heading" class="scroll-mt-20 font-semibold outline-none" tabindex="-1">{{ t('newMigration') }}</h3>
     <div class="grid max-w-2xl grid-cols-1 gap-4">
       <FormField :label="t('migrationSource')" for-id="migration-source" :hint="migrationSourceHint(form.adapter)">
-        <select id="migration-source" v-model="form.adapter" class="input">
+        <select id="migration-source" v-model="form.adapter" class="input" required>
+          <option value="" disabled>{{ t('migrationChooseSource') }}</option>
           <option v-for="item in sources" :key="item.id" :value="item.id">{{ migrationSourceLabel(item.id) }}</option>
         </select>
       </FormField>
@@ -194,6 +216,7 @@ async function create(): Promise<void> {
           {{ t('migrationAccessNoSpace') }}
           <a class="quiet-link" href="/_admin#spaces" target="_blank">{{ t('spaces') }}</a>
         </p>
+        <p v-if="access === 'space' && form.adapter === 'notion-export'" class="pl-6 text-[var(--c-text-muted)]">{{ t('migrationAccessSpaceNote') }}</p>
         <select v-if="access === 'space'" v-model="form.restrictedSpace" class="input" :aria-label="t('migrationRestrictedSpace')" required>
           <option value="" disabled>{{ t('migrationChooseSpace') }}</option>
           <option v-for="space in privateSpaces" :key="space.key" :value="space.key">{{ space.name }} ({{ space.key }})</option>
@@ -227,7 +250,7 @@ async function create(): Promise<void> {
           <option v-for="space in privateSpaces" :key="space.key" :value="space.key">{{ space.name }} ({{ space.key }})</option>
         </select>
       </FormField>
-      <details class="text-sm" :open="errorFor('pathPrefix') !== null || undefined">
+      <details v-if="source" class="text-sm" :open="errorFor('pathPrefix') !== null || undefined">
         <summary class="cursor-pointer font-medium">{{ t('migrationMoreSettings') }}</summary>
         <div class="mt-3 grid gap-4">
           <FormField :label="t('name')" for-id="migration-name">

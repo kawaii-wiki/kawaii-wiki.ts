@@ -134,7 +134,7 @@ describe('import jobs', () => {
 
     const base = `/api/admin/migrations/${uploaded.id}`
     expect(await send(fixture.app, 'GET', `${base}/roll-back`, fixture.admin))
-      .toEqual({ forecast: { pages: { removed: 2, restored: 0 }, kept: [], files: 1, databases: { removed: 0, kept: 0 } } })
+      .toEqual({ forecast: { pages: { removed: 2, restored: 0 }, unpublished: { count: 0, examples: [] }, kept: [], files: 1, databases: { removed: 0, kept: 0 } } })
     expect(await send(fixture.app, 'POST', `${base}/publish`, fixture.admin, { after: -1 })).toEqual({ published: 2, failed: 0, next: null })
     expect((await request(fixture.app, 'POST', `${base}/publish`, fixture.admin, { after: -2 })).status).toBeGreaterThanOrEqual(400)
 

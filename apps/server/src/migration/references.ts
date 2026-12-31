@@ -36,6 +36,14 @@ export const referencesIn = (text: string): MigrationReference[] =>
 
 const ANCHORED = /kwref:([A-Za-z0-9_-]+)~#([^\s)\]|"'<>]+)/g
 
+const MARKDOWN_LINK = /\[([^\]\n]*)\]\(\s*(kwref:[A-Za-z0-9_-]+~)[^)]*\)/g
+
+/** The words of the link that would have gone to `fallback`, or the address where it has none. */
+export const linkTextOf = (text: string, fallback: string): string => {
+  const link = [...text.matchAll(MARKDOWN_LINK)].find(([, , placeholder = '']) => referencesIn(placeholder)[0]?.fallback.startsWith(fallback))
+  return link?.[1]?.trim() || fallback
+}
+
 /** Links to a section: the reference, and the anchor that stands after it in the text. */
 export const anchoredReferencesIn = (text: string): Array<MigrationReference & { readonly anchor: string }> =>
   [...text.matchAll(ANCHORED)].flatMap(([, encoded = '', anchor = '']) => {

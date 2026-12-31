@@ -62,9 +62,13 @@ const titles = computed(() => {
   <div class="grid grid-cols-1 gap-2 text-sm">
     <AdminAsyncState :error="error" :loading="loading" @retry="load" />
     <template v-if="comparison">
-      <p v-if="!comparison.wiki">{{ t('migrationCompareNoPage') }}</p>
+      <template v-if="!comparison.wiki">
+        <p>{{ t('migrationCompareNoPage') }}</p>
+        <p class="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-[var(--c-border)] p-3 font-mono" role="region" tabindex="0" :aria-label="comparison.source.title">{{ comparison.source.content }}</p>
+      </template>
       <p v-if="titles" class="break-words">{{ t('migrationCompareTitles', titles) }}</p>
-      <p v-if="!lines">{{ t('migrationCompareSameText') }}</p>
+      <template v-if="!comparison.wiki" />
+      <p v-else-if="!lines">{{ t('migrationCompareSameText') }}</p>
       <template v-else>
         <p class="text-[var(--c-text-muted)]">{{ t('migrationCompareLegend') }}</p>
         <div class="max-h-[40vh] overflow-auto rounded-md border border-[var(--c-border)] py-1 font-mono" role="region" tabindex="0" :aria-label="t('changes')">

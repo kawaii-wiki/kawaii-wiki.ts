@@ -17,6 +17,8 @@ const props = defineProps<{
   version: string
   /** Before the job is applied, someone can still change where a page goes. */
   editable: boolean
+  /** Nothing is written yet, so what an update would change can be looked at. */
+  planned?: boolean
   withDatabases?: boolean
   /** The job was told to wait for a decision on every conflict. */
   review: boolean
@@ -97,6 +99,11 @@ const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /
 // A database stands on a page, so its path leads there.
 const isInWiki = ({ kind, state, path }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && Boolean(path) && (state === 'applied' || state === 'kept')
 const canDecide = (item: MigrationItemView): boolean => props.editable && item.state === 'staged'
+/** A page that is written without a conflict: its text can be read before that. A conflict is compared where it is decided. */
+const canCompare = (item: MigrationItemView): boolean =>
+  Boolean(props.planned) && item.kind === 'page' && (item.action === 'update' || item.action === 'create') && choiceOf(item) === null
+const comparingTitle = computed(() => (comparing.value
+  ? t(comparing.value.action === 'create' ? 'migrationReadItem' : 'migrationCompareItem', { name: comparing.value.title }) : ''))
 
 type Choice = '' | 'source' | 'target'
 /** What can be decided about a page that was changed on both sides. Null when there is nothing to decide. */
@@ -114,12 +121,19 @@ const resultOf = (item: MigrationItemView): string => {
   return props.review && item.result === 'conflicts' && choiceOf(item) === '' ? t('migrationResultWaits') : migrationResultLabel(item.result)
 }
 
+const comparing = ref<MigrationItemView | null>(null)
 const editing = ref<MigrationItemView | null>(null)
 const path = ref('')
 const included = ref(true)
 const choice = ref<Choice>('')
 const saving = ref(false)
 const decideError = ref<string | null>(null)
+/** Saving what is already so would close the dialog as if something had been decided. */
+const isChanged = computed(() => {
+  const item = editing.value
+  return Boolean(item) && (included.value !== item!.included || (item!.kind === 'page' && path.value !== item!.path)
+    || (choice.value !== '' && choice.value !== choiceOf(item!)))
+})
 const title = computed(() => {
   const item = editing.value
   return item ? t(choiceOf(item) === null ? 'migrationDecideItem' : 'migrationCompareItem', { name: item.title }) : ''
@@ -236,6 +250,10 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
           </details>
         </div>
         <div class="flex flex-wrap items-start gap-x-3 gap-y-1 sm:justify-end">
+          <button
+            v-if="canCompare(item)" class="quiet-link whitespace-nowrap" type="button"
+            :aria-label="t(item.action === 'create' ? 'migrationReadItem' : 'migrationCompareItem', { name: item.title })" @click="comparing = item"
+          >{{ t(item.action === 'create' ? 'migrationRead' : 'migrationCompare') }}</button>
           <a v-if="webAddress(item)" class="quiet-link whitespace-nowrap" :href="webAddress(item)" target="_blank" rel="noopener noreferrer" :aria-label="t('migrationOpenSourceOf', { name: item.title })">{{ t('migrationOpenSource') }}</a>
           <button
             v-if="canDecide(item)" class="btn-ghost whitespace-nowrap border border-[var(--c-border)]" type="button"
@@ -244,10 +262,21 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
         </div>
       </li>
     </ul>
-    <div v-if="offset > 0 || hasMore" class="flex flex-wrap justify-end gap-2">
+    <div v-if="offset > 0 || hasMore" class="flex flex-wrap items-center justify-end gap-2">
+      <p v-if="items.length" class="mr-auto text-sm text-[var(--c-text-muted)]">{{ t('migrationItemsRange', { from: offset + 1, to: offset + items.length }) }}</p>
       <button class="btn-ghost" type="button" :disabled="loading || offset === 0" @click="show(offset - LIMIT)">{{ t('previous') }}</button>
       <button class="btn-ghost" type="button" :disabled="loading || !hasMore" @click="show(offset + LIMIT)">{{ t('next') }}</button>
     </div>
+
+    <ModalDialog :open="comparing !== null" :title="comparingTitle" panel-class="card max-h-full w-full max-w-3xl overflow-y-auto p-4" @close="comparing = null">
+      <div v-if="comparing" class="grid grid-cols-1 gap-4">
+        <h2 class="break-words text-lg font-semibold">{{ comparingTitle }}</h2>
+        <MigrationCompare :job-id="jobId" :item-id="comparing.id" />
+        <div class="flex justify-end">
+          <button class="btn-ghost" type="button" @click="comparing = null">{{ t('close') }}</button>
+        </div>
+      </div>
+    </ModalDialog>
 
     <ModalDialog :open="editing !== null" :title="title" :panel-class="`card max-h-full w-full overflow-y-auto p-4 ${editing && choiceOf(editing) !== null ? 'max-w-3xl' : 'max-w-lg'}`" @close="editing = null">
       <form v-if="editing" class="grid grid-cols-1 gap-4" @submit.prevent="decide">
@@ -271,7 +300,7 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
             </p>
           </fieldset>
         </template>
-        <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path">
+        <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path" :hint="t('migrationItemAlone')">
           <input id="migration-item-path" v-model.trim="path" class="input" maxlength="500" required />
         </FormField>
         <label class="flex items-start gap-2 text-sm">
@@ -282,7 +311,7 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
         <p v-if="decideError" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ decideError }}</p>
         <div class="flex flex-wrap justify-end gap-2">
           <button class="btn-ghost" type="button" :disabled="saving" @click="editing = null">{{ t('cancel') }}</button>
-          <button class="btn-primary" type="submit" :disabled="saving">{{ t('save') }}</button>
+          <button class="btn-primary" type="submit" :disabled="saving || !isChanged">{{ t('save') }}</button>
         </div>
       </form>
     </ModalDialog>

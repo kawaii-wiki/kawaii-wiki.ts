@@ -76,7 +76,7 @@ since the preview.
 
 A third choice, **Keep it, and hold the release until each conflict is decided**
 (`review`), writes what "Keep" writes. The [checks](#checks-before-a-cut-over) then
-stop the release until every conflict has been decided.
+stop the release until every conflict has been decided; until then the drafts are not published either.
 
 **Deciding a conflict.** For a page that was changed here, or whose path is
 taken, **Compare and decide** in the list of pages shows how this wiki and the
@@ -157,7 +157,7 @@ imported before with the same settings, the job says so.
 | --- | --- |
 | Everything that was read is imported | Every page and file that the job read is in the wiki. What the account cannot see, or the source does not give, is not counted |
 | Imported, some content simplified | Every page and file came, but some details did not, such as an unknown value at the top of a file, or the wiki has no place for something in the source |
-| Imported in part | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
+| Imported, with some left out | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
 
 The report names each item with its result and the reason. An item that failed for
 a passing reason can be tried again with **Continue**. Pages that should link to
@@ -329,9 +329,9 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `POST /api/admin/migrations/{id}/apply` | Write to the wiki; `{"backupConfirmed": true}` |
 | `POST /api/admin/migrations/{id}/cancel` | Stop at the next item |
 | `POST /api/admin/migrations/{id}/resume` | Go on after a stop, or try failed items again |
-| `GET /api/admin/migrations/{id}/roll-back` | What a rollback would remove, put back and keep, and why |
+| `GET /api/admin/migrations/{id}/roll-back` | What a rollback would remove, put back (and which pages become drafts again) and keep, and why |
 | `POST /api/admin/migrations/{id}/roll-back` | Take back what the job brought |
-| `POST /api/admin/migrations/{id}/publish` | Publish the pages that the job brought as drafts. Start with `{"after": -1}` and send the returned `after` until `done` |
+| `POST /api/admin/migrations/{id}/publish` | Publish the pages that the job brought as drafts. Start with `{"after": -1}` and send the returned `after` until `done`. Refused while a conflict of a `review` job is undecided |
 | `GET /api/admin/migrations/{id}/items/{itemId}/compare` | One page as it is here and as the source has it |
 | `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues`, `conflicts` (those that can be decided) |
 | `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, `path` of a page, or `resolution` of a conflict (`source`, `target` or `null`); only before the job is applied |

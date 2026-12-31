@@ -45,6 +45,8 @@ export type RollBackKeepReason = 'changed-here' | 'in-use' | 'in-trash' | 'impor
 /** What taking a job back would do, as far as it can be told without doing it. */
 export interface RollBackForecast {
   readonly pages: { readonly removed: number; readonly restored: number }
+  /** Restored pages that are drafts again after that, so that fewer people can read them. */
+  readonly unpublished: { readonly count: number; readonly examples: ReadonlyArray<{ readonly title: string; readonly path: string }> }
   /** Pages that stay as they are now, and why, with some of them. */
   readonly kept: ReadonlyArray<{
     readonly reason: RollBackKeepReason
@@ -66,6 +68,7 @@ export const forecastRollBack = async (
   const source = job.source ?? ''
   const bases = await foreseeBaseRollBack(deps, job)
   const pages = { removed: 0, restored: 0 }
+  const unpublished = { count: 0, examples: [] as Array<{ title: string; path: string }> }
   let files = 0
   const kept = new Map<RollBackKeepReason, { count: number; examples: Array<{ title: string; path: string }> }>()
   const note = (reason: string, page: PageRecord): void => {
@@ -81,7 +84,13 @@ export const forecastRollBack = async (
     const [origin = null] = await origins.find([originIdOf(source, item.externalId)])
     if (item.action !== 'create') {
       const why = item.previous ? whyPageKept(job.id, page, origin) : keep('changed-here')
-      return why ? note(why.reason!, page) : void (pages.restored += 1)
+      if (why) return note(why.reason!, page)
+      pages.restored += 1
+      if (page.status !== 'draft' && parseJson<PreviousPage>(item.previous!).page.status === 'draft') {
+        unpublished.count += 1
+        if (unpublished.examples.length < EXAMPLES) unpublished.examples.push({ title: page.title, path: page.path })
+      }
+      return
     }
     let uses = await usesKeeping(deps, job.id, page)
     if (uses.includes('base')) {
@@ -108,6 +117,7 @@ export const forecastRollBack = async (
   }
   return {
     pages,
+    unpublished,
     kept: [...kept].map(([reason, entry]) => ({ reason, ...entry })),
     files,
     databases: { removed: bases.removed, kept: bases.kept },

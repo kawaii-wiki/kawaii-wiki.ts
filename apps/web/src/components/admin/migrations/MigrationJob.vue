@@ -10,7 +10,9 @@ import { formatBytes } from '@/lib/assets'
 import { downloadBlob } from '@/lib/download'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
-import { countOf, severityLabel, teamReport, verdictText, type MigrationJsonReport } from '@/lib/migrationOutcome'
+import {
+  blockerCount, changedRowCount, countOf, readableChecks, severityLabel, teamReport, teamTable, verdictText, type MigrationJsonReport,
+} from '@/lib/migrationOutcome'
 import { migrationRemark, migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
 import { useDialogs } from '@/composables/useDialogs'
 import { usePages } from '@/stores/pages'
@@ -31,7 +33,11 @@ const props = defineProps<{
   /** The archive chosen with the new job. */
   file?: File | null
 }>()
-const emit = defineEmits<{ close: []; renew: [job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file'] }>()
+const emit = defineEmits<{
+  close: []
+  open: [id: string]
+  renew: [job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file' | 'untested']
+}>()
 const { formatLocalDateTime, t } = useI18n()
 const dialogs = useDialogs()
 const pagesStore = usePages()
@@ -94,7 +100,7 @@ async function runChecks(compareFiles = job.value?.phase === 'apply' && isSmall.
   checksError.value = null
   try {
     const found = await Api.adminMigrationChecks(props.id, compareFiles)
-    if (current === checksRun) checks.value = found
+    if (current === checksRun) checks.value = readableChecks(found, job.value!)
   } catch (e) {
     if (current === checksRun) checksError.value = friendlyError(e)
   } finally {
@@ -109,9 +115,14 @@ watch(() => (hasChecks.value ? `${itemsVersion.value},${decisions.value}` : ''),
   checking.value = false
 })
 
-/** Applying would change something here. Before the checks are read, only what is counted says so. */
-const hasWork = computed(() => sumOf('created') + sumOf('updated') > 0 || countOf(checks.value, 'restriction-pending') > 0)
-const isEmptyPlan = computed(() => isPlan.value && job.value?.status === 'waiting' && Boolean(job.value.summary) && !hasWork.value)
+/** Applying would change something here. Rows can get other values where no page changes. */
+const hasWork = computed(() => sumOf('created') + sumOf('updated') > 0
+  || countOf(checks.value, 'restriction-pending') > 0 || changedRowCount(checks.value) > 0)
+/** Until the checks are read, nothing says that no value of a row changes. */
+const isEmptyPlan = computed(() => isPlan.value && job.value?.status === 'waiting' && Boolean(job.value.summary) && Boolean(checks.value) && !hasWork.value)
+const isStillLooking = computed(() => isPlan.value && checking.value && !checks.value && sumOf('created') + sumOf('updated') === 0)
+/** While the source is being read, what has not been decided yet would count as left out. */
+const isReading = computed(() => isPlan.value && isActive.value)
 /** Nothing comes because nobody has said who may read what the source does not tell. */
 const isHeld = computed(() => isEmptyPlan.value && sumOf('leftOut') > 0 && !job.value?.target.restrictedSpace
   && job.value?.options.allPagesOpen !== true && (adapter.value?.fields.some(({ name }) => name === 'allPagesOpen') ?? false))
@@ -123,6 +134,39 @@ const emptyText = computed(() => {
 
 /** The archive cannot be read, or holds nothing to import: only another one helps, and a job takes one. */
 const needsOtherFile = computed(() => job.value?.phase === 'preflight' && adapter.value?.input === 'archive' && !isActive.value && !can('prepare'))
+/** Reading the same file again cannot end differently for these. */
+const UNREADABLE: ReadonlySet<string> = new Set([
+  'not-an-archive', 'archive-damaged', 'archive-encrypted', 'archive-nested', 'compression', 'csv-backup', 'not-confluence-export',
+  'expansion-ratio', 'expanded-size', 'too-many-files', 'unsafe-path', 'overlapping-files', 'version-unsupported',
+])
+const canResume = computed(() => can('resume') && !(needsOtherFile.value && UNREADABLE.has(job.value?.reason ?? '')))
+/** A version that the adapter was not made for can still be read, where somebody says so. */
+const canReadUntested = computed(() => job.value?.reason === 'version-unsupported'
+  && (adapter.value?.fields.some(({ name }) => name === 'allowUntested') ?? false))
+/** The same source was imported before, and this job was not told that it is a newer version of it. */
+const isRepeat = computed(() => isPlan.value && !job.value?.continues && Boolean(job.value?.sameAs.length))
+
+const stateLabel = computed(() => {
+  const current = job.value
+  if (!current) return ''
+  if (needsOtherFile.value) return t('migrationUnusable')
+  // “In part” reads as pages missing, where all of them came.
+  const failedFiles = current.summary?.assets.failed ?? 0
+  const isFilesOnly = failedFiles > 0 && totals.value.every((total) => !total.leftOut && !total.conflicts)
+    && !current.summary!.pages.failed && !current.summary!.bases?.failed
+  return current.phase === 'apply' && current.status === 'done' && current.outcome === 'partial' && isFilesOnly
+    ? t('migrationAppliedFilesMissing', { count: failedFiles }) : migrationStateLabel(current)
+})
+/** How far a job got that somebody stopped. */
+const stoppedAt = computed(() => {
+  const { phase, status, summary, remaining = 0 } = job.value ?? {}
+  if (status !== 'cancelled' || (phase !== 'apply' && phase !== 'rollback') || !summary || !remaining) return null
+  const total = summary.pages.total + summary.assets.total + (summary.bases?.total ?? 0)
+  return { done: total - remaining, total }
+})
+/** A source arrives in full parts and one that is not. After a full one, the rest is still to come. */
+const isPartlySent = computed(() => job.value?.phase === 'source' && job.value.sourceSize > 0 && job.value.sourceSize % job.value.partSize === 0)
+const sending = ref(false)
 
 /** The steps that decide nothing and write nothing, which are not asked for. Each only once. */
 const advanced = new Set<'check' | 'prepare'>()
@@ -199,13 +243,20 @@ async function cancel(): Promise<void> {
     message: t(isWriting ? 'migrationCancelWritingConfirm' : 'migrationCancelConfirm'),
     confirmLabel: t('migrationCancel'), cancelLabel: t('migrationKeepRunning'), danger: true,
   })
+  if (!confirmed) return
   // It may have ended while the question was open.
-  if (confirmed && can('cancel')) await step('cancel')
+  if (can('cancel')) await step('cancel')
+  else notice.value = t('migrationCancelTooLate')
 }
 
 /** What a rollback would do, counted by the server as it would do it. */
-const rollBackText = ({ pages, files, databases, kept }: RollBackForecast): string => [
+const rollBackText = ({ pages, files, databases, kept, unpublished }: RollBackForecast): string => [
+  // What the newer job left alone is still this one's, and goes.
+  ...(job.value?.newer ? [t('migrationRollBackNewer', { name: job.value.newer.name }), ''] : []),
   t('migrationRollBackPages', pages),
+  ...(unpublished.count ? [t('migrationRollBackUnpublished', {
+    count: unpublished.count, names: unpublished.examples.map(({ title }) => title).join(t('listSeparator')),
+  })] : []),
   ...(files ? [t('migrationRollBackFiles', { count: files })] : []),
   ...(databases.removed ? [t('migrationRollBackDatabases', { count: databases.removed })] : []),
   ...(kept.length || databases.kept ? [
@@ -234,7 +285,9 @@ async function rollBack(): Promise<void> {
 }
 
 async function remove(): Promise<void> {
-  if (!await ask({ message: t('migrationDeleteConfirm'), danger: true, confirmLabel: t('migrationDelete') })) return
+  const hasWritten = job.value?.phase === 'apply' || job.value?.phase === 'rollback'
+  const message = t(hasWritten ? 'migrationDeleteConfirm' : 'migrationDeleteUnwritten')
+  if (!await ask({ message, danger: true, confirmLabel: t('migrationDelete') })) return
   busy.value = true
   try {
     await Api.adminDeleteMigration(props.id)
@@ -247,14 +300,16 @@ async function remove(): Promise<void> {
 }
 
 const publishing = ref<{ done: number; total: number } | null>(null)
-const published = ref('')
+let isPublishingStopped = false
+/** What just happened and shows nowhere else. */
+const notice = ref('')
 
 async function publish(): Promise<void> {
   const found = checks.value
   if (!found?.publishable || publishing.value) return
   const count = found.publishable
   const drafts = countOf(found, 'drafts')
-  const blockers = found.findings.filter(({ severity }) => severity === 'blocker').length
+  const blockers = blockerCount(found)
   const space = job.value?.target.restrictedSpace
   const message = [
     t('migrationPublishConfirm', { count }),
@@ -264,13 +319,14 @@ async function publish(): Promise<void> {
   ].join('\n')
   if (!await ask({ message, confirmLabel: t('migrationPublish', { count }) })) return
   publishing.value = { done: 0, total: count }
-  published.value = ''
+  isPublishingStopped = false
+  notice.value = ''
   error.value = null
   let done = 0
   let failed = 0
   try {
     // The server publishes a few at a time and says where to go on.
-    for (let after: number | null = -1; after !== null;) {
+    for (let after: number | null = -1; after !== null && !isPublishingStopped;) {
       const result: { published: number; failed: number; next: number | null } = await Api.adminPublishMigration(props.id, after)
       done += result.published
       failed += result.failed
@@ -281,14 +337,45 @@ async function publish(): Promise<void> {
     error.value = friendlyError(e)
   } finally {
     publishing.value = null
-    published.value = failed ? t('migrationPublishedPartly', { count: done, failed }) : t('migrationPublishedPages', { count: done })
+    notice.value = failed ? t('migrationPublishedPartly', { count: done, failed }) : t('migrationPublishedPages', { count: done })
     await pagesStore.refresh()
     await runChecks()
   }
 }
 
-// What was published is no longer so once the job moves on, such as to a rollback.
-watch(() => job.value?.phase, () => { published.value = '' })
+const stopPublishing = (): void => {
+  isPublishingStopped = true
+}
+
+// Both are run by this page, and end with it: a reload is asked about first.
+const warn = (event: BeforeUnloadEvent): void => event.preventDefault()
+watch(() => publishing.value !== null || sending.value, (isRunning) => {
+  if (isRunning) window.addEventListener('beforeunload', warn)
+  else window.removeEventListener('beforeunload', warn)
+})
+
+async function leave(): Promise<void> {
+  const question = sending.value ? 'migrationLeaveSending' : publishing.value ? 'migrationLeavePublishing' : null
+  if (question && !await ask({ message: t(question), confirmLabel: t('allMigrations'), cancelLabel: t('migrationKeepRunning') })) return
+  stopPublishing()
+  emit('close')
+}
+
+/** Takes the earlier job of the same source for what this one is a newer version of. */
+async function renewRepeat(): Promise<void> {
+  busy.value = true
+  error.value = null
+  try {
+    emit('renew', await Api.adminMigration(job.value!.sameAs[0]!.id), 'newer')
+  } catch (e) {
+    error.value = friendlyError(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+// What was said is no longer so once the job moves on, such as to a rollback.
+watch(() => job.value?.phase, () => { notice.value = '' })
 
 const items = ref<InstanceType<typeof MigrationItems> | null>(null)
 const comparing = ref<{ itemId: string; title: string } | null>(null)
@@ -301,7 +388,24 @@ const applyCounts = computed(() => {
     ['migrationNewFiles', assets?.created ?? 0], ['migrationNewDatabases', bases?.created ?? 0],
     ['migrationUpdatedDatabases', bases?.updated ?? 0], ['migrationConflict', sumOf('conflicts')], ['migrationLeftOut', sumOf('leftOut')],
   ]
-  return counts.filter(([, count]) => count > 0)
+  return [...counts, ['migrationRowsChanging', changedRowCount(checks.value)] as const].filter(([, count]) => count > 0)
+})
+/** Where it goes and who reads it there, which cannot be seen from the counts. */
+const applyNotes = computed(() => {
+  const current = job.value
+  if (!current) return []
+  const { pathPrefix, restrictedSpace } = current.target
+  const isAllApart = Boolean(restrictedSpace) && current.options.allPagesOpen === false
+  const drafts = countOf(checks.value, 'drafts')
+  const blockers = checks.value ? blockerCount(checks.value) : 0
+  return [
+    isAllApart ? t('migrationApplyAllIntoSpace', { name: restrictedSpace! })
+      : t('migrationApplyInto', { path: pathPrefix ? `/${pathPrefix}` : t('migrationTopLevel') }),
+    ...(restrictedSpace && !isAllApart ? [t('migrationApplyRestrictedIntoSpace', { name: restrictedSpace })] : []),
+    ...(current.options.allPagesOpen === true ? [t('migrationApplyReadOpen')] : []),
+    ...(drafts ? [t('migrationApplyDrafts', { count: drafts })] : []),
+    ...(blockers ? [t('migrationApplyBlockers', { count: blockers })] : []),
+  ]
 })
 const applying = ref(false)
 const hasBackup = ref(false)
@@ -316,23 +420,24 @@ async function apply(): Promise<void> {
   await act(() => Api.adminApplyMigration(props.id, hasBackup.value))
 }
 
-async function download(format: 'csv' | 'json' | 'log', section?: 'checks'): Promise<void> {
+async function download(format: 'json' | 'log'): Promise<void> {
   error.value = null
   try {
-    downloadBlob(await Api.adminMigrationReport(props.id, format, activeLocale(), section), `import-${props.id}${section ? '-checks' : ''}.${format}`)
+    downloadBlob(await Api.adminMigrationReport(props.id, format, activeLocale()), `import-${props.id}.${format}`)
   } catch (e) {
     error.value = friendlyError(e)
   }
 }
 
-async function downloadTeamReport(): Promise<void> {
+/** A report for people, made here so that it is in their language. */
+async function downloadTeamReport(format: 'html' | 'csv'): Promise<void> {
   error.value = null
   try {
     // The report says what is there now, and the files are compared as on the screen.
     if (hasChecks.value) await runChecks()
     const report = JSON.parse(await (await Api.adminMigrationReport(props.id, 'json', activeLocale())).text()) as MigrationJsonReport
-    const html = teamReport({ ...report, checks: checks.value ?? report.checks }, window.location.origin)
-    downloadBlob(new Blob([html], { type: 'text/html' }), `import-${props.id}.html`)
+    const made = (format === 'html' ? teamReport : teamTable)({ ...report, checks: checks.value ?? report.checks }, window.location.origin)
+    downloadBlob(new Blob([made], { type: `text/${format}` }), `import-${props.id}.${format}`)
   } catch (e) {
     error.value = friendlyError(e)
   }
@@ -355,13 +460,14 @@ onDeactivated(() => {
 onBeforeUnmount(() => {
   isShown = false
   clearTimeout(timer)
+  window.removeEventListener('beforeunload', warn)
 })
 </script>
 
 <template>
   <section>
     <div class="mb-3">
-      <button class="quiet-link mb-3 text-left text-sm" type="button" @click="emit('close')">{{ t('allMigrations') }}</button>
+      <button class="quiet-link mb-3 text-left text-sm" type="button" @click="leave">{{ t('allMigrations') }}</button>
       <h2 v-if="job" ref="heading" class="break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
       <p v-if="job" class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatLocalDateTime(job.createdAt) }}</p>
       <p v-if="job?.target.mapRestrictions" class="max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t('migrationMapRestrictionsNote') }}</p>
@@ -370,6 +476,10 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="job?.continues" class="break-words text-sm text-[var(--c-text-muted)]">
         {{ t('migrationContinuesNote', { name: job.continues.name ?? t('migrationImportedUnnamed'), date: formatLocalDateTime(job.continues.importedAt) }) }}
+      </p>
+      <p v-if="job?.newer" class="max-w-3xl break-words text-sm font-semibold">
+        {{ t('migrationNewerJob', { name: job.newer.name }) }}
+        <button class="quiet-link ml-1" type="button" @click="emit('open', job.newer.id)">{{ t('migrationOpenNewer') }}</button>
       </p>
       <p v-if="job?.sameAs.length && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl break-words text-sm">
         {{ t(job.continues ? 'migrationSameAs' : 'migrationSameAsOther', {
@@ -382,7 +492,8 @@ onBeforeUnmount(() => {
     <div v-else-if="job" class="grid grid-cols-1 gap-8">
       <div class="grid grid-cols-1 gap-3">
         <div role="status">
-          <p class="font-medium">{{ job.cancelling ? t('migrationCancelling') : migrationStateLabel(job) }}</p>
+          <p class="font-medium">{{ job.cancelling ? t('migrationCancelling') : stateLabel }}</p>
+          <p v-if="stoppedAt" class="text-sm">{{ t('migrationProgress', stoppedAt) }}</p>
           <p v-if="job.reason" class="max-w-3xl text-sm">{{ migrationRemark({ code: job.reason, message: job.message }) }}</p>
           <p v-if="job.retryAt" class="text-sm">{{ t('migrationRetryAt', { time: formatLocalDateTime(job.retryAt) }) }}</p>
           <p v-if="job.cleanedAt" class="text-sm">{{ t('migrationCleaned', { date: formatLocalDateTime(job.cleanedAt) }) }}</p>
@@ -390,29 +501,35 @@ onBeforeUnmount(() => {
           <p v-if="emptyText" class="max-w-3xl font-semibold">{{ emptyText }}</p>
           <p v-else-if="checks" class="max-w-3xl font-semibold">{{ verdictText(checks) }}</p>
           <p v-if="publishing" class="text-sm">{{ t('migrationPublishing', publishing) }}</p>
-          <p v-else-if="published" class="text-sm">{{ published }}</p>
+          <p v-else-if="notice" class="text-sm">{{ notice }}</p>
         </div>
         <div v-if="progress" class="grid max-w-lg gap-1.5">
           <progress class="w-full accent-[var(--c-accent)]" :value="progress.done" :max="progress.total" :aria-label="migrationStateLabel(job)"></progress>
           <p class="text-sm">{{ t('migrationProgress', progress) }}</p>
         </div>
-        <MigrationUpload v-if="can('upload')" :job="job" :given="file" @changed="job = $event" @uploaded="step('check')" />
+        <MigrationUpload v-if="can('upload')" :job="job" :given="file" @changed="job = $event" @sending="sending = $event" @uploaded="step('check')" />
         <div class="flex flex-wrap gap-2">
-          <button v-if="can('apply') && !isEmptyPlan" class="btn-primary" type="button" :disabled="busy" @click="openApply">{{ t('migrationApply') }}</button>
+          <button v-if="isRepeat" class="btn-primary" type="button" :disabled="busy" @click="renewRepeat">{{ t('migrationRenewRepeat') }}</button>
+          <button
+            v-if="can('apply') && !isEmptyPlan && !isStillLooking" :class="isRepeat ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'"
+            type="button" :disabled="busy" @click="openApply"
+          >{{ t('migrationApply') }}</button>
           <button v-if="isHeld" class="btn-primary" type="button" :disabled="busy" @click="emit('renew', job, 'again')">{{ t('migrationCreateAgain') }}</button>
           <button v-if="needsOtherFile" class="btn-primary" type="button" :disabled="busy" @click="emit('renew', job, 'other-file')">{{ t('migrationOtherFile') }}</button>
-          <button v-if="can('resume')" :class="needsOtherFile ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'" type="button" :disabled="busy" @click="step('resume')">{{ t('migrationResume') }}</button>
+          <button v-if="canReadUntested" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="busy" @click="emit('renew', job, 'untested')">{{ t('migrationReadUntested') }}</button>
+          <button v-if="canResume" :class="needsOtherFile ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'" type="button" :disabled="busy" @click="step('resume')">{{ t('migrationResume') }}</button>
           <button v-if="can('prepare')" :class="isPlan ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'" type="button" :disabled="busy" @click="step('prepare')">{{ isPlan ? t('migrationPrepareAgain') : t('migrationPrepare') }}</button>
-          <button v-if="can('check') && job.phase !== 'stage'" :class="can('prepare') ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'" type="button" :disabled="busy" @click="step('check')">{{ t('migrationCheck') }}</button>
+          <button v-if="can('check') && job.phase !== 'stage' && !sending && !isPartlySent" :class="can('prepare') ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'" type="button" :disabled="busy" @click="step('check')">{{ t('migrationCheck') }}</button>
           <button v-if="can('cancel')" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="busy" @click="cancel">{{ t('migrationCancel') }}</button>
         </div>
       </div>
 
-      <MigrationContents v-if="job.summary || job.inventory" :job="job" :checks="checks" :connected="isConnected">
-        <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="`${itemsVersion},${decisions}`" />
+      <MigrationContents v-if="(job.summary || job.inventory) && !isReading" :job="job" :checks="checks" :connected="isConnected">
+        <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="`${itemsVersion},${decisions}`" :checks="checks" />
         <!-- Before the contents are read, what the check of the source found. Afterwards it is among the checks. -->
         <ul v-if="!job.summary && job.inventory?.findings.length" class="grid max-w-3xl gap-1.5 text-sm">
-          <li v-for="(finding, index) in job.inventory.findings" :key="index">
+          <!-- A file that cannot be imported is turned down once, not once for every thing wrong with it. -->
+          <li v-for="(finding, index) in job.inventory.findings.filter(({ severity }) => !needsOtherFile || severity === 'blocker')" :key="index">
             <strong class="font-semibold">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}{{ migrationRemark(finding) }}<template v-if="finding.count"> ({{ finding.count }})</template>
           </li>
         </ul>
@@ -422,8 +539,9 @@ onBeforeUnmount(() => {
       <MigrationChecks
         v-if="hasChecks"
         :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
-        :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall"
-        @publish="publish" @resume="step('resume')" @decide="items?.showConflicts()" @renew="emit('renew', job!, 'newer')"
+        :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall" :restricted-space="job.target.restrictedSpace"
+        :publishing="publishing" :stopped="job.status === 'cancelled'" :holds-conflicts="job.target.conflicts === 'review'"
+        @publish="publish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="emit('renew', job!, 'newer')"
         @compare="(itemId, title) => comparing = { itemId, title }" @run="runChecks"
       />
 
@@ -431,9 +549,8 @@ onBeforeUnmount(() => {
         <h3 id="migration-after-heading" class="font-semibold">{{ t('migrationAfter') }}</h3>
         <div class="flex flex-wrap gap-2">
           <template v-if="job.summary">
-            <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="downloadTeamReport">{{ t('migrationReportHtml') }}</button>
-            <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="download('csv')">{{ t('migrationReportCsv') }}</button>
-            <button v-if="hasChecks" class="btn-ghost border border-[var(--c-border)]" type="button" @click="download('csv', 'checks')">{{ t('migrationChecksCsv') }}</button>
+            <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="downloadTeamReport('html')">{{ t('migrationReportHtml') }}</button>
+            <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="downloadTeamReport('csv')">{{ t('migrationReportCsv') }}</button>
           </template>
           <button v-if="job.importedId && !isActive" class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', job, 'newer')">{{ t('migrationRenew') }}</button>
           <button v-if="can('roll-back')" class="btn-danger" type="button" :disabled="busy" @click="rollBack">{{ t('migrationRollBack') }}</button>
@@ -463,7 +580,7 @@ onBeforeUnmount(() => {
       </section>
 
       <MigrationItems
-        v-if="job.summary && !job.cleanedAt" ref="items" :job-id="job.id" :version="itemsVersion" :editable="can('apply')"
+        v-if="job.summary && !job.cleanedAt && !isReading" ref="items" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" :planned="isPlan"
         :with-databases="Boolean(job.summary.bases?.total)" :review="job.target.conflicts === 'review'"
         :conflicts="job.summary.pages.conflicts" @decided="decided"
       />
@@ -482,6 +599,9 @@ onBeforeUnmount(() => {
     <ModalDialog :open="applying" :title="t('migrationApply')" panel-class="card max-h-full w-full max-w-lg overflow-y-auto p-4" @close="applying = false">
       <form v-if="job?.summary" class="grid gap-4" @submit.prevent="apply">
         <h2 class="text-lg font-semibold">{{ t('migrationApply') }}</h2>
+        <ul class="grid gap-1 text-sm">
+          <li v-for="note in applyNotes" :key="note" class="break-words">{{ note }}</li>
+        </ul>
         <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
           <template v-for="[label, count] in applyCounts" :key="label"><dt>{{ t(label) }}</dt><dd>{{ count }}</dd></template>
         </dl>

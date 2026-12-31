@@ -3,7 +3,7 @@
  * of the checks, and the report to hand to the team. The screen and the report
  * read the same functions, so that they cannot say different things.
  */
-import type { MigrationCheck, MigrationChecks, MigrationItemView, MigrationJobDetails } from '@/lib/api'
+import type { CheckSeverity, MigrationCheck, MigrationChecks, MigrationItemView, MigrationJobDetails } from '@/lib/api'
 import { formatBytes } from '@/lib/assets'
 import { activeLocale, formatLocalDateTime, t, type MessageKey } from '@/lib/i18n'
 import { migrationFindingText, migrationRemark, migrationResultLabel, migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
@@ -35,6 +35,13 @@ const breakdown = (totals: Summary['pages']): string => results.filter((result) 
   .concat(totals.lossy > 0 ? [t('migrationCountOf', { what: t('migrationLossy'), count: totals.lossy })] : [])
   .join(t('listSeparator'))
 
+/** Rows of databases whose values are written again. Their pages can be unchanged. */
+export const changedRowCount = (checks: MigrationChecks | null): number =>
+  Object.values(checks?.changedRows ?? {}).reduce((sum, count) => sum + count, 0)
+
+export const changedRowsText = (checks: MigrationChecks, count: number): string =>
+  t('migrationCountOf', { what: t(checks.stage === 'plan' ? 'migrationRowsChanging' : 'migrationRowsChanged'), count })
+
 /**
  * One row for each kind of thing that the source has. Pages, files and databases
  * always; the rest only where there is something of it.
@@ -52,12 +59,13 @@ export const contentRows = (
     const row = expected.get(of)
     const source = row ? row.expected : known ?? null
     if (of !== 'pages' && !source && !totals?.total) return []
+    const rowsChanged = of === 'pages' && checks ? changedRowCount(checks) : 0
     return [{
       of,
       label: t(labels[of]),
       source: source === null ? t('migrationCountUnknown') : String(source),
       here: row && row.present !== null ? String(row.present) : '—',
-      detail: totals ? breakdown(totals) : '',
+      detail: [totals ? breakdown(totals) : '', rowsChanged ? changedRowsText(checks!, rowsChanged) : ''].filter(Boolean).join(t('listSeparator')),
       isShort: row?.status === 'short',
     }]
   })
@@ -66,6 +74,8 @@ export const contentRows = (
     const isShort = row.status === 'short'
     // Sizes are only worth a line when they differ.
     if (row.of === 'bytes' ? !isShort : !row.expected && !row.present) continue
+    // Where the source does not say who may read a page, every page is held as restricted: that is no count of its own.
+    if (row.of === 'restrictions' && row.status === 'unknown') continue
     const amount = (value: number | null): string => (value === null ? '—' : row.of === 'bytes' ? formatBytes(value) : String(value))
     // People and groups are not missing: nobody has said yet who they are here.
     const isPrincipal = row.of === 'people' || row.of === 'groups'
@@ -77,10 +87,35 @@ export const contentRows = (
   return rows
 }
 
-export const verdictText = ({ verdict, findings }: MigrationChecks): string => {
-  if (verdict === 'clear') return t('migrationChecksClear')
-  const severity = verdict === 'blocked' ? 'blocker' : 'warning'
-  return t(verdict === 'blocked' ? 'migrationChecksBlocked' : 'migrationChecksWarnings', { count: findings.filter((finding) => finding.severity === severity).length })
+/** How many things stop the release, so that the number goes down as each is put right. */
+export const blockerCount = ({ findings }: MigrationChecks): number =>
+  findings.reduce((sum, { severity, count }) => sum + (severity === 'blocker' ? count : 0), 0)
+
+export const verdictText = (checks: MigrationChecks): string => {
+  if (checks.verdict === 'clear') return t('migrationChecksClear')
+  if (checks.verdict === 'warnings') return t('migrationChecksWarnings', { count: checks.findings.filter(({ severity }) => severity === 'warning').length })
+  const count = blockerCount(checks)
+  // Before anything is written there is nothing to put right yet.
+  if (checks.stage === 'plan') return t('migrationChecksWillBlock', { count })
+  // Nothing done here brings a file that the export does not hold, so the question is whether to do without.
+  const isFilesOnly = checks.findings.every(({ severity, code }) => severity !== 'blocker' || code === 'file-missing')
+  return t(isFilesOnly ? 'migrationChecksOnlyFiles' : 'migrationChecksBlocked', { count })
+}
+
+/**
+ * Without what only repeats: a file that is missing is listed with the pages that link to it, and
+ * that the source does not say who may read a page was answered by choosing who reads them.
+ */
+export const readableChecks = (checks: MigrationChecks, { target, options }: Pick<MigrationJobDetails, 'target' | 'options'>): MigrationChecks => {
+  const isFilesListed = checks.findings.some(({ code }) => code === 'file-missing')
+  const isAnswered = Boolean(target.restrictedSpace) || options.allPagesOpen === true
+  const findings = checks.findings.filter(({ code }) =>
+    !(isFilesListed && (code === 'source-files-missing' || code === 'source-notion-files-missing'))
+    && !(isAnswered && code === 'source-notion-restrictions-unavailable'))
+  if (findings.length === checks.findings.length) return checks
+  const worst = findings.some(({ severity }) => severity === 'blocker') ? 'blocked'
+    : findings.some(({ severity }) => severity === 'warning') ? 'warnings' : 'clear'
+  return { ...checks, findings, verdict: worst }
 }
 
 export const countOf = (checks: MigrationChecks | null, code: string): number =>
@@ -89,11 +124,48 @@ export const countOf = (checks: MigrationChecks | null, code: string): number =>
 export const severityLabel = ({ severity }: Pick<MigrationCheck, 'severity'>): string =>
   t(severity === 'blocker' ? 'migrationChecksStops' : severity === 'warning' ? 'migrationWarning' : 'migrationNote')
 
+/** What a finding says about one of its examples beyond the name. */
+export const exampleRemarks = ({ issues = [], links = [] }: MigrationCheck['examples'][number]): string[] => [
+  ...(links.length ? [t('migrationBrokenLinks', { names: links.map((text) => t('migrationQuoted', { text })).join(t('listSeparator')) })] : []),
+  ...issues.map(migrationRemark),
+]
+
 /** The JSON report of a job, as far as the report for the team reads it. */
 export interface MigrationJsonReport {
   readonly job: Omit<MigrationJobDetails, 'actions' | 'partSize'>
-  readonly items: ReadonlyArray<MigrationItemView>
+  readonly items: ReadonlyArray<MigrationItemView & { readonly severity?: CheckSeverity | null; readonly checks?: readonly string[] }>
   readonly checks: MigrationChecks
+}
+
+const remarksOfItem = (item: MigrationItemView): string[] => [
+  ...((item.reason || item.message) && item.reason !== 'unchanged' ? [migrationRemark({ code: item.reason, message: item.message })] : []),
+  ...item.issues.map(migrationRemark),
+]
+
+/** Spreadsheets run a cell that starts like a formula, and the text comes from outside. */
+const cell = (value: string): string => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replaceAll('"', '""')}"`
+
+/** One line for each item, to sort and filter in a spreadsheet, in the language of the screen. */
+export const teamTable = ({ items, checks }: MigrationJsonReport, origin: string): string => {
+  const findings = new Map(checks.findings.map((finding) => [finding.code, finding]))
+  const head = ['migrationColumnKind', 'name', 'migrationColumnResult', 'migrationColumnWiki', 'migrationColumnSource', 'migrationColumnSeverity',
+    'migrationChecks', 'migrationColumnRemarks'] as const
+  const kinds = { page: 'pages', asset: 'migrationFiles', base: 'migrationDatabases', other: 'migrationUnsupported' } as const
+  const rows = items.map((item) => [
+    t(kinds[item.kind]),
+    item.title,
+    migrationResultLabel(item.result),
+    item.kind !== 'asset' && item.path && (item.state === 'applied' || item.state === 'kept') ? `${origin}/${item.path}` : item.path ?? '',
+    item.url ?? '',
+    item.severity ? severityLabel({ severity: item.severity }) : '',
+    (item.checks ?? []).flatMap((code) => {
+      const finding = findings.get(code)
+      return finding ? [migrationFindingText(finding)] : []
+    }).join('\n'),
+    remarksOfItem(item).join('\n'),
+  ])
+  // The mark at the start tells spreadsheets that the text is UTF-8.
+  return `\uFEFF${[head.map((key) => t(key)), ...rows].map((values) => `${values.map(cell).join(',')}\r\n`).join('')}`
 }
 
 const escape = (value: string): string =>
@@ -117,7 +189,7 @@ export const teamReport = ({ job, items, checks }: MigrationJsonReport, origin: 
     `<a href="${escape(`${origin}/${path.split('/').map(encodeURIComponent).join('/')}`)}">${escape(text)}</a>`
   const inWiki = ({ kind, state, path }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && Boolean(path) && (state === 'applied' || state === 'kept')
   const line = (item: MigrationItemView): string => {
-    const remarks = [...(item.reason || item.message ? [migrationRemark({ code: item.reason, message: item.message })] : []), ...item.issues.map(migrationRemark)]
+    const remarks = remarksOfItem(item)
     const name = inWiki(item) ? pageLink(item.path!, item.title) : escape(item.title)
     return `<li>${name} — ${escape(migrationResultLabel(item.result))}`
       + `${remarks.length ? `<ul>${remarks.map((remark) => `<li>${escape(remark)}</li>`).join('')}</ul>` : ''}</li>`
@@ -126,7 +198,11 @@ export const teamReport = ({ job, items, checks }: MigrationJsonReport, origin: 
     `<tr><th scope="row">${escape(row.label)}</th><td class="n">${escape(row.source)}</td><td class="n">${escape(row.here)}</td>`
     + `<td>${escape(row.detail)}</td></tr>`).join('')
   const findings = checks.findings.filter(({ severity }) => severity !== 'info').map((finding) => {
-    const named = finding.examples.map(({ title, path, isInWiki }) => `<li>${path && isInWiki ? pageLink(path, path) : escape(path ?? title)}</li>`).join('')
+    const named = finding.examples.map((example) => {
+      const { title, path, isInWiki } = example
+      const about = exampleRemarks(example).map((text) => `<br>${escape(text)}`).join('')
+      return `<li>${path && isInWiki ? pageLink(path, path) : escape(path ?? title)}${about}</li>`
+    }).join('')
     const rest = finding.count > finding.examples.length && finding.examples.length
       ? `<li>${escape(t('migrationReportMore', { count: finding.count - finding.examples.length }))}</li>` : ''
     return `<li><strong>${escape(severityLabel(finding))}</strong>${escape(t('labelSeparator'))}${escape(migrationFindingText(finding))}`

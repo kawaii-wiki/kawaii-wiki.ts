@@ -1,6 +1,7 @@
 import type { LocaleServerErrors } from './en'
 
 export const ja: LocaleServerErrors = {
+  'Conflicts wait to be decided. Nothing is published until they are.': '競合の判断が残っているため、公開しません。',
   'Invalid username or password': 'ユーザー名かパスワードが正しくありません。',
   'Single sign-on failed': 'シングルサインオンに失敗しました。最初からやり直してください。',
   'Your email domain is not allowed for this sign-in method': 'このサインイン方法は、そのメールアドレスのドメインでは使えません。',

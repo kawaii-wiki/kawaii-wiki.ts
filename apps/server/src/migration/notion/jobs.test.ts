@@ -773,6 +773,24 @@ describe('a database beside the checks and decisions of a newer import', () => {
     expect(first.done.status).toBe('done')
   }, TIMEOUT_MS)
 
+  test('says how many rows get other values where no page changes, before writing and afterwards', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    await apiImport(server, { allPagesOpen: true })
+    propertiesOf(space, ID.first).Due.date = { start: '2026-06-06', end: null }
+
+    const id = await reviewed(server, await lastImport(server))
+    const changedRows = async () => {
+      let report = ''
+      for await (const part of valueOf(await server.service.report(id, 'json', 'en', { section: 'checks' })).parts) report += part
+      return Object.values((JSON.parse(report) as { checks: MigrationChecks }).checks.changedRows)
+    }
+    expect((await itemOf(server, id, ID.first)).result).toBe('unchanged')
+    expect(await changedRows()).toEqual([1])
+    expect((await run(server, id, 'apply')).status).toBe('done')
+    expect(await changedRows()).toEqual([1])
+  }, TIMEOUT_MS)
+
   for (const resolution of ['source', 'target'] as const) {
     test(`brings the values of a row whose conflict was decided for the ${resolution}`, async () => {
       const space = workspace()

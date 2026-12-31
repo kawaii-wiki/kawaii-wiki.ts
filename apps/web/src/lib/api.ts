@@ -111,6 +111,7 @@ export type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  CheckSeverity,
   MigrationCheck,
   MigrationChecks,
   MigrationComparison,

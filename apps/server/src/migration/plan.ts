@@ -19,7 +19,9 @@ import type { PageRecord } from '../repositories/pages.ts'
 import { restrictionOfPage, viewsWithin, type PageAccess, type RestrictionStep, type Unmapped } from './access.ts'
 import type { MigrationIssue, SourcePrincipal } from './adapter.ts'
 import { sha256Hex } from './files.ts'
-import { anchoredReferencesIn, type MigrationReference, referencesIn, replaceReferences } from './references.ts'
+import {
+  anchoredReferencesIn, linkTextOf, type MigrationReference, referencesIn, replaceReferences,
+} from './references.ts'
 import {
   boundToSpace,
   fidelityOf,
@@ -406,9 +408,17 @@ export const createPlanner = (
     return !isForecast || !await isWrittenWith(await holderOf(staged), item.externalId)
   }
 
+  /**
+   * Held back only until the plan reaches it: it goes into the space for restricted content.
+   * A link to it must not be reported as cut because it stands later in the list.
+   */
+  const isAboutToBeStaged = ({ kind, included, reason, targetPath }: MigrationItemSummary): boolean =>
+    !included && reason === 'restricted' && targetPath !== null
+    && (kind === 'asset' ? Boolean(restrictedSpace) && !mapRestrictions : isStaging(targetPath))
+
   const comesFromThisJob = (item: MigrationItemSummary): boolean =>
     item.state === 'staged' || item.state === 'skipped'
-      ? item.included && (item.action !== 'none' || PAGE_EXISTS.has(item.reason ?? ''))
+      ? (item.included && (item.action !== 'none' || PAGE_EXISTS.has(item.reason ?? ''))) || isAboutToBeStaged(item)
       : item.state !== 'failed'
 
   const unresolvedBecause = (item: MigrationItemSummary | undefined, origin: ContentOriginRecord | undefined): Unresolved => {
@@ -523,7 +533,9 @@ export const createPlanner = (
     const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
     const remark = (code: string, message: string, { fallback }: MigrationReference): void => {
       const position = fallback.slice(0, 300)
-      issues.push({ severity: 'lossy', code, position, message: `${message}: ${position}` })
+      // Somebody reading this finds the link by its words. An address of the source may be that of the page itself.
+      const words = linkTextOf(page.content, fallback)
+      issues.push({ severity: 'lossy', code, position, message: `${message}: ${words === fallback ? position : `“${words.slice(0, 200)}”`}` })
     }
     for (const reference of anchoredReferencesIn(page.content)) {
       const found = addresses.get(`${reference.kind}:${reference.externalId}`)
