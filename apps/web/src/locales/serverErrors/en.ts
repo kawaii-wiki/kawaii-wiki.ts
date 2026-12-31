@@ -258,6 +258,7 @@ export const en = [
   'Someone changed this row in the meantime; look at the latest version and try again',
   'Someone changed this view in the meantime; look at the latest version and try again',
   'Sort by at most 10 properties',
+  'Space permissions can only be carried over when the pages go to the top, without a folder',
   'The columns name a property that does not exist',
   'The cursor belongs to another query; start from the first page',
   'The filter has too many conditions',

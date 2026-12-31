@@ -252,6 +252,7 @@ export const ja: LocaleServerErrors = {
   'Someone changed this row in the meantime; look at the latest version and try again': '編集中に、ほかの人がこの行を変更しました。最新の内容を確認して、もう一度試してください。',
   'Someone changed this view in the meantime; look at the latest version and try again': '編集中に、ほかの人がこのビューを変更しました。最新の内容を確認して、もう一度試してください。',
   'Sort by at most 10 properties': '並べ替えに使えるプロパティは10個までです。',
+  'Space permissions can only be carried over when the pages go to the top, without a folder': 'スペースのメンバーを引き継ぐときは、インポート先のフォルダを指定できません。',
   'The columns name a property that does not exist': '列に指定したプロパティが見つかりません。',
   'The cursor belongs to another query; start from the first page': '並べ替えの条件が変わりました。最初から読み込み直してください。',
   'The filter has too many conditions': '絞り込みの条件が多すぎます。条件を減らしてください。',
