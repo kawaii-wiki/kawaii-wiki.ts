@@ -300,7 +300,7 @@ describe('PageEdit', () => {
   const OFFERING = '<!-- kw:synced v=1 id=abcd1234 -->\n\nCall 4120\n\n<!-- /kw:synced -->\n'
   const offering = (): void => {
     api.getPage.mockResolvedValue(page({ content: OFFERING }))
-    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', blocks: [{ id: 'abcd1234', shownOn: [{ path: 'docs/a', title: 'A' }] }] })
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', blocks: [{ id: 'abcd1234', markdown: 'Call 4120', shownOn: [{ path: 'docs/a', title: 'A' }] }] })
     api.syncedBlocks.impact.mockResolvedValue(3)
   }
 
