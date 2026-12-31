@@ -119,7 +119,7 @@ export const createImportedWork = (
     // Without a date of its own a version would look as if it was written today.
     if (!staged.revisions || !times) return
     const history = await historyOf(item)
-    const texts = await planner.resolve(history.map((revision) => revision.content))
+    const texts = await planner.resolve(history.map((revision) => revision.content), page)
     const by = await peopleOf(history.map(({ author }) => author))
     const now = Date.now()
     let latest = 0
@@ -167,7 +167,7 @@ export const createImportedWork = (
     const comments = staged.comments ?? []
     if (!comments.length || !await target.accepts(page.path)) return
     const now = Date.now()
-    const texts = await planner.resolve(comments.map(({ body }) => body))
+    const texts = await planner.resolve(comments.map(({ body }) => body), page)
     const blocks = listBlocks(page.renderedHtml)
     const by = await peopleOf(comments.map(({ author }) => author))
     const idOf = ({ key }: SourceComment): string => stableId(originIdOf(source, `comment:${key}`))
