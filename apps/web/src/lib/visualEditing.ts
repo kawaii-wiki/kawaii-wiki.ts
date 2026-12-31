@@ -21,7 +21,7 @@ import { inlineDomToMarkdown, inlineEditableHtml } from './visualMarkdown'
 import { cellElementAt, cellPositions, readTableGrid, tableHtml } from './visualTable'
 
 /** Elements that hold blocks. */
-const CONTAINERS = '.kw-column, [data-callout-body]'
+export const CONTAINERS = '.kw-column, [data-callout-body], .kw-synced-source'
 /** Blocks that are written as a fence. The fence of a callout would end where theirs begins. */
 const FENCED = '[data-md-block="synced"], [data-md-block="embed"], [data-md-block="callout"], pre'
 
@@ -44,7 +44,7 @@ export const placeCaret = (node: Node, atEnd = false): void => {
   selection.addRange(range)
 }
 
-const emptyParagraph = (): HTMLParagraphElement => {
+export const emptyParagraph = (): HTMLParagraphElement => {
   const paragraph = document.createElement('p')
   paragraph.append(document.createElement('br'))
   return paragraph

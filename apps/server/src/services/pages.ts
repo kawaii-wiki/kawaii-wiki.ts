@@ -220,6 +220,8 @@ export interface ShowingPage {
   readonly status: PageStatus
   readonly publishAt: number | null
   readonly uses: readonly SyncedUse[]
+  /** The blocks that the page offers to other places. */
+  readonly offers: ReadonlyArray<{ readonly id: string; readonly markdown: string }>
 }
 
 export interface UpsertPageFileOptions {
@@ -318,6 +320,8 @@ export interface PageService {
   events(): Promise<ExtractedCalendarEvent[]>
   /** The active pages that show blocks of other places, with what they show. Who may read each is for the caller to ask. */
   syncedUses(): Promise<ShowingPage[]>
+  /** The active pages that offer blocks to other places. Who may read each is for the caller to ask. */
+  syncedOffers(): Promise<ShowingPage[]>
   /** `include` decides per revision by the path it was made at, for example in a space the reader is not in. */
   history(path: string, include?: (path: string) => Promise<boolean>): Promise<Result<PageRevisionSummary[], AppError>>
   revisionInsights(path: string, include?: (path: string) => Promise<boolean>): Promise<Result<PageRevisionInsight, AppError>>
@@ -426,16 +430,20 @@ export const createPageService = (
     const total = activePages.reduce((value, page) => value + page.updatedAt, 0)
     const signature = `${derivedVersion}:${activePages.length}:${latest}:${total}`
     if (derivedCache?.signature === signature) return derivedCache.pages
-    const indexed = activePages.map((page) => ({
+    const indexed = activePages.map((page) => {
+      const synced = extractSyncedContent(page.content)
+      return {
         id: page.id,
         path: page.path,
         title: page.title,
         status: page.status,
         publishAt: page.publishAt,
-        uses: extractSyncedContent(page.content).uses,
+        uses: synced.uses,
+        offers: synced.blocks.map(({ id, markdown }) => ({ id, markdown })),
         links: extractPageLinks(page.content),
         events: extractCalendarEvents(page.content, page.path),
-      }))
+      }
+    })
     derivedCache = { signature, pages: indexed }
     return indexed
   }
@@ -1019,6 +1027,10 @@ export const createPageService = (
 
     async syncedUses() {
       return (await derivedPages()).filter((page) => page.uses.length)
+    },
+
+    async syncedOffers() {
+      return (await derivedPages()).filter((page) => page.offers.length)
     },
 
     async events() {

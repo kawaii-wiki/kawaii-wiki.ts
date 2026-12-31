@@ -25,15 +25,21 @@ vi.mock('@codemirror/view', () => ({
   EditorView: class {
     static lineWrapping = []
     static domEventHandlers = vi.fn(() => [])
+    static updateListener = { of: vi.fn(() => []) }
+    static decorations = { from: vi.fn(() => []) }
     constructor() {}
     destroy() {}
     focus() {}
   },
   keymap: { of: vi.fn(() => []) },
+  WidgetType: class {},
+  Decoration: { none: [] },
 }))
 
 vi.mock('@codemirror/state', () => ({
-  EditorState: { create: vi.fn(() => ({})), transactionExtender: { of: vi.fn(() => []) } },
+  Annotation: { define: vi.fn(() => ({ of: vi.fn() })) },
+  EditorState: { create: vi.fn(() => ({})), transactionExtender: { of: vi.fn(() => []) }, transactionFilter: { of: vi.fn(() => []) } },
+  RangeSetBuilder: class {},
   Prec: { high: vi.fn((extension: unknown) => extension) },
   StateEffect: { define: vi.fn(() => ({})) },
   StateField: { define: vi.fn(() => ({})) },

@@ -11,6 +11,7 @@ import type { createCollabRuntime } from '../realtime/runtime.ts'
 import type { CommentView, NewCommentInput } from '../services/comments.ts'
 import type { Services } from '../services/index.ts'
 import type { UpdatePagePatch } from '../services/pages.ts'
+import type { SyncedRefusal } from '../services/synced-blocks.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
 import {
   removedPagePayload,
@@ -33,7 +34,7 @@ export interface PageCommandsContext {
 export interface PageCommands {
   create(input: PageInput, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
   /** `collabSession` is the shared editing session whose current text the patch contains. */
-  update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<{ page: Page }, AppError>>
+  update(path: string, patch: UpdatePagePatch, principal: Principal | null, collabSession?: string): Promise<Result<SavedPage, AppError>>
   move(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<{ page: Page }, AppError>>
   /** Move a page and the pages below it. Without a page at `oldPath` itself there is no `page` in the answer. */
   moveTree(oldPath: string, newPath: string, principal: Principal | null): Promise<Result<MovedPages, AppError>>
@@ -41,6 +42,12 @@ export interface PageCommands {
   copyTree(fromPath: string, newPath: string, principal: Principal | null, keepStatus?: boolean): Promise<Result<MovedPages, AppError>>
   remove(path: string, principal: Principal | null): Promise<Result<{ path: string }, AppError>>
   addComment(path: string, input: NewCommentInput, principal: Principal | null): Promise<Result<{ comment: CommentView }, AppError>>
+}
+
+export interface SavedPage {
+  readonly page: Page
+  /** A reference that was saved as it was typed, although the block that it names will not be shown there. */
+  readonly syncedProblem?: Pick<SyncedRefusal, 'reason' | 'line'>
 }
 
 export interface MovedPages {
@@ -97,7 +104,7 @@ export const createPageCommands = (
       // Someone who may not write here gets the answer for that, whatever the text would do.
       if (can(principal, 'page:create', { path: normalizePath(input.path) })) {
         const problem = await services.syncedBlocks.refusal(principal, { pageId: '', content: input.content ?? '', previous: '' })
-        if (problem) return err(problem)
+        if (problem) return err(problem.error)
       }
       const page = await services.pages.create(input, principal)
       if (!page.ok) return page
@@ -113,11 +120,14 @@ export const createPageCommands = (
 
     async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
       const current = patch.content === undefined ? undefined : valueIfOk(await services.pages.getByPath(path))
+      let syncedProblem: SavedPage['syncedProblem']
       if (current && can(principal, 'page:update', { path: current.path }) && await services.pageAccess.canSee(principal, current)) {
         const problem = await services.syncedBlocks.refusal(principal, {
           pageId: current.id, content: patch.content!, previous: current.content, shared: collabSession !== undefined,
         })
-        if (problem) return err(problem)
+        // A shared session has saved the text already, so to refuse it now would say something untrue.
+        if (problem && collabSession === undefined) return err(problem.error)
+        if (problem) syncedProblem = { reason: problem.reason, line: problem.line }
       }
       const attempt = async () => {
         const previous = valueIfOk(await services.pages.getByPath(path))
@@ -134,7 +144,7 @@ export const createPageCommands = (
       const { previous, result } = outcome
       if (!result.ok) return result
       if (previous) collab.saved(result.value, previous, collabSession, principal)
-      return ok(await runPageWrite(pageWriteEffects, {
+      const announced = await runPageWrite(pageWriteEffects, {
         action: 'updated',
         page: result.value,
         principal,
@@ -142,7 +152,8 @@ export const createPageCommands = (
         auditData,
         automationType: 'page.updated',
         previous,
-      }))
+      })
+      return ok(syncedProblem ? { ...announced, syncedProblem } : announced)
     },
 
     async move(oldPath, newPath, principal) {

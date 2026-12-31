@@ -17,6 +17,7 @@ import {
   requirePermission,
   serializePageFile,
   spaceKeyOf,
+  SYNCED_STATE_NOTES,
   type Principal,
 } from '@kawaii-wiki/core'
 import { contentDisposition } from '../content-disposition.ts'
@@ -46,6 +47,23 @@ const syncedModeOf = (content: string, expanded: boolean): 'references' | 'expan
 }
 
 const htmlText = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+const SYNCED_EXPORT_NOTE = 'Synced blocks are written into this file as they were when it was exported.'
+/** What the wiki itself writes about synced blocks into a file, for a person whose language is not English. */
+const EXPORT_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  ja: {
+    [SYNCED_EXPORT_NOTE]: '同期ブロックは、書き出した時点の内容が入っています。',
+    [SYNCED_STATE_NOTES.unavailable]: 'この同期ブロックは表示できません。',
+    [SYNCED_STATE_NOTES.cycle]: 'この同期ブロックは自分自身を含むため、ここでは繰り返して表示しません。',
+    [SYNCED_STATE_NOTES.deep]: 'この同期ブロックは入れ子が深すぎるため、ここでは表示しません。',
+    [SYNCED_STATE_NOTES.limit]: '同期ブロックが多すぎるため、これは表示しません。',
+  },
+}
+/** The notes of places are the only paragraphs with this class in a page: what a page writes is escaped. */
+const noteIn = (lang: string | undefined) => {
+  const words = EXPORT_WORDS[lang?.split('-')[0] ?? ''] ?? {}
+  return (text: string): string => words[text] ?? text
+}
 
 export interface ExportImportRoutesContext {
   readonly logger: StructuredLogger
@@ -307,8 +325,12 @@ export const createExportImportRoutes = ({
             @page{margin:18mm}body{font:16px/1.6 system-ui,sans-serif;max-width:75ch;margin:auto;color:#111}h1,h2,h3{break-after:avoid}pre,table,blockquote{break-inside:avoid}pre{white-space:pre-wrap;border:1px solid #ddd;padding:1rem}img{max-width:100%}a{color:inherit}header{border-bottom:1px solid #ddd;margin-bottom:2rem}footer{border-top:1px solid #ddd;margin-top:3rem;font-size:.8rem;color:#555}
           </style>` : ''
           const lang = [page.locale, services.settings.public().defaultLocale].find((locale) => locale && locale !== 'und')
-          const body = synced ? await services.syncedBlocks.inline(reader, page.renderedHtml) : page.renderedHtml
-          const note = synced ? '<p>Synced blocks are written into this file as they were when it was exported.</p>' : ''
+          const say = noteIn(query.lang)
+          const body = synced
+            ? (await services.syncedBlocks.inline(reader, page.renderedHtml))
+              .replace(/<p class="wiki-media-note">([^<]*)<\/p>/g, (_, text: string) => `<p class="wiki-media-note">${say(text)}</p>`)
+            : page.renderedHtml
+          const note = synced ? `<p>${say(SYNCED_EXPORT_NOTE)}</p>` : ''
           return new Response(`<!doctype html><html${lang ? ` lang="${htmlText(lang)}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${htmlText(page.title)}</title>${styles}${printCss}</head><body><header><h1>${htmlText(page.title)}</h1><p>/${htmlText(page.path)}</p>${note}</header>${body}<footer>/${htmlText(page.path)}</footer></body></html>`, {
             headers: {
               ...(synced ? { 'x-synced-blocks': 'expanded' } : {}),
@@ -346,6 +368,8 @@ export const createExportImportRoutes = ({
           format: t.Optional(t.Union([t.Literal('markdown'), t.Literal('html'), t.Literal('print')])),
           /** `expand` writes synced blocks into a Markdown file instead of the references to them. HTML always has them. */
           synced: t.Optional(t.Union([t.Literal('references'), t.Literal('expand')])),
+          /** The language of the person who asks, for the words that the wiki adds to an HTML file. */
+          lang: t.Optional(t.String({ maxLength: 35 })),
           /** One-time ticket, for links that the browser opens without an authorization header. */
           ticket: t.Optional(t.String()),
         }),

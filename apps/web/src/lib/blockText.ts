@@ -29,6 +29,9 @@ const fixedText: Record<string, MessageKey> = {
   'Recent changes': 'recentChanges',
   'A synced block is shown in the wiki.': 'syncedBlockNote',
   'This synced block is not available.': 'syncedBlockUnavailable',
+  'If you need what belongs here, ask someone who edits this page.': 'syncedUnavailableToReader',
+  'Click it to delete it, or ask whoever placed it here what belongs here.': 'syncedUnavailableInEditor',
+  'Try again': 'retry',
   'This synced block shows itself, so it is not repeated here.': 'syncedBlockCycle',
   'This synced block is nested too deeply to be shown here.': 'syncedBlockDeep',
   'There are too many synced blocks to show this one.': 'syncedBlockLimit',
@@ -73,6 +76,7 @@ const chromeSelector = [
   '.wiki-callout-title',
   '.kw-synced-from',
   '.kw-synced-edit',
+  '.kw-synced-retry',
 ].join(', ')
 
 const translate = (element: HTMLElement, source: string): string | null => {

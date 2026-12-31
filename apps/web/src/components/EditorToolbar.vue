@@ -29,7 +29,7 @@ const inGroup = (group: EditorAction['group']): EditorAction[] => props.actions.
         @mousedown.prevent
         @click="action.run"
       >
-        <span class="editor-tool-icon" aria-hidden="true">{{ action.icon }}</span>
+        <span v-if="action.icon" class="editor-tool-icon" aria-hidden="true">{{ action.icon }}</span>
         <span>{{ busyId === action.id ? t('uploading') : t(action.label) }}</span>
       </button>
     </div>

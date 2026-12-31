@@ -9,6 +9,9 @@ import { useToast } from './useToast'
 import { Api, type PageSyncedBlocks } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 
+/** A list with more places than this can be narrowed by typing. */
+const FILTERED_ABOVE = 10
+
 export interface SyncedSourcePage {
   readonly id: string
   readonly path: string
@@ -33,15 +36,35 @@ export const useSyncedSources = (content: Ref<HTMLElement | null>, page: () => S
     const summary = document.createElement('summary')
     summary.textContent = t('syncedShownOn', { count: places.length })
     const list = document.createElement('ul')
-    for (const place of places) {
+    // Page 2 before page 10, as a person would order them.
+    const order = new Intl.Collator(locale.value, { numeric: true })
+    const items = [...places].sort((a, b) => order.compare(a.title, b.title) || order.compare(a.path, b.path)).map((place) => {
       const item = document.createElement('li')
       const link = document.createElement('a')
       link.href = `/${place.path.split('/').map(encodeURIComponent).join('/')}`
       link.textContent = place.title
-      item.append(link)
+      // Where it is, since pages can have the same title.
+      const at = document.createElement('span')
+      at.className = 'kw-synced-place'
+      at.textContent = `/${place.path}`
+      item.append(link, ' ', at)
       list.append(item)
+      return { item, words: `${place.title} /${place.path}`.toLocaleLowerCase(locale.value) }
+    })
+    details.append(summary)
+    if (items.length > FILTERED_ABOVE) {
+      const filter = document.createElement('input')
+      filter.type = 'search'
+      filter.className = 'input'
+      filter.placeholder = t('syncedShownFilter')
+      filter.setAttribute('aria-label', t('syncedShownFilter'))
+      filter.addEventListener('input', () => {
+        const wanted = filter.value.trim().toLocaleLowerCase(locale.value)
+        for (const { item, words } of items) item.hidden = !words.includes(wanted)
+      })
+      details.append(filter)
     }
-    details.append(summary, list)
+    details.append(list)
     return details
   }
 

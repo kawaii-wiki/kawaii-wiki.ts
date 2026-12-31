@@ -60,7 +60,9 @@ describe('synced block reference', () => {
   test('is a place that says nothing about its source', () => {
     const { html } = renderMarkdown(reference)
     expect(html.trim()).toBe('<div class="kw-synced" data-kw-synced-page="page-1" data-kw-synced-block="steps-1"><p class="wiki-media-note">A synced block is shown in the wiki.</p></div>')
-    expect(toPlainText(reference)).toBe('A synced block is shown in the wiki.')
+    // Search excerpts and descriptions hold no sentence of the wiki's own where the block stands.
+    expect(toPlainText(reference)).toBe('')
+    expect(toPlainText(`Before\n\n${reference}\n\nAfter`)).toBe('Before After')
     expect(extractPageLinks(reference)).toEqual([])
     expect(annotateBlocks(html).blocks).toEqual([])
   })

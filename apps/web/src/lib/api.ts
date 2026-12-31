@@ -9,7 +9,7 @@
  * type. Rather than narrow that union at every call site, we state the expected
  * success shape once per method via `call<T>()` and unwrap Eden's envelope here.
  */
-import { t, type Locale } from './i18n'
+import { activeLocale, t, type Locale } from './i18n'
 import { treaty } from '@elysia/eden'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { App } from '@kawaii-wiki/server/app'
@@ -64,6 +64,7 @@ import type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
+  FoundSyncedBlock,
   PageSyncedBlocks,
   SyncedBlockAnswer,
   IdentityLinkRequestView,
@@ -121,7 +122,7 @@ export type {
   SpaceSubjectView,
   SpaceView,
 } from '@kawaii-wiki/server/contracts'
-export type { PageSyncedBlocks, SyncedBlockAnswer } from '@kawaii-wiki/server/contracts'
+export type { FoundSyncedBlock, PageSyncedBlocks, SyncedBlockAnswer } from '@kawaii-wiki/server/contracts'
 export type {
   AccessCheck, ActivePageShareView, PageShareView, RestrictionImpact, RestrictionSubjectView, RestrictionView, ShareBlock, SharedTreeEntry,
 } from '@kawaii-wiki/server/contracts'
@@ -785,7 +786,17 @@ export interface SharedPage {
   /** The pages below it that the link opens. */
   pages: SharedTreeEntry[]
 }
+/** A reference in a saved text whose block will not be shown, and its line. */
+export interface SyncedProblem {
+  reason: 'cycle' | 'deep'
+  line: number
+}
+export interface SavedPage extends Page {
+  syncedProblem?: SyncedProblem
+}
 export interface CurrentPageShare {
+  /** Whether blocks of pages outside the link are shown on this page, or below it. */
+  borrows: { page: boolean; subpages: boolean }
   share: ActivePageShareView | null
   /** The pages above whose link opens this one too. */
   openedBy: Array<{ path: string; title: string }>
@@ -1244,7 +1255,8 @@ export const Api = {
   /** The browser opens this address itself and cannot send our sign-in, so a one-time ticket goes along. */
   pageExportUrl: async (path: string, format: PageExportFormat, options: { expandSynced?: boolean } = {}): Promise<string> => {
     const url = new URL('/api/export/page', API_BASE_URL)
-    url.search = new URLSearchParams({ path, format, ...(options.expandSynced ? { synced: 'expand' } : {}) }).toString()
+    // The words that the wiki adds to a file are written in the language of the person who asks for it.
+    url.search = new URLSearchParams({ path, format, lang: activeLocale(), ...(options.expandSynced ? { synced: 'expand' } : {}) }).toString()
     if (getToken()) url.searchParams.set('ticket', (await Api.realtimeTicket()).ticket)
     return url.href
   },
@@ -1326,7 +1338,8 @@ export const Api = {
     expectedUpdatedAt?: number | null
     collabSession?: string
   }) =>
-    call<{ page: RawPage }>(client().api.page.put(body, { query: { path } }), isPageEnvelope).then((d) => pageOf(d.page)),
+    call<{ page: RawPage; syncedProblem?: SyncedProblem }>(client().api.page.put(body, { query: { path } }), isPageEnvelope)
+      .then((d): SavedPage => ({ ...pageOf(d.page), syncedProblem: d.syncedProblem })),
   restoreRevision: (path: string, revisionId: string) =>
     call<{ page: RawPage }>(client().api.page['restore-revision'].post({ path, revisionId }), isPageEnvelope).then((d) => pageOf(d.page)),
   archivePage: (path: string) =>
@@ -1541,6 +1554,13 @@ export const Api = {
       call<{ blocks: SyncedBlockAnswer[] }>(client().api['synced-blocks'].resolve.post({ blocks })).then((d) => d.blocks),
     /** The blocks that a page offers, and where each is shown. */
     ofPage: (path: string) => call<PageSyncedBlocks>(client().api['synced-blocks'].get({ query: { path } })),
+    /** How many pages that this person can open show blocks of these pages. */
+    impact: (paths: readonly string[], options: { subtree?: boolean; blocks?: readonly string[] } = {}) =>
+      call<{ pages: number }>(client().api['synced-blocks'].impact.post({
+        paths: [...paths], subtree: options.subtree, ...(options.blocks ? { blocks: [...options.blocks] } : {}),
+      })).then((d) => d.pages),
+    search: (words: string) =>
+      call<{ blocks: FoundSyncedBlock[] }>(client().api['synced-blocks'].search.get({ query: { q: words } })).then((d) => d.blocks),
   },
   // Bases
   bases: {

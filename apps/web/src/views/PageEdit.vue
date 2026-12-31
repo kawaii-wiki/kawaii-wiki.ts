@@ -3,7 +3,7 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { ref, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, provide, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { normalizePath, spaceKeyOf } from '@kawaii-wiki/core'
-import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type UserPreferenceMap } from '@/lib/api'
+import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type SyncedProblem, type UserPreferenceMap } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
@@ -17,6 +17,8 @@ import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
 import { unsupportedVisualMarkdownFeatures } from '@/lib/visualMarkdownCapabilities'
+import { provideSyncedEditing } from '@/composables/useSyncedEditing'
+import { offeredDifference, syncedImpactLine, withImpact } from '@/lib/syncedImpact'
 import Skeleton from '@/components/Skeleton.vue'
 import FormField from '@/components/FormField.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -61,6 +63,7 @@ const {
   title,
   path,
   originalPath,
+  pageId,
   originalUpdatedAt,
   content,
   icon,
@@ -75,6 +78,7 @@ const {
   pinned,
   conflictDraft,
   dirty,
+  savedContent,
   captureDraft,
   applyDraft,
   applyPage: applyPageState,
@@ -86,6 +90,14 @@ const {
   changes,
   dateInputValue,
 } = usePageEditor()
+const synced = provideSyncedEditing({
+  path: () => (isEdit.value ? originalPath.value : ''),
+  pageId: () => (isEdit.value ? pageId.value : ''),
+  saved: () => savedContent.value,
+})
+/** A reference that was saved with the text but will not be shown, until the text is changed. */
+const syncedProblem = ref<SyncedProblem | null>(null)
+watch(content, () => { syncedProblem.value = null })
 const defaultLocale = ref('und')
 const initializing = ref(true)
 const saving = ref(false)
@@ -596,6 +608,10 @@ onBeforeRouteLeave(async () => {
 async function save(): Promise<void> {
   saving.value = true
   error.value = null
+  syncedProblem.value = null
+  let problem: SyncedProblem | null = null
+  /** How many pages show what this save changes in the blocks of the page. */
+  let reached = 0
   try {
     if (!isEdit.value && !path.value) path.value = createPathPreview.value
     if (isEdit.value) {
@@ -610,6 +626,9 @@ async function save(): Promise<void> {
           return
         }
         const effects = moveEffects(preview, spaces.nameOf).map(({ text }) => text)
+        // Who can no longer read this page no longer sees its blocks in other pages either.
+        const unseen = preview.loseReading ? await syncedImpactLine([originalPath.value], 'syncedImpactRestrict') : ''
+        if (unseen) effects.splice(-1, 0, unseen)
         // The last one is about the old address. On its own it is no reason to ask.
         if (effects.length > 1 && !await dialogs.confirm({
           title: t('movePage'),
@@ -621,13 +640,28 @@ async function save(): Promise<void> {
         }
       }
       const edits = changes()
+      // A draft, and a page that is scheduled for later, show their blocks to those who can edit them only.
+      const hides = edits.status === 'draft' || (edits.publishAt ?? 0) > Date.now()
+      const hidden = hides && savedContent.value.includes('kw:synced') ? await syncedImpactLine([originalPath.value], 'syncedImpactDraft') : ''
+      if (hidden && !await dialogs.confirm({ message: hidden, confirmLabel: t('save') })) return
+      const session = useCollaborativeMarkdown.value ? collabSession.value : null
+      if (edits.content !== undefined) {
+        const { gone, changed } = offeredDifference(savedContent.value, edits.content)
+        // A shared session asked when the text was changed, which was saved as it was typed.
+        const unasked = session ? [] : gone.filter((block) => !synced.accepted.has(block))
+        const shown = unasked.length ? await synced.warning(unasked, 'syncedImpactSave') : ''
+        if (shown && !await dialogs.confirm({ message: shown, confirmLabel: t('syncedSaveAnyway'), danger: true })) return
+        const touched = [...gone, ...changed]
+        if (touched.length) reached = await Api.syncedBlocks.impact([originalPath.value], { blocks: touched }).catch(() => 0)
+      }
       if (Object.keys(edits).length) {
         const updated = await Api.updatePage(originalPath.value, {
           ...edits,
           expectedUpdatedAt: originalUpdatedAt.value,
-          ...(useCollaborativeMarkdown.value && collabSession.value ? { collabSession: collabSession.value } : {}),
+          ...(session ? { collabSession: session } : {}),
         })
         originalUpdatedAt.value = updated.updatedAt
+        problem = updated.syncedProblem ?? null
       }
       if (path.value !== originalPath.value) {
         const moved = await Api.movePage(originalPath.value, path.value)
@@ -657,7 +691,12 @@ async function save(): Promise<void> {
     conflictDraft.value = null
     await pagesStore.refresh()
     markSaved()
-    toast.success(t('pageSaved'))
+    if (problem) {
+      // The text is saved. What is wrong with it is said beside it, where it can be put right.
+      syncedProblem.value = problem
+      return
+    }
+    toast.success(reached ? t('pageSavedSynced', { count: reached }) : t('pageSaved'))
     router.push('/' + path.value)
   } catch (e) {
     const apiError = e instanceof ApiClientError ? e : null
@@ -702,9 +741,15 @@ function discardConflictDraft(): void {
   conflictDraft.value = null
 }
 
+/** What putting this page away would take from the pages that show its blocks. */
+const goneElsewhere = async (path: string): Promise<string> =>
+  savedContent.value.includes('kw:synced') ? await syncedImpactLine([path], 'syncedImpactGone') : ''
+
 async function remove(): Promise<void> {
   const targetPath = originalPath.value
-  if (!await dialogs.confirm({ message: t('deletePageConfirm', { title: title.value, path: targetPath }), danger: true, confirmLabel: t('moveToTrash') })) return
+  const shown = await goneElsewhere(targetPath)
+  const message = withImpact(t('deletePageConfirm', { title: title.value, path: targetPath }), shown)
+  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
   try {
     await Api.deletePage(targetPath)
     await pagesStore.refresh()
@@ -717,7 +762,9 @@ async function remove(): Promise<void> {
 
 async function archive(): Promise<void> {
   const targetPath = originalPath.value
-  if (!await dialogs.confirm({ message: t('archivePageConfirm', { title: title.value, path: targetPath }), confirmLabel: t('archive') })) return
+  const shown = await goneElsewhere(targetPath)
+  const message = withImpact(t('archivePageConfirm', { title: title.value, path: targetPath }), shown)
+  if (!await dialogs.confirm({ message, confirmLabel: t('archive') })) return
   try {
     await Api.archivePage(targetPath)
     await pagesStore.refresh()
@@ -937,6 +984,9 @@ async function archive(): Promise<void> {
       </button>
     </div>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
+    <p v-if="syncedProblem" role="alert" class="mb-3 text-sm text-amber-700 dark:text-amber-400">
+      {{ t(syncedProblem.reason === 'cycle' ? 'syncedProblemCycle' : 'syncedProblemDeep', { line: syncedProblem.line }) }}
+    </p>
     <p v-if="collabLeft" role="status" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ t('collabLeft') }}</p>
     <section v-if="conflictDraft" class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
       <div class="flex flex-wrap items-center justify-between gap-2">

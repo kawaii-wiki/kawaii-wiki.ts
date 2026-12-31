@@ -13,6 +13,7 @@ import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
 import { useI18n } from '@/lib/i18n'
 import { revisionActionLabel } from '@/lib/labels'
+import { offeredDifference, syncedImpactLine, withImpact } from '@/lib/syncedImpact'
 
 const route = useRoute()
 const router = useRouter()
@@ -83,9 +84,12 @@ const diffModes = computed(() => [
 async function restore(): Promise<void> {
   const revision = selectedRevision.value
   if (!revision || !spaces.canEditAt(path.value)) return
+  // Going back can take blocks away that other pages show.
+  const { gone } = offeredDifference(page.value?.content ?? '', revision.content)
+  const shown = gone.length ? await syncedImpactLine([path.value], 'syncedImpactSave', { blocks: gone }) : ''
   if (!await dialogs.confirm({
     title: t('restoreRevision'),
-    message: t('restoreRevisionConfirm', { date: formatDateTime(revision.createdAt) }),
+    message: withImpact(t('restoreRevisionConfirm', { date: formatDateTime(revision.createdAt) }), shown),
     confirmLabel: t('restoreRevision'),
   })) return
   restoring.value = true

@@ -10,6 +10,7 @@ import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useAsyncData } from '@/composables/useAsyncData'
 import AdminAsyncState from './AdminAsyncState.vue'
+import { syncedImpactLine, withImpact } from '@/lib/syncedImpact'
 
 const PAGE_SIZE = 25
 
@@ -51,7 +52,8 @@ async function load(reset = false): Promise<void> {
 }
 
 async function archivePage(page: AdminPageView): Promise<void> {
-  if (!await dialogs.confirm({ message: t('archivePathConfirm', { path: page.path }), confirmLabel: t('archive') })) return
+  const message = withImpact(t('archivePathConfirm', { path: page.path }), await syncedImpactLine([page.path], 'syncedImpactGone'))
+  if (!await dialogs.confirm({ message, confirmLabel: t('archive') })) return
   error.value = null
   try {
     await Api.archivePage(page.path)
@@ -62,7 +64,8 @@ async function archivePage(page: AdminPageView): Promise<void> {
 }
 
 async function deletePage(page: AdminPageView): Promise<void> {
-  if (!await dialogs.confirm({ message: t('trashPathConfirm', { path: page.path }), danger: true, confirmLabel: t('moveToTrash') })) return
+  const message = withImpact(t('trashPathConfirm', { path: page.path }), await syncedImpactLine([page.path], 'syncedImpactGone'))
+  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
   error.value = null
   try {
     await Api.deletePage(page.path)

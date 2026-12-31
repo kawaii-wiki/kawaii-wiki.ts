@@ -2,6 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
+import { ySyncAnnotation } from 'y-codemirror.next'
 import { collabExtensions } from '@/lib/collabExtensions'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -218,7 +219,12 @@ onMounted(async () => {
             insertPendingLinkPreview(url)
             return true
         },
-        extra: [collabExtensions(ytext, provider.awareness), commentMarks((threadId) => emit('openThread', threadId))],
+        extra: [
+          collabExtensions(ytext, provider.awareness),
+          commentMarks((threadId) => emit('openThread', threadId)),
+          // What the others change arrives marked as theirs, and is not asked about here.
+          ...rich.syncedExtensions((transaction) => !transaction.annotation(ySyncAnnotation)),
+        ],
       }),
     }),
   })

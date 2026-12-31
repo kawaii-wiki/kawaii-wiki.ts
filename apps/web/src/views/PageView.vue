@@ -33,6 +33,7 @@ import type { PageGraph } from '@/lib/api'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { useReadingPreferences } from '@/composables/useReadingPreferences'
 import AppIcon from '@/components/AppIcon.vue'
+import { SYNCED_DRAWN } from '@/lib/syncedBlocks'
 
 const BaseBlock = defineAsyncComponent(() => import('@/components/bases/BaseBlock.vue'))
 const BaseEmbeds = defineAsyncComponent(() => import('@/components/bases/BaseEmbeds.vue'))
@@ -93,11 +94,14 @@ const editorsLabel = computed(() => {
   return t('editingMany', { count: editors.value.length })
 })
 const toc = computed(() => page.value?.toc ?? [])
-const contentToc = computed(() => toc.value.filter((entry, index) => !(
+const ownToc = computed(() => toc.value.filter((entry, index) => !(
   index === 0
   && entry.level === 1
   && entry.text.trim().toLocaleLowerCase() === page.value?.title.trim().toLocaleLowerCase()
 )))
+/** The contents with the headings of blocks shown from other pages, which are read on this one too. */
+const drawnToc = ref<typeof toc.value | null>(null)
+const contentToc = computed(() => drawnToc.value ?? ownToc.value)
 /** The blocks get their ids before the title goes, so that they are the ids of the server. */
 const renderedContent = computed(() => {
   const { html, blocks } = annotateBlocks(page.value?.renderedHtml ?? '')
@@ -116,6 +120,21 @@ const comments = usePageComments(pagePath)
 const body = ref<InstanceType<typeof PageBody> | null>(null)
 const commentSection = ref<InstanceType<typeof PageComments> | null>(null)
 const commenting = ref(false)
+const readHeadings = (): void => {
+  // A page that asks for no contents gets none from what it shows either.
+  if (/^---\n(?:(?!---)[^\n]*\n)*?toc:\s*false\b/.test(page.value?.content ?? '')) return
+  const own = new Map(ownToc.value.map((entry) => [entry.id, entry]))
+  const headings = [...body.value?.content?.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id]') ?? []]
+    .filter((heading) => own.has(heading.id) || heading.closest('.kw-synced-body'))
+  drawnToc.value = headings.some((heading) => !own.has(heading.id))
+    ? headings.map((heading) => own.get(heading.id) ?? { id: heading.id, level: Number(heading.tagName[1]), text: heading.textContent?.trim() ?? '' })
+    : null
+}
+watch(() => body.value?.content, (element, previous) => {
+  previous?.removeEventListener(SYNCED_DRAWN, readHeadings)
+  element?.addEventListener(SYNCED_DRAWN, readHeadings)
+})
+watch(renderedContent, () => { drawnToc.value = null })
 const attaching = ref<Thread | null>(null)
 
 const hasSideColumn = computed(() => graphVisible.value || contentToc.value.length > 0)

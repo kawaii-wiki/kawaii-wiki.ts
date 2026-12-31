@@ -17,3 +17,20 @@ export const createSyncedBlockRoutes = () => (app: BaseApp) => app
     unwrap(await services.syncedBlocks.blocksOf(principal, query.path)), {
     query: t.Object({ path: t.String() }),
   })
+  // How many pages will look different, asked before something is done to the sources.
+  .post('/api/synced-blocks/impact', async ({ body, services, principal }) => {
+    unwrap(await services.pageAccess.requireRead(principal))
+    return { pages: await services.syncedBlocks.impact(principal, body) }
+  }, {
+    body: t.Object({
+      paths: t.Array(t.String({ maxLength: 1024 }), { maxItems: 500 }),
+      subtree: t.Optional(t.Boolean()),
+      blocks: t.Optional(t.Array(name, { maxItems: 500 })),
+    }),
+  })
+  .get('/api/synced-blocks/search', async ({ query, services, principal }) => {
+    unwrap(await services.pageAccess.requireRead(principal))
+    return { blocks: await services.syncedBlocks.search(principal, query.q ?? '') }
+  }, {
+    query: t.Object({ q: t.Optional(t.String({ maxLength: 200 })) }),
+  })

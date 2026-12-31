@@ -10,16 +10,39 @@ than they may read there.
 
 ## Using them
 
-1. In the Markdown editor, put the cursor in a paragraph, or select lines, and
-   choose **Make synced block** in the toolbar or with `/`.
-2. Save the page and open it. People who can edit it see the block marked with
-   **Copy reference**, and on how many pages it is shown.
-3. Paste the reference into another page, in either editor.
+1. In either editor, put the cursor in a paragraph, or select lines, and choose
+   **Make synced block** in the toolbar or with `/`.
+2. Show it on another page in one of two ways. Write that page and choose
+   **Insert synced block**, then search for the block by its words or by the name
+   of its page. Or choose **Copy to paste on another page**, on the source page or
+   beside the block in the editor, and paste into the other page. Pasting over
+   selected text replaces it.
+3. Save. The source page says on how many pages each block is shown, with their
+   places, and in the editor the block says the same.
 
 A page that shows a block names its source, and people who can edit the source
-get **Edit at source**. A reference cannot be typed into: the visual editor shows
-it as one thing, which can be moved past or deleted. The text of an offered block
-is changed in its own page like any other text.
+get **Edit at source**, also for a block inside a shown one. A reference cannot be
+typed into: the visual editor shows it as one thing, which is selected by a click
+or by the first Backspace or Delete beside it, and then removed by the next one or
+with **Remove from this page**. The text of an offered block is changed in its own
+page like any other text. Headings of a shown block appear in the contents of the
+page that shows it.
+
+The list of pages counts only pages that you can open, and says so. So does every
+warning below.
+
+## Before something disappears from other pages
+
+When other pages show a block, these say on how many of them and can be
+cancelled: removing or emptying the block (on saving, or at once in shared
+Markdown editing), **Stop sharing this block**, trashing or archiving the source
+page, restricting it, making it a draft or scheduling it, and restoring a version
+of it without the block. A save that
+changes a shown block says how many pages were updated. The share dialog of a page
+says when its public link would leave out blocks of other pages.
+
+The count is of pages that you can open. Somebody else's page that you cannot open
+may show the block too, and is not counted or mentioned.
 
 In the visual editor, what you do to a selection does not carry text across the
 edge of an offered block. What you type over a selection that begins outside the
@@ -35,10 +58,14 @@ selection removes the block, while deleting only text inside the block keeps it.
 A page offers a block once: pasting one into a page that has it already gives
 ordinary text.
 
-**Stop syncing**, also in the Markdown editor, works on both sides. In a reference it writes the text of the
-block into the page, after asking: from then on everybody who can read that page
-reads the text, and later changes do not reach it. In the source it removes the
-two comments, keeps the text, and the references stop showing it.
+Ending it means one of two things, and only the one that applies is offered.
+**Turn into ordinary text**, on a reference, writes the text of the block into the
+page after asking: from then on everybody who can read that page reads the text,
+and later changes do not reach it. **Stop sharing this block**, in the source,
+removes the two comments, keeps the text, and the references stop showing it.
+
+Text that was pasted on many pages before there was a block is not replaced for
+you: replace it page by page.
 
 ## What is stored
 
@@ -137,17 +164,19 @@ Markdown written out, it stays a reference.
 Saving a page through the editor or the API is refused if a new reference inside
 a block would make a circle or nest too deeply. Only pages that you can read are
 looked at, so the answer says nothing about other pages. Text that arrives in
-another way, such as an import, a restored version or a shared editing session,
-is not refused: the place where a circle or the limit is reached says so instead.
+another way, such as an import or a restored version, is not refused: the place
+where a circle or the limit is reached says so instead. A shared editing session
+has saved what was typed already, so saving it succeeds and the editor names the
+line whose block will not be shown.
 
 ## Copies, export and import
 
 | Way | What a reference becomes |
 | --- | --- |
 | Duplicate a page or a tree | Stays; references to blocks of copied pages lead to the copies |
-| Download Markdown | Stays a reference. The file says `syncedBlocks: references` |
-| Download Markdown with synced blocks written out | The text, as far as you may read it. The file says `syncedBlocks: expanded`, or `partly-expanded` when a reference remains |
-| Download HTML, print | The text, as far as you may read it, with a note that it was written in at export |
+| Download Markdown in the page menu | The text, as far as you may read it. The file says `syncedBlocks: expanded`, or `partly-expanded` when a reference remains |
+| Markdown export API without `synced=expand` | Stays a reference. The file says `syncedBlocks: references` |
+| Download HTML, print | The text, as far as you may read it, with a note that it was written in at export, in the language of the person who downloads (English or Japanese) |
 | Markdown ZIP, site and space backup | Stays a reference. Files say `syncedBlocks: references` |
 | Site and space import | Stays, and leads to the imported pages |
 | Git mirror | Stays a reference |
@@ -155,8 +184,8 @@ is not refused: the place where a circle or the limit is reached says so instead
 A reference in tabs stays a reference when the block holds a heading, which
 would cut the tabs apart.
 
-Writing blocks out gives the file text of other pages, which its own readers then
-read. That is why it is a separate choice.
+A file with the blocks written out holds text of other pages, which whoever gets
+the file then reads. A backup keeps references.
 
 A reference leads to a page by its ID. Pages that get new IDs in another way, such
 as uploading single Markdown files or building a wiki from its Git mirror, leave
@@ -174,9 +203,16 @@ inside a place that shows a block: the source page shows who is editing it.
 | --- | --- |
 | `POST /api/synced-blocks/resolve` | `blocks`: up to 100 of `page`, `block`. Answers each with `state` (`shown`, `unavailable`, `cycle`, `deep`, `limit`), and if shown with `html`, `markdown`, `revision` and `source` (`path`, `title`, `canEdit`) |
 | `GET /api/synced-blocks?path=` | The blocks that a page offers, with the pages that show them, as far as you may read those |
-| `GET /api/export/page?path=&format=markdown&synced=expand` | Markdown with the blocks written out |
+| `POST /api/synced-blocks/impact` | `paths`, and optionally `subtree` and `blocks`: how many other pages, among those you may read, show these blocks |
+| `GET /api/synced-blocks/search?q=` | Up to 20 blocks that you may read, by their words or the name of their page: `page`, `block`, `path`, `title`, `excerpt` |
+| `GET /api/export/page?path=&format=markdown&synced=expand` | Markdown with the blocks written out. `lang` sets the language of the note in an HTML export |
 
-Both `synced-blocks` routes need the permission `page:read`. `revision` changes
+`PUT /api/page` with `collabSession` answers `syncedProblem` (`reason`, `line`)
+beside `page` when it saved a reference that will not be shown.
+`GET /api/page/share` answers `borrows` (`page`, `subpages`): whether a public
+link would show a place whose source it does not open.
+
+The `synced-blocks` routes need the permission `page:read`. `revision` changes
 when the block does, and only then. `GET /api/page` returns references as stored.
 The MCP tool `get_page` also returns `syncedBlocks` with the text of each block
 that the caller may read.

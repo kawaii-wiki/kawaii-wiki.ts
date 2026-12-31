@@ -495,3 +495,93 @@ describe('editing while apart', () => {
     expect((await resolve(admin, ref(source, 'recipe')))[0]).toMatchObject({ markdown: 'From the first' })
   }, TIMEOUT_MS)
 })
+
+describe('before and after something is done to a block', () => {
+  test('counts the pages that would change, only those that the person can open', async () => {
+    const { wiki, editor, outsider, addPage, restrict } = await setUp()
+    const source = await addPage('docs/source', block('Shared'))
+    await addPage('docs/open', reference(source, 'recipe'))
+    await addPage('docs/team-only', reference(source, 'recipe'))
+    await restrict('docs/team-only', editor)
+    // Shown through a block of another page too: that page, and the one that shows it.
+    const through = await addPage('docs/through', syncedSourceMarkdown('outer', reference(source, 'recipe')))
+    await addPage('docs/last', reference(through, 'outer'))
+    const impact = async (account: Account, body: Json): Promise<unknown> =>
+      (await wiki.must('POST', '/api/synced-blocks/impact', account.token, body)).pages
+
+    expect(await impact(editor, { paths: ['docs/source'] })).toBe(4)
+    expect(await impact(outsider, { paths: ['docs/source'] })).toBe(3)
+    expect(await impact(editor, { paths: ['docs/source'], blocks: ['another'] })).toBe(0)
+    expect(await impact(editor, { paths: ['docs/source'], blocks: ['recipe'] })).toBe(4)
+    // A path is not the beginning of another name, and what is named itself is not counted.
+    expect(await impact(editor, { paths: ['docs/sou'], subtree: true })).toBe(0)
+    expect(await impact(editor, { paths: ['docs'], subtree: true })).toBe(0)
+    expect(await impact(editor, { paths: ['docs/source', 'docs/open'] })).toBe(3)
+    // A source that may not be opened is not there to be asked about.
+    await restrict('docs/source', editor)
+    expect(await impact(outsider, { paths: ['docs/source'] })).toBe(0)
+  }, TIMEOUT_MS)
+
+  test('finds blocks to insert, only those that the person can read', async () => {
+    const { wiki, editor, outsider, addPage, restrict } = await setUp()
+    await addPage('docs/open', syncedSourceMarkdown('open', 'Call **the desk** at 4120'), { title: 'Contacts' })
+    await addPage('docs/hidden', syncedSourceMarkdown('hidden', 'HIDDEN-BODY desk'), { title: 'HIDDEN-TITLE' })
+    await restrict('docs/hidden', editor)
+    const search = async (account: Account, words: string): Promise<Json[]> =>
+      (await wiki.must('GET', `/api/synced-blocks/search?q=${encodeURIComponent(words)}`, account.token)).blocks as Json[]
+
+    expect((await search(editor, 'desk')).map(({ path }) => path)).toEqual(['docs/hidden', 'docs/open'])
+    expect(await search(outsider, 'desk')).toMatchObject([{ path: 'docs/open', block: 'open', title: 'Contacts', excerpt: 'Call the desk at 4120' }])
+    expect(await search(outsider, 'HIDDEN')).toEqual([])
+    expect((await search(outsider, '')).map(({ path }) => path)).toEqual(['docs/open'])
+    expect((await search(outsider, 'contacts')).map(({ path }) => path)).toEqual(['docs/open'])
+    expect((await wiki.request('GET', '/api/synced-blocks/search?q=desk', undefined)).body.blocks ?? []).not.toContainEqual(expect.objectContaining({ path: 'docs/hidden' }))
+  }, TIMEOUT_MS)
+
+  test('says whether a public link would leave blocks of other pages out', async () => {
+    const { wiki, admin, addPage, save } = await setUp()
+    const elsewhere = await addPage('docs/elsewhere', block('Elsewhere'))
+    const part = await addPage('docs/tree/part', block('Part'))
+    await addPage('docs/tree', 'Root')
+    await save('docs/tree', reference(part, 'recipe'))
+    await addPage('docs/other', reference(elsewhere, 'recipe'))
+    await addPage('docs/plain', `${syncedSourceMarkdown('own', 'Own')}`)
+    const borrows = async (path: string): Promise<unknown> =>
+      (await wiki.must('GET', `/api/page/share?path=${path}`, admin.token)).borrows
+
+    // A link with the pages below opens the source of this one.
+    expect(await borrows('docs/tree')).toEqual({ page: true, subpages: false })
+    expect(await borrows('docs/other')).toEqual({ page: true, subpages: true })
+    expect(await borrows('docs/plain')).toEqual({ page: false, subpages: false })
+  }, TIMEOUT_MS)
+
+  test('keeps what a shared session saved, and says which line will not be shown', async () => {
+    const { admin, addPage, save, read } = await setUp()
+    const source = await addPage('docs/source', block('Start'))
+    const looping = block(reference(source, 'recipe'))
+
+    const refused = await save('docs/source', looping)
+    expect(refused.status).toBe(422)
+    const saved = await save('docs/source', looping, admin, { collabSession: 'session' })
+    expect(saved.status).toBe(200)
+    expect((saved.body as Json).syncedProblem).toEqual({ reason: 'cycle', line: 3 })
+    expect((await read('docs/source')).content).toBe(looping)
+  }, TIMEOUT_MS)
+
+  test('leaves no English of its own in what is read in Japanese', async () => {
+    const { wiki, admin, addPage, restrict, exported, outsider, editor } = await setUp()
+    const source = await addPage('docs/source', block('Secret'))
+    await restrict('docs/source', editor)
+    await addPage('docs/page', `前\n\n${reference(source, 'recipe')}\n\n後`)
+
+    const html = (await exported('path=docs/page&format=html&lang=ja', outsider)).text
+    expect(html).toContain('<p class="wiki-media-note">この同期ブロックは表示できません。</p>')
+    expect(html).toContain('同期ブロックは、書き出した時点の内容が入っています。')
+    expect(html).not.toMatch(/synced block/i)
+    // The description of the page, which search shows and a Markdown file carries, holds its own words only.
+    const file = (await exported('path=docs/page', outsider)).text
+    expect(file).toContain('description: 前 後\n')
+    const found = await wiki.must('GET', `/api/search?q=${encodeURIComponent('後')}`, admin.token)
+    expect(JSON.stringify(found)).not.toMatch(/synced block/i)
+  }, TIMEOUT_MS)
+})

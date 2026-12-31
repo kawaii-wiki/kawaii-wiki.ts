@@ -1,4 +1,4 @@
-import { EditorState } from '@codemirror/state'
+import { EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -77,9 +77,21 @@ describe('synced blocks from the source', () => {
         return () => h('div')
       },
     }))
+    view.dispatch({ effects: StateEffect.appendConfig.of(rich.syncedExtensions()) })
     view.dispatch({ selection: { anchor: cursor } })
-    return { view, run: async (action: string) => { await rich.actions.value.find(({ id }) => id === action)!.run() } }
+    const offered = (): string[] => rich.actions.value.map(({ id }) => id).filter((id) => id.startsWith('synced'))
+    return { view, offered, run: async (action: string) => { await rich.actions.value.find(({ id }) => id === action)!.run() } }
   }
+
+  test('offers to end only what the cursor stands in, under the name of what that does', () => {
+    const source = 'Before\n\n<!-- kw:synced v=1 id=abcd1234 -->\n\nShared\n\n<!-- /kw:synced -->\n\n```synced\npage: p\nblock: efgh5678\n```\n'
+    const { view, offered } = open(source, 2)
+    expect(offered()).toEqual(['synced', 'synced-insert'])
+    view.dispatch({ selection: { anchor: source.indexOf('Shared') } })
+    expect(offered()).toEqual(['synced', 'synced-insert', 'synced-stop'])
+    view.dispatch({ selection: { anchor: source.indexOf('page: p') } })
+    expect(offered()).toEqual(['synced', 'synced-insert', 'synced-write-out'])
+  })
 
   test('offers the paragraph at the cursor to other pages', async () => {
     const { view, run } = open('One\n\nTwo\n', 6)
@@ -96,13 +108,13 @@ describe('synced blocks from the source', () => {
     const { active, settle } = useDialogs()
     const { view, run } = open(source, 3)
 
-    const refused = run('unsync')
+    const refused = run('synced-write-out')
     await flushPromises()
     settle(false)
     await refused
     expect(view.state.doc.toString()).toBe(source)
 
-    const agreed = run('unsync')
+    const agreed = run('synced-write-out')
     await flushPromises()
     expect(JSON.stringify(active.value)).toContain('Source')
     settle(true)

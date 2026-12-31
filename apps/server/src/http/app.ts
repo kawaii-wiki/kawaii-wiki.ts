@@ -500,6 +500,7 @@ export const createApp = ({
     '/api/spaces',
     '/api/graph',
     '/api/synced-blocks',
+    '/api/synced-blocks/search',
     '/api/events/index',
     '/api/assets',
     '/feed.xml',

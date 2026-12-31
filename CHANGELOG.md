@@ -12,18 +12,36 @@ Versioning; API compatibility details are in `docs/API.md`.
   to its source; a reader without them is told only that the block is not
   available. Public links show a block only when the link opens its source too.
   `docs/SYNCED_BLOCKS.md` describes them.
-- The Markdown editor makes a synced block and ends it again. A page offers the
-  reference of its block to copy into either editor, and says where its blocks are
-  shown, as far as the reader may know.
+- Both editors make a synced block and end it again, from the toolbar or `/`, and
+  insert a block of another page by searching for it. A pasted reference takes the
+  place of the selected text.
+- A page says how many pages show each of its blocks and where, counting the pages
+  that the reader can open.
+- Before blocks disappear from other pages (removing or emptying one, ending its
+  sharing, trashing, archiving, restricting or scheduling its page, making it a
+  draft, restoring an older version), the wiki says on how many pages and asks.
+  After saving a shown block
+  it says how many pages were updated.
+- The share dialog says when a public link would leave out blocks of other pages.
 - In the visual editor, typing and deleting do not carry text into or out of a
   block; moving text there takes a cut and a paste.
 - Blocks cannot be saved showing each other, and at most three stand on each
-  other.
-- HTML export and print write synced blocks in and say so. Markdown keeps
-  references unless the download with the blocks written out is chosen, and the
-  file says which it holds.
-- API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`, `synced` on
-  the Markdown export of a page, and `syncedBlocks` in the MCP tool `get_page`.
+  other. A shared editing session, which has saved the text already, names the
+  line whose block is not shown.
+- HTML export, print and the Markdown download of a page write synced blocks in,
+  and the file says so. Backups and the export API keep references unless
+  `synced=expand` is asked for.
+- API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`,
+  `POST /api/synced-blocks/impact`, `GET /api/synced-blocks/search`, `synced` and
+  `lang` on the export of a page, `syncedProblem` on a shared save, `borrows` on
+  `GET /api/page/share`, and `syncedBlocks` in the MCP tool `get_page`.
+
+### Fixed
+
+- The visual editor no longer says that a page with a list after an empty line has
+  nested lists.
+- The "/" menu of the visual editor stays in view far down a long page, and the
+  descriptions of its toolbar buttons are not cut off.
 
 ## [1.15.0] - 2026-12-30
 

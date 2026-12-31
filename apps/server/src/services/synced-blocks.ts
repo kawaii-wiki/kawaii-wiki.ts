@@ -25,15 +25,20 @@ import {
   ok,
   splitAtSyncedPlaces,
   syncedRefKey,
+  toPlainText,
   validationError,
   writeOutSynced,
 } from '@kawaii-wiki/core'
 import type { PageReadRepository, PageRecord } from '../repositories/pages.ts'
 import type { PageAccessService } from './page-access.ts'
-import type { PageService } from './pages.ts'
+import type { PageService, ShowingPage } from './pages.ts'
 
 /** Blocks that a check of new references looks up before it stops looking. */
 const MAX_CHECKED_BLOCKS = 500
+/** Blocks of one page whose list of pages is followed through other blocks. The rest list the pages that name them. */
+const MAX_FOLLOWED_BLOCKS = 100
+const MAX_FOUND_BLOCKS = 20
+const FOUND_EXCERPT = 160
 
 export interface SyncedBlockSource {
   readonly path: string
@@ -68,6 +73,28 @@ export interface PageSyncedBlocks {
   readonly blocks: OfferedSyncedBlock[]
 }
 
+/** Which blocks of which pages are about to change for the pages that show them. */
+export interface SyncedImpactQuery {
+  readonly paths: readonly string[]
+  /** The pages below those paths too. */
+  readonly subtree?: boolean
+  /** Only these blocks of the pages. All that they offer, when not given. */
+  readonly blocks?: readonly string[]
+}
+
+export interface FoundSyncedBlock extends SyncedRef {
+  readonly path: string
+  readonly title: string
+  readonly excerpt: string
+}
+
+/** A new reference that is not saved, or that will not be shown, and the line of the text that it begins on. */
+export interface SyncedRefusal {
+  readonly reason: 'cycle' | 'deep'
+  readonly line: number
+  readonly error: AppError
+}
+
 export interface SyncedBlockService {
   resolve(reader: Principal | null, refs: readonly SyncedRef[]): Promise<SyncedBlockAnswer[]>
   /** HTML with each place filled for this reader, for a file that is given away. */
@@ -83,6 +110,15 @@ export interface SyncedBlockService {
   /** The blocks that a page offers to other places. */
   blocksOf(reader: Principal | null, path: string): Promise<Result<PageSyncedBlocks, AppError>>
   /**
+   * How many other pages show blocks of these pages, directly or inside a block of their own.
+   * Only pages that the reader may read are looked at or counted.
+   */
+  impact(reader: Principal | null, query: SyncedImpactQuery): Promise<number>
+  /** Blocks that other places can show, found by words of the block, or of the name of its page. */
+  search(reader: Principal | null, words: string): Promise<FoundSyncedBlock[]>
+  /** Whether the page at this path, or a page below it, shows a block of a page that is not among them. */
+  borrows(reader: Principal | null, path: string): Promise<{ readonly page: boolean; readonly subpages: boolean }>
+  /**
    * Why a new text of a page is refused: it would make blocks show each other, or nest
    * them too deeply. Only what this person can read is looked at, so the answer says
    * nothing about other pages. What the text held already is left alone.
@@ -93,11 +129,11 @@ export interface SyncedBlockService {
     readonly previous: string
     /** The text was written in a shared editing session, which saves it as it is typed. */
     readonly shared?: boolean
-  }): Promise<AppError | null>
+  }): Promise<SyncedRefusal | null>
 }
 
 export interface SyncedBlockOptions {
-  readonly pages: Pick<PageService, 'findById' | 'syncedUses'>
+  readonly pages: Pick<PageService, 'findById' | 'syncedUses' | 'syncedOffers'>
   readonly access: Pick<PageAccessService, 'canSee' | 'read' | 'visible'>
   readonly revisions: Pick<PageReadRepository, 'listRevisions'>
   readonly markdown: () => { render(content: string): string }
@@ -256,7 +292,78 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
     return chains
   }
 
+  /** Which pages show the blocks named by these keys, directly or inside blocks of their own, for one reader. */
+  const followers = async (reader: Principal | null) => {
+    const shows = new Map<string, Array<{ readonly page: ShowingPage; readonly within: string | null }>>()
+    for (const page of await access.visible(reader, await pages.syncedUses())) {
+      for (const use of page.uses) {
+        const key = syncedRefKey(use)
+        const known = shows.get(key)
+        if (known) known.push({ page, within: use.within })
+        else shows.set(key, [{ page, within: use.within }])
+      }
+    }
+    return (blocks: Iterable<string>, through = true): Map<string, ShowingPage> => {
+      const found = new Map<string, ShowingPage>()
+      // A set also visits what is added while it is walked, and each block once.
+      const seen = new Set(blocks)
+      for (const key of seen) {
+        for (const { page, within } of shows.get(key) ?? []) {
+          found.set(page.id, page)
+          if (through && within !== null) seen.add(syncedRefKey({ page: page.id, block: within }))
+        }
+      }
+      return found
+    }
+  }
+
   return {
+    async impact(reader, { paths, subtree, blocks }) {
+      const named = new Set(paths)
+      const meant = (path: string): boolean =>
+        named.has(path) || Boolean(subtree) && path.split('/').some((_, index, parts) => named.has(parts.slice(0, index).join('/')))
+      const sources = await access.visible(reader, (await pages.syncedOffers()).filter((page) => meant(page.path)))
+      const only = blocks && new Set(blocks)
+      const keys = sources.flatMap((page) =>
+        page.offers.filter(({ id }) => !only || only.has(id)).map(({ id }) => syncedRefKey({ page: page.id, block: id })))
+      if (!keys.length) return 0
+      // What happens to the pages that are named is what is being done.
+      return [...(await followers(reader))(keys).values()].filter((page) => !meant(page.path)).length
+    },
+
+    async search(reader, words) {
+      const wanted = words.trim().toLocaleLowerCase()
+      const collator = new Intl.Collator(undefined, { numeric: true })
+      const offering = [...await access.visible(reader, await pages.syncedOffers())].sort((a, b) => collator.compare(a.path, b.path))
+      const found: FoundSyncedBlock[] = []
+      for (const page of offering) {
+        const named = [page.title, page.path].some((name) => name.toLocaleLowerCase().includes(wanted))
+        for (const { id, markdown: text } of page.offers) {
+          if (!text.trim() || !(named || text.toLocaleLowerCase().includes(wanted))) continue
+          found.push({ page: page.id, block: id, path: page.path, title: page.title, excerpt: toPlainText(text).slice(0, FOUND_EXCERPT) })
+          if (found.length === MAX_FOUND_BLOCKS) return found
+        }
+      }
+      return found
+    },
+
+    async borrows(reader, path) {
+      const found = await access.read(reader, path)
+      if (!found.ok) return { page: false, subpages: false }
+      const { page } = found.value
+      const showing = await access.visible(reader, await pages.syncedUses())
+      const below = showing.filter((other) => other.path.startsWith(`${page.path}/`))
+      const inside = new Set([page.id])
+      for (const other of [...below, ...await pages.syncedOffers()]) {
+        if (other.path.startsWith(`${page.path}/`)) inside.add(other.id)
+      }
+      const own = showing.find((other) => other.id === page.id)
+      return {
+        page: Boolean(own?.uses.some((use) => use.page !== page.id)),
+        subpages: [...(own ? [own] : []), ...below].some((other) => other.uses.some((use) => !inside.has(use.page))),
+      }
+    },
+
     async resolve(reader, refs) {
       const answering = readingAs(reader)
       const unique = [...new Map(refs.map((ref) => [syncedRefKey(ref), { page: ref.page, block: ref.block }])).values()]
@@ -298,23 +405,16 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       if (!found.ok) return err(found.error)
       const { page } = found.value
       const offered = extractSyncedContent(page.content).blocks
-      const users = offered.length
-        ? await access.visible(reader, (await pages.syncedUses()).filter((other) => other.uses.some((use) => use.page === page.id)))
-        : []
-      // One pass over the references answers for every block, however many of both there are.
-      const shownOn = new Map(offered.map((block) => [block.id, new Map<string, { path: string; title: string }>()]))
-      for (const other of users) {
-        for (const use of other.uses) {
-          if (use.page === page.id) shownOn.get(use.block)?.set(other.id, { path: other.path, title: other.title })
-        }
-      }
+      const showing = offered.length ? await followers(reader) : null
       return ok({
         page: page.id,
         path: page.path,
-        blocks: offered.map((block) => ({
+        blocks: offered.map((block, index) => ({
           id: block.id,
           markdown: block.markdown,
-          shownOn: [...shownOn.get(block.id)!.values()],
+          shownOn: [...showing!([syncedRefKey({ page: page.id, block: block.id })], index < MAX_FOLLOWED_BLOCKS).values()]
+            .filter((other) => other.id !== page.id)
+            .map(({ path: at, title }) => ({ path: at, title })),
         })),
       })
     },
@@ -372,9 +472,10 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
       for (const use of added) {
         const holder = syncedRefKey({ page: pageId, block: use.within! })
         const height = await heightOf(use, new Set([holder]))
-        if (height === null) return validationError('These synced blocks would show each other', 'content')
+        const at = { line: use.lines[0] + 1 }
+        if (height === null) return { ...at, reason: 'cycle', error: validationError('These synced blocks would show each other', 'content') }
         if (height + 1 + (showers.get(holder) ?? 0) > MAX_SYNC_DEPTH) {
-          return validationError(`Synced blocks can be nested at most ${MAX_SYNC_DEPTH} deep`, 'content')
+          return { ...at, reason: 'deep', error: validationError(`Synced blocks can be nested at most ${MAX_SYNC_DEPTH} deep`, 'content') }
         }
       }
       return null

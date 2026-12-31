@@ -20,6 +20,7 @@ import PageAccessDialog from '@/components/PageAccessDialog.vue'
 import PageShareDialog from '@/components/PageShareDialog.vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
+import { syncedImpactLine, withImpact } from '@/lib/syncedImpact'
 
 const props = defineProps<{
   page: Page
@@ -109,7 +110,7 @@ const readingStats = computed(() => {
   }
 })
 
-/** A Markdown file keeps references to synced blocks, so it can also be had with their text. */
+/** A downloaded Markdown file has the text of the synced blocks, as the page does. */
 const showsSyncedBlocks = computed(() => extractSyncedContent(props.page.content).uses.length > 0)
 
 async function exportPage(format: PageExportFormat, options: { expandSynced?: boolean } = {}): Promise<void> {
@@ -173,15 +174,21 @@ async function addBase(): Promise<void> {
   }
 }
 
+/** What putting this page away would take from the pages that show its blocks. */
+const goneElsewhere = async (): Promise<string> =>
+  props.page.content.includes('kw:synced') ? await syncedImpactLine([props.page.path], 'syncedImpactGone') : ''
+
 async function archivePage(): Promise<void> {
   const { title, path } = props.page
-  if (!await dialogs.confirm({ message: t('archivePageConfirm', { title, path }), confirmLabel: t('archive') })) return
+  const message = withImpact(t('archivePageConfirm', { title, path }), await goneElsewhere())
+  if (!await dialogs.confirm({ message, confirmLabel: t('archive') })) return
   await leaveAfter(Api.archivePage(path), t('pageArchived'))
 }
 
 async function trashPage(): Promise<void> {
   const { title, path } = props.page
-  if (!await dialogs.confirm({ message: t('deletePageConfirm', { title, path }), danger: true, confirmLabel: t('moveToTrash') })) return
+  const message = withImpact(t('deletePageConfirm', { title, path }), await goneElsewhere())
+  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
   await leaveAfter(Api.deletePage(path), t('pageTrashed'))
 }
 
@@ -306,8 +313,7 @@ watch(() => [props.page.path, canShare.value] as const, () => {
               <RouterLink :to="'/_history/' + page.path" class="menu-item">{{ t('history') }}</RouterLink>
               <button class="menu-item" type="button" :aria-expanded="insightsOpen" aria-controls="page-insights" @click="toggleInsights">{{ t('insights') }}</button>
               <hr class="my-1 border-[var(--c-border)]" />
-              <button class="menu-item" type="button" @click="exportPage('markdown')">{{ t('downloadMarkdown') }}</button>
-              <button v-if="showsSyncedBlocks" class="menu-item" type="button" @click="exportPage('markdown', { expandSynced: true })">{{ t('downloadMarkdownExpanded') }}</button>
+              <button class="menu-item" type="button" @click="exportPage('markdown', { expandSynced: showsSyncedBlocks })">{{ t('downloadMarkdown') }}</button>
               <button class="menu-item" type="button" @click="exportPage('html')">{{ t('downloadHtml') }}</button>
               <button class="menu-item" type="button" @click="exportPage('print')">{{ t('printPdf') }}</button>
               <template v-if="canEdit">

@@ -43,7 +43,7 @@ import { extractPageLinksWith, installWikiLinkRule, type PageLink } from './link
 import { explicitFenceId, fenceBodies, renderBuiltInBlock } from './blocks.ts'
 import { BLOCK_ID_ATTRIBUTE, blockIdFrom, SOURCE_LINE_ATTRIBUTE } from './anchors/blocks.ts'
 import { installRichSyntax } from './rich/index.ts'
-import { readSyncedContent, remapSyncedPages, writeOutSyncedReferences, type SyncedContent, type SyncedUse } from './rich/synced.ts'
+import { readSyncedContent, remapSyncedPages, splitAtSyncedPlaces, writeOutSyncedReferences, type SyncedContent, type SyncedUse } from './rich/synced.ts'
 
 export {
   calendarEventToFence,
@@ -258,12 +258,18 @@ export const writeOutSynced = (content: string, markdownOf: (use: SyncedUse) => 
 
 export const extractMentionedUserIds = (content: string): string[] => extractMentionedUserIdsWith(md, content)
 
-/** Strip Markdown/HTML to plain text — used for search indexing & descriptions. */
-export const toPlainText = (content: string): string =>
-  renderMarkdown(content)
-    .html.replace(/<[^>]+>/g, ' ')
+/**
+ * The words of rendered HTML. Where a block of another page stands there are no words:
+ * what it says belongs to its source, and what is written there in its place is not the page's.
+ */
+const wordsOf = (html: string): string =>
+  splitAtSyncedPlaces(html).text.join(' ')
+    .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+
+/** Strip Markdown/HTML to plain text — used for search indexing & descriptions. */
+export const toPlainText = (content: string): string => wordsOf(renderMarkdown(content).html)
 
 export const createRenderer = (options: MarkdownRendererOptions = {}): MarkdownRenderer => {
   const renderer = createMarkdownIt(options)
@@ -272,11 +278,7 @@ export const createRenderer = (options: MarkdownRendererOptions = {}): MarkdownR
     markdown: renderer,
     renderMarkdown: render,
     extractPageLinks: (content: string): PageLink[] => extractPageLinksWith(renderer, content),
-    toPlainText: (content: string): string =>
-      render(content)
-        .html.replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim(),
+    toPlainText: (content: string): string => wordsOf(render(content).html),
   }
 }
 

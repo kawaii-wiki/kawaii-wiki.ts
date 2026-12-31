@@ -5,6 +5,7 @@ import { Api, type RestrictionImpact, type RestrictionInput, type RestrictionSub
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { spaceRoleLabel } from '@/lib/labels'
+import { syncedImpactLine } from '@/lib/syncedImpact'
 import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
 import { useToast } from '@/composables/useToast'
@@ -37,6 +38,8 @@ const members = ref<Member[]>([])
 const added = ref('')
 const addedRole = ref<SpaceRole>('viewer')
 const impact = ref<RestrictionImpact | null>(null)
+/** What other pages would no longer show to those who may not open what is restricted. */
+const unseen = ref('')
 const checking = ref(false)
 const lockoutAccepted = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -95,6 +98,7 @@ const impactLines = computed(() => {
     ...(found.loseEditing ? [t('moveLosesEditing', { count: found.loseEditing })] : []),
     ...(found.gainEditing ? [t('moveGainsEditing', { count: found.gainEditing })] : []),
     ...(found.endsLinks ? [t('accessEndsLinks', { count: found.endsLinks })] : []),
+    ...(unseen.value ? [unseen.value] : []),
   ]
 })
 /** Whether there is a change to say something about. */
@@ -112,6 +116,7 @@ const pending = computed(() => !hasPending.value ? '' : removing.value ? 'remove
 watch(pending, (wanted) => {
   clearTimer()
   impact.value = null
+  unseen.value = ''
   lockoutAccepted.value = false
   checking.value = Boolean(wanted)
   if (!wanted) return
@@ -120,9 +125,13 @@ watch(pending, (wanted) => {
 
 async function loadImpact(wanted: string): Promise<void> {
   try {
-    const found = await Api.previewPageAccess(props.path, removing.value ? null : inputOf())
+    const [found, shown] = await Promise.all([
+      Api.previewPageAccess(props.path, removing.value ? null : inputOf()),
+      removing.value ? '' : syncedImpactLine([props.path], 'syncedImpactRestrict', { subtree: scope.value === 'subtree' }),
+    ])
     if (pending.value !== wanted) return
     impact.value = found
+    unseen.value = shown
     error.value = null
   } catch (e) {
     if (pending.value === wanted) error.value = friendlyError(e)

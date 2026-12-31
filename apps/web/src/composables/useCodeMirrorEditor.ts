@@ -1,18 +1,21 @@
 import { basicSetup } from 'codemirror'
 import { markdown } from '@codemirror/lang-markdown'
 import { autocompletion, startCompletion, type CompletionSource } from '@codemirror/autocomplete'
-import { StateEffect, StateField, type Extension } from '@codemirror/state'
+import { StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { EditorView } from '@codemirror/view'
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { diagramsIn, newSyncedBlockId, type DiagramKind } from '@kawaii-wiki/core'
 import { useRichBlocks } from './useRichBlocks'
 import { useDialogs } from './useDialogs'
+import { useSyncedEditing } from './useSyncedEditing'
 import { useToast } from './useToast'
 import { Api } from '@/lib/api'
 import type { EditorAction } from '@/lib/editorActions'
-import { t } from '@/lib/i18n'
-import { offerBlock, syncedAt, withdrawBlock, writeOutHere, type TextChange } from '@/lib/syncedEdit'
+import { t, type MessageKey } from '@/lib/i18n'
+import { offerBlock, syncedAt, withdrawBlock, writeOutHere, type SyncedHere, type TextChange } from '@/lib/syncedEdit'
+import { withImpact } from '@/lib/syncedImpact'
+import { agreedRemoval, guardShownBlocks, setShownCounts, shownCountMarks } from '@/lib/syncedMarkers'
 import { linkPreviewToEmbedFence, markdownLinkForUrl } from '@/lib/linkPreview'
 
 export const useCodeMirrorCommands = (currentView: () => EditorView | null) => {
@@ -118,13 +121,18 @@ const placeOf = (view: EditorView, written: string, wasOnly: boolean): Place | n
   return wasOnly ? onlyPlace(view, written) : null
 }
 
-/** The blocks of the dialogs, for an editor of Markdown source. */
 /** Making a block one that other pages can show, and ending that, from either side. */
-const syncedActions = (currentView: () => EditorView | null): EditorAction[] => {
+const syncedActions = (
+  currentView: () => EditorView | null,
+  find: () => void,
+) => {
   const dialogs = useDialogs()
   const toast = useToast()
-  const apply = (view: EditorView, change: TextChange): void => {
-    view.dispatch({ changes: change, scrollIntoView: true })
+  const synced = useSyncedEditing()
+  /** What the cursor stands in, which decides what can be ended here. */
+  const place = shallowRef<SyncedHere['kind'] | null>(null)
+  const apply = (view: EditorView, change: TextChange, agreed = false): void => {
+    view.dispatch({ changes: change, annotations: agreedRemoval.of(agreed), scrollIntoView: true })
     view.focus()
   }
   const here = (view: EditorView) => syncedAt(view.state.doc.toString(), view.state.selection.main.head)
@@ -138,19 +146,30 @@ const syncedActions = (currentView: () => EditorView | null): EditorAction[] => 
     else apply(view, change)
   }
 
-  /** Stop showing a block here, or stop offering one. Others may type while this is asked about. */
-  const stop = async (): Promise<void> => {
+  /** Stop offering a block. Others may type while this is asked about. */
+  const stopSharing = async (): Promise<void> => {
     const view = currentView()
     const found = view && here(view)
-    if (!view || !found) {
+    if (!view || found?.kind !== 'source') {
       toast.error(t('syncedNotHere'))
       return
     }
-    if (found.kind === 'source') {
-      if (!await dialogs.confirm({ message: t('syncedWithdrawConfirm'), confirmLabel: t('toolbarUnsync'), danger: true })) return
-      const active = currentView()
-      const now = active && here(active)
-      if (active && now?.kind === 'source' && now.block.id === found.block.id) apply(active, withdrawBlock(active.state.doc.toString(), now.block))
+    const shown = await synced?.warning([found.block.id], 'syncedImpactStop') ?? ''
+    // When no other page shows it, there is nothing to ask about.
+    if (shown && !await dialogs.confirm({ message: withImpact(shown, t('syncedWithdrawConfirm')), confirmLabel: t('toolbarSyncedStop'), danger: true })) return
+    const active = currentView()
+    const now = active && here(active)
+    if (!active || now?.kind !== 'source' || now.block.id !== found.block.id) return
+    synced?.accept(found.block.id)
+    apply(active, withdrawBlock(active.state.doc.toString(), now.block), true)
+  }
+
+  /** Put the text of a block where it is referred to, and follow it no longer. */
+  const writeOut = async (): Promise<void> => {
+    const view = currentView()
+    const found = view && here(view)
+    if (!view || found?.kind !== 'reference') {
+      toast.error(t('syncedNotHere'))
       return
     }
     const ref = { page: found.use.page, block: found.use.block }
@@ -159,7 +178,7 @@ const syncedActions = (currentView: () => EditorView | null): EditorAction[] => 
       toast.error(t('syncedCannotWriteOut'))
       return
     }
-    if (!await dialogs.confirm({ message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarUnsync') })) return
+    if (!await dialogs.confirm({ message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarSyncedWriteOut') })) return
     const active = currentView()
     const now = active && here(active)
     if (active && now?.kind === 'reference' && now.use.page === ref.page && now.use.block === ref.block) {
@@ -167,10 +186,49 @@ const syncedActions = (currentView: () => EditorView | null): EditorAction[] => 
     }
   }
 
-  return [
-    { id: 'synced', group: 'insert', label: 'toolbarSynced', icon: 'Syn', detail: 'toolbarSyncedDetail', keywords: ['synced', 'sync', 'reuse', '同期', '再利用'], run: offer },
-    { id: 'unsync', group: 'insert', label: 'toolbarUnsync', icon: 'Off', detail: 'toolbarUnsyncDetail', keywords: ['unsync', 'synced', '同期', '解除'], run: stop },
+  const action = (id: string, label: MessageKey, detail: MessageKey, keywords: string[], run: () => void): EditorAction =>
+    ({ id, group: 'insert', label, detail, keywords: ['synced', 'sync', '同期', ...keywords], icon: '', run })
+  const actions = computed(() => [
+    action('synced', 'toolbarSynced', 'toolbarSyncedDetail', ['reuse', '再利用', '共有'], offer),
+    action('synced-insert', 'toolbarSyncedInsert', 'toolbarSyncedInsertDetail', ['insert', '挿入'], find),
+    ...(place.value === 'source' ? [action('synced-stop', 'toolbarSyncedStop', 'toolbarSyncedStopDetail', ['unsync', '解除', '共有'], () => void stopSharing())] : []),
+    ...(place.value === 'reference' ? [action('synced-write-out', 'toolbarSyncedWriteOut', 'toolbarSyncedWriteOutDetail', ['unsync', '解除'], () => void writeOut())] : []),
+  ])
+
+  /** In a shared session, a change that takes a shown block away is made only after a yes. */
+  const askBeforeRemoving = async (blocks: string[], transaction: Transaction): Promise<void> => {
+    const shown = await synced!.warning(blocks, 'syncedImpactNow')
+    if (shown && !await dialogs.confirm({ message: shown, confirmLabel: t('syncedRemoveAnyway'), danger: true })) return
+    const view = currentView()
+    if (!view) return
+    // The change was made for the text as it was then.
+    if (view.state.doc !== transaction.startState.doc) {
+      toast.show(t('syncedChangedMeanwhile'))
+      return
+    }
+    for (const block of blocks) synced!.accept(block)
+    view.dispatch({ changes: transaction.changes, selection: transaction.newSelection, annotations: agreedRemoval.of(true), scrollIntoView: true })
+    view.focus()
+  }
+
+  watch(() => synced?.counts.value, (counts) => {
+    if (counts) currentView()?.dispatch({ effects: setShownCounts.of(counts) })
+  })
+
+  /** What an editor of the source needs for the actions to fit the place of the cursor. */
+  const extensions = (isOwn?: (transaction: Transaction) => boolean): Extension[] => [
+    EditorView.updateListener.of((update) => {
+      if (!update.docChanged && !update.selectionSet) return
+      const doc = update.state.doc.toString()
+      place.value = doc.includes('synced') ? syncedAt(doc, update.state.selection.main.head)?.kind ?? null : null
+    }),
+    shownCountMarks(() => synced?.counts.value ?? new Map(), (count) => t('syncedShownOn', { count })),
+    ...(synced && isOwn
+      ? [guardShownBlocks({ counts: () => synced.counts.value, isOwn, ask: (blocks, transaction) => void askBeforeRemoving(blocks, transaction) })]
+      : []),
   ]
+
+  return { actions, extensions }
 }
 
 export const useCodeMirrorRichBlocks = (
@@ -223,8 +281,8 @@ export const useCodeMirrorRichBlocks = (
     })
   }
   const rich = useRichBlocks({ block: () => (markdown) => commands.insertSnippet(`${markdown.trimEnd()}\n`), inline: () => commands.replaceSelection, mention, diagram })
-  const synced = syncedActions(currentView)
-  return { ...rich, actions: computed(() => [...rich.actions.value, ...synced]) }
+  const synced = syncedActions(currentView, () => rich.open({ kind: 'synced', apply: (markdown) => commands.insertSnippet(`${markdown}\n`) }))
+  return { ...rich, actions: computed(() => [...rich.actions.value, ...synced.actions.value]), syncedExtensions: synced.extensions }
 }
 
 export interface MarkdownEditorExtensionOptions {

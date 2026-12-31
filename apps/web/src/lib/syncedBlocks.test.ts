@@ -3,7 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { Api, type SyncedBlockAnswer } from './api'
 import { readBlockText } from './blockDom'
-import { enhanceSyncedBlocks, forgetSyncedBlocks, refreshSyncedBlocks } from './syncedBlocks'
+import { enhanceSyncedBlocks, forgetSyncedBlocks, refreshSyncedBlocks, SYNCED_DRAWN } from './syncedBlocks'
 
 const PAGE_ID = '0b1f3c1a-2f3e-4f7b-9d1a-5a3f9c2b7e11'
 const place = (block: string): string => renderSyncedReference(`page: ${PAGE_ID}\nblock: ${block}`)!
@@ -12,6 +12,8 @@ const shown = (block: string, html: string, canEdit = false): SyncedBlockAnswer 
   source: { path: 'docs/source page', title: 'Source <page>', canEdit },
 })
 const unavailable = (block: string): SyncedBlockAnswer => ({ page: PAGE_ID, block, state: 'unavailable' })
+
+const UNAVAILABLE = 'This synced block is not available.If you need what belongs here, ask someone who edits this page.'
 
 const textWith = (...blocks: string[]): HTMLElement => {
   const root = document.createElement('div')
@@ -47,7 +49,8 @@ describe('synced blocks on the screen', () => {
     expect(first!.querySelector('a.kw-synced-edit')!.getAttribute('href')).toBe('/_edit/docs/source%20page')
     expect(third!.querySelector('.kw-synced-body')!.textContent).toBe('Shared text')
     expect(second!.dataset.kwSyncedState).toBe('unavailable')
-    expect(second!.textContent).toBe('This synced block is not available.')
+    // It says what can be done, and nothing about why.
+    expect(second!.textContent).toBe(UNAVAILABLE)
     expect(enhance).toHaveBeenCalledTimes(2)
     // What another page says is not the text of this one, which comments are about.
     expect(readBlockText(first!).text).toBe('')
@@ -83,7 +86,7 @@ describe('synced blocks on the screen', () => {
     await flushPromises()
 
     expect(resolve).toHaveBeenCalledTimes(2)
-    expect(root.textContent).toBe('This synced block is not available.')
+    expect(root.textContent).toBe(UNAVAILABLE)
   })
 
   test('says that it could not be loaded, and tries again with the next look', async () => {
@@ -91,12 +94,28 @@ describe('synced blocks on the screen', () => {
     const root = textWith('aaaa1111')
     enhanceSyncedBlocks(root, () => {})
     await flushPromises()
-    expect(root.textContent).toBe('The synced block could not be loaded.')
+    expect(root.textContent).toContain('The synced block could not be loaded.')
 
     resolve.mockResolvedValueOnce([shown('aaaa1111', '<p>Back again</p>')])
     enhanceSyncedBlocks(root, () => {})
     await flushPromises()
     expect(root.textContent).toContain('Back again')
+  })
+
+  test('says that it is loading, and offers to try again when that failed', async () => {
+    const resolve = vi.spyOn(Api.syncedBlocks, 'resolve').mockRejectedValueOnce(new Error('offline'))
+    const root = textWith('aaaa1111')
+    enhanceSyncedBlocks(root, () => {})
+    // Not the sentence that a page without scripts shows.
+    expect(root.textContent).toBe('Loading...')
+    await flushPromises()
+
+    resolve.mockResolvedValueOnce([shown('aaaa1111', '<p>Back again</p>')])
+    root.querySelector('button')!.click()
+    expect(root.textContent).toBe('Loading...')
+    await flushPromises()
+    expect(root.textContent).toContain('Back again')
+    expect(root.querySelector('button')).toBeNull()
   })
 
   test('leaves alone what the server has filled already', () => {
@@ -105,5 +124,32 @@ describe('synced blocks on the screen', () => {
     root.querySelector<HTMLElement>('.kw-synced')!.dataset.kwSyncedState = 'shown'
     enhanceSyncedBlocks(root, () => {})
     expect(resolve).not.toHaveBeenCalled()
+  })
+})
+
+describe('what is around a shown block', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    forgetSyncedBlocks()
+    document.body.innerHTML = ''
+  })
+
+  test('the source of a block inside a shown one is named too', async () => {
+    const inner = `<div class="kw-synced" data-kw-synced-page="${PAGE_ID}" data-kw-synced-block="cccc3333" data-kw-synced-state="shown"><p>Inner</p></div>`
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockImplementation(async (blocks) => blocks.map(({ block }) => (
+      block === 'aaaa1111' ? shown(block, `<h2 id="outer">Outer</h2>${inner}`) : shown(block, '<p>Inner</p>')
+    )))
+    const root = textWith('aaaa1111')
+    const drawn = vi.fn()
+    root.addEventListener(SYNCED_DRAWN, drawn)
+    enhanceSyncedBlocks(root, () => {})
+    await flushPromises()
+    await flushPromises()
+
+    expect(root.querySelectorAll('.kw-synced-header a.kw-synced-edit')).toHaveLength(0)
+    expect([...root.querySelectorAll('.kw-synced-header')].map((header) => header.textContent))
+      .toEqual(['Synced from Source <page>', 'Synced from Source <page>'])
+    // Said for whoever lists the headings of what is on the screen.
+    expect(drawn).toHaveBeenCalledTimes(1)
   })
 })

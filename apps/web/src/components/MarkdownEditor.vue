@@ -139,7 +139,7 @@ onMounted(() => {
         },
         extra: [commentMarks((threadId) => emit('openThread', threadId)), EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString())
-        })],
+        }), ...rich.syncedExtensions()],
       }),
     }),
   })

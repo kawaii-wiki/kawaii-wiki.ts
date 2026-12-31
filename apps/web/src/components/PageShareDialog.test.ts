@@ -61,6 +61,15 @@ describe('PageShareDialog', () => {
     expect(api.revokePageShare).toHaveBeenCalledWith(share.token)
   })
 
+  test('says before a link is made that blocks of other pages are not shown through it', async () => {
+    const wrapper = show({ share: null, openedBy: [], blockedBy: null, borrows: { page: true, subpages: false } })
+    const NOTE = 'Synced blocks of other pages are not shown to people who open this link.'
+    expect(wrapper.text()).toContain(NOTE)
+    // With the pages below, the link opens the sources of what this page shows.
+    await wrapper.findAll('input[type="checkbox"]')[0]!.setValue(true)
+    expect(wrapper.text()).not.toContain(NOTE)
+  })
+
   test('says why a page cannot have a link', () => {
     const wrapper = show({ share: null, openedBy: [], blockedBy: 'restricted' })
     expect(wrapper.text()).toContain('A restricted page cannot have a public link.')

@@ -1,10 +1,11 @@
 /** The blocks of the visual editor, worked with the keyboard. */
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import AssetPicker from './AssetPicker.vue'
 import EditorToolbar from './EditorToolbar.vue'
 import RichBlockDialogs from './RichBlockDialogs.vue'
 import VisualEditor from './VisualEditor.vue'
+import { Api } from '@/lib/api'
 
 const TABLE = 'Before\n\n| a | b |\n| --- | --- |\n| c | d |\n\nAfter\n'
 
@@ -532,5 +533,69 @@ describe('blocks of the visual editor', () => {
     expect(wrapper.text()).toContain('shown as Markdown source')
     await editor.trigger('input')
     expect(markdown()).toBe('| a |\n| --- |\n| 1 | 2 |\n')
+  })
+})
+
+describe('synced blocks in the visual editor', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  const REFERENCE = '```synced\npage: 0b1f3c1a-2f3e-4f7b-9d1a-5a3f9c2b7e11\nblock: abcd1234\n```'
+  const lines = (editor: Element): HTMLElement[] => [...editor.querySelectorAll<HTMLElement>(':scope > p')]
+  const selectLines = async (from: Node, to: Node): Promise<void> => {
+    const range = document.createRange()
+    range.setStart(from, 0)
+    range.setEnd(to, to.childNodes.length)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    await flushPromises()
+  }
+  const actionsOf = (wrapper: ReturnType<typeof open>['wrapper']) =>
+    wrapper.findComponent(EditorToolbar).props('actions') as readonly { id: string; run: () => void }[]
+  const synced = (wrapper: ReturnType<typeof open>['wrapper']): string[] =>
+    actionsOf(wrapper).map(({ id }) => id).filter((id) => id.startsWith('synced'))
+
+  test('makes the selected lines a synced block, and ends sharing it under that name', async () => {
+    const { wrapper, editor, markdown, tool } = await untouched('One\n\nTwo\n\nThree\n')
+    const [one, two] = lines(editor.element)
+    await selectLines(one!, two!)
+    expect(synced(wrapper)).toEqual(['synced', 'synced-insert'])
+    actionsOf(wrapper).find(({ id }) => id === 'synced')!.run()
+    await flushPromises()
+    expect(markdown()).toMatch(/^<!-- kw:synced v=1 id=[\w-]+ -->\n\nOne\n\nTwo\n\n<!-- \/kw:synced -->\n\nThree\n$/)
+
+    // In the block, only the ending that applies to it is offered.
+    expect(synced(wrapper)).toEqual(['synced', 'synced-insert', 'synced-stop'])
+    await tool('Stop sharing this block')
+    expect(markdown()).toBe('One\n\nTwo\n\nThree\n')
+  })
+
+  test('puts a pasted reference in place of the selected text', async () => {
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([])
+    const { editor, markdown } = await untouched('Before\n\nOld contact\n\nAfter\n')
+    const old = lines(editor.element)[1]!
+    await selectLines(old, old)
+    await transfer(editor.element, 'paste', '', REFERENCE)
+    expect(markdown()).toBe(`Before\n\n${REFERENCE}\n\nAfter\n`)
+  })
+
+  test('puts several pasted blocks in place of the selected text', async () => {
+    const { editor, markdown } = await untouched('Before\n\nOld contact\n\nAfter\n')
+    const old = lines(editor.element)[1]!
+    await selectLines(old, old)
+    await transfer(editor.element, 'paste', '<h2>Contacts</h2><ul><li>4120</li></ul>')
+    expect(markdown()).toBe('Before\n\n## Contacts\n\n- 4120\n\nAfter\n')
+  })
+
+  test('selects a shown block before Backspace takes it away', async () => {
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([])
+    const { editor, markdown, caretIn, press } = await untouched(`${REFERENCE}\n\nAfter\n`)
+    await caretIn(':scope > p', 0)
+    expect(await press('Backspace')).toBe(true)
+    expect(document.activeElement).toBe(editor.element.querySelector('.visual-editor-synced'))
+    expect(markdown()).toBe(`${REFERENCE}\n\nAfter\n`)
   })
 })

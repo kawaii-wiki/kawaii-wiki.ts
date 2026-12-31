@@ -3,7 +3,7 @@
  * editor. Typing and deleting must not move text over one: what enters a block
  * is shown wherever the block is, and what leaves it is gone from there.
  */
-import { closestIn } from './visualEditing'
+import { closestIn, CONTAINERS, elementOf, emptyParagraph, placeCaret } from './visualEditing'
 
 /** The frames of the blocks that a text offers to other places. */
 const FRAME = '[data-md-synced]'
@@ -283,4 +283,33 @@ export const keepLinesApart = (root: HTMLElement, selection: Selection, forward:
     return 'removed'
   }
   return other instanceof Element && removeLine(root, other) ? 'removed' : 'joins'
+}
+
+/**
+ * For blocks that are pasted over a selection: takes the selected text away, with
+ * the lines that this empties, and leaves the cursor on a line where they belong.
+ */
+export const clearForBlocks = (root: HTMLElement, selection: Selection): void => {
+  if (!selection.rangeCount || selection.isCollapsed) return
+  const touched = [...root.querySelectorAll<HTMLElement>(`${LINE}, ul, ol`)].filter((line) => selection.getRangeAt(0).intersectsNode(line))
+  if (!keepAtBlockEdges(root, selection, true)) selection.getRangeAt(0).deleteContents()
+  const range = selection.getRangeAt(0)
+  for (const line of touched.reverse()) {
+    if (line.isConnected && isBare(line) && !line.contains(range.startContainer)) line.remove()
+  }
+  const container = closestIn(root, elementOf(range.startContainer), CONTAINERS) ?? root
+  if (range.startContainer === container) {
+    const line = emptyParagraph()
+    container.insertBefore(line, container.childNodes[range.startOffset] ?? null)
+    placeCaret(line)
+    return
+  }
+  let block: Node = range.startContainer
+  while (block.parentNode && block.parentNode !== container) block = block.parentNode
+  // An emptied heading or list is no place for the blocks to follow.
+  if (block instanceof Element && block.matches('h1, h2, h3, h4, h5, h6, ul, ol') && isBare(block)) {
+    const line = emptyParagraph()
+    block.replaceWith(line)
+    placeCaret(line)
+  }
 }

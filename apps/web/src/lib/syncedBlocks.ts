@@ -27,6 +27,14 @@ const SETTLE_MS = 500
 /** The fixed words are written in English and translated like those of rendered pages, also after a change of language. */
 const LOADING = 'Loading...'
 const FAILED = 'The synced block could not be loaded.'
+/** What can be done about a block that cannot be shown. It is the same whatever the reason is. */
+const NEXT_STEP = {
+  reader: 'If you need what belongs here, ask someone who edits this page.',
+  editor: 'Click it to delete it, or ask whoever placed it here what belongs here.',
+}
+
+/** Said on a place when it has drawn a block, whose headings are part of what is read. */
+export const SYNCED_DRAWN = 'synced-drawn'
 
 /** Fills in what is inside an answer: code, tabs, cards. */
 type Enhance = (content: HTMLElement) => void
@@ -121,6 +129,23 @@ const takeRoom = (place: HTMLElement, size: number): boolean => {
   return true
 }
 
+/** Where a shown block comes from, and for those who may, the way to change it there. */
+const headerOf = (source: Extract<SyncedBlockAnswer, { state: 'shown' }>['source']): HTMLElement => {
+  const header = element('div', 'kw-synced-header')
+  const from = element('p', '')
+  from.append(element('span', 'kw-synced-from', 'Synced from'), ' ', linkTo(`/${pathHref(source.path)}`, source.title))
+  header.append(from)
+  if (source.canEdit) header.append(linkTo(`/_edit/${pathHref(source.path)}`, 'Edit at source', 'kw-synced-edit'))
+  localizeBlocks(header)
+  return header
+}
+
+/** A block inside a shown one has a source of its own, which is named too. */
+const nameInner = async (place: HTMLElement): Promise<void> => {
+  const answer = await ask({ page: place.dataset.kwSyncedPage ?? '', block: place.dataset.kwSyncedBlock ?? '' }).catch(() => null)
+  if (answer?.state === 'shown' && !place.querySelector(':scope > .kw-synced-header')) place.prepend(headerOf(answer.source))
+}
+
 const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
   // A block that the text has no room left for is answered like one of too many.
   const answer: SyncedBlockAnswer = takeRoom(place, found.state === 'shown' ? found.html.length : 0)
@@ -135,20 +160,22 @@ const draw = (place: HTMLElement, found: SyncedBlockAnswer): void => {
   drawn.set(place, shows)
   if (answer.state !== 'shown') {
     showNote(place, shows)
+    if (answer.state === 'unavailable') {
+      place.append(element('p', 'wiki-media-note', place.closest('.visual-editor') ? NEXT_STEP.editor : NEXT_STEP.reader))
+      localizeBlocks(place)
+    }
+    // What was listed from this place, as its headings, is gone with it.
+    place.dispatchEvent(new CustomEvent(SYNCED_DRAWN, { bubbles: true }))
     return
   }
-  const header = element('div', 'kw-synced-header')
-  const from = element('p', '')
-  from.append(element('span', 'kw-synced-from', 'Synced from'), ' ', linkTo(`/${pathHref(answer.source.path)}`, answer.source.title))
-  header.append(from)
-  if (answer.source.canEdit) header.append(linkTo(`/_edit/${pathHref(answer.source.path)}`, 'Edit at source', 'kw-synced-edit'))
-  localizeBlocks(header)
   // The server has made this HTML from Markdown, which cannot write HTML of its own.
   const body = element('div', 'kw-synced-body')
   // The same block can stand twice on a page, and its anchors must differ.
   body.innerHTML = isolateSyncedHtml(answer.html, `kw${instances += 1}`)
-  place.replaceChildren(header, body)
+  place.replaceChildren(headerOf(answer.source), body)
   enhancers.get(place)?.(body)
+  for (const inner of body.querySelectorAll<HTMLElement>('.kw-synced[data-kw-synced-state="shown"]')) void nameInner(inner)
+  place.dispatchEvent(new CustomEvent(SYNCED_DRAWN, { bubbles: true }))
 }
 
 const load = async (place: HTMLElement): Promise<void> => {
@@ -159,6 +186,14 @@ const load = async (place: HTMLElement): Promise<void> => {
   } catch {
     drawn.delete(place)
     showNote(place, FAILED)
+    const retry = element('button', 'btn-ghost kw-synced-retry', 'Try again')
+    retry.type = 'button'
+    retry.addEventListener('click', () => {
+      showNote(place, LOADING)
+      void load(place)
+    })
+    place.append(retry)
+    localizeBlocks(place)
     // Without a state, the next look at the text asks again.
     delete place.dataset.kwSyncedState
   }
@@ -213,6 +248,8 @@ export const enhanceSyncedBlocks = (root: HTMLElement, enhance: Enhance): void =
       continue
     }
     place.dataset.kwSyncedState = 'loading'
+    // Until the answer is here, it says that it is on its way, not what a page without scripts says.
+    if (!drawn.has(place)) showNote(place, LOADING)
     void load(place)
   }
 }
