@@ -276,6 +276,15 @@ describe('the Notion API', () => {
     expect(files.every(({ headers }) => !headers.authorization)).toBe(true)
   })
 
+  test('lists the rows of a synced database, whose titles have an id of their own', async () => {
+    const space = workspace()
+    space.sources[0]!.properties.Name.id = 'A%3AbC'
+    const { requests, items } = await readApi({}, space)
+
+    expect(pageOf(items, ID.first).parent?.externalId).toBe(idOf(ID.tasks))
+    expect(requests.find(({ url }) => url.pathname.endsWith('/query'))?.url.searchParams.getAll('filter_properties')).toEqual(['A:bC'])
+  })
+
   test('waits as long as Notion asks when it answers 429', async () => {
     const waits: number[] = []
     const { fetcher, requests } = notion(workspace(), { busy: 2 })
