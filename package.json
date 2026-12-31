@@ -1,6 +1,6 @@
 {
   "name": "kawaii-wiki.ts",
-  "version": "1.15.1",
+  "version": "1.15.2",
   "packageManager": "bun@1.5.0",
   "license": "0BSD",
   "private": true,

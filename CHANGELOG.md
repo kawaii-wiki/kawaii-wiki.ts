@@ -64,6 +64,17 @@ Versioning; API compatibility details are in `docs/API.md`.
   longer repeats a paragraph of the callout as its title.
 - In the visual editor, pasting over a selection that reaches into a table no
   longer moves its cells: what is selected of them is emptied.
+- In the visual editor, typing, Enter or deleting over a callout title that is
+  selected whole no longer takes the text under it with it.
+- In the visual editor, what is inserted far down a long page stays in view, also
+  after a dialog was used to choose it.
+
+## [1.15.2] - 2026-12-31
+
+### Fixed
+
+- The wiki no longer stops loading for a while after several pages have been
+  opened one after another in the same tab (signed in, over HTTP/1.1).
 - Webhooks, link previews and imports no longer reuse a kept-alive connection,
   which could lead to another address than the one that was just checked.
 
