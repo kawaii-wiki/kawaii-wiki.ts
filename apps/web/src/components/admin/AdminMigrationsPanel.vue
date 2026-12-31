@@ -111,12 +111,12 @@ onActivated(() => {
             <th class="p-3 font-medium" scope="col">{{ t('name') }}</th>
             <th class="hidden p-3 font-medium sm:table-cell" scope="col">{{ t('status') }}</th>
             <th class="hidden p-3 font-medium sm:table-cell" scope="col">{{ t('migrationSource') }}</th>
-            <th class="hidden p-3 font-medium md:table-cell" scope="col">{{ t('updatedColumn') }}</th>
+            <th class="hidden whitespace-nowrap p-3 font-medium md:table-cell" scope="col">{{ t('updatedColumn') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="job in result.jobs" :key="job.id" class="border-b border-[var(--c-border)] align-top last:border-0">
-            <td class="break-all p-3 sm:min-w-32 sm:break-words">
+            <td class="break-all p-3 sm:min-w-24 sm:break-words">
               <button class="quiet-link text-left font-medium" type="button" @click="open(job.id)">{{ job.name }}</button>
               <!-- A narrow screen has no room for a column of its own. -->
               <p class="break-words sm:hidden">{{ migrationStateLabel(job) }}</p>
@@ -124,9 +124,9 @@ onActivated(() => {
               <p class="text-[var(--c-text-muted)] md:hidden">{{ formatLocalDateTime(job.updatedAt) }}</p>
               <p v-if="job.status === 'failed' && job.reason" class="line-clamp-2 break-words text-[var(--c-text-muted)]">{{ migrationRemark({ code: job.reason, message: job.message }) }}</p>
             </td>
-            <td class="hidden p-3 sm:table-cell sm:min-w-32">{{ migrationStateLabel(job) }}</td>
-            <td class="hidden min-w-32 p-3 text-[var(--c-text-muted)] sm:table-cell">{{ migrationSourceLabel(job.adapter) }}</td>
-            <td class="hidden whitespace-nowrap p-3 text-[var(--c-text-muted)] md:table-cell">{{ formatLocalDateTime(job.updatedAt) }}</td>
+            <td class="hidden p-3 sm:table-cell sm:min-w-24">{{ migrationStateLabel(job) }}</td>
+            <td class="hidden min-w-20 p-3 text-[var(--c-text-muted)] sm:table-cell">{{ migrationSourceLabel(job.adapter) }}</td>
+            <td class="hidden p-3 text-[var(--c-text-muted)] md:table-cell">{{ formatLocalDateTime(job.updatedAt) }}</td>
           </tr>
         </tbody>
       </table>
