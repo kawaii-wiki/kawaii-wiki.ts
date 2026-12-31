@@ -121,7 +121,7 @@ watch(() => (hasChecks.value ? `${itemsVersion.value},${decisions.value}` : ''),
 const hasWork = computed(() => sumOf('created') + sumOf('updated') > 0
   || countOf(checks.value, 'restriction-pending') > 0 || changedRowCount(checks.value) > 0
   // The members of a space can be what changes, and nothing else.
-  || (checks.value?.spaceAccess?.some(({ current }) => current) ?? false))
+  || (checks.value?.spaceAccess?.some(({ isToWrite }) => isToWrite) ?? false))
 /** Until the checks are read, nothing says that no value of a row changes. */
 const isEmptyPlan = computed(() => isPlan.value && job.value?.status === 'waiting' && Boolean(job.value.summary) && Boolean(checks.value) && !hasWork.value)
 const isStillLooking = computed(() => isPlan.value && checking.value && !checks.value && sumOf('created') + sumOf('updated') === 0)

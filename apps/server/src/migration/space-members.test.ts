@@ -428,6 +428,24 @@ describe('an import that carries space permissions over', () => {
     expect(await readers(fix)).toEqual({ after: ['HR team'], extra: [] })
   }, TIMEOUT_MS)
 
+  test('asks to apply a newer version that changes only what the members are compared with next time', async () => {
+    const server = await setup()
+    await imported(server, exportOf({ 'user:ren': EDITOR }), ['ren'])
+    // Somebody is added here by hand, whom the source then lets in as well.
+    await setMember(server, server.sam, 'editor')
+    const [first] = await server.service.imported()
+    const { id: newer } = await plan(server, exportOf({ 'user:ren': EDITOR, 'user:sam': EDITOR }), { ...MAPPING, continues: first!.id })
+    await connect(server, ['ren', 'sam'])
+    await run(server, newer, 'prepare')
+    const [found] = (await checksOf(server, newer)).spaceAccess!
+    expect([found!.isToWrite, found!.current]).toEqual([true, undefined])
+    await run(server, newer, 'apply')
+    expect((await checksOf(server, newer)).spaceAccess![0]!.isToWrite).toBe(false)
+    // Recorded, so that they leave when the source no longer lets them in.
+    await imported(server, exportOf({ 'user:ren': EDITOR }), ['ren', 'sam'])
+    expect(await members(server)).toEqual(['admins:full', 'ren:editor'])
+  }, TIMEOUT_MS)
+
   test('counts the restricted pages of a space, and the pages of other spaces that show its content', async () => {
     const server = await setup()
     const archive = exportOf(PERMISSIONS, [...PAGES, { id: '103', title: 'Pay', onlyFor: 'hr' }])

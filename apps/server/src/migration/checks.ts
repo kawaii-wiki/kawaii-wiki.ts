@@ -149,6 +149,8 @@ export interface SpaceAccess {
   readonly current?: readonly SpaceAccessMember[]
   /** Those whom the source let in who are not members of it: not connected, or not added to it. */
   readonly missing: ReadonlyArray<{ readonly name: string; readonly isConnected: boolean }>
+  /** Applying the job writes to the space that is there: its members, or what a later import compares them with. */
+  readonly isToWrite: boolean
   /** Members of it whom the source did not let in. */
   readonly extra: ReadonlyArray<{ readonly type: SpaceSubjectType; readonly name: string | null }>
   /** Pages of it that only some of its members can read. */
@@ -735,6 +737,7 @@ export const createInspection = (
         shownElsewhere: members && !isForAll ? elsewhere.get(sourceKey) ?? 0 : 0,
         exists: Boolean(space),
         isHeld: Boolean(decision.why),
+        isToWrite: !isResult && !decision.why && Boolean(space && decision.write),
         readers: !pages ? 'none' : members ? 'members' : 'open',
         members: listed(members ?? []),
         current: planned && space && pages ? listed(space.members) : undefined,

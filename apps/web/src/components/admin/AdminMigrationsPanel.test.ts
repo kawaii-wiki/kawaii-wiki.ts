@@ -307,7 +307,7 @@ describe('AdminMigrationsPanel', () => {
 
   const opened = (more: Partial<NonNullable<MigrationChecks['spaceAccess']>[number]>) => ({
     key: 'hr', name: 'People', pages: 1, held: 0, readers: 'members' as const, members: [], missing: [], extra: [],
-    restricted: 0, shownElsewhere: 0, exists: false, isHeld: false, remarks: [], ...more,
+    restricted: 0, shownElsewhere: 0, exists: false, isHeld: false, isToWrite: false, remarks: [], ...more,
   })
 
   test('shows who will open each space, side by side, and who will not', async () => {
@@ -342,7 +342,8 @@ describe('AdminMigrationsPanel', () => {
   test('applies a change of members alone, after saying who opens it until then', async () => {
     api.adminMigrationChecks.mockResolvedValue(checked({
       spaceAccess: [opened({
-        exists: true, members: [{ type: 'group', name: 'HR', role: 'editor' }], current: [{ type: 'group', name: 'All staff', role: 'editor' }],
+        exists: true, isToWrite: true,
+        members: [{ type: 'group', name: 'HR', role: 'editor' }], current: [{ type: 'group', name: 'All staff', role: 'editor' }],
       })],
     }))
     // No page changes.
