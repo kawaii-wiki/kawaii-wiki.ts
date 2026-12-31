@@ -7,6 +7,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Fixed
 
+- The wiki no longer stops loading for a while after several pages have been
+  opened one after another in the same tab (signed in, over HTTP/1.1).
 - Webhooks, link previews and imports no longer reuse a kept-alive connection,
   which could lead to another address than the one that was just checked.
 
