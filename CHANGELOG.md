@@ -9,6 +9,16 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - Changing the type of a Base column to a date no longer fails with an error
   while the rows are being read again.
+- Pictures, attachments and download links show to signed-in readers: in a
+  private wiki, and on restricted pages, drafts and members-only spaces. The
+  browser now gets a cookie that reads `/assets/*` and nothing else. See
+  [Files in the browser](docs/PAGE_ACCESS.md#files-in-the-browser) if a proxy is
+  in front or the web app has its own origin.
+
+### Security
+
+- Uploaded files are served with a sandboxing `Content-Security-Policy`, and
+  those sent to a signed-in reader are not cached.
 
 ## [1.15.0] - 2026-12-30
 

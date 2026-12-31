@@ -20,6 +20,7 @@ import { HttpError, unwrap } from '../errors.ts'
 import { requireHttpPermission } from '../permissions.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
 import { assetSnapshot } from '../representations.ts'
+import { FILE_SECURITY_POLICY } from '../security-policy.ts'
 import { removeFile } from '../asset-files.ts'
 import type { BaseApp } from '../base.ts'
 
@@ -38,12 +39,16 @@ const assetResponse = (asset: AssetObject, filename?: string): Response => {
     if (value) headers.set(header, value)
   }
   headers.set('x-content-type-options', 'nosniff')
+  headers.set('content-security-policy', FILE_SECURITY_POLICY)
   const contentType = headers.get('content-type') ?? ''
   // The address holds an ASCII form of the name; the header gives the one it was uploaded with.
   const disposition = contentType.startsWith('image/') ? 'inline' : 'attachment'
   headers.set('content-disposition', filename ? contentDisposition(disposition, filename) : disposition)
   return new Response(asset.body, { headers })
 }
+
+/** Not to be kept: whoever signs in next, here or behind the same cache, may be allowed to see the file. */
+const noFile = (): Response => new Response('Not found', { status: 404, headers: { 'cache-control': 'no-store' } })
 
 const formatBytes = (bytes: number): string => {
   if (bytes % (1024 * 1024) === 0) return `${bytes / (1024 * 1024)}MB`
@@ -96,7 +101,7 @@ export const createAssetRoutes = ({
   const fileResponse = async (storageName: string, filename: string | undefined, size: string | undefined): Promise<Response> => {
     const thumbnail = size === 'thumb' ? await assetStorage.get(thumbnailStorageName(storageName)) : null
     const asset = thumbnail ?? await assetStorage.get(storageName)
-    return asset ? assetResponse(asset, filename) : new Response('Not found', { status: 404 })
+    return asset ? assetResponse(asset, filename) : noFile()
   }
   /** The bucket also holds what migration jobs have read but not yet published. */
   const requestedFile = (raw: string): string | null => {
@@ -329,11 +334,15 @@ export const createAssetRoutes = ({
       .get('/assets/*', async ({ params, query, principal, services }) => {
         await requireAssetRead(principal)
         const storageName = requestedFile(params['*'])
-        if (!storageName || !await services.assets.canOpen(principal, storageName)) {
-          return new Response('Not found', { status: 404 })
-        }
+        if (!storageName || !await services.assets.canOpen(principal, storageName)) return noFile()
         const stored = await services.assets.stored(principal, storageName)
-        return await fileResponse(storageName, stored?.filename, query.size)
+        const response = await fileResponse(storageName, stored?.filename, query.size)
+        if (principal) {
+          // What one reader may open is not for the next one at this browser, nor for a shared cache.
+          response.headers.set('cache-control', 'private, no-store')
+          response.headers.set('cross-origin-resource-policy', 'same-origin')
+        }
+        return response
       }, { query: t.Object({ size: t.Optional(t.String()) }) })
       // The files of the pages that a public link opens, for readers who have nothing but the link.
       .get('/api/shared/:token/assets/*', async ({ params, query, services, request, server }) => {

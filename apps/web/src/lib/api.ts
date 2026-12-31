@@ -84,6 +84,7 @@ import type {
   SiteSettings,
 } from '@kawaii-wiki/core'
 import { API_BASE_URL } from './url'
+import { dropAssetSession, syncAssetSession } from './assetSession'
 import { friendlyErrorMessage } from './friendlyErrors'
 
 export type { OwnedPersonalApiKeyView, PersonalApiKeyView } from '@kawaii-wiki/server/contracts'
@@ -146,17 +147,31 @@ const tokenStorage = !browserStorage
   : browserStorage
 
 let authToken: string | null = tokenStorage.getItem('token')
+/** The token of this browser, which another tab can have changed. */
+const storedToken = (): string | null => tokenStorage.getItem('token')
+
+/** Has the cookie for files match the stored token. Also for a session that is older than the cookie. */
+export const renewAssetSession = (): Promise<void> => syncAssetSession(storedToken)
+/** The cookie of the session before stops working here and now; the server is told after that. */
+const replaceAssetSession = (): void => {
+  dropAssetSession()
+  void renewAssetSession()
+}
 
 export const getToken = (): string | null => authToken
 export const setToken = (token: string | null): void => {
+  const changed = token !== storedToken()
   authToken = token
   if (token) tokenStorage.setItem('token', token)
   else tokenStorage.removeItem('token')
+  if (changed) replaceAssetSession()
 }
 /** Forgets a token that the server refused. One that another tab has stored since then stays. */
 export const forgetToken = (refused: string): void => {
   if (authToken === refused) authToken = null
-  if (tokenStorage.getItem('token') === refused) tokenStorage.removeItem('token')
+  if (storedToken() !== refused) return
+  tokenStorage.removeItem('token')
+  replaceAssetSession()
 }
 
 export interface MigrationJobInput {

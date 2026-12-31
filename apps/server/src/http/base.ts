@@ -16,6 +16,8 @@ export interface BaseAppDeps {
   readonly services: Services
   readonly corsOrigin: true | string[]
   readonly principalForToken: (jwt: JwtVerifier, token: string | null | undefined) => Promise<Principal | null>
+  /** Who the cookie for files says is asking. See `asset-session.ts`. */
+  readonly principalForAssetCookie: (request: Request) => Promise<Principal | null>
   readonly enforcePrivateAnonymousReadLimit: (
     request: Request,
     server: RequestIpServer | null | undefined,
@@ -34,7 +36,7 @@ export interface BaseAppDeps {
   readonly waitUntilReady?: () => Promise<void>
 }
 
-const bearerToken = (authorization: string | undefined): string | null =>
+export const bearerToken = (authorization: string | undefined): string | null =>
   authorization?.startsWith('Bearer ') ? authorization.slice(7) : null
 
 export const createBaseApp = ({
@@ -42,6 +44,7 @@ export const createBaseApp = ({
   services,
   corsOrigin,
   principalForToken,
+  principalForAssetCookie,
   enforcePrivateAnonymousReadLimit,
   requireAdminRoute,
   logRequest,
@@ -56,9 +59,16 @@ export const createBaseApp = ({
     .onRequest(({ request }) => {
       markRequestStarted(request)
     })
-    .resolve(async ({ jwt, headers }): Promise<{ principal: Principal | null }> => ({
-      principal: await principalForToken(jwt, bearerToken(headers.authorization)),
-    }))
+    .resolve(async ({ jwt, headers, request, route }): Promise<{ principal: Principal | null }> => {
+      const token = bearerToken(headers.authorization)
+      // The only requests that a cookie signs in: reading a file, which `<img>` does without a header.
+      const isFileRead = route === '/assets/*' && (request.method === 'GET' || request.method === 'HEAD')
+      return {
+        principal: token === null && isFileRead
+          ? await principalForAssetCookie(request)
+          : await principalForToken(jwt, token),
+      }
+    })
     .onBeforeHandle(async ({ request, server, principal }) => {
       await waitUntilReady()
       enforcePrivateAnonymousReadLimit(request, server, principal)
