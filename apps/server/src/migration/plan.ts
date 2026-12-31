@@ -20,7 +20,7 @@ import { restrictionOfPage, viewsWithin, type PageAccess, type RestrictionStep, 
 import type { MigrationIssue, SourcePrincipal } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 import {
-  anchoredReferencesIn, linkTextOf, type MigrationReference, referencesIn, replaceReferences,
+  anchoredReferencesIn, linkWordsOf, type MigrationReference, referencesIn, replaceReferences,
 } from './references.ts'
 import {
   boundToSpace,
@@ -531,10 +531,13 @@ export const createPlanner = (
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
     const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
+    // Read once, when the first link needs a remark: a page can have thousands of them.
+    let linkWords: ReadonlyMap<string, string> | undefined
     const remark = (code: string, message: string, reference: MigrationReference): void => {
       const position = reference.fallback.slice(0, 300)
       // Somebody reading this finds the link by its words. An address of the source may be that of the page itself.
-      const words = linkTextOf(page.content, reference)
+      linkWords ??= linkWordsOf(page.content)
+      const words = linkWords.get(`${reference.kind}:${reference.externalId}`)
       issues.push({ severity: 'lossy', code, position, message: `${message}: ${words ? `“${words.slice(0, 200)}”` : position}` })
     }
     for (const reference of anchoredReferencesIn(page.content)) {

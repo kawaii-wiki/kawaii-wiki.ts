@@ -130,8 +130,13 @@ export interface MigrationChecks {
   /** Kinds of content of the source, such as blog posts. */
   readonly types: ReadonlyArray<{ readonly type: string; readonly read: number; readonly present: number }>
   readonly spaces: number
-  /** Drafts that this import brought and that publishing would open to the readers of their place. */
+  /** Drafts that this import brought and nobody has touched since, which publishing would open to the readers of their place. */
   readonly publishable: number
+  /**
+   * Such drafts that have been changed here since. One of them may have been taken back to draft on purpose, so they
+   * are published only when asked for, by somebody who has been shown their names: the first of them.
+   */
+  readonly changedDrafts: { readonly count: number; readonly pages: ReadonlyArray<{ readonly title: string; readonly path: string }> }
   /**
    * By the id of a database in the source: the rows whose values are written again, or have been.
    * Their pages may be unchanged, so the counts of pages do not say this.
@@ -158,10 +163,12 @@ export interface ItemInspection {
   /** The item with its staged content, for the report. */
   readonly record: MigrationItemRecord | null
   /**
-   * The page of the item, when it is a draft that can be published: brought by this import, not a draft in the
-   * source, and not one that more people could read here than there.
+   * The page of the item, when it is a draft that can be published: brought by this import, not changed here since,
+   * not a draft in the source, and not one that more people could read here than there.
    */
   readonly publishable?: PageRecord
+  /** Such a page that has been changed here since the import. */
+  readonly changedDraft?: PageRecord
 }
 
 export interface MigrationInspection {
@@ -210,6 +217,10 @@ const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
 /** What makes publishing a page open it to people whom the source did not let see it, or may. */
+/** How many changed drafts are named to whoever is asked about publishing them. */
+const NAMED_DRAFTS = 100
+/** A page that an import left as a draft, and whether somebody has changed it here since. */
+type Draft = { readonly page: PageRecord; readonly isEdited: boolean }
 const EXPOSING: readonly CheckCode[] = ['readable-by-more', 'restriction-pending', 'space-readers-wider', 'restriction-unverified']
 
 const ORDER: readonly string[] = Object.keys(CHECKS)
@@ -251,7 +262,10 @@ export const createInspection = (
   const openSpaces = new Map<string, Promise<boolean>>()
   let hasCappedComments = false
   let isRemoved = false
+  // What is changed from here on is not in what this inspection names.
+  const startedAt = Date.now()
   let publishable = 0
+  const changedDrafts = { count: 0, pages: [] as Array<{ title: string; path: string }> }
   const changedRows = new Map<string, number>()
   const changedRowPages = new Map<string, Array<{ title: string; path: string }>>()
 
@@ -315,7 +329,7 @@ export const createInspection = (
   const inspectPage = async (
     item: MigrationItemSummary, record: MigrationItemRecord, data: StagedPage, remarks: readonly MigrationIssue[],
     result: MigrationResult, add: (code: CheckCode, about?: CheckDetail) => void,
-  ): Promise<PageRecord | undefined> => {
+  ): Promise<Draft | undefined> => {
     const isWritten = !isResult || item.state === 'applied' || item.state === 'skipped'
     // A page that was kept may be one that no import brought, at a path that the source wanted.
     const isKept = item.reason === KEPT_BY_REVIEW
@@ -430,7 +444,7 @@ export const createInspection = (
       if (!isOpen) openSpaces.set(key, isOpen = target.isOpenSpace(key))
       add(await isOpen ? 'space-readers-wider' : 'space-readers-check')
     }
-    return page?.status === 'draft' && data.status !== 'draft' && origin?.targetId === page.id ? page : undefined
+    return page?.status === 'draft' && data.status !== 'draft' && origin?.targetId === page.id ? { page, isEdited } : undefined
   }
 
   /** The page of a file, when applying the plan restricts it. */
@@ -513,14 +527,17 @@ export const createInspection = (
       codes.add(code)
       note(code, { ...example, ...about })
     }
-    const done = (record: MigrationItemRecord | null, draft?: PageRecord): ItemInspection => {
+    const done = (record: MigrationItemRecord | null, draft?: Draft): ItemInspection => {
       const open = draft && !EXPOSING.some((code) => codes.has(code)) ? draft : undefined
-      if (open) publishable += 1
+      if (open?.isEdited) {
+        changedDrafts.count += 1
+        if (changedDrafts.pages.length < NAMED_DRAFTS) changedDrafts.pages.push({ title: open.page.title, path: open.page.path })
+      } else if (open) publishable += 1
       return {
         severity: [...codes].map((code) => CHECKS[code][0]).sort((a, b) => RANK[b] - RANK[a])[0] ?? null,
         codes: [...codes],
         record,
-        ...(open ? { publishable: open } : {}),
+        ...(!open ? {} : open.isEdited ? { changedDraft: open.page } : { publishable: open.page }),
       }
     }
     if (item.kind === 'other') {
@@ -564,7 +581,7 @@ export const createInspection = (
     }
     // What could not be read has no content to look at.
     if (item.state === 'failed' && !item.targetPath) return done(record)
-    let draft: PageRecord | undefined
+    let draft: Draft | undefined
     if (item.kind === 'base') await inspectDatabase(item, result, add)
     else if (item.kind === 'page') {
       const data = parseJson<StagedPage>(record.data)
@@ -656,13 +673,14 @@ export const createInspection = (
       ].sort((a, b) => RANK[b.severity] - RANK[a.severity] || placeOf(a.code) - placeOf(b.code))
       const worst = findings[0]?.severity
       return {
-        generatedAt: Date.now(),
+        generatedAt: startedAt,
         stage: isResult ? 'result' : 'plan',
         verdict: worst === 'blocker' ? 'blocked' : worst === 'warning' ? 'warnings' : 'clear',
         expectations,
         types: [...types].map(([type, counts]) => ({ type, ...counts })).sort((a, b) => a.type.localeCompare(b.type)),
         spaces: spaces.size,
         publishable,
+        changedDrafts,
         changedRows: Object.fromEntries(changedRows),
         changedRowPages: Object.fromEntries(changedRowPages),
         delta: { ...delta, deletedInSource: gone.length },

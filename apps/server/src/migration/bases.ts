@@ -152,24 +152,29 @@ export const foreseeBaseRollBack = async (
 ) => {
   const bases = target.bases
   const source = job.source ?? ''
-  const all = async (filter: Parameters<typeof jobs.listItems>[1]): Promise<MigrationItemRecord[]> => {
-    const found: MigrationItemRecord[] = []
+  /** One item at a time, with a turn for other requests between batches: the text of many pages is not held at once. */
+  const each = async (filter: Parameters<typeof jobs.listItems>[1], visit: (item: MigrationItemRecord) => Promise<void>): Promise<void> => {
     for (let after = -1; ;) {
       const batch = await jobs.listItems(job.id, filter, { after, limit: 200 })
       for (const { id, position } of batch) {
         const item = await jobs.findItem(id)
-        if (item) found.push(item)
+        if (item) await visit(item)
         after = position
       }
-      if (!batch.length) return found
+      if (!batch.length) return
+      await new Promise((resolve) => setImmediate(resolve))
     }
   }
 
-  const written = []
-  for (const item of await all({ kind: 'page', states: ['applied', 'skipped'] })) {
+  type Row = NonNullable<Awaited<ReturnType<typeof writtenRowOf>>>
+  const written: Array<Omit<Row, 'staged' | 'current'> & { readonly targetId: string; readonly current: NonNullable<Row['current']> }> = []
+  await each({ kind: 'page', states: ['applied', 'skipped'] }, async (item) => {
     const row = await writtenRowOf(bases, item)
-    if (row?.current) written.push({ item, ...row, current: row.current })
-  }
+    if (!row?.current) return
+    // Only what a row is judged by.
+    const { change, current, relations, isAsWritten, ids } = row
+    written.push({ targetId: item.targetId, change, current, relations, isAsWritten, ids })
+  })
   // Links that the job wrote are taken out first, so only the links of others keep a new row.
   const unlinked = new Map<string, number>()
   for (const { change, current, relations, isAsWritten, ids } of written) {
@@ -180,27 +185,27 @@ export const foreseeBaseRollBack = async (
   }
   const goingRows = new Set<string>()
   const rowsGoing = new Map<string, number>()
-  for (const { item, change, current, relations, isAsWritten, ids } of written) {
-    const isGoing = change.added && current.linkedFrom <= (unlinked.get(item.targetId) ?? 0)
+  for (const { targetId, change, current, relations, isAsWritten, ids } of written) {
+    const isGoing = change.added && current.linkedFrom <= (unlinked.get(targetId) ?? 0)
       && ids.every((id) => isAsWritten(id) || (relations.has(id) && current.values[id] === undefined))
     if (!isGoing) continue
-    goingRows.add(item.targetId)
+    goingRows.add(targetId)
     rowsGoing.set(change.baseId, (rowsGoing.get(change.baseId) ?? 0) + 1)
   }
 
   const going = new Map<string, { readonly pageId: string; readonly related: StagedBase['related'] }>()
   const stayingPages = new Set<string>()
   let kept = 0
-  for (const item of await all({ kind: 'base', states: ['writing', 'written', 'applied', 'withdrawing'] })) {
-    if (item.action !== 'create') continue
+  await each({ kind: 'base', states: ['writing', 'written', 'applied', 'withdrawing'] }, async (item) => {
+    if (item.action !== 'create') return
     const schema = await bases.schema(item.targetId)
-    if (!schema) continue
+    if (!schema) return
     const [origin] = await origins.find([originIdOf(source, item.externalId)])
     if (whyBaseStays(job.id, origin, schema, await bases.rowCount(schema.id) - (rowsGoing.get(schema.id) ?? 0))) {
       kept += 1
       stayingPages.add(schema.pageId)
     } else going.set(schema.id, { pageId: schema.pageId, related: parseJson<StagedBase>(item.data).related })
-  }
+  })
   for (let changed = true; changed;) {
     changed = false
     const ours = new Set([...going.values()].flatMap(({ related = [] }) => related.map(({ baseId, propertyId }) => `${baseId}/${propertyId}`)))

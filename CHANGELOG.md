@@ -8,7 +8,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 ### Added
 
 - On the page of an import job: what comes and what does not, what is left to do
-  before the switch, publishing all the draft pages of the job at once, comparing
+  before the switch, publishing the draft pages of the job at once (drafts that
+  were changed here since only when chosen by their names), comparing
   a conflict line by line, deciding all open conflicts in one go, reading the
   text of a page before it is written, what a rollback would remove, keep and
   turn back into drafts before it starts, and a report for the team in your

@@ -127,10 +127,16 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
                 </p>
                 <p v-else-if="isHeld">{{ t('migrationPublishHeld') }}</p>
                 <template v-else-if="!stopped">
-                  <p v-if="checks.publishable" class="flex flex-wrap items-center gap-2">
-                    <button class="btn-primary" type="button" :disabled="busy || running" @click="emit('publish')">{{ t('migrationPublish', { count: checks.publishable }) }}</button>
+                  <p v-if="checks.publishable || checks.changedDrafts.count" class="flex flex-wrap items-center gap-2">
+                    <button
+                      :class="checks.publishable ? 'btn-primary' : 'btn-ghost border border-[var(--c-border)]'" type="button"
+                      :disabled="busy || running" @click="emit('publish')"
+                    >{{ checks.publishable ? t('migrationPublish', { count: checks.publishable }) : t('migrationPublishOnlyChanged') }}</button>
                   </p>
-                  <p v-if="finding.count > checks.publishable" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsKept', { count: finding.count - checks.publishable }) }}</p>
+                  <p v-if="checks.changedDrafts.count" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsChanged', { count: checks.changedDrafts.count }) }}</p>
+                  <p v-if="finding.count > checks.publishable + checks.changedDrafts.count" class="text-[var(--c-text-muted)]">
+                    {{ t('migrationDraftsKept', { count: finding.count - checks.publishable - checks.changedDrafts.count }) }}
+                  </p>
                 </template>
               </template>
               <p v-else-if="finding.code === 'restricted-left-out'">

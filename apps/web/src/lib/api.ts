@@ -1919,8 +1919,9 @@ export const Api = {
     call<{ item: MigrationItemView }>(client().api.admin.migrations({ id }).items({ itemId }).patch(body)).then((d) => d.item),
   adminMigrationRollBackForecast: (id: string) =>
     call<{ forecast: RollBackForecast }>(client().api.admin.migrations({ id })['roll-back'].get()).then((d) => d.forecast),
-  adminPublishMigration: (id: string, after: number) =>
-    call<MigrationPublished>(client().api.admin.migrations({ id }).publish.post({ after })),
+  /** `changedUntil`: also the drafts changed here, as they were when the checks that name them were made. */
+  adminPublishMigration: (id: string, after: number, changedUntil?: number) =>
+    call<MigrationPublished>(client().api.admin.migrations({ id }).publish.post({ after, ...(changedUntil === undefined ? {} : { changedUntil }) })),
   adminCompareMigrationItem: (id: string, itemId: string) =>
     call<MigrationComparison>(client().api.admin.migrations({ id }).items({ itemId }).compare.get()),
   adminMigrationLog: (id: string, query: { after?: number; limit?: number } = {}) =>

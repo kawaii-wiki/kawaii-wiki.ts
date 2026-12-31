@@ -54,7 +54,10 @@ instead.
    work for them. Nobody is notified because an imported text mentions them.
 4. **Work through what is left.** The [checks](#checks-before-a-cut-over) on the
    job list what to put right and what to look at. Pages that arrived as drafts
-   can be published together from there.
+   can be published together from there, from the newest import of a source. A
+   draft that was changed here since the import may be one on purpose, such as a
+   page taken back to draft: it is published only when you choose it, after its
+   path is shown to you.
 5. **Hand on the report.** **Report for the team (HTML)** is one file, in your
    language, with whether to switch over and what is still open. There are also a
    table (CSV) and a report for programs (JSON).
@@ -333,7 +336,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `POST /api/admin/migrations/{id}/resume` | Go on after a stop, or try failed items again |
 | `GET /api/admin/migrations/{id}/roll-back` | What a rollback would remove, put back (and which pages become drafts again) and keep, and why |
 | `POST /api/admin/migrations/{id}/roll-back` | Take back what the job brought |
-| `POST /api/admin/migrations/{id}/publish` | Publish the pages that the job brought as drafts. Start with `{"after": -1}` and send the returned `after` until `done`. Refused while a conflict of a `review` job is undecided |
+| `POST /api/admin/migrations/{id}/publish` | Publish the pages that the job brought as drafts and that nobody has changed since. With `changedUntil` (the `generatedAt` of the checks), also the changed drafts as that list had them. Start with `{"after": -1}` and send the returned `next` as `after` until it is `null`. Refused while a conflict of a `review` job is undecided, and for a job that a newer one has followed |
 | `GET /api/admin/migrations/{id}/items/{itemId}/compare` | One page as it is here and as the source has it |
 | `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues`, `conflicts` (those that can be decided) |
 | `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, `path` of a page, or `resolution` of a conflict (`source`, `target` or `null`); only before the job is applied |
