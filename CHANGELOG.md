@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-31
+
 ### Added
 
 - Import jobs for Word (`.docx`) and PDF files: choose or drop several of them,
