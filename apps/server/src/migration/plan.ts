@@ -104,8 +104,8 @@ export interface Planner {
   contentOf(item: MigrationItemRecord, isForecast?: boolean): Promise<PageContent>
   /** The path whose space a file belongs to: that of the page that holds it, so that both have the same readers. */
   folderPathOf(item: MigrationItemRecord): Promise<string>
-  /** Other texts of the source, such as comments and earlier versions, with their links resolved. */
-  resolve(texts: readonly string[]): Promise<string[]>
+  /** Other texts of the source that go with a page as it is written, such as comments and earlier versions, with their links resolved. */
+  resolve(texts: readonly string[], page: PageRecord): Promise<string[]>
   /** Whether the job carries the restrictions of its source over. */
   readonly mapsRestrictions: boolean
   /** What the restrictions of the source make of a page of the job, at the path that it has. */
@@ -434,7 +434,7 @@ export const createPlanner = (
     // It will not be written again, whatever the plan said before it was deleted.
     if (origin?.kind === reference.kind && await isDeletedHere(origin)) return { why: 'link-removed' }
     if (item?.kind === reference.kind && item.targetPath && (isComing || comesFromThisJob(item))
-      && !(reference.kind === 'asset' && await mayBeHeldBack(item, pageExternalId, isForecast))) {
+      && (isComing || !(reference.kind === 'asset' && await mayBeHeldBack(item, pageExternalId, isForecast)))) {
       return { address: reference.kind === 'page' ? `/${item.targetPath}` : target.assetUrl(item.targetPath) }
     }
     const why = { why: unresolvedBecause(item?.kind === reference.kind ? item : undefined, origin) }
@@ -684,8 +684,13 @@ export const createPlanner = (
       return (origin ? await target.pageById(origin.targetId) : await target.pageByPath(item.targetPath ?? '')) ?? null
     },
     folderPathOf: async (item) => await folderPathFor(parseJson<StagedAsset>(item.data)),
-    async resolve(texts) {
-      const addresses = await addressesOf(texts.flatMap(referencesIn))
+    async resolve(texts, page) {
+      const references = texts.flatMap(referencesIn)
+      // A file that waits for this page is stored after these texts are written, and only if the page shows it.
+      const ids = references.flatMap(({ kind, externalId }) => (kind === 'asset' ? [itemIdOf(job.id, externalId)] : []))
+      const shown = (await jobs.findItems(ids)).filter(({ state, targetPath }) =>
+        state === 'staged' && targetPath !== null && page.content.includes(target.assetUrl(targetPath)))
+      const addresses = await addressesOf(references, new Set(shown.map(({ externalId }) => externalId)))
       return texts.map((text) => resolved(text, addresses, () => undefined))
     },
     place: (item) => (item.kind === 'page' ? placePage(item) : placeAsset(item)),

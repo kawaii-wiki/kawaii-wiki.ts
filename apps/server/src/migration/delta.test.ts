@@ -704,4 +704,37 @@ describe('a page that somebody restricted here', () => {
     expect(isThere(server, await shownAtHome(server))).toBe(true)
     expect(await contentOf(server, 'docs/guide')).toContain((await shownAtHome(server))!)
   }, TIMEOUT_MS)
+
+  /** The export with a comment on a page that links to a file of the guide. */
+  const commented = (xml: string, pageId: string, of = ''): string => xml.replace('</hibernate-generic>', [
+    `<object class="Comment" package="x"><id name="id">410</id><property name="containerContent" class="Page" package="x"><id name="id">${pageId}</id></property>`,
+    '<property name="creationDate"><![CDATA[2026-12-03 09:00:00.000]]></property><collection name="bodyContents" class="java.util.Collection">',
+    '<element class="BodyContent" package="x"><id name="id">9410</id></element></collection></object><object class="BodyContent" package="x"><id name="id">9410</id>',
+    `<property name="body"><![CDATA[<p>See <ac:link><ri:attachment ri:filename="other.png">${of}</ri:attachment></ac:link></p>]]></property>`,
+    '<property name="content" class="Comment" package="x"><id name="id">410</id></property><property name="bodyType"><![CDATA[2]]></property></object>',
+    '</hibernate-generic>',
+  ].join(''))
+  /** The address of the file in the new comment of a page. */
+  const namedIn = async ({ wiki }: Setup, path: string): Promise<string | undefined> => {
+    const text = JSON.stringify(valueOf(await wiki.services.comments.list(path, wiki.admin)))
+    expect(text).toContain('other.png')
+    return /\/assets\/[^)"]*other\.png/.exec(text)?.[0]
+  }
+
+  test('names its new file in a new comment on it, which is written before the file is stored', async () => {
+    const server = await restricted()
+    await restrict(server, 'docs/guide')
+    await importAgain(server, withAttachment('101', 'other.png', commented(entitiesXml(), '101'), NEWER_FILE))
+    expect(isThere(server, await namedIn(server, 'docs/guide'))).toBe(true)
+  }, TIMEOUT_MS)
+
+  test('has its held-back file named by no new comment on another page', async () => {
+    const server = await restricted()
+    await edit(server, 'docs/guide', 'Rewritten here')
+    await restrict(server, 'docs/guide')
+    const xml = commented(entitiesXml().replace('<p>Welcome. See', '<p>News.</p><p>Welcome. See'), '100', '<ri:page ri:content-title="Guide" />')
+    const done = await importAgain(server, withAttachment('101', 'other.png', xml, NEWER_FILE))
+    expect(await outcomeOf(server, done.id)).toMatchObject({ 'other.png': 'leftOut restricted' })
+    expect(await namedIn(server, 'docs')).toBeUndefined()
+  }, TIMEOUT_MS)
 })
