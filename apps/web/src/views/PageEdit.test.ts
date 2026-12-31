@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   deletePage: vi.fn(),
   archivePage: vi.fn(),
   comments: vi.fn(),
+  syncedBlocks: { ofPage: vi.fn(), impact: vi.fn() },
 }))
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -171,7 +172,7 @@ describe('PageEdit', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     vi.restoreAllMocks()
-    for (const mock of Object.values(api)) mock.mockReset()
+    for (const mock of Object.values(api).flatMap((found) => (typeof found === 'function' ? [found] : Object.values(found)))) mock.mockReset()
     api.listPages.mockResolvedValue([page()])
     api.publicSettings.mockResolvedValue({ defaultLocale: 'und', defaultEditorMode: 'markdown' })
     api.preferences.mockResolvedValue({ 'editor:mode': 'markdown' })
@@ -294,6 +295,45 @@ describe('PageEdit', () => {
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The links in 1 other page follow.'))
     expect(api.updatePage).not.toHaveBeenCalled()
     expect((pathInput(mounted.wrapper).element as HTMLInputElement).value).toBe('docs/source')
+  })
+
+  const OFFERING = '<!-- kw:synced v=1 id=abcd1234 -->\n\nCall 4120\n\n<!-- /kw:synced -->\n'
+  const offering = (): void => {
+    api.getPage.mockResolvedValue(page({ content: OFFERING }))
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', blocks: [{ id: 'abcd1234', shownOn: [{ path: 'docs/a', title: 'A' }] }] })
+    api.syncedBlocks.impact.mockResolvedValue(3)
+  }
+
+  test('asks before a save that takes away a block that other pages show', async () => {
+    offering()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    mounted.wrapper.findComponent({ name: 'EditorStub' }).vm.$emit('update:modelValue', 'Gone\n')
+    await settle()
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(api.syncedBlocks.impact).toHaveBeenCalledWith(['docs/source'], { blocks: ['abcd1234'] })
+    expect(confirm.mock.calls[0]![0]).toContain('3 pages')
+    expect(api.updatePage).not.toHaveBeenCalled()
+  })
+
+  test('says in the question about a move that other pages lose the blocks', async () => {
+    offering()
+    api.previewMove.mockResolvedValue(movePreview('docs/source', 'docs/moved', {
+      access: { gainReading: 0, loseReading: 1, gainEditing: 0, loseEditing: 0, publicBefore: false, publicAfter: false },
+    }))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await openSettings(mounted.wrapper)
+    await pathInput(mounted.wrapper).setValue('docs/moved')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+
+    expect(confirm.mock.calls[0]![0]).toContain('3 other pages')
+    expect(api.movePage).not.toHaveBeenCalled()
   })
 
   test('saves nothing when the new path is taken', async () => {

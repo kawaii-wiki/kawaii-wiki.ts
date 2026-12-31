@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   restrictPage: vi.fn(),
   unrestrictPage: vi.fn(),
   explainPageAccess: vi.fn(),
+  syncedBlocks: { impact: vi.fn() },
 }))
 
 vi.mock('@/lib/api', () => ({ Api: api }))
@@ -61,6 +62,16 @@ describe('PageAccessDialog', () => {
 
     expect(api.restrictPage).toHaveBeenCalledWith('docs/plan', { scope: 'page', members: [{ subjectType: 'user', subjectId: 'me', role: 'full' }] }, false)
     expect(wrapper.emitted('changed')).toHaveLength(1)
+  })
+
+  test('says on how many other pages the blocks of the page would be gone', async () => {
+    api.syncedBlocks.impact.mockResolvedValue(3)
+    const wrapper = await show()
+    await button(wrapper, 'Restrict this page').trigger('click')
+    await settle()
+
+    expect(api.syncedBlocks.impact).toHaveBeenCalledWith(['docs/plan'], { subtree: false })
+    expect(wrapper.text()).toContain('3 other pages')
   })
 
   test('saves a change that takes something from its maker only when they say so', async () => {
