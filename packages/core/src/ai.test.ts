@@ -361,6 +361,36 @@ describe('blocks that arrange words', () => {
   })
 })
 
+describe('a list or a table that fills itself', () => {
+  const callout = (body: string): string => `\`\`\`\`callout\ntype: info\ntitle: Note\n\n${body}\n\`\`\`\``
+  const live = /data-wiki-(base|pages|recent|popular)/
+  const widgets = ['base\nview: abc123', 'pages\npaths: docs', 'recent', 'popular']
+
+  test('does not come with a suggestion, also not behind a footnote label with another space', () => {
+    for (const what of widgets) {
+      const [info, ...rest] = what.split('\n')
+      const inner = [`[^a\u00a0b]: \`\`\`${info}`, ...rest.map((line) => `    ${line}`), '    ```'].join('\n')
+      const { markdown } = confineAiMarkdown(callout(`See[^a\u00a0b].\n\n${inner}`), 'Our page.\n')
+      expect([what, renderer.renderMarkdown(markdown).html.match(live)?.[0]]).toEqual([what, undefined])
+    }
+  })
+
+  test('is named as new when a box that was only shown as code is written out', () => {
+    for (const what of widgets) {
+      const box = callout(`\`\`\`${what}\n\`\`\``)
+      const before = `\`\`\`\`\`text\n${box}\n\`\`\`\`\``
+      expect(addedByChange(before, `${before}\n\n${box}`)).toEqual([`\`\`\`${what.split('\n')[0]}`])
+      expect(renderer.renderMarkdown(confineAiMarkdown(box, before).markdown).html).not.toMatch(live)
+    }
+  })
+
+  test('stays when the page had it already', () => {
+    const box = callout('```recent\n```')
+    expect(addedByChange(box, `${box}\n\nMore words.`)).toEqual([])
+    expect(confineAiMarkdown(box, box).markdown).toBe(box)
+  })
+})
+
 describe('renderAiAnswer', () => {
   test('loads nothing and links only to citations', () => {
     const html = renderAiAnswer(

@@ -60,7 +60,7 @@ const pageRenderers = (): ReturnType<typeof createRenderer>[] =>
 // What can stand before a fence on its line, once the text is somewhere in a page:
 // indentation, quote and list marks, and the labels of footnotes. Any kind of space, since
 // a callout or a tab takes the blanks off its text before rendering it.
-const BEFORE_FENCE = /(?:[\s>]|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\][^\s]+\]:)*/y
+const BEFORE_FENCE = /(?:[\s>]|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\] ]+\]:)*/y
 const FENCE_MARKER = /`{3,}|~{3,}/y
 
 const languageOf = (info: string): string => info.trim().split(/[\s{]/)[0] ?? ''
@@ -426,6 +426,8 @@ const addressesOf = (html: string, written: ReadonlySet<string>): Set<string> =>
 const DIAGRAM = /<pre\b[^>]*\bwiki-mermaid\b[^>]*><code>([\s\S]*?)<\/code>/g
 const CHANNEL = /\bdata-channel-id="([^"]*)"/g
 const SYNCED = /\bdata-kw-synced-page="([^"]*)" data-kw-synced-block="([^"]*)"/g
+// Lists and tables that are filled in when the page is read, with what the reader may see.
+const WIDGET = /\sdata-wiki-(base|pages|recent|popular)(?![\w-])[^>]*>/g
 
 // The links that an event card makes out of its own words, to put the event in a calendar.
 const CALENDAR_LINKS = /(<div class="wiki-event-actions">\s*)<a href="https:\/\/calendar\.google\.com\/[^>]*>[^<]*<\/a>\s*<a href="data:text\/calendar[^>]*>[^<]*<\/a>/g
@@ -435,6 +437,7 @@ const fetchedBy = (html: string): Map<string, string> => new Map([
   ...[...html.matchAll(DIAGRAM)].map(([, drawing]) => [`mermaid ${drawing}`, '```mermaid'] as const),
   ...[...html.matchAll(CHANNEL)].map(([, channel]) => [`channel ${channel}`, '```youtube-latest'] as const),
   ...[...html.matchAll(SYNCED)].map(([, page, block]) => [`synced ${page} ${block}`, '```synced'] as const),
+  ...[...html.matchAll(WIDGET)].map(([widget, kind]) => [widget, `\`\`\`${kind}`] as const),
 ])
 
 /**
