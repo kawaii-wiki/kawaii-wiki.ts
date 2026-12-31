@@ -9,6 +9,7 @@ import { useCopyUrl } from '@/composables/useCopyUrl'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
 import { type SaveValue, canGroupBoard, groupText, orderedColumns, valueAfterMove, viewLink } from '@/lib/bases'
+import { doneProperties, sprintProperties } from '@/lib/carryOver'
 import { nestRows, storingRole, viewTypeLabels } from '@/lib/baseLayouts'
 import { useI18n } from '@/lib/i18n'
 import AnchoredPanel from '@/components/AnchoredPanel.vue'
@@ -25,6 +26,8 @@ import BaseFormView from './BaseFormView.vue'
 import BaseImportDialog from './BaseImportDialog.vue'
 import BasePropertyDialog from './BasePropertyDialog.vue'
 import BaseRowPanel from './BaseRowPanel.vue'
+import BaseCarryOverDialog from './BaseCarryOverDialog.vue'
+import BaseCarryOverNotice from './BaseCarryOverNotice.vue'
 import BaseTable from './BaseTable.vue'
 import BaseTemplatesDialog from './BaseTemplatesDialog.vue'
 import BaseTimeline from './BaseTimeline.vue'
@@ -195,6 +198,10 @@ const addSubItem = async (row: BaseRowView): Promise<void> => {
 
 // ── Lock, templates and tasks ────────────────────────────────────────────────
 const templatesOpen = ref(false)
+const carryOverOpen = ref(false)
+/** A Base can end a sprint when something tells the sprint of a row, and something whether it is finished. */
+const canCarryOver = computed(() => Boolean(base.value) && sprintProperties(base.value!.properties).length > 0 && doneProperties(base.value!.properties).length > 0)
+const carryRunning = computed(() => ['carrying', 'undoing'].includes(state.carryOver.current.value?.phase ?? ''))
 const automationsOpen = ref(false)
 const addedFromTemplate = (rowId: string): void => {
   templatesOpen.value = false
@@ -350,6 +357,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
         <button class="btn-ghost" type="button" @click="selected = new Set()">{{ t('baseClearSelection') }}</button>
       </div>
       <p v-if="state.error.value" class="text-red-700 dark:text-red-400" role="alert">{{ state.error.value }}</p>
+      <BaseCarryOverNotice :state="state" />
 
       <BaseFormView v-if="view.type === 'form'" :key="view.id" :state="state" :editable="canEditSchema" />
       <Skeleton v-else-if="!state.answer.value" :label="t('loading')" :lines="4" />
@@ -366,6 +374,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
       />
 
       <BaseRowPanel :state="state" :row-id="openRow" @close="openRow = null" />
+      <BaseCarryOverDialog v-if="carryOverOpen" :state="state" @close="carryOverOpen = false" />
       <BaseTemplatesDialog :open="templatesOpen" :state="state" @close="templatesOpen = false" @added="addedFromTemplate" />
       <BaseAutomationsDialog :open="automationsOpen" :base="base" :references="state.references.value" @close="automationsOpen = false" />
       <BasePropertyDialog
@@ -382,6 +391,7 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
         <template v-if="canEditView">
           <button v-if="base.canEdit" class="menu-item" type="button" @click="openTransfer('import')">{{ t('baseImport') }}</button>
           <button class="menu-item" type="button" @click="closeMenu(); templatesOpen = true">{{ t('baseTemplates') }}</button>
+          <button v-if="canCarryOver" class="menu-item" type="button" :disabled="carryRunning" @click="closeMenu(); carryOverOpen = true">{{ t('baseCarryOver') }}…</button>
           <button v-if="base.canEdit" class="menu-item" type="button" @click="closeMenu(); automationsOpen = true">{{ t('baseAutomations') }}</button>
           <button v-if="!locked && missingRoles.length" class="menu-item" type="button" @click="setUpTasks">{{ t('baseSetUpTasks') }}</button>
           <button v-if="embedded" class="menu-item" type="button" @click="renameView(view!)">{{ t('baseRenameView') }}</button>

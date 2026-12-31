@@ -79,7 +79,7 @@ const open = async (type: 'calendar' | 'timeline', config: BaseView['config'] = 
   return { wrapper, opened, state, shown }
 }
 
-const chip = (wrapper: VueWrapper, id: string): DOMWrapper<HTMLElement> => wrapper.find<HTMLElement>(`td [data-row="${id}"]`)
+const chip = (wrapper: VueWrapper, id: string): DOMWrapper<HTMLElement> => wrapper.find<HTMLElement>(`[data-week] [data-row="${id}"]`)
 const bar = (wrapper: VueWrapper, id: string): DOMWrapper<HTMLElement> => wrapper.find<HTMLElement>(`[data-bar="${id}"]`)
 const press = async (target: DOMWrapper<Element>, key: string, more: object = { shiftKey: true }): Promise<void> => {
   await target.trigger('keydown', { key, ...more })
@@ -209,8 +209,10 @@ describe('a calendar', () => {
   test('drags a row with a mouse, by the day it was taken on', async () => {
     const { wrapper, opened } = await open('calendar')
     under(wrapper, () => '2027-03-03')
-    const second = wrapper.find<HTMLElement>('td [data-row="b"][data-day="2027-03-17"]').element
-    pointer(second, 'pointerdown')
+    // The bar lies from Tuesday the 16th on: a week 700 pixels wide, taken on its Wednesday.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 700 } as DOMRect)
+    const second = chip(wrapper, 'b').element
+    pointer(second, 'pointerdown', { x: 250 })
     pointer(second, 'pointermove', { x: 40 })
     await flushPromises()
     expect(wrapper.find('[data-cell="2027-03-02"]').classes()).toContain('outline')
@@ -339,16 +341,18 @@ describe('a calendar', () => {
     expect(wrapper.find('[role="status"]').text()).toBe('')
   })
 
-  test('offers the dates of a row of several days once, and goes to today in the list', async () => {
+  test('names a row of several days once in the list and draws one bar for it, and goes to today in the list', async () => {
     const { wrapper } = await open('calendar')
     expect(wrapper.findAll('[data-dates="b"]')).toHaveLength(1)
-    expect(wrapper.findAll('li [data-row="b"]').length).toBeGreaterThanOrEqual(3)
+    expect(wrapper.findAll('[data-list-day] [data-row="b"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-week] [data-row="b"]')).toHaveLength(1)
+    expect(chip(wrapper, 'b').attributes('style')).toContain('grid-column: 2 / span 3')
     const scrolled: string[] = []
     Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => document.body })
-    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push((this.dataset.listDay ?? this.dataset.cell)!) }
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push((this.dataset.listDay ?? this.dataset.week)!) }
     await wrapper.findAll('button').find((button) => button.text() === 'Today')!.trigger('click')
     await settle()
-    // Nothing is on the 15th, which is today: it is named all the same, and gone to.
+    // Nothing is on the 15th, which is today: it is named all the same, and its week, a Monday's, is gone to.
     expect(wrapper.get('[data-list-day="2027-03-15"]').text()).toContain('Nothing on this day')
     expect(scrolled).toEqual(['2027-03-15'])
     delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent
@@ -457,7 +461,8 @@ describe('a calendar', () => {
 describe('a timeline', () => {
   /** A track of ten pixels a day. */
   const tenPixelsADay = (): void => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 310 } as DOMRect)
+    // Five weeks are shown.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 350 } as DOMRect)
   }
   const drag = (target: Element, days: number): void => {
     pointer(target, 'pointerdown', { x: 100 })
@@ -506,20 +511,22 @@ describe('a timeline', () => {
     drag(edge(wrapper, 'a', 'end'), 4)
     await settle()
     expect(server.rows.get('a')!.values).toEqual({ when: { start: '2027-03-10' }, until: { start: '2027-03-14' } })
-    expect(wrapper.find('[data-dates="a"]').text()).toContain('Mar 10, 2027 – Mar 14, 2027')
+    expect(wrapper.find('[data-dates="a"]').text()).toContain('3/10 – 3/14')
+    expect(wrapper.find('[data-dates="a"]').attributes('title')).toBe('Mar 10, 2027 – Mar 14, 2027')
     await undoButton(wrapper)!.trigger('click')
     await settle()
     expect(server.rows.get('a')!.values).toEqual({ when: { start: '2027-03-10' } })
   })
 
-  test('moves a bar with the keyboard out of the month and follows it', async () => {
-    server.rows.get('a')!.values.when = { start: '2027-03-31' }
+  test('moves a bar with the keyboard out of the period and follows it', async () => {
+    // The last day of the five weeks that begin a week before today.
+    server.rows.get('a')!.values.when = { start: '2027-04-11' }
     const { wrapper } = await open('timeline')
     bar(wrapper, 'a').element.focus()
     await press(bar(wrapper, 'a'), 'ArrowRight')
     await settle()
-    expect(wrapper.find('h3').text()).toBe('April 2027')
-    expect(value('a')).toEqual({ start: '2027-04-01' })
+    expect(wrapper.find('h3').text()).toBe('Apr 5, 2027 – May 9, 2027')
+    expect(value('a')).toEqual({ start: '2027-04-12' })
     expect(document.activeElement).toBe(bar(wrapper, 'a').element)
   })
 })

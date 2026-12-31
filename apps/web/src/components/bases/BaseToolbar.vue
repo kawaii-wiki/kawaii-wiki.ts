@@ -76,6 +76,8 @@ const moveColumn = (index: number, by: number): void => {
 
 /** A calendar, a timeline and a chart place the rows themselves. */
 const placed = computed(() => ['calendar', 'timeline', 'chart'].includes(props.state.view.value?.type ?? ''))
+/** A calendar and a timeline read their rows by date where nothing else is asked for. */
+const dated = computed(() => ['calendar', 'timeline'].includes(props.state.view.value?.type ?? ''))
 const hasLayout = computed(() => placed.value || props.state.view.value?.type === 'gallery')
 const buttons = computed(() => [
   ...(hasLayout.value ? [{ panel: 'layout' as const, label: t('baseLayoutSettings'), count: 0 }] : []),
@@ -106,7 +108,7 @@ const panelLabel = computed(() => buttons.value.find(({ panel }) => panel === op
       <BaseLayoutSettings v-else-if="opened.panel === 'layout'" :state="state" />
 
       <div v-else-if="opened.panel === 'sort'" class="grid gap-2">
-        <p v-if="!sorts.length" class="text-[var(--c-text-muted)]">{{ t('baseNoSort') }}</p>
+        <p v-if="!sorts.length" class="text-[var(--c-text-muted)]">{{ t(dated ? 'baseNoSortByDate' : 'baseNoSort') }}</p>
         <div v-for="(sort, index) in sorts" :key="sort.property" class="flex flex-wrap items-center gap-1">
           <select class="input min-w-24 flex-1" :value="sort.property" :aria-label="t('baseProperty')" @change="changeSort(index, { property: ($event.target as HTMLSelectElement).value })">
             <option :value="sort.property">{{ nameOf(sort.property) }}</option>

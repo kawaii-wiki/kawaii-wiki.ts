@@ -106,6 +106,7 @@ export interface BaseTemplateRecord {
 export interface BaseExtras {
   readonly settings?: BaseSettingsRecord
   readonly templates?: readonly BaseTemplateRecord[]
+  readonly rowLayout?: string | null
 }
 
 /** A row together with what the list needs to know about its page. */
@@ -211,6 +212,10 @@ export interface BaseRepository {
 
   findSettings(baseId: string): Promise<BaseSettingsRecord | undefined>
   saveSettings(settings: BaseSettingsRecord): Promise<void>
+  /** The layout of the pages of rows as it is stored, for a Base that has one. */
+  findRowLayout(baseId: string): Promise<string | undefined>
+  /** `null` takes it away. */
+  saveRowLayout(baseId: string, layout: string | null): Promise<void>
   listTemplates(baseId: string): Promise<BaseTemplateRecord[]>
   /** Adds the template, or writes over the one with its id. */
   saveTemplate(template: BaseTemplateRecord): Promise<void>

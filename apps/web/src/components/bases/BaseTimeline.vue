@@ -13,10 +13,12 @@ import { useDayDrag } from '@/composables/useDayDrag'
 import { useMovableDates } from '@/composables/useMovableDates'
 import { type DateEdge, type DateValues, movedDates, resizedDates } from '@/lib/baseDates'
 import {
-  type TimelineSpan, browserTimeZone, daysBetween, daysText, keyDays, layoutDate, layoutEndDate, nestRows, rowDays, storingRole, timelineRange, timelineStep, today,
+  type TimelineSpan, browserTimeZone, daysBetween, daysText, forwardProperties, glanceProperties, isFinished, isLate, keyDays, layoutDate, layoutEndDate, nestRows, rowDays, shortDays,
+  storingRole, timelineRange, timelineStep, today,
 } from '@/lib/baseLayouts'
 import { activeLocale, useI18n } from '@/lib/i18n'
 import BaseDateDialog from './BaseDateDialog.vue'
+import BaseGlance from './BaseGlance.vue'
 import BaseMoveNotice from './BaseMoveNotice.vue'
 import BaseNewDated from './BaseNewDated.vue'
 
@@ -35,18 +37,22 @@ const total = computed(() => daysBetween(range.value.from, range.value.to) + 1)
 
 const format = (day: string, options: Intl.DateTimeFormatOptions): string =>
   new Intl.DateTimeFormat(activeLocale(), { ...options, timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`))
-const periodName = computed(() => span.value === 'month' ? format(range.value.from, { year: 'numeric', month: 'long' })
+const periodName = computed(() => span.value === 'month' ? daysText(range.value)
   : `${format(range.value.from, { year: 'numeric', month: 'short' })} – ${format(range.value.to, { year: 'numeric', month: 'short' })}`)
 
 const position = (day: string): number => daysBetween(range.value.from, day) / total.value * 100
-/** Marks along the top: the Mondays of a month, or the first days of the months. */
+/** Marks along the top: the Mondays of the weeks, or the first days of the months. */
 const marks = computed(() => {
   const days: { day: string; label: string }[] = []
   for (let day = range.value.from; day <= range.value.to; day = span.value === 'month' ? addDays(day, 7) : addMonths(day, 1)) {
-    days.push({ day, label: span.value === 'month' ? format(day, { day: 'numeric' }) : format(day, { month: span.value === 'year' ? 'narrow' : 'short' }) })
+    days.push({ day, label: span.value === 'month' ? format(day, { month: 'numeric', day: 'numeric' }) : format(day, { month: span.value === 'year' ? 'narrow' : 'short' }) })
   }
   return days
 })
+
+/** The middle of today, where the period holds it. */
+const todayAt = computed(() => now >= range.value.from && now <= range.value.to ? (daysBetween(range.value.from, now) + 0.5) / total.value * 100 : null)
+const glance = computed(() => glanceProperties(forwardProperties(properties.value, props.state.config.value, props.state.base.value?.rowLayout)))
 
 const waits = computed(() => storingRole(properties.value, 'dependencies')?.id)
 const parent = computed(() => storingRole(properties.value, 'subitems')?.id)
@@ -56,6 +62,9 @@ interface Bar {
   readonly left: number
   readonly width: number
   readonly days: string
+  readonly shortDays: string
+  readonly finished: boolean
+  readonly late: boolean
   /** Whether the first and the last day of the row are in the period that is shown. */
   readonly hasStart: boolean
   readonly hasEnd: boolean
@@ -104,6 +113,9 @@ const bars = computed<Bar[]>(() => {
       left: position(from),
       width: Math.max(0, daysBetween(from, to) + 1) / total.value * 100,
       days: daysText(days),
+      shortDays: shortDays(days, now),
+      finished: isFinished(row, glance.value.status),
+      late: isLate(row, days, glance.value.status, now),
       hasStart: days.from >= range.value.from,
       hasEnd: days.to <= range.value.to,
       waitsFor: named(blockers),
@@ -112,7 +124,7 @@ const bars = computed<Bar[]>(() => {
     }]
   })
 })
-const step = (by: number): void => props.state.showDates(addMonths(range.value.from, by * timelineStep(span.value)))
+const step = (by: number): void => props.state.showDates(span.value === 'month' ? addDays(props.state.focus.value, by * 28) : addMonths(range.value.from, by * timelineStep(span.value)))
 const newDay = computed(() => now >= range.value.from && now <= range.value.to ? now : range.value.from)
 const listed = (names: readonly string[]): string => names.join(t('listSeparator'))
 
@@ -149,7 +161,7 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
     <div class="flex flex-wrap items-center gap-1">
       <h3 class="mr-auto text-base font-semibold" aria-live="polite">{{ periodName }}</h3>
       <select class="input w-auto py-1.5 text-sm" :value="span" :aria-label="t('baseTimelineSpan')" @change="state.showDates(state.focus.value, ($event.target as HTMLSelectElement).value as TimelineSpan)">
-        <option value="month">{{ t('baseByMonth') }}</option>
+        <option value="month">{{ t('baseByWeeks') }}</option>
         <option value="quarter">{{ t('baseByQuarter') }}</option>
         <option value="year">{{ t('baseByYear') }}</option>
       </select>
@@ -164,29 +176,38 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
       <span class="hidden [@media(pointer:coarse)]:inline">{{ t('baseTouchDragHint') }}</span>
     </p>
     <!-- The names stand beside the bars where there is room for both, and else above them. -->
-    <div class="flex flex-wrap gap-x-3" aria-hidden="true">
+    <div class="sticky top-14 z-20 flex flex-wrap gap-x-3 bg-[var(--c-bg)]" aria-hidden="true">
       <span class="w-56 max-w-full"></span>
-      <div class="relative h-5 min-w-[min(100%,20rem)] flex-1 overflow-hidden whitespace-nowrap text-[var(--c-text-muted)]">
+      <div class="relative min-w-[min(100%,20rem)] flex-1 overflow-hidden whitespace-nowrap text-[var(--c-text-muted)]" :class="todayAt === null ? 'h-6' : 'h-12'">
         <span v-for="mark in marks" :key="mark.day" class="absolute border-l border-[var(--c-border)] pl-1" :style="{ left: `${position(mark.day)}%` }">{{ mark.label }}</span>
+        <!-- Set by as much of its own width as it is along the track, the word never leaves it at either end. -->
+        <span v-if="todayAt !== null" class="absolute bottom-0 font-medium text-red-700 dark:text-red-400" :style="{ left: `${todayAt}%`, transform: `translateX(-${todayAt}%)` }" data-today-label>{{ t('baseToday') }}</span>
       </div>
     </div>
     <ul class="grid grid-cols-1 gap-2">
       <li v-for="bar in bars" :key="bar.row.id" class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <div class="w-56 min-w-0 max-w-full" :style="bar.depth ? { paddingLeft: `${Math.min(bar.depth, 8)}rem` } : undefined">
-          <a class="quiet-link block truncate font-medium" :href="`/${bar.row.path}`" :title="bar.row.title" @click.exact.prevent="emit('open', bar.row)"><span v-if="bar.depth" class="sr-only">{{ t('baseSubItemLevel', { level: bar.depth }) }}</span>{{ bar.row.title }}</a>
-          <button v-if="movable(bar.row)" class="base-date-button" type="button" :data-dates="bar.row.id" @click="dated = bar.row">{{ bar.days }}<span class="sr-only">. {{ t('baseChangeDatesOf', { title: bar.row.title }) }}</span></button>
-          <p v-else class="text-sm text-[var(--c-text-muted)]">{{ bar.days }}</p>
+          <a class="quiet-link block truncate font-medium" :class="bar.finished ? '!text-[var(--c-text-muted)]' : ''" :href="`/${bar.row.path}`" :title="bar.row.title" @click.exact.prevent="emit('open', bar.row)"><span v-if="bar.depth" class="sr-only">{{ t('baseSubItemLevel', { level: bar.depth }) }}</span>{{ bar.row.title }}</a>
+          <div class="flex flex-wrap items-center gap-x-2">
+            <BaseGlance :row="bar.row" :status="glance.status" :person="glance.person" :references="state.references.value" :late="bar.late" />
+            <button v-if="movable(bar.row)" class="base-date-button" type="button" :data-dates="bar.row.id" :title="bar.days" @click="dated = bar.row">{{ bar.shortDays }}<span class="sr-only">. {{ t('baseChangeDatesOf', { title: bar.row.title }) }}</span></button>
+            <span v-else class="text-sm text-[var(--c-text-muted)]" :title="bar.days">{{ bar.shortDays }}</span>
+          </div>
           <p v-if="bar.waitsFor.length" class="break-words text-[var(--c-text-muted)]">{{ t('baseWaitsFor', { names: listed(bar.waitsFor) }) }}</p>
           <p v-if="bar.tooEarly.length" class="break-words text-red-700 dark:text-red-400">{{ t('baseStartsTooEarly', { names: listed(bar.tooEarly) }) }}</p>
         </div>
         <div class="date-track relative h-7 min-w-[min(100%,20rem)] flex-1 rounded bg-[var(--c-surface-muted)]">
           <button
-            type="button" class="date-bar absolute inset-y-1 min-w-2 rounded-sm bg-[var(--c-accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--c-accent-text)]"
-            :class="[movable(bar.row) ? 'cursor-grab select-none' : '', drag.dragging.value?.item.row.id === bar.row.id ? 'outline outline-2 outline-offset-2 outline-[var(--c-accent-text)]' : '']"
+            type="button" class="date-bar absolute inset-y-1 min-w-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--c-accent-text)]"
+            :class="[
+              bar.late ? 'bg-red-600 dark:bg-red-400' : 'bg-[var(--c-accent-text)]', bar.finished ? 'opacity-40' : '',
+              movable(bar.row) ? 'cursor-grab select-none' : '', drag.dragging.value?.item.row.id === bar.row.id ? 'outline outline-2 outline-offset-2 outline-[var(--c-accent-text)]' : '',
+            ]"
             :style="{ left: `${bar.left}%`, width: `${bar.width}%` }" :aria-label="`${bar.row.title}: ${bar.days}`" :title="bar.days" :data-bar="bar.row.id"
             @click="emit('open', bar.row)" @keydown="onBarKey($event, bar.row)"
             @pointerdown="press($event, bar.row, 'move')" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
           ></button>
+          <span v-if="todayAt !== null" aria-hidden="true" data-today class="pointer-events-none absolute -inset-y-1 w-0.5 -translate-x-1/2 bg-red-600 dark:bg-red-400" :style="{ left: `${todayAt}%` }"></span>
           <!-- The days that the bar would be on, beside it: the finger or the pointer is there, not at the name. -->
           <span
             v-if="drag.dragging.value?.item.row.id === bar.row.id" aria-hidden="true" data-landing

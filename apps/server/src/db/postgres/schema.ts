@@ -834,6 +834,14 @@ export const baseSettings = pgTable(
   },
 )
 
+export const baseRowLayouts = pgTable(
+  'base_row_layouts',
+  {
+    baseId: text('base_id').primaryKey(),
+    layout: text('layout').notNull(),
+  },
+)
+
 export const baseTemplates = pgTable(
   'base_templates',
   {

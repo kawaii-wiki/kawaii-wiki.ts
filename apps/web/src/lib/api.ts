@@ -82,6 +82,7 @@ import type {
   ApiKeyScope,
   CommentAnchor,
   Json,
+  RowLayoutEntry,
   ViewConfig,
   ExtractedCalendarEvent,
   PublicAuthProvider,
@@ -1601,7 +1602,10 @@ export const Api = {
     ofPage: (path: string) => call<PageBases>(client().api.page.bases.get({ query: { path } })),
     create: (body: { page: string; name?: string; kind?: 'page' | 'inline'; viewName?: string; properties?: PropertyBody[] }) =>
       call<{ base: BaseDetail }>(client().api.bases.post(body)).then((d) => d.base),
-    update: (id: string, body: { name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived'; locked?: boolean; defaultTemplate?: string | null }) =>
+    update: (id: string, body: {
+      name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived'; locked?: boolean; defaultTemplate?: string | null
+      rowLayout?: readonly RowLayoutEntry[]; expectedRowLayout?: readonly RowLayoutEntry[]
+    }) =>
       call<{ base: BaseDetail }>(client().api.bases({ id }).patch(body)).then((d) => d.base),
     remove: (id: string) => call<{ id: string }>(client().api.bases({ id }).delete()),
 

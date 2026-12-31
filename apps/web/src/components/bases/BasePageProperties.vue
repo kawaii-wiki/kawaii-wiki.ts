@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** On the page of a row: which Base it belongs to, and its properties. */
 import { onUnmounted, shallowRef, watch } from 'vue'
-import { type BaseProperty, type Json, isComputedType } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, type RowLayoutEntry, isComputedType } from '@kawaii-wiki/core'
 import { Api, type BaseReferences, type PageBases } from '@/lib/api'
 import { useToast } from '@/composables/useToast'
 import { friendlyError } from '@/lib/friendlyErrors'
@@ -44,6 +44,18 @@ const press = async (property: BaseProperty): Promise<void> => {
   }
 }
 
+const arrange = async (rowLayout: RowLayoutEntry[], expected: readonly RowLayoutEntry[]): Promise<string | null> => {
+  const id = entry.value.base.id
+  try {
+    const base = await Api.bases.update(id, { rowLayout, expectedRowLayout: expected })
+    if (entry.value.base.id === id) entry.value = { ...entry.value, base }
+    return null
+  } catch (cause) {
+    await refresh()
+    return friendlyError(cause)
+  }
+}
+
 const save = async (property: BaseProperty, value: Json, expected: Json, names?: BaseReferences): Promise<string | null> => {
   const before = entry.value
   if (JSON.stringify(before.row.values[property.id] ?? null) === JSON.stringify(value)) return null
@@ -70,6 +82,9 @@ const save = async (property: BaseProperty, value: Json, expected: Json, names?:
     <p class="mb-1 px-2 text-sm text-[var(--c-text-muted)]">
       {{ t('baseRowOf') }} <RouterLink class="quiet-link" :to="`/${entry.base.page.path}`">{{ entry.base.name }}</RouterLink>
     </p>
-    <BaseRowProperties :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" :save="save" :press="press" />
+    <BaseRowProperties
+      :key="entry.row.id" :base-id="entry.base.id" :properties="entry.base.properties" :row="entry.row" :references="entry.references" :save="save" :press="press"
+      :layout="entry.base.rowLayout" :arrange="entry.base.canEdit && !entry.base.locked ? arrange : undefined"
+    />
   </section>
 </template>

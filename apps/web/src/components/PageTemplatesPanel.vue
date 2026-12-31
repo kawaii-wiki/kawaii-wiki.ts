@@ -6,6 +6,7 @@ import Skeleton from '@/components/Skeleton.vue'
 import { useDialogs } from '@/composables/useDialogs'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
+import { localDay } from '@/lib/localDay'
 
 const emit = defineEmits<{ changed: [] }>()
 const dialogs = useDialogs()
@@ -36,8 +37,7 @@ const labels = (): string[] =>
 const reviewAt = (): number | null =>
   reviewAtDate.value ? new Date(`${reviewAtDate.value}T00:00:00`).getTime() : null
 
-const dateInputValue = (value: number | null | undefined): string =>
-  value ? new Date(value).toISOString().slice(0, 10) : ''
+const dateInputValue = (value: number | null | undefined): string => value ? localDay(value) : ''
 
 function resetForm(): void {
   editingId.value = null

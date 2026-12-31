@@ -70,6 +70,8 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
         lifecycle: t.Optional(t.Union([t.Literal('active'), t.Literal('archived')])),
         locked: t.Optional(t.Boolean()),
         defaultTemplate: t.Optional(t.Union([t.String(), t.Null()])),
+        rowLayout: checkedLater,
+        expectedRowLayout: checkedLater,
       }),
     })
     .delete('/api/bases/:id', async ({ params, services, principal }) => unwrap(await services.bases.remove(principal, params.id)), { params: baseId })

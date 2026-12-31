@@ -18,10 +18,13 @@ import {
   isPropertyType,
   notFound,
   ok,
+  orderRowProperties,
   parseAutomation,
   parseConfig,
   parseValue,
   positionsAfter,
+  readRowLayout,
+  savedRowLayout,
   validationError,
 } from '@kawaii-wiki/core'
 import type { BaseAutomationRecord, BaseFlowRepository } from '../repositories/base-flows.ts'
@@ -59,6 +62,8 @@ export interface BackedUpBase {
   readonly defaultTemplate?: string | null
   readonly templates?: readonly BackedUpTemplate[]
   readonly automations?: readonly BackedUpAutomation[]
+  /** Which properties the pages of rows show, and in what order. */
+  readonly rowLayout?: readonly { readonly property: string; readonly hidden?: boolean }[]
 }
 
 export interface BackedUpAutomation {
@@ -194,7 +199,10 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
           if (value === undefined) return []
           return [[property.id, namesPages(property) ? (value as string[]).filter((id) => paths.has(id) || told.has(id)) : value]]
         }))
+        const arranged = await repository.findRowLayout(base.id)
         backups.push({
+          rowLayout: orderRowProperties(properties, arranged ? readRowLayout(JSON.parse(arranged)) : [])
+            .map(({ property, hidden }) => ({ property: property.id, hidden })),
           locked: settings?.locked ?? false,
           // Where the templates are left out, the file says nothing about the default, so a restore keeps the one that is there.
           ...(takesTemplates ? { defaultTemplate: templates.some(({ id }) => id === settings?.defaultTemplate) ? settings!.defaultTemplate : null } : {}),
@@ -513,12 +521,20 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
         baseId: backup.id, locked: backup.locked ?? settings?.locked ?? false,
         defaultTemplate: restoredTemplates.some(({ id }) => id === wanted) ? wanted : null,
       }
+      // A file from before there was an arrangement leaves the one that is there.
+      let rowLayout = await repository.findRowLayout(backup.id) ?? null
+      if (backup.rowLayout !== undefined) {
+        const unseen = new Set(everything ? [] : current.map(({ id }) => id))
+        for (const { id } of shownNow) unseen.delete(id)
+        const saved = savedRowLayout(rowLayout ? readRowLayout(JSON.parse(rowLayout)) : [], readRowLayout(backup.rowLayout), restoredProperties, unseen)
+        rowLayout = saved.length ? JSON.stringify(saved) : null
+      }
       await repository.replace({
         id: backup.id, pageId: home, name: backup.name, description: backup.description, kind: backup.kind, lifecycle: backup.lifecycle,
         schemaVersion, createdBy: existing?.createdBy ?? userId, createdAt: backup.createdAt, updatedAt: now,
       }, restoredProperties.map(({ id, name, type, config }, index) => ({
         id, baseId: backup.id, name, type, config: JSON.stringify(config ?? {}), position: propertyPlaces[index]!, createdAt: now, updatedAt: now,
-      })), views, rows, { settings: restoredSettings, templates: restoredTemplates })
+      })), views, rows, { settings: restoredSettings, templates: restoredTemplates, rowLayout })
 
       // ── Automations ──
       // Those that the file changes or brings come switched off: what runs by itself, someone here switches on.

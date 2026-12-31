@@ -219,3 +219,59 @@ export const keepUnseen = (stored: ViewConfig, sent: ViewConfig, unseen: Readonl
     ...(columns.length ? { columns } : {}),
   }
 }
+
+// ── The properties on the page of a row ──────────────────────────────────────
+
+/** Which properties the page and the panel of a row show, and in what order. Hiding one there is not a permission. */
+export interface RowLayoutEntry {
+  readonly property: string
+  readonly hidden: boolean
+}
+
+/** The properties in the order of a layout. Those that it does not name, such as new ones, are shown after the others. */
+export const orderRowProperties = <T extends { readonly id: string }>(
+  properties: readonly T[], layout: readonly RowLayoutEntry[],
+): { readonly property: T; readonly hidden: boolean }[] => {
+  const known = new Map(properties.map((property) => [property.id, property]))
+  const named = new Set<string>()
+  const first = layout.flatMap(({ property, hidden }) => {
+    const found = known.get(property)
+    if (!found || named.has(property)) return []
+    named.add(property)
+    return [{ property: found, hidden }]
+  })
+  return [...first, ...properties.filter(({ id }) => !named.has(id)).map((property) => ({ property, hidden: false }))]
+}
+
+/** A stored layout. Whatever is not an entry is left out. */
+export const readRowLayout = (stored: unknown): RowLayoutEntry[] => (Array.isArray(stored) ? stored : [])
+  .flatMap((entry) => isObject(entry) && typeof entry.property === 'string' ? [{ property: entry.property, hidden: entry.hidden === true }] : [])
+
+/** Checks a layout from outside, against the properties that the sender is shown. */
+export const parseRowLayout = (input: unknown, properties: readonly BaseProperty[]): Result<RowLayoutEntry[], AppError> => {
+  const malformed = (): Result<never, AppError> => err(validationError('The arrangement of the properties is malformed', 'rowLayout'))
+  // It names each property once at most.
+  if (!Array.isArray(input) || input.length > properties.length) return malformed()
+  const known = new Set(properties.map(({ id }) => id))
+  const layout: RowLayoutEntry[] = []
+  for (const entry of input) {
+    if (!isObject(entry) || typeof entry.property !== 'string' || (entry.hidden !== undefined && typeof entry.hidden !== 'boolean')) return malformed()
+    if (!known.delete(entry.property)) return err(validationError('The arrangement names a property twice, or one that does not exist', 'rowLayout'))
+    layout.push({ property: entry.property, hidden: entry.hidden === true })
+  }
+  return ok(layout)
+}
+
+/**
+ * The layout to store when `sent` is saved by somebody who is not shown every property: the `unseen`
+ * ones keep their places and whether they are hidden. Empty where it says no more than the Base does
+ * by itself, so that the pages of rows go on following the order of its properties.
+ */
+export const savedRowLayout = (
+  stored: readonly RowLayoutEntry[], sent: readonly RowLayoutEntry[], all: readonly BaseProperty[], unseen: ReadonlySet<string>,
+): RowLayoutEntry[] => {
+  const before = orderRowProperties(all, stored).map(({ property, hidden }) => ({ property: property.id, hidden }))
+  const rest = orderRowProperties(all.filter(({ id }) => !unseen.has(id)), sent).map(({ property, hidden }) => ({ property: property.id, hidden }))
+  const kept = reinsert(rest, before, ({ property }) => property, ({ property }) => unseen.has(property), Number.POSITIVE_INFINITY)
+  return kept.every(({ property, hidden }, index) => !hidden && property === all[index]?.id) ? [] : kept
+}

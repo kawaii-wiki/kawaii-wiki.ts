@@ -27,6 +27,27 @@ Versioning; API compatibility details are in `docs/API.md`.
   imported, and otherwise a link stands there.
 - The Confluence converter has version 4. A later import of the same source
   writes pages again whose text it now converts differently.
+- A calendar and a timeline tell the status and the person of each row, mark
+  what is overdue and not finished, and read their rows by date unless the view
+  sorts otherwise. In the calendar a row of several days is one bar. A timeline
+  marks today, keeps its dates in view while scrolling, and at its closest shows
+  five weeks from the week before, instead of the calendar month.
+- A Base chooses which properties the pages and panels of its rows show, and in
+  what order. Whoever may edit it arranges them there; a lock stops it. See
+  `docs/BASES.md`.
+- **Carry unfinished rows to the next sprint** moves what is left in one step,
+  after naming the rows, any of which can be kept back, and can be undone.
+- API: a Base has `rowLayout`, and `PATCH /api/bases/:id` saves it, with
+  `expectedRowLayout` against writing over another change.
+
+### Fixed
+
+- The date filters of the search page no longer move by a day when the page is
+  reloaded, nor does the review date of a page template when it is saved again.
+- A search that failed, or has not run yet, no longer says that there are no
+  results, and offers to try again. The date filters have visible names. A failed
+  "load more" keeps the count and the button, and a slow answer no longer
+  replaces the answer to a later search.
 
 ## [1.22.0] - 2026-12-31
 
