@@ -16,6 +16,7 @@ const show = async (numbers: readonly number[]) => {
   document.body.append(root)
   vi.spyOn(Api.syncedBlocks, 'ofPage').mockResolvedValue({
     page: 'p1',
+    path: 'docs/source',
     blocks: [{ id: 'abcd1234', markdown: 'Text', shownOn: numbers.map((number) => ({ path: `docs/page-${number}`, title: `Page ${number}` })) }],
   })
   // The text of a page arrives after the view is there.
