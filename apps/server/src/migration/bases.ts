@@ -70,6 +70,8 @@ interface BaseNote {
   templates?: number
   /** What the adapter noted, such as the ids in the source and the version of its API. */
   source?: Readonly<Record<string, unknown>>
+  /** How the Base was when an import was done with it. A rollback takes it away only while it is so. */
+  fingerprint?: string
 }
 
 interface RowNote {
@@ -649,9 +651,13 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       isNoted = true
     }
     if (!isNoted) return base
-    await note(base)
+    const schema = (await bases.schema(base.schema.id))!
+    // An option that comes after an import was done with the Base is no change that somebody made here.
+    if (base.note.fingerprint === fingerprintOf(base.schema)) base.note.fingerprint = fingerprintOf(schema)
+    // The Base stays that of the import that noted it, so that its rollback can still take it away.
+    await origins.save({ ...base.origin, metadata: JSON.stringify(base.note) })
     if (base.item) await added(base.item)
-    return { ...base, schema: (await bases.schema(base.schema.id))! }
+    return { ...base, schema }
   }
 
   /** The cells of one row, without the links to other rows. */
@@ -810,8 +816,9 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       await bases.orderProperties(base.schema.id, staged.properties.flatMap(({ key }) => base.note.properties[key] || []))
     }
     const decided = staged.properties.every(({ key }) => key in base.note.properties)
-    await note(base, decided ? item.sourceHash : '')
     const schema = (await bases.schema(base.schema.id))!
+    base.note.fingerprint = fingerprintOf(schema)
+    await note(base, decided ? item.sourceHash : '')
     const rows = await bases.rowCount(schema.id)
     const home = await target.pageById(schema.pageId)
     // Read beside the count of the source, so that the two can be compared.
@@ -821,7 +828,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     let done = await remark((await jobs.findItem(item.id))!, found)
     const data = parseJson<StagedBase>(done.data)
     const imported = { properties: base.note.properties, views: base.note.views, rows }
-    done = await work.change(done, { data: JSON.stringify({ ...data, fingerprint: fingerprintOf(schema), imported }), targetPath: home?.path ?? null })
+    done = await work.change(done, { data: JSON.stringify({ ...data, imported }), targetPath: home?.path ?? null })
     await work.change(done, { state: 'applied' })
   }
 
@@ -884,7 +891,9 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     }
     if (isKept) await run.log('warning', 'row-kept', `Values of a row were changed here and stay: ${item.externalId}`)
     // A new row that stays is still the row of the source. So is one that somebody has taken out: it stays out.
-    if (!change.added) {
+    // Where the whole Base is gone, nobody took out this row, and it may come to a Base that is made anew.
+    if (!current && !await bases.schema(change.baseId)) await origins.remove(originIdOf(source, external))
+    else if (!change.added) {
       if (change.origin) await origins.save(change.origin)
       else if (current) await origins.remove(originIdOf(source, external))
     }
@@ -914,7 +923,8 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
         return void await work.change(item, withdrawn('already-gone'))
       }
       if (origin && origin.jobId !== run.job.id) return void await work.change(item, keep('imported-again'))
-      if (staged.fingerprint && staged.fingerprint !== fingerprintOf(schema)) return void await work.change(item, keep('changed-here'))
+      const fingerprint = origin && parseJson<BaseNote>(origin.metadata).fingerprint
+      if (fingerprint && fingerprint !== fingerprintOf(schema)) return void await work.change(item, keep('changed-here'))
       if (schema.extras > 0 || await bases.rowCount(schema.id) > 0) return void await work.change(item, keep('in-use', 'base'))
       made.set(schema.id, item)
     }, () => keep('write-failed', 'The wiki could not take it back.'))

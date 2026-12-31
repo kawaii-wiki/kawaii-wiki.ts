@@ -178,8 +178,44 @@ describe('the options that an export names', () => {
     expect(await statesOf(server)).toEqual([['Done', 'gray'], ['Open', 'gray']])
 
     // The row is taken the next time, and brings its option.
-    await exportImport(server, archive(), await lastImport(server))
+    const later = await exportImport(server, archive(), await lastImport(server))
     expect(await statesOf(server)).toEqual([['Done', 'gray'], ['Open', 'gray'], ['Secret', 'gray']])
+
+    // Nobody changed anything here, so the two rollbacks leave nothing.
+    await run(server, later.id, 'rollBack')
+    await run(server, id, 'rollBack')
+    expect(valueOf(await server.wiki.services.bases.list(admin))).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('that come with a row written at a second attempt do not count as a change made here', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    const { admin } = server.wiki
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-export', options: { allPagesOpen: true } }, admin))
+    valueOf(await server.service.upload(id, 0, archive()))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    valueOf(await server.service.apply(id, true, admin))
+    // The page of the one row that says `Secret` is not stored at the first attempt.
+    let failed = false
+    const wrap = <T extends object>(part: T, name: string): T => (name !== 'target' ? part : new Proxy(part, {
+      get(object, key) {
+        const value = Reflect.get(object, key) as unknown
+        if (key !== 'createPage') return value
+        return (...args: unknown[]) => {
+          if (failed || (args[1] as { title: string }).title !== 'row 1') return (value as (...all: unknown[]) => unknown).apply(object, args)
+          failed = true
+          return Promise.resolve({ ok: false, error: { kind: 'internal', message: 'The disk is full for a moment' } })
+        }
+      },
+    }))
+    await workOff(createTestProcess(server.wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher, wrap }))
+    expect((await statesOf(server)).map(([name]) => name)).toEqual(['Done', 'Open'])
+    await run(server, id, 'resume')
+    expect((await statesOf(server)).map(([name]) => name)).toEqual(['Done', 'Open', 'Secret'])
+
+    expect(await run(server, id, 'rollBack')).toMatchObject({ status: 'done', summary: { bases: { withdrawn: 1, kept: 0 } } })
+    expect(valueOf(await server.wiki.services.bases.list(admin))).toEqual([])
   }, TIMEOUT_MS)
 })
 
@@ -539,6 +575,21 @@ describe('a database that becomes a Base', () => {
     expect((await baseIn(server, admin)).rows.map(({ title }) => title)).toEqual(['First task'])
   }, TIMEOUT_MS)
 
+  test('takes a row whose page a rollback kept into a new Base, when the whole Base had been deleted here', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    const { id } = await apiImport(server, { allPagesOpen: true })
+    const { base, rows } = await baseIn(server, admin)
+    valueOf(await server.wiki.services.pages.update(rows[0]!.path, { content: 'Written here.' }, admin))
+    valueOf(await server.wiki.services.bases.remove(admin, base.id))
+    const source = await lastImport(server)
+    await run(server, id, 'rollBack')
+
+    await apiImport(server, { allPagesOpen: true }, source)
+
+    expect((await baseIn(server, admin)).rows.map(({ title }) => title)).toEqual(['First task', 'Second task'])
+  }, TIMEOUT_MS)
+
   test('is taken back with its pages, but not where it was worked on since', async () => {
     const server = await setup()
     const { id } = await apiImport(server, { allPagesOpen: true })
@@ -557,6 +608,14 @@ describe('a database that becomes a Base', () => {
     expect(await run(kept, second.id, 'rollBack')).toMatchObject({ status: 'done', summary: { bases: { withdrawn: 0, kept: 1 } } })
     const after = await baseIn(kept, admin)
     expect(after.rows.map(({ title }) => title)).toContain('Written here')
+
+    // The Base alone was changed here.
+    const renamed = await setup()
+    const third = await apiImport(renamed, { allPagesOpen: true })
+    const made = await baseIn(renamed, renamed.wiki.admin)
+    valueOf(await renamed.wiki.services.bases.update(renamed.wiki.admin, made.base.id, { name: 'Ours' }))
+    await run(renamed, third.id, 'rollBack')
+    expect((await itemsOf(renamed, third.id)).find(({ kind }) => kind === 'base')).toMatchObject({ state: 'kept', reason: 'changed-here' })
   }, TIMEOUT_MS)
 
   test('brings no row and no value of a page that is held back, and names no hidden page to others', async () => {

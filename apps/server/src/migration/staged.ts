@@ -87,8 +87,6 @@ export type StagedBase = Omit<SourceBase, 'kind' | 'externalId' | 'title' | 'url
     readonly views: Readonly<Record<string, string>>
     readonly rows: number
   }
-  /** How the Base was when the job was done with it. A rollback takes it away only while it is so. */
-  readonly fingerprint?: string
   /** The job added properties, options or views to a Base that it may not have made. */
   readonly added?: boolean
   /** Other sides of relations that the job put into Bases which it did not make. */
