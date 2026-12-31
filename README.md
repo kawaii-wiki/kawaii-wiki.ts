@@ -10,7 +10,7 @@ Your wiki is the main character. kawaii-wiki.ts stays in the background as a
 small, dependable foundation that people, developers, and AI can improve
 together.
 
-[Official documentation](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc/blob/main/content/docs/home.en.md) ·
+[Official documentation](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/en/) ·
 [Documentation source](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc) ·
 [Releases](https://github.com/kawaii-wiki/kawaii-wiki.ts/releases) ·
 [Issues](https://github.com/kawaii-wiki/kawaii-wiki.ts/issues)
@@ -52,7 +52,7 @@ another exact release) before running Compose.
 
 Detailed installation, configuration, backup, restore, Railway, Git mirror,
 API, administration, and development guides live in the
-[official documentation](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc/blob/main/content/docs/home.en.md).
+[official documentation](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/en/).
 Their Markdown source is maintained in
 [`kawaii-wiki/kawaii-wiki.ts-doc`](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc).
 
@@ -63,7 +63,7 @@ bun install
 bun run dev
 ```
 
-See [Contributing](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc/blob/main/content/docs/contributing.en.md)
+See [Contributing](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/en/docs/contributing.html)
 before opening a pull request. Security reports follow [SECURITY.md](SECURITY.md).
 
 ## License
