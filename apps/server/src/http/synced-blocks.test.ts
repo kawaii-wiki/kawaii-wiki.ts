@@ -535,7 +535,17 @@ describe('before and after something is done to a block', () => {
     expect(await search(outsider, 'HIDDEN')).toEqual([])
     expect((await search(outsider, '')).map(({ path }) => path)).toEqual(['docs/open'])
     expect((await search(outsider, 'contacts')).map(({ path }) => path)).toEqual(['docs/open'])
-    expect((await wiki.request('GET', '/api/synced-blocks/search?q=desk', undefined)).body.blocks ?? []).not.toContainEqual(expect.objectContaining({ path: 'docs/hidden' }))
+    // Only somebody who is signed in writes pages, so only they search.
+    expect((await wiki.request('GET', '/api/synced-blocks/search?q=desk', undefined)).status).toBe(401)
+  }, TIMEOUT_MS)
+
+  test('renders only the start of a block for its excerpt, and finds words anywhere in it', async () => {
+    const { wiki, editor, addPage } = await setUp()
+    // A definition shows nothing, so what follows it is only in an excerpt that renders the whole block.
+    await addPage('docs/long', block(`[far]: https://example.com/${'a'.repeat(3000)}\n\nAt the very end`))
+
+    const found = (await wiki.must('GET', `/api/synced-blocks/search?q=${encodeURIComponent('very end')}`, editor.token)).blocks as Json[]
+    expect(found.map(({ path, excerpt }) => [path, excerpt])).toEqual([['docs/long', '']])
   }, TIMEOUT_MS)
 
   test('says whether a public link would leave blocks of other pages out', async () => {
@@ -553,6 +563,33 @@ describe('before and after something is done to a block', () => {
     expect(await borrows('docs/tree')).toEqual({ page: true, subpages: false })
     expect(await borrows('docs/other')).toEqual({ page: true, subpages: true })
     expect(await borrows('docs/plain')).toEqual({ page: false, subpages: false })
+  }, TIMEOUT_MS)
+
+  test('takes only the pages that a link would open for being inside it', async () => {
+    const { wiki, admin, editor, outsider, addPage, save, restrict } = await setUp()
+    const hidden = await addPage('docs/a/hidden', block('HIDDEN-BODY'))
+    await restrict('docs/a/hidden', outsider)
+    const draft = await addPage('docs/b/draft', block('Draft'), { status: 'draft' })
+    const open = await addPage('docs/c/open', block('Open'))
+    const elsewhere = await addPage('docs/elsewhere', block('Elsewhere'))
+    for (const [root, source] of [['docs/a', hidden], ['docs/b', draft], ['docs/c', open]] as const) {
+      await addPage(root, 'Root')
+      await save(root, reference(source, 'recipe'))
+    }
+    // Pages below that a link leaves out show nothing through it, whatever they refer to.
+    await addPage('docs/c/draft-reader', reference(elsewhere, 'recipe'), { status: 'draft' })
+    await addPage('docs/c/closed-reader', reference(elsewhere, 'recipe'))
+    await restrict('docs/c/closed-reader', editor)
+    const borrows = async (path: string, account: Account = editor): Promise<unknown> =>
+      (await wiki.must('GET', `/api/page/share?path=${path}`, account.token)).borrows
+
+    // The answer for a source that the person may not read is the one for a source anywhere else.
+    expect(await borrows('docs/a')).toEqual({ page: true, subpages: true })
+    expect(await borrows('docs/b')).toEqual({ page: true, subpages: true })
+    expect(await borrows('docs/c')).toEqual({ page: true, subpages: false })
+    // The same once the link with the pages below is there.
+    await wiki.must('POST', '/api/page/share', admin.token, { path: 'docs/b', includeSubpages: true })
+    expect(await borrows('docs/b')).toEqual({ page: true, subpages: true })
   }, TIMEOUT_MS)
 
   test('keeps what a shared session saved, and says which line will not be shown', async () => {

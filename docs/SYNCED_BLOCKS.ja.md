@@ -194,7 +194,7 @@ block: 7f3a9c0d2b14a6e1
 | `POST /api/synced-blocks/resolve` | `blocks`: `page`, `block` の組を 100 件まで。各組の `state`(`shown`, `unavailable`, `cycle`, `deep`, `limit`)と、表示できる場合は `html`, `markdown`, `revision`, `source`(`path`, `title`, `canEdit`) |
 | `GET /api/synced-blocks?path=` | ページが公開しているブロックと、表示しているページ(読める範囲) |
 | `POST /api/synced-blocks/impact` | `paths` と、任意で `subtree`、`blocks`。読めるページのうち、そのブロックを表示しているほかのページの数 |
-| `GET /api/synced-blocks/search?q=` | 読めるブロックを本文かページ名の語句で 20 件まで。`page`, `block`, `path`, `title`, `excerpt` |
+| `GET /api/synced-blocks/search?q=` | サインインが必要。読めるブロックを本文かページ名の語句で 20 件まで。`page`, `block`, `path`, `title`, `excerpt`(ブロックの冒頭) |
 | `GET /api/export/page?path=&format=markdown&synced=expand` | ブロックを書き出した Markdown。`lang` は HTML エクスポートの注記の言語 |
 
 `collabSession` 付きの `PUT /api/page` は、表示されない参照を保存したとき、`page` と

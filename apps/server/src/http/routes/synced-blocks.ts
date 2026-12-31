@@ -1,6 +1,6 @@
 import { t } from 'elysia'
-import { MAX_SYNCED_REFERENCES } from '@kawaii-wiki/core'
-import { unwrap } from '../errors.ts'
+import { MAX_SYNCED_REFERENCES, unauthorized } from '@kawaii-wiki/core'
+import { HttpError, unwrap } from '../errors.ts'
 import type { BaseApp } from '../base.ts'
 
 const name = t.String({ maxLength: 64 })
@@ -28,7 +28,9 @@ export const createSyncedBlockRoutes = () => (app: BaseApp) => app
       blocks: t.Optional(t.Array(name, { maxItems: 500 })),
     }),
   })
+  // For somebody who is writing a page, so it is not open to visitors.
   .get('/api/synced-blocks/search', async ({ query, services, principal }) => {
+    if (!principal) throw new HttpError(unauthorized())
     unwrap(await services.pageAccess.requireRead(principal))
     return { blocks: await services.syncedBlocks.search(principal, query.q ?? '') }
   }, {

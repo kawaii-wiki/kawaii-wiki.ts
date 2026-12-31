@@ -376,7 +376,7 @@ export const createPageRoutes = ({
         openedBy: unwrap(await services.shares.openedBy(query.path, principal)),
         blockedBy: unwrap(await services.shares.blockedBy(query.path, principal)),
         // Blocks of other pages, which a link does not show unless it opens their source too.
-        borrows: await services.syncedBlocks.borrows(principal, query.path),
+        borrows: await services.syncedBlocks.borrows(principal, query.path, unwrap(await services.shares.opensBelow(query.path, principal))),
       }),
       { query: t.Object({ path: t.String() }) },
     )

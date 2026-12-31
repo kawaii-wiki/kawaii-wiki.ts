@@ -39,6 +39,8 @@ const MAX_CHECKED_BLOCKS = 500
 const MAX_FOLLOWED_BLOCKS = 100
 const MAX_FOUND_BLOCKS = 20
 const FOUND_EXCERPT = 160
+/** Characters of a block that are rendered for its excerpt: rendering all of a large one takes long. */
+const FOUND_READ = 2000
 
 export interface SyncedBlockSource {
   readonly path: string
@@ -116,8 +118,12 @@ export interface SyncedBlockService {
   impact(reader: Principal | null, query: SyncedImpactQuery): Promise<number>
   /** Blocks that other places can show, found by words of the block, or of the name of its page. */
   search(reader: Principal | null, words: string): Promise<FoundSyncedBlock[]>
-  /** Whether the page at this path, or a page below it, shows a block of a page that is not among them. */
-  borrows(reader: Principal | null, path: string): Promise<{ readonly page: boolean; readonly subpages: boolean }>
+  /**
+   * Whether a public link for this page would show places that it has to leave empty:
+   * blocks of pages that the link does not open. `below` are the pages under it that a
+   * link with subpages opens.
+   */
+  borrows(reader: Principal | null, path: string, below: ReadonlySet<string>): Promise<{ readonly page: boolean; readonly subpages: boolean }>
   /**
    * Why a new text of a page is refused: it would make blocks show each other, or nest
    * them too deeply. Only what this person can read is looked at, so the answer says
@@ -340,27 +346,25 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown }:
         const named = [page.title, page.path].some((name) => name.toLocaleLowerCase().includes(wanted))
         for (const { id, markdown: text } of page.offers) {
           if (!text.trim() || !(named || text.toLocaleLowerCase().includes(wanted))) continue
-          found.push({ page: page.id, block: id, path: page.path, title: page.title, excerpt: toPlainText(text).slice(0, FOUND_EXCERPT) })
+          found.push({ page: page.id, block: id, path: page.path, title: page.title, excerpt: toPlainText(text.slice(0, FOUND_READ)).slice(0, FOUND_EXCERPT) })
           if (found.length === MAX_FOUND_BLOCKS) return found
         }
       }
       return found
     },
 
-    async borrows(reader, path) {
+    async borrows(reader, path, below) {
       const found = await access.read(reader, path)
       if (!found.ok) return { page: false, subpages: false }
       const { page } = found.value
       const showing = await access.visible(reader, await pages.syncedUses())
-      const below = showing.filter((other) => other.path.startsWith(`${page.path}/`))
-      const inside = new Set([page.id])
-      for (const other of [...below, ...await pages.syncedOffers()]) {
-        if (other.path.startsWith(`${page.path}/`)) inside.add(other.id)
-      }
+      // A source that this person may not read counts as outside, so that the answer says nothing about where it is.
+      const offering = await access.visible(reader, (await pages.syncedOffers()).filter((other) => below.has(other.id)))
+      const inside = new Set([page.id, ...offering.map(({ id }) => id)])
       const own = showing.find((other) => other.id === page.id)
       return {
         page: Boolean(own?.uses.some((use) => use.page !== page.id)),
-        subpages: [...(own ? [own] : []), ...below].some((other) => other.uses.some((use) => !inside.has(use.page))),
+        subpages: showing.some((other) => (other.id === page.id || below.has(other.id)) && other.uses.some((use) => !inside.has(use.page))),
       }
     },
 

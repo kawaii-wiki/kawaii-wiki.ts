@@ -204,7 +204,7 @@ inside a place that shows a block: the source page shows who is editing it.
 | `POST /api/synced-blocks/resolve` | `blocks`: up to 100 of `page`, `block`. Answers each with `state` (`shown`, `unavailable`, `cycle`, `deep`, `limit`), and if shown with `html`, `markdown`, `revision` and `source` (`path`, `title`, `canEdit`) |
 | `GET /api/synced-blocks?path=` | The blocks that a page offers, with the pages that show them, as far as you may read those |
 | `POST /api/synced-blocks/impact` | `paths`, and optionally `subtree` and `blocks`: how many other pages, among those you may read, show these blocks |
-| `GET /api/synced-blocks/search?q=` | Up to 20 blocks that you may read, by their words or the name of their page: `page`, `block`, `path`, `title`, `excerpt` |
+| `GET /api/synced-blocks/search?q=` | Signed in only. Up to 20 blocks that you may read, by their words or the name of their page: `page`, `block`, `path`, `title`, `excerpt` (from the start of the block) |
 | `GET /api/export/page?path=&format=markdown&synced=expand` | Markdown with the blocks written out. `lang` sets the language of the note in an HTML export |
 
 `PUT /api/page` with `collabSession` answers `syncedProblem` (`reason`, `line`)

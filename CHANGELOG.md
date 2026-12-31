@@ -31,7 +31,7 @@ Versioning; API compatibility details are in `docs/API.md`.
   and the file says so. Backups and the export API keep references unless
   `synced=expand` is asked for.
 - API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`,
-  `POST /api/synced-blocks/impact`, `GET /api/synced-blocks/search`, `synced` and
+  `POST /api/synced-blocks/impact`, `GET /api/synced-blocks/search` (signed in), `synced` and
   `lang` on the export of a page, `syncedProblem` on a shared save, `borrows` on
   `GET /api/page/share`, and `syncedBlocks` in the MCP tool `get_page`.
 
@@ -41,6 +41,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   nested lists.
 - The "/" menu of the visual editor stays in view far down a long page, and the
   descriptions of its toolbar buttons are not cut off.
+- In the visual editor, typing over a selection that reaches into a callout no
+  longer repeats a paragraph of the callout as its title.
 - Changing the type of a Base column to a date no longer fails with an error
   while the rows are being read again.
 
