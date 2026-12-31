@@ -1,3 +1,4 @@
+import { syncedReferenceMarkdown, syncedSourceMarkdown } from '@kawaii-wiki/core'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { aiEnv, API_KEY, closeAi, createAiWiki, type AiWiki } from './ai-test-support.ts'
 import type { Json } from './mcp-test-support.ts'
@@ -126,6 +127,54 @@ describe('access rules', () => {
     const found = await wiki.must('POST', '/api/ai/search', wiki.author.token, { q: 'router password' })
     expect((found.hits as Json[]).map(({ path }) => path)).toEqual(['docs/open'])
     expect(JSON.stringify([found, wiki.provider.generations().map(({ body: sent }) => sent)])).not.toContain('PLANWORD')
+  })
+
+  test('a page that shows a block of another is sent, quoted and found by its own words only', async () => {
+    const wiki = await createAiWiki()
+    const recipe = syncedSourceMarkdown('recipe', 'The router password of the block is BLOCKWORD.')
+    const source = await wiki.page('docs/source', `Intro & <notes>.\n\n${recipe}`)
+    const reference = syncedReferenceMarkdown({ page: source.id as string, block: 'recipe' })
+    await wiki.page('docs/open', `The router password of the hall is R&D <blue>.\n\n${reference}\n\n\`\`\`callout\ntype: info\n\nAsk at the desk.\n\`\`\``)
+    await wiki.allow('docs')
+    await wiki.index()
+    // Neither the words of the block nor the ids that name it are indexed with the page that shows it.
+    const indexed = wiki.provider.requests.map(({ body }) => JSON.stringify(body)).filter((body) => body.includes('the hall'))
+    expect(indexed).toHaveLength(1)
+    expect(indexed[0]).not.toContain('BLOCKWORD')
+    expect(indexed[0]).not.toContain(source.id as string)
+    await wiki.must('PUT', '/api/page/access', wiki.admin.token, {
+      path: 'docs/source', scope: 'page', members: [{ subjectType: 'user', subjectId: wiki.admin.id, role: 'full' }],
+    })
+    const before = wiki.provider.requests.length
+
+    wiki.provider.reply = 'See [1].'
+    const { body } = await wiki.ask(wiki.author, 'Where is the router password?')
+    expect(citationPaths(body)).toEqual(['docs/open'])
+    const found = await wiki.must('POST', '/api/ai/search', wiki.author.token, { q: 'router password' })
+    expect((found.hits as Json[]).map(({ path }) => path)).toEqual(['docs/open'])
+    const shown = [(body.citations as Json[])[0]!.excerpt, (found.hits as Json[])[0]!.snippet] as string[]
+    for (const excerpt of shown) {
+      // Shown as text, so it reads as the page does.
+      expect(excerpt).toContain('R&D <blue>')
+      expect(excerpt).not.toContain(source.id as string)
+    }
+    const reopened = await conversation(wiki, wiki.author.token, body.conversationId)
+    const sent = wiki.provider.requests.slice(before).map((request) => request.body)
+    expect(JSON.stringify([body, found, reopened, sent])).not.toContain('BLOCKWORD')
+    expect(JSON.stringify(sent)).not.toContain(source.id as string)
+
+    // Writing help gets the page as it is written, with the reference and without the block, and keeps it.
+    wiki.provider.reply = `Shorter.\n\n${reference}`
+    const text = `The router password of the hall.\n\n${reference}`
+    const help = await wiki.must('POST', '/api/ai/assist', wiki.author.token, { action: 'rewrite', path: 'docs/open', text })
+    expect(help.text).toBe(wiki.provider.reply)
+    expect(JSON.stringify(wiki.provider.generations().at(-1)!.body)).not.toContain('BLOCKWORD')
+
+    // Who may read the source finds the words there, with the comments around them left out.
+    const own = await wiki.must('POST', '/api/ai/search', wiki.admin.token, { q: 'password of the block BLOCKWORD' })
+    const hit = (own.hits as Json[]).find(({ path }) => path === 'docs/source')!
+    expect(hit.snippet).toContain('BLOCKWORD')
+    expect(JSON.stringify(own)).not.toContain('kw:synced')
   })
 
   test('status names only the spaces whose text may go to the provider', async () => {

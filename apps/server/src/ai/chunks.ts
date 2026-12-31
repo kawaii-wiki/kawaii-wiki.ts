@@ -3,6 +3,7 @@
  * the part itself is cut again from the page whenever it is wanted, after it was
  * checked who wants it.
  */
+import { extractSyncedContent } from '@kawaii-wiki/core'
 import { createHash } from 'node:crypto'
 
 /** A part ends at the first paragraph or heading past this length. */
@@ -17,10 +18,28 @@ const sliced = (block: string): string[] => {
   return parts
 }
 
+/**
+ * The words a page has of its own. Where it shows a block of another page it holds only the
+ * ids of that page and block, and a block that it offers stands between two comments; neither
+ * are words. What a shown block says is never written in here: it belongs to its source, which
+ * has its own readers and its own say about providers.
+ */
+const ownText = (content: string): string => {
+  const { blocks, uses } = extractSyncedContent(content)
+  if (!blocks.length && !uses.length) return content
+  const lines = content.split('\n')
+  // Of the lines around a block only the comments go; quote marks before them stay.
+  for (const { lines: [start, end] } of blocks) {
+    for (const at of [start, end - 1]) lines[at] = lines[at]!.replace(/<!--.*/, '')
+  }
+  for (const { lines: [start, end] } of uses) lines.fill('', start, end)
+  return lines.join('\n')
+}
+
 export const partsOf = (content: string): string[] => {
   const parts: string[] = []
   let current = ''
-  for (const block of content.split(/\n[ \t]*\n|\n(?=#{1,6} )/).map((text) => text.trim()).filter(Boolean)) {
+  for (const block of ownText(content).split(/\n[ \t]*\n|\n(?=#{1,6} )/).map((text) => text.trim()).filter(Boolean)) {
     for (const piece of sliced(block)) {
       if (current && current.length + piece.length > (piece.startsWith('#') ? PART_CHARS / 2 : PART_CHARS)) {
         parts.push(current)

@@ -407,9 +407,11 @@ const addressesOf = (html: string, written: ReadonlySet<string>): Set<string> =>
 }
 
 // What a page fetches or draws that its HTML holds no address of: what a diagram is drawn from,
-// which can name pictures elsewhere, and the channel whose videos are listed.
+// which can name pictures elsewhere, the channel whose videos are listed, and the block of
+// another page that is shown.
 const DIAGRAM = /<pre\b[^>]*\bwiki-mermaid\b[^>]*><code>([\s\S]*?)<\/code>/g
 const CHANNEL = /\bdata-channel-id="([^"]*)"/g
+const SYNCED = /\bdata-kw-synced-page="([^"]*)" data-kw-synced-block="([^"]*)"/g
 
 // The links that an event card makes out of its own words, to put the event in a calendar.
 const CALENDAR_LINKS = /(<div class="wiki-event-actions">\s*)<a href="https:\/\/calendar\.google\.com\/[^>]*>[^<]*<\/a>\s*<a href="data:text\/calendar[^>]*>[^<]*<\/a>/g
@@ -418,6 +420,7 @@ const CALENDAR_LINKS = /(<div class="wiki-event-actions">\s*)<a href="https:\/\/
 const fetchedBy = (html: string): Map<string, string> => new Map([
   ...[...html.matchAll(DIAGRAM)].map(([, drawing]) => [`mermaid ${drawing}`, '```mermaid'] as const),
   ...[...html.matchAll(CHANNEL)].map(([, channel]) => [`channel ${channel}`, '```youtube-latest'] as const),
+  ...[...html.matchAll(SYNCED)].map(([, page, block]) => [`synced ${page} ${block}`, '```synced'] as const),
 ])
 
 /**

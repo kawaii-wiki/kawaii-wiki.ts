@@ -103,6 +103,14 @@ Comments, attached files, the contents of Base views and personal spaces are not
 keeps of what it receives is governed by its own terms. For api.openai.com the server asks not to store
 the request (`store: false`); that does not replace the provider's terms.
 
+A [synced block](SYNCED_BLOCKS.md) is sent as part of its source page only, under the rules of that page
+and its space. A page that shows the block holds a reference, so its words are not indexed, sent or
+quoted with that page: search by meaning and Ask the wiki find them on the source page only, as the
+search by words does, and somebody who cannot read the source gets nothing of them. Writing help gets
+the page as it is written, with each reference (the ids of the source page and of the block) and without
+what it shows, also when the words were selected in a shown block. A suggestion keeps a reference that
+was sent and cannot add one.
+
 ## What people see
 
 - **Writing help** shows what will be sent, then the suggestion, which can be corrected before it is
@@ -161,8 +169,8 @@ Pages are written by many people, and a page can hold text meant for a model.
   ones are made inactive and listed, and nothing can be added to the end of an old one: a space
   separates what follows it. New embeds and diagrams become plain code blocks, and new mentions
   notify nobody. What a few words do can depend on the page around them, so the editor also reads
-  the page as it would be and puts nothing in that would add a link, image, diagram or embed that
-  the page does not have. Text that you copy and paste yourself is not checked.
+  the page as it would be and puts nothing in that would add a link, image, diagram, embed or synced
+  block that the page does not have. Text that you copy and paste yourself is not checked.
 
 This limits what such text can do, not what it can say. A model can be wrong or can follow text in a
 page. Read answers and suggestions before you rely on them.

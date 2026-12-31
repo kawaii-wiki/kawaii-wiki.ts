@@ -196,10 +196,15 @@ interface Quote {
   readonly line: string
 }
 
-/** A line by itself as words. A row of a table is not read as one without the rest of it. */
+const ESCAPED: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' }
+
+/**
+ * A line by itself as words. A row of a table is not read as one without the rest of it. What
+ * the renderer escaped for HTML is undone, since an excerpt is shown as text.
+ */
 const wordsInLine = (line: string): string => plain.toPlainText(/^\s*\|/.test(line)
   ? line.replace(/:?-{3,}:?/g, '').replace(/\|/g, ' ')
-  : line)
+  : line).replace(/&(?:amp|lt|gt|quot);/g, (escaped) => ESCAPED[escaped]!)
 
 const quoteOf = (passage: string, wanted: string): Quote => {
   const sentences = passage.split('\n').flatMap((line) => wordsInLine(line).split(/(?<=[。！？!?])|(?<=\.)\s+/)

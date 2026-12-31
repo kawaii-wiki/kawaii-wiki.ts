@@ -306,6 +306,22 @@ describe('a suggestion in a page', () => {
     // A page that never closed its code shows what follows as code, until a change closes it.
     expect(addedByChange('```\nhttps://c.example/z', '```\n```\nhttps://c.example/z')).toEqual([])
   })
+
+  test('a suggestion does not make a page show a block of another page', () => {
+    const reference = (page: string): string => `\`\`\`synced\npage: ${page}\nblock: abcd1234\n\`\`\``
+    const mine = reference('1111')
+    const theirs = reference('2222')
+    // The model cannot write one, wherever it puts it; one that was sent stays.
+    for (const written of [theirs, `- ${theirs.replace(/\n/g, '\n  ')}`, `> ${theirs.replace(/\n/g, '\n> ')}`, `\`\`\`\`callout\ntype: info\n\n${theirs}\n\`\`\`\``]) {
+      expect(confineAiMarkdown(written, `Words.\n\n${mine}`).markdown).not.toContain('synced')
+    }
+    expect(confineAiMarkdown(`Shorter.\n\n${mine}`, `Words.\n\n${mine}`).markdown).toBe(`Shorter.\n\n${mine}`)
+    // The editor also sees one that only comes about where the text is put, such as new ids in an old fence.
+    expect(addedByChange(mine, theirs)).toEqual(['```synced'])
+    expect(addedByChange('Words.', `Words.\n\n${mine}`)).toEqual(['```synced'])
+    expect(addedByChange(`Words.\n\n${mine}`, `${mine}\n\nOther words.\n\n${mine}`)).toEqual([])
+    expect(renderAiAnswer(mine, new Map())).not.toContain('data-kw-synced')
+  })
 })
 
 describe('renderAiAnswer', () => {
