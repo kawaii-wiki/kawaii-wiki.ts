@@ -56,6 +56,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   descriptions of its toolbar buttons are not cut off.
 - In the visual editor, typing over a selection that reaches into a callout no
   longer repeats a paragraph of the callout as its title.
+- In the visual editor, pasting over a selection that reaches into a table no
+  longer moves its cells: what is selected of them is emptied.
 
 ## [1.15.1] - 2026-12-31
 
