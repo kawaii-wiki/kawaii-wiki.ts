@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-31
+
 ### Added
 
 - On the page of an import job: what comes and what does not, what is left to do
