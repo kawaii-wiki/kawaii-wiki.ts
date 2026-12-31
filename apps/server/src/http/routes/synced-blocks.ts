@@ -20,7 +20,7 @@ export const createSyncedBlockRoutes = () => (app: BaseApp) => app
   // How many pages will look different, asked before something is done to the sources.
   .post('/api/synced-blocks/impact', async ({ body, services, principal }) => {
     unwrap(await services.pageAccess.requireRead(principal))
-    return { pages: await services.syncedBlocks.impact(principal, body) }
+    return await services.syncedBlocks.impact(principal, body)
   }, {
     body: t.Object({
       paths: t.Array(t.String({ maxLength: 1024 }), { maxItems: 500 }),
@@ -32,7 +32,7 @@ export const createSyncedBlockRoutes = () => (app: BaseApp) => app
   .get('/api/synced-blocks/search', async ({ query, services, principal }) => {
     if (!principal) throw new HttpError(unauthorized())
     unwrap(await services.pageAccess.requireRead(principal))
-    return { blocks: await services.syncedBlocks.search(principal, query.q ?? '') }
+    return await services.syncedBlocks.search(principal, query.q ?? '', query.except)
   }, {
-    query: t.Object({ q: t.Optional(t.String({ maxLength: 200 })) }),
+    query: t.Object({ q: t.Optional(t.String({ maxLength: 200 })), except: t.Optional(name) }),
   })

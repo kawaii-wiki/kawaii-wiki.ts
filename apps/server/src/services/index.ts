@@ -374,6 +374,7 @@ export const createServiceLayer = (
     pages: pageService,
     access: pageAccess,
     shares,
+    privateWiki: () => settings.public().privateWiki,
   })
   return {
     pages: pageService,
@@ -383,6 +384,7 @@ export const createServiceLayer = (
       access: pageAccess,
       revisions: repositories.pageReads,
       markdown: () => rendererForSettings().markdown,
+      policy: authz.policy,
     }),
     bases: baseService,
     baseForms,

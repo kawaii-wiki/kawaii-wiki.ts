@@ -508,6 +508,11 @@ describe('before and after something is done to a block', () => {
     await addPage('docs/last', reference(through, 'outer'))
     const impact = async (account: Account, body: Json): Promise<unknown> =>
       (await wiki.must('POST', '/api/synced-blocks/impact', account.token, body)).pages
+    // The warning names some of them, again only those that the person can open.
+    const named = async (account: Account): Promise<unknown> =>
+      ((await wiki.must('POST', '/api/synced-blocks/impact', account.token, { paths: ['docs/source'] })).named as Json[]).map(({ path }) => path)
+    expect(await named(editor)).toEqual(['docs/last', 'docs/open', 'docs/team-only', 'docs/through'])
+    expect(await named(outsider)).toEqual(['docs/last', 'docs/open', 'docs/through'])
 
     expect(await impact(editor, { paths: ['docs/source'] })).toBe(4)
     expect(await impact(outsider, { paths: ['docs/source'] })).toBe(3)
@@ -531,12 +536,70 @@ describe('before and after something is done to a block', () => {
       (await wiki.must('GET', `/api/synced-blocks/search?q=${encodeURIComponent(words)}`, account.token)).blocks as Json[]
 
     expect((await search(editor, 'desk')).map(({ path }) => path)).toEqual(['docs/hidden', 'docs/open'])
+    expect(await search(editor, 'desk HIDDEN-BODY')).toMatchObject([{ path: 'docs/hidden', limited: 'restricted', shownOn: 0 }])
     expect(await search(outsider, 'desk')).toMatchObject([{ path: 'docs/open', block: 'open', title: 'Contacts', excerpt: 'Call the desk at 4120' }])
     expect(await search(outsider, 'HIDDEN')).toEqual([])
     expect((await search(outsider, '')).map(({ path }) => path)).toEqual(['docs/open'])
     expect((await search(outsider, 'contacts')).map(({ path }) => path)).toEqual(['docs/open'])
     // Only somebody who is signed in writes pages, so only they search.
     expect((await wiki.request('GET', '/api/synced-blocks/search?q=desk', undefined)).status).toBe(401)
+  }, TIMEOUT_MS)
+
+  test('finds blocks by all the words, the best first, and says how many there are', async () => {
+    const { wiki, editor, outsider, addPage, restrict } = await setUp()
+    const night = await addPage('office/night', syncedSourceMarkdown('night', '大阪支店の夜間は 4130 へ。'), { title: '当番表' })
+    await addPage('office/day', syncedSourceMarkdown('daytime', '大阪支店の昼は 4120 へ。'), { title: '昼の当番' })
+    await addPage('office/osaka', syncedSourceMarkdown('osaka', '夜間の受付'), { title: '大阪の案内' })
+    for (const path of ['a/one', 'a/two']) await addPage(path, reference(night, 'night'))
+    const search = async (account: Account, words: string, except = ''): Promise<Json> =>
+      await wiki.must('GET', `/api/synced-blocks/search?q=${encodeURIComponent(words)}${except ? `&except=${except}` : ''}`, account.token)
+    const paths = async (words: string): Promise<unknown> => ((await search(editor, words)).blocks as Json[]).map(({ path }) => path)
+
+    // Every word, in the text or the name of the page. A page named by a word comes first, then the more shown.
+    expect(await paths('大阪　夜間')).toEqual(['office/osaka', 'office/night'])
+    expect(await paths('大阪')).toEqual(['office/osaka', 'office/night', 'office/day'])
+    expect(await paths('大阪 深夜')).toEqual([])
+    expect((await search(editor, '4130')).blocks).toMatchObject([{ shownOn: 2 }])
+    expect(await search(editor, 'nothing here')).toEqual({ blocks: [], total: 0, offered: 3 })
+    // The page being written is left out of what is found and of what there is.
+    expect(await search(editor, '昼', ((await search(editor, '昼')).blocks as Json[])[0]!.page as string)).toEqual({ blocks: [], total: 0, offered: 2 })
+
+    for (let index = 0; index < 21; index += 1) await addPage(`many/p${index}`, syncedSourceMarkdown(`many${index}`, 'many of them'))
+    const many = await search(editor, 'many of')
+    expect([(many.blocks as Json[]).length, many.total, many.offered]).toEqual([20, 21, 24])
+    // What may not be read is not counted either.
+    await restrict('office/night', editor)
+    expect(await search(outsider, '4130')).toEqual({ blocks: [], total: 0, offered: 23 })
+  }, TIMEOUT_MS)
+
+  test('says when not everybody who reads a page will see the block', async () => {
+    const { wiki, admin, editor, addPage, resolve, restrict } = await setUp()
+    const open = await addPage('docs/open', block('Open'))
+    const draft = await addPage('docs/draft', block('Draft'), { status: 'draft' })
+    const later = await addPage('docs/later', block('Later'), { publishAt: Date.now() + 86_400_000 })
+    const closed = await addPage('docs/closed', block('Closed'))
+    await restrict('docs/closed', editor)
+    const limits = (await resolve(admin, ...[open, draft, later, closed].map((page) => ref(page, 'recipe'))))
+      .map((answer) => (answer.source as Json).limited ?? null)
+
+    expect(limits).toEqual([null, 'unpublished', 'unpublished', 'restricted'])
+    const offered = async (path: string): Promise<unknown> => (await wiki.must('GET', `/api/synced-blocks?path=${path}`, admin.token)).limited ?? null
+    expect([await offered('docs/open'), await offered('docs/draft'), await offered('docs/closed')]).toEqual([null, 'unpublished', 'restricted'])
+  }, TIMEOUT_MS)
+
+  test('says before access changes whether visitors who are not signed in can read', async () => {
+    const { wiki, admin, editor, addPage, restrict } = await setUp()
+    await addPage('docs/page', 'Text')
+    const everyone = { scope: 'page', members: [{ subjectType: 'user', subjectId: admin.id, role: 'full' }] }
+    const preview = async (body: Json): Promise<unknown> => {
+      const { publicBefore, publicAfter } = (await wiki.must('POST', '/api/page/access/preview', admin.token, { path: 'docs/page', ...body })).impact as Json
+      return { publicBefore, publicAfter }
+    }
+
+    expect(await preview(everyone)).toEqual({ publicBefore: true, publicAfter: false })
+    await restrict('docs/page', editor, admin)
+    // A question without members is about lifting it, which opens the page to visitors again.
+    expect(await preview({})).toEqual({ publicBefore: false, publicAfter: true })
   }, TIMEOUT_MS)
 
   test('renders only the start of a block for its excerpt, and finds words anywhere in it', async () => {
