@@ -25,7 +25,7 @@ describe('PageBody', () => {
       page: 'p1', block: 'abcd1234', state: 'shown', html: '<p>Shared text</p>', markdown: 'Shared text', revision: 'r1',
       source: { path: 'docs/source', title: 'Source', canEdit: false },
     }])
-    vi.spyOn(Api.syncedBlocks, 'ofPage').mockResolvedValue({ page: 'p2', blocks: [] })
+    vi.spyOn(Api.syncedBlocks, 'ofPage').mockResolvedValue({ page: 'p2', path: 'docs/deploy', blocks: [] })
     const html = '<div class="kw-synced" data-kw-synced-page="p1" data-kw-synced-block="abcd1234"></div>'
     const wrapper = mount(PageBody, {
       attachTo: document.body,
