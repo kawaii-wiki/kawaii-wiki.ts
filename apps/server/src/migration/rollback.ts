@@ -114,6 +114,8 @@ export const forecastRollBack = async (
       if (item) await forecastPage(item)
     }
     if (!items.length) break
+    // A large job takes seconds, and the server answers others meanwhile.
+    await new Promise((resolve) => setImmediate(resolve))
   }
   return {
     pages,

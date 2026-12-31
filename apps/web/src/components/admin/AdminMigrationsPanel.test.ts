@@ -46,7 +46,7 @@ const item = (id: string, more: Partial<MigrationItemView> = {}): MigrationItemV
 })
 
 const checked = (more: Partial<MigrationChecks> = {}): MigrationChecks => ({
-  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, expectations: [], findings: [], changedRows: {}, changedRowPages: {}, ...more,
+  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, changedDrafts: { count: 0, pages: [] }, expectations: [], findings: [], changedRows: {}, changedRowPages: {}, ...more,
 })
 const finding = (code: string, more: Partial<MigrationChecks['findings'][number]> = {}): MigrationChecks['findings'][number] =>
   ({ code, severity: 'warning', message: 'x', count: 1, examples: [], ...more })
@@ -576,23 +576,65 @@ describe('AdminMigrationsPanel', () => {
   test('publishes the drafts together, after a question that says who can read them then', async () => {
     api.adminMigrationChecks.mockResolvedValue(checked({ stage: 'result', verdict: 'warnings', publishable: 2, findings: [finding('drafts', { count: 3 })] }))
     const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary, target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft', restrictedSpace: 'vault' } }))
-    const dialogs = useDialogs()
     await press(panel, 'Publish 2 draft pages')
-    expect(dialogs.active.value?.message).toContain('Publishes 2 draft pages')
-    expect(dialogs.active.value?.message).toContain('“vault”')
-    expect(dialogs.active.value?.message).toContain('The other 1 stay drafts')
-    dialogs.settle(false)
-    await flushPromises()
+    const dialog = panel.get('[role="dialog"]')
+    expect(dialog.text()).toContain('Publishes 2 draft pages')
+    expect(dialog.text()).toContain('“vault”')
+    expect(dialog.text()).toContain('The other 1 stay drafts')
+    expect(dialog.find('input[type="checkbox"]').exists()).toBe(false)
+    await press(panel, 'Cancel')
     expect(api.adminPublishMigration).not.toHaveBeenCalled()
 
     api.adminPublishMigration.mockResolvedValueOnce({ published: 1, failed: 0, next: 24 }).mockResolvedValueOnce({ published: 0, failed: 1, next: null })
     const before = api.adminMigrationChecks.mock.calls.length
     await press(panel, 'Publish 2 draft pages')
-    dialogs.settle(true)
+    await panel.get('[role="dialog"] form').trigger('submit')
     await flushPromises()
-    expect(api.adminPublishMigration.mock.calls).toEqual([['j1', -1], ['j1', 24]])
+    expect(api.adminPublishMigration.mock.calls).toEqual([['j1', -1, undefined], ['j1', 24, undefined]])
     expect(panel.get('[role="status"]').text()).toContain('Published: 1. Could not be published and stay drafts: 1.')
-    expect(api.adminMigrationChecks.mock.calls.length).toBe(before + 1)
+    expect(api.adminMigrationChecks.mock.calls.length).toBe(before + 2)
+  })
+
+  test('publishes drafts changed here only when chosen, after naming them', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      generatedAt: 99, stage: 'result', verdict: 'warnings', publishable: 1, findings: [finding('drafts', { count: 4 })],
+      changedDrafts: { count: 3, pages: [{ title: 'Salaries', path: 'team/salaries' }, { title: 'Plan', path: 'team/plan' }] },
+    }))
+    api.adminPublishMigration.mockResolvedValue({ published: 1, failed: 0, next: null })
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary }))
+    expect(panel.text()).toContain('3 of them were changed here after the import.')
+
+    await press(panel, 'Publish 1 draft page')
+    const dialog = () => panel.get('[role="dialog"]')
+    expect(dialog().findAll('ul[aria-label="Drafts changed here"] a').map((link) => link.text())).toEqual(['team/salaries', 'team/plan'])
+    expect(dialog().text()).toContain('1 more')
+    const box = () => dialog().get('input[type="checkbox"]')
+    expect((box().element as HTMLInputElement).checked).toBe(false)
+    await dialog().get('form').trigger('submit')
+    await flushPromises()
+    expect(api.adminPublishMigration.mock.calls).toEqual([['j1', -1, undefined]])
+
+    await press(panel, 'Publish 1 draft page')
+    // Off again each time the question is asked.
+    await box().setValue(true)
+    expect(dialog().text()).toContain('Publishes 4 draft pages')
+    await dialog().get('form').trigger('submit')
+    await flushPromises()
+    expect(api.adminPublishMigration.mock.calls.at(-1)).toEqual(['j1', -1, 99])
+  })
+
+  test('asks for a choice where every draft left was changed here', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      stage: 'result', verdict: 'warnings', findings: [finding('drafts', { count: 1 })],
+      changedDrafts: { count: 1, pages: [{ title: 'Salaries', path: 'team/salaries' }] },
+    }))
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary }))
+    await press(panel, 'Publish drafts changed here')
+    const dialog = panel.get('[role="dialog"]')
+    expect(dialog.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await dialog.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.adminPublishMigration).not.toHaveBeenCalled()
   })
 
   test('does not report a publish that got nowhere as done', async () => {
@@ -600,7 +642,7 @@ describe('AdminMigrationsPanel', () => {
     api.adminPublishMigration.mockRejectedValue(new ApiClientError('No answer', 'internal', 500))
     const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary }))
     await press(panel, 'Publish 2 draft pages')
-    useDialogs().settle(true)
+    await panel.get('[role="dialog"] form').trigger('submit')
     await flushPromises()
     expect(panel.find('[role="alert"]').exists()).toBe(true)
     expect(panel.text()).not.toMatch(/Published|0 pages published/)

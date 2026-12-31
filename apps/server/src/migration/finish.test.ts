@@ -44,10 +44,10 @@ const checksOf = async ({ service }: TestProcess, id: string): Promise<Migration
   for await (const part of valueOf(await service.report(id, 'json', 'en', { section: 'checks' })).parts) text += part
   return (JSON.parse(text) as { checks: MigrationChecks }).checks
 }
-const publishAll = async ({ service, wiki }: TestProcess, id: string) => {
+const publishAll = async ({ service, wiki }: TestProcess, id: string, changedUntil?: number) => {
   const total = { published: 0, failed: 0, steps: 0 }
   for (let after = -1; ;) {
-    const step = valueOf(await service.publish(id, after, wiki.admin))
+    const step = valueOf(await service.publish(id, after, wiki.admin, changedUntil))
     total.published += step.published
     total.failed += step.failed
     total.steps += 1
@@ -63,14 +63,18 @@ describe('publishing the drafts of an import', () => {
     for (let index = 0; index < 30; index += 1) files[`p${String(index).padStart(2, '0')}.md`] = `Page ${index}`
     const job = await imported(server, files)
     const { admin } = server.wiki
-    // Somebody fixes one page before publishing, and it stays a draft until then.
+    // Somebody fixes one page before publishing. It is named apart, and publishing leaves it unless asked.
     valueOf(await server.wiki.services.pages.update('p01', { content: 'Fixed here' }, admin))
-    expect((await checksOf(server, job.id)).publishable).toBe(30)
+    const listed = await checksOf(server, job.id)
+    expect(listed.publishable).toBe(29)
+    expect(listed.changedDrafts).toEqual({ count: 1, pages: [{ title: 'p01', path: 'p01' }] })
 
     const done = await publishAll(server, job.id)
-    expect(done).toMatchObject({ published: 30, failed: 0 })
+    expect(done).toMatchObject({ published: 29, failed: 0 })
     expect(done.steps).toBeGreaterThan(1)
-    expect(await statusesOf(server, ['p00', 'p01', 'p29', 'wip'])).toEqual({ p00: 'verified', p01: 'verified', p29: 'verified', wip: 'draft' })
+    expect(await statusesOf(server, ['p00', 'p01', 'p29', 'wip'])).toEqual({ p00: 'verified', p01: 'draft', p29: 'verified', wip: 'draft' })
+    expect(await publishAll(server, job.id, listed.generatedAt)).toMatchObject({ published: 1, failed: 0 })
+    expect((await page(server, 'p01')).status).toBe('verified')
     expect((await page(server, 'p01')).content).toBe('Fixed here')
     expect((await checksOf(server, job.id)).publishable).toBe(0)
     // Again changes nothing.
@@ -86,6 +90,45 @@ describe('publishing the drafts of an import', () => {
     expect(forecast.kept).toEqual([{ reason: 'changed-here', count: 1, examples: [{ title: 'p01', path: 'p01' }] }])
     const back = await run(server, job.id, 'rollBack')
     expect(back.summary?.pages).toMatchObject({ withdrawn: 30, kept: 1 })
+  }, TIMEOUT_MS)
+
+  test('leaves a page a draft that was taken back to draft after an import wrote it as verified', async () => {
+    const server = await setup()
+    const job = await imported(server, { 'a.md': 'A', 'b.md': 'B' }, { defaultStatus: 'verified' })
+    valueOf(await server.wiki.services.pages.update('b', { status: 'draft' }, server.wiki.admin))
+    const found = await checksOf(server, job.id)
+    expect(found.publishable).toBe(0)
+    expect(found.changedDrafts).toEqual({ count: 1, pages: [{ title: 'b', path: 'b' }] })
+    expect(await publishAll(server, job.id)).toMatchObject({ published: 0 })
+    expect((await page(server, 'b')).status).toBe('draft')
+  }, TIMEOUT_MS)
+
+  test('leaves a page that was published and then taken back, also with a list made before that', async () => {
+    const server = await setup()
+    const job = await imported(server, { 'a.md': 'A', 'b.md': 'B' })
+    await publishAll(server, job.id)
+    const listed = await checksOf(server, job.id)
+    await Bun.sleep(5)
+    valueOf(await server.wiki.services.pages.update('b', { status: 'draft', content: 'B, and what is not for everyone yet' }, server.wiki.admin))
+
+    expect(await publishAll(server, job.id)).toMatchObject({ published: 0 })
+    expect(await publishAll(server, job.id, listed.generatedAt)).toMatchObject({ published: 0 })
+    expect((await page(server, 'b')).status).toBe('draft')
+    expect((await checksOf(server, job.id)).changedDrafts.count).toBe(1)
+  }, TIMEOUT_MS)
+
+  test('publishes only from the newest import, and not what that one left as it is here', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    const first = await imported(server, { 'a.md': 'A', 'b.md': 'B' }, { defaultStatus: 'verified' })
+    valueOf(await server.wiki.services.pages.update('a', { status: 'draft', content: 'Being rewritten' }, admin))
+    const newer = await imported(server, { 'a.md': 'A, newer', 'b.md': 'B' }, { defaultStatus: 'verified' }, await lastImport(server))
+    expect(newer.summary?.pages).toMatchObject({ conflicts: 1 })
+
+    expect(await server.service.publish(first.id, -1, admin)).toMatchObject({ ok: false, error: { kind: 'conflict' } })
+    expect((await checksOf(server, newer.id)).changedDrafts.pages).toEqual([{ title: 'a', path: 'a' }])
+    expect(await publishAll(server, newer.id)).toMatchObject({ published: 0 })
+    expect((await page(server, 'a')).status).toBe('draft')
   }, TIMEOUT_MS)
 
   test('leaves a page a draft when publishing it would let more people read it than the source did', async () => {
@@ -189,6 +232,15 @@ describe('publishing the drafts of an import', () => {
     expect(forecast.unpublished).toEqual({ count: 1, examples: [{ title: 'a', path: 'a' }] })
     await run(server, second.id, 'rollBack')
     expect((await page(server, 'a')).status).toBe('draft')
+  }, TIMEOUT_MS)
+
+  test('gives other requests a turn while it counts what a rollback would do', async () => {
+    const server = await setup()
+    const job = await imported(server, { 'a.md': 'A' })
+    let hadTurn = false
+    setImmediate(() => { hadTurn = true })
+    expect((await server.service.forecastRollBack(job.id)).ok).toBe(true)
+    expect(hadTurn).toBe(true)
   }, TIMEOUT_MS)
 
   test('is refused before anything is written', async () => {

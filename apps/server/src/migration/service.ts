@@ -126,7 +126,7 @@ export interface MigrationService {
    * Opens the drafts that the import brought to the readers of their place, a few at a time. Drafts of the
    * source stay drafts, as do pages that more people could read here than there.
    */
-  publish(id: string, after: number, principal: Principal): Answer<MigrationPublished>
+  publish(id: string, after: number, principal: Principal, changedUntil?: number): Answer<MigrationPublished>
   compare(id: string, itemId: string): Answer<MigrationComparison>
   /** The job, its files and its report. What it brought to the wiki stays. */
   remove(id: string, principal: Principal): Answer<{ readonly id: string }>
@@ -500,10 +500,12 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       return job.ok ? ok(await forecastRollBack(deps, job.value)) : job
     },
 
-    async publish(id, after, principal) {
+    async publish(id, after, principal, changedUntil) {
       // What may be rolled back is what the job wrote, so that is what may be published.
       const job = await allowed(id, 'roll-back')
       if (!job.ok) return job
+      // The newer job knows what the source has now, and what it left as it is here.
+      if (await newerThan(job.value)) return err(conflict('This source was imported again after this job. Publish from the newest import.'))
       // The job may have been told to release nothing while a conflict waits to be decided.
       if (parseJson<JobOptions>(job.value.options).target.conflicts === 'review' && (await jobs.countItems(id))
         .some(({ kind, reason }) => kind === 'page' && (reason === 'changed-here' || reason === 'path-taken'))) {
@@ -514,7 +516,10 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       let published = 0
       let failed = 0
       for (const item of items) {
-        const page = (await inspection.inspect(item)).publishable
+        const found = await inspection.inspect(item)
+        // A draft that was changed here may be one on purpose: only when asked for, and as it was when it was named.
+        const asked = changedUntil !== undefined && found.changedDraft && found.changedDraft.updatedAt <= changedUntil
+        const page = found.publishable ?? (asked ? found.changedDraft : undefined)
         if (!page) continue
         const changed = await deps.target.updatePage(page, { status: 'verified', description: page.description }, principal)
         if (!changed.ok) {

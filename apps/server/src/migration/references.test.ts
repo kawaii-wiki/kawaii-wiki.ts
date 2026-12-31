@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { migrationReference, referencesIn, replaceReferences } from './references.ts'
+import { linkWordsOf, migrationReference, referencesIn, replaceReferences } from './references.ts'
 
 describe('references between things in a source', () => {
   const reference = { kind: 'page', externalId: 'page:日本語 (1).md', fallback: '../a b.md', suffix: '#x' } as const
+
+  test('have the words of the first link to each thing, also below a long line of brackets', () => {
+    const link = (externalId: string, words: string) => `[${words}](${migrationReference({ ...reference, externalId })})`
+    const text = `${'['.repeat(40_000)}\n${link('a', 'first')} ${link('a', 'second')} ${link('b', ' other ')}`
+    expect([...linkWordsOf(text)]).toEqual([['page:a', 'first'], ['page:b', 'other']])
+  })
 
   test('survive in a text and are replaced by an address', () => {
     const text = `[a](${migrationReference(reference)}) and <img src="${migrationReference({ ...reference, kind: 'asset' })}">`

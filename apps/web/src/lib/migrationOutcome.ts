@@ -95,7 +95,7 @@ export const blockerCount = ({ findings }: MigrationChecks): number =>
 
 export const verdictText = (checks: MigrationChecks): string => {
   // Pages that only editors can read have not been switched over, whatever else is in order.
-  const drafts = checks.stage === 'result' && checks.publishable ? checks.publishable : 0
+  const drafts = checks.stage === 'result' ? checks.publishable + checks.changedDrafts.count : 0
   // What does not stop a release, and still is not as the source has it, is said beside the verdict.
   const also: ReadonlyArray<readonly [MessageKey, number]> = [
     ['migrationVerdictDrafts', drafts],

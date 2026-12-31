@@ -36,18 +36,21 @@ export const referencesIn = (text: string): MigrationReference[] =>
 
 const ANCHORED = /kwref:([A-Za-z0-9_-]+)~#([^\s)\]|"'<>]+)/g
 
-const MARKDOWN_LINK = /\[([^\]\n]*)\]\(\s*(kwref:[A-Za-z0-9_-]+~)[^)]*\)/g
+// The length of a label is bounded, so that a long line of open brackets does not take for ever.
+const MARKDOWN_LINK = /\[([^\]\n]{0,500})\]\(\s*(kwref:[A-Za-z0-9_-]+~)[^)]*\)/g
 
 /**
- * The words of the link to what `wanted` names, or null where it has none. Not by address: several files
- * of one page can go by the address of that page.
+ * The words of the link to each thing that a text links to, by `kind:externalId`, read once for all of them. Not by
+ * address: several files of one page can go by the address of that page. Of several links to one thing, the first.
  */
-export const linkTextOf = (text: string, wanted: Pick<MigrationReference, 'kind' | 'externalId'>): string | null => {
-  const link = [...text.matchAll(MARKDOWN_LINK)].find(([, , placeholder = '']) => {
+export const linkWordsOf = (text: string): ReadonlyMap<string, string> => {
+  const words = new Map<string, string>()
+  for (const [, label = '', placeholder = ''] of text.matchAll(MARKDOWN_LINK)) {
     const found = referencesIn(placeholder)[0]
-    return found?.kind === wanted.kind && found.externalId === wanted.externalId
-  })
-  return link?.[1]?.trim() || null
+    const key = found && `${found.kind}:${found.externalId}`
+    if (key && !words.has(key)) words.set(key, label.trim())
+  }
+  return words
 }
 
 /** Links to a section: the reference, and the anchor that stands after it in the text. */

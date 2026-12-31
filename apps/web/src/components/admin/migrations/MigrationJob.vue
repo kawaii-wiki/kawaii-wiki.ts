@@ -322,22 +322,45 @@ let isPublishingStopped = false
 /** What just happened and shows nowhere else. */
 const notice = ref('')
 
-async function publish(): Promise<void> {
-  const found = checks.value
-  if (!found?.publishable || publishing.value) return
-  const count = found.publishable
-  const drafts = countOf(found, 'drafts')
+/** What publishing is asked about, as the checks stand when the question opens. */
+const toPublish = shallowRef<Checks | null>(null)
+/** Off until somebody has seen the names: one of them may have been taken back to draft on purpose. */
+const includesChanged = ref(false)
+const publishCount = computed(() => (toPublish.value
+  ? toPublish.value.publishable + (includesChanged.value ? toPublish.value.changedDrafts.count : 0) : 0))
+const publishNotes = computed(() => {
+  const found = toPublish.value
+  if (!found) return []
+  const count = publishCount.value
+  const kept = countOf(found, 'drafts') - found.publishable - found.changedDrafts.count
   const blockers = blockerCount(found)
   const space = job.value?.target.restrictedSpace
-  const message = [
-    t('migrationPublishConfirm', { count }),
+  return [
+    ...(count ? [t('migrationPublishConfirm', { count })] : []),
     // Pages that all went into the space for administrators are read by nobody else.
     ...(props.guestsRead && !isAllApart.value ? [t('migrationGuestsRead')] : []),
     ...(space ? [t('migrationPublishRestricted', { name: space })] : []),
-    ...(drafts > count ? [t('migrationDraftsKept', { count: drafts - count })] : []),
+    ...(kept > 0 ? [t('migrationDraftsKept', { count: kept })] : []),
     ...(blockers ? [t('migrationPublishBlocked', { count: blockers })] : []),
-  ].join('\n')
-  if (!await ask({ message, confirmLabel: t('migrationPublish', { count }) })) return
+  ]
+})
+
+async function askPublish(): Promise<void> {
+  if (publishing.value) return
+  // As the pages are now: some may have been fixed, or taken back to draft, since the list was made.
+  await runChecks()
+  const found = checks.value
+  if (checksError.value || !found || !(found.publishable || found.changedDrafts.count)) return
+  includesChanged.value = false
+  toPublish.value = found
+}
+
+async function publish(): Promise<void> {
+  const found = toPublish.value
+  const count = publishCount.value
+  if (!found || !count || publishing.value) return
+  const changedUntil = includesChanged.value ? found.generatedAt : undefined
+  toPublish.value = null
   publishing.value = { done: 0, total: count }
   isPublishingStopped = false
   notice.value = ''
@@ -347,7 +370,7 @@ async function publish(): Promise<void> {
   try {
     // The server publishes a few at a time and says where to go on.
     for (let after: number | null = -1; after !== null && !isPublishingStopped;) {
-      const result: { published: number; failed: number; next: number | null } = await Api.adminPublishMigration(props.id, after)
+      const result: { published: number; failed: number; next: number | null } = await Api.adminPublishMigration(props.id, after, changedUntil)
       done += result.published
       failed += result.failed
       after = result.next
@@ -570,7 +593,7 @@ onBeforeUnmount(() => {
         :nothing="isEmptyPlan" :mapping="job.target.mapRestrictions" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
         :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall" :restricted-space="job.target.restrictedSpace"
         :publishing="publishing" :stopped="job.status === 'cancelled'" :holds-conflicts="job.target.conflicts === 'review'"
-        @publish="publish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="(mode) => emit('renew', job!, mode)"
+        @publish="askPublish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="(mode) => emit('renew', job!, mode)"
         @compare="(itemId, title) => comparing = { itemId, title }" @run="runChecks"
       />
 
@@ -627,6 +650,35 @@ onBeforeUnmount(() => {
           <button class="btn-ghost" type="button" @click="comparing = null">{{ t('close') }}</button>
         </div>
       </div>
+    </ModalDialog>
+
+    <ModalDialog :open="toPublish !== null" :title="t('migrationPublishTitle')" panel-class="card max-h-full w-full max-w-lg overflow-y-auto p-4" @close="toPublish = null">
+      <form v-if="toPublish" class="grid gap-4" @submit.prevent="publish">
+        <h2 class="text-lg font-semibold">{{ t('migrationPublishTitle') }}</h2>
+        <ul v-if="publishNotes.length" class="grid gap-1 text-sm">
+          <li v-for="note in publishNotes" :key="note" class="break-words">{{ note }}</li>
+        </ul>
+        <div v-if="toPublish.changedDrafts.count" class="grid gap-2 text-sm">
+          <label class="flex items-start gap-2 font-semibold">
+            <input v-model="includesChanged" class="mt-1 shrink-0" type="checkbox" />
+            <span>{{ t('migrationPublishChanged', { count: toPublish.changedDrafts.count }) }}</span>
+          </label>
+          <p class="text-[var(--c-text-muted)]">{{ t('migrationPublishChangedHint') }}</p>
+          <ul class="grid max-h-40 gap-1 overflow-y-auto break-all" tabindex="0" :aria-label="t('migrationChangedDrafts')">
+            <li v-for="named in toPublish.changedDrafts.pages" :key="named.path">
+              <!-- In another tab, so that the question stays. -->
+              <RouterLink class="quiet-link" :to="`/${named.path}`" target="_blank">{{ named.path }}</RouterLink>
+            </li>
+          </ul>
+          <p v-if="toPublish.changedDrafts.count > toPublish.changedDrafts.pages.length" class="text-[var(--c-text-muted)]">
+            {{ t('migrationChecksMore', { count: toPublish.changedDrafts.count - toPublish.changedDrafts.pages.length }) }}
+          </p>
+        </div>
+        <div class="flex flex-wrap justify-end gap-2">
+          <button class="btn-ghost" type="button" @click="toPublish = null">{{ t('cancel') }}</button>
+          <button class="btn-primary" type="submit" :disabled="!publishCount">{{ t('migrationPublish', { count: publishCount || toPublish.changedDrafts.count }) }}</button>
+        </div>
+      </form>
     </ModalDialog>
 
     <ModalDialog :open="applying" :title="t('migrationApply')" panel-class="card max-h-full w-full max-w-lg overflow-y-auto p-4" @close="applying = false">

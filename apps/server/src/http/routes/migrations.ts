@@ -122,8 +122,8 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
       ({ job: unwrap(await migrations.rollBack(params.id, administrator(principal))) }))
     .get('/api/admin/migrations/:id/roll-back', async ({ params }) => ({ forecast: unwrap(await migrations.forecastRollBack(params.id)) }))
     .post('/api/admin/migrations/:id/publish', async ({ params, body, principal }) =>
-      unwrap(await migrations.publish(params.id, body.after, administrator(principal))), {
-      body: t.Object({ after: t.Number({ minimum: -1 }) }),
+      unwrap(await migrations.publish(params.id, body.after, administrator(principal), body.changedUntil)), {
+      body: t.Object({ after: t.Number({ minimum: -1 }), changedUntil: t.Optional(t.Number({ minimum: 0 })) }),
     })
     .get('/api/admin/migrations/:id/items/:itemId/compare', async ({ params }) =>
       unwrap(await migrations.compare(params.id, params.itemId)))

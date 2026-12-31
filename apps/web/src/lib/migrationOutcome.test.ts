@@ -6,7 +6,7 @@ import { migrationRemark } from './migrations'
 const totals = { total: 0, created: 0, updated: 0, unchanged: 0, conflicts: 0, leftOut: 0, failed: 0, open: 0, withdrawn: 0, kept: 0, lossy: 0, bytes: 0 }
 const summary = { pages: { ...totals, total: 2, created: 1, leftOut: 1 }, assets: { ...totals, total: 1, created: 1 }, bases: totals, unsupported: 0 }
 const checks = {
-  generatedAt: 1, stage: 'result', verdict: 'blocked', types: [], spaces: 1, delta: {} as MigrationChecks['delta'], publishable: 0, changedRows: {}, changedRowPages: {},
+  generatedAt: 1, stage: 'result', verdict: 'blocked', types: [], spaces: 1, delta: {} as MigrationChecks['delta'], publishable: 0, changedDrafts: { count: 0, pages: [] }, changedRows: {}, changedRowPages: {},
   expectations: [
     { of: 'pages', expected: 2, read: 2, present: 1, status: 'short' }, { of: 'files', expected: 1, read: 1, present: 1, status: 'matched' },
     { of: 'comments', expected: 0, read: 0, present: 0, status: 'matched' }, { of: 'bytes', expected: 10, read: 10, present: 10, status: 'matched' },
@@ -93,6 +93,8 @@ describe('verdictText', () => {
   test('does not say that one can switch over while drafts are not published', () => {
     const blocked = { ...checks, stage: 'result' as const, verdict: 'blocked' as const, findings: [finding('file-missing', 'blocker'), finding('drafts', 'warning', 3)] }
     expect(verdictText({ ...blocked, publishable: 0 })).toContain('you can switch over')
+    // Drafts that were changed here are not published yet either.
+    expect(verdictText({ ...blocked, publishable: 0, changedDrafts: { count: 2, pages: [] } })).toContain('not published yet: 2.')
     const unpublished = verdictText({ ...blocked, publishable: 3 })
     expect(unpublished).not.toContain('you can switch over')
     expect(unpublished).toContain('not published yet: 3.')
