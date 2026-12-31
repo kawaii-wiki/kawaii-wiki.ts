@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.23.0] - 2027-01-01
+
 ### Added
 
 - Imports from Confluence and Notion keep content that is written once and
