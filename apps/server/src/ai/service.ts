@@ -327,20 +327,30 @@ export const createAiService = ({
     return true
   }
 
+  /**
+   * Pages by the words of the question. What pages say and what they hold as rows of Bases are ranked
+   * apart, so that many rows with a matching value do not push out the pages that say it.
+   */
   const byWords = async (question: string, candidates: readonly PageListingRecord[]): Promise<string[]> => {
     if (!candidates.length) return []
     const byPath = new Map(candidates.map((page) => [page.path, page.id]))
     const paths = [...byPath.keys()]
     const rankings = []
     for (const term of termsOf(question)) {
-      const { hits } = await search.search(term, { limit: 10, type: 'page' }, {
+      const among = {
         readablePaths: paths,
-        canRead: (path) => byPath.has(path),
+        canRead: (path: string) => byPath.has(path),
         // Comments are not sent, so they do not choose what is either.
         commentsHiddenAt: paths,
         attachments: false,
-      })
-      rankings.push(hits.flatMap(({ path }) => byPath.get(path) ?? []))
+      }
+      const [said, held] = await Promise.all([
+        search.search(term, { limit: 10, type: 'page', values: false }, among),
+        search.search(term, { limit: 30, type: 'page' }, among),
+      ])
+      for (const hits of [said.hits, held.hits.filter(({ kind }) => kind === 'property').slice(0, 10)]) {
+        rankings.push(hits.flatMap(({ path }) => byPath.get(path) ?? []))
+      }
     }
     return fuse(rankings)
   }
@@ -608,12 +618,14 @@ export const createAiService = ({
         const meaning = await meaningOf(asked, candidates, ends)
         const candidateIds = new Set(candidates.map(({ id }) => id))
         const before = history.at(-1)?.sources.cited?.map(({ pageId }) => pageId).filter((id) => candidateIds.has(id)) ?? []
-        const ranked = fuse([await byWords(asked, candidates), [...meaning?.keys() ?? []], before]).slice(0, DOCUMENTS)
+        // More than are sent, because a page without text, as a row of a Base often is, gives its place to the next.
+        const ranked = fuse([await byWords(asked, candidates), [...meaning?.keys() ?? []], before]).slice(0, DOCUMENTS * 4)
 
         const historyChars = history.reduce((sum, turn) => sum + turn.question.length + turn.answer.length, 0)
-        const share = Math.max(0, Math.floor((config.maxInputChars - historyChars - asked.length) / Math.max(1, ranked.length)))
+        const share = Math.max(0, Math.floor((config.maxInputChars - historyChars - asked.length) / Math.max(1, Math.min(ranked.length, DOCUMENTS))))
         const documents: Array<{ page: PageRecord; text: string }> = []
         for (const pageId of ranked) {
+          if (documents.length === DOCUMENTS) break
           const page = await readable(who.value, pageId, found.locality)
           const text = page ? passageOf(page, asked, meaning?.get(pageId), Math.min(share, DOCUMENT_CHARS)) : ''
           if (page && text.trim()) documents.push({ page, text })

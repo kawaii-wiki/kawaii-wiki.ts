@@ -58,6 +58,41 @@ change it, or link to it through a two-way relation.
 Trying out a filter, an order or a group changes nothing for others until an
 editor saves the view. A link to a view carries settings that are not saved.
 
+## Finding rows in the search
+
+The search of the wiki also finds a row by what stands in its values. The result
+says which value holds the word, and goes on with the row's choices, people and
+dates, for example `Notes: waiting for Kerberos · Status: Blocked`. The words of
+a query may be spread over the title, the text and the values, and a word after a
+minus rules a row out wherever it stands. The quick search (Ctrl+K, or the
+magnifier on a narrow screen) looks at titles, and offers the search of all text
+below the first of them.
+
+| Found by | Not found by |
+| --- | --- |
+| Text, number, URL, email and phone | Formulas and rollups |
+| The names of selected options and statuses | Names of files in values |
+| Dates, written as `2027-03-14`, `2027/3/14`, `3/14`, `3月14日` or `2027/3` | Check marks |
+| The names of people | Created and edited times and people |
+| The titles of linked pages and rows | |
+
+A word in a value is found from its start: `block` finds `Blocked`, `lock` does
+not. Japanese and other writing without spaces is found anywhere. Searching in
+titles only leaves the values out.
+
+A value is found by whoever may read it: the page of the Base **and** the page of
+the row. A linked title, or a relation to another Base, is found only by whoever
+may read that too. What somebody may not read adds nothing to their results,
+excerpts or totals, and does not rule out a row for them.
+
+Values are not copied into the search index. They are read from the database when
+somebody searches, with every search backend, so nothing has to be rebuilt and
+nothing can fall behind a change, a restore or a new restriction. The price is a
+read of the values for each search: on a laptop with SQLite, a search of a Base
+of 10,000 rows with 6 values each takes about 0.1 seconds for a word that no row
+has and 0.4 seconds for a word that every row has. A larger Base takes longer,
+but the server answers other requests meanwhile.
+
 ## Properties
 
 | Type | Value in the API |
@@ -111,6 +146,35 @@ that begins on Monday, a `month` or a `year`. A calendar and a timeline ask for
 the rows that touch their days (`range` in the query), 200 at a time.
 
 The month, the quarter or the year that is shown is not part of the view.
+
+### Moving dates in a calendar and a timeline
+
+Those who may edit a row can change its date where they see it:
+
+| To | With a mouse or a pen | On a touch screen | With a keyboard |
+| --- | --- | --- | --- |
+| Move a row to other days | Drag its name in the calendar, or its bar in the timeline | Hold it for a moment, then drag | Focus it, then Shift with left or right (a day) or up or down (a week) |
+| Change the first or the last day | Drag an end of the bar in the timeline, or choose the days in the dialog | Hold an end, then drag, or use the dialog | The dialog |
+
+The dialog opens from the dates below a name in the timeline, and from **Change
+date** in the list that a narrow calendar shows. Escape ends a drag without a
+change, in the month where it began. A drag towards the top or the bottom of the window scrolls the page. In a
+calendar, a row held over **previous month** or **next month**, above the month or
+in the bar that shows while dragging, turns the month, to drop it on a day there.
+
+A move keeps the length of the row and its time of day. With `endDate`, a move
+takes both properties along. Dates that are filled in by themselves (created and
+edited time) do not move. In a timeline of a year, dragging moves by whole weeks.
+In the dialog the first and the last day are chosen on their own.
+
+The line at the bottom of the view says what was moved from where to where and
+offers **Undo move** (also Ctrl+Z or Cmd+Z inside the view), for the moves made
+since the Base was opened, also after another of its views was looked at. It says
+while a move is still being saved. After the first one, the button names the row it would move
+back. A save
+names the dates it replaces: when somebody else changed them in the meantime,
+nothing is written over, the row is shown as it is now, and the move can no
+longer be undone.
 
 ## Sub-items and dependencies
 

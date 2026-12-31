@@ -28,6 +28,32 @@ Versioning; API compatibility details are in `docs/API.md`.
 - A comment imported from Confluence or Notion can no longer open a code, video
   or embed block, which would load content from another site for its readers.
 
+## [1.21.0] - 2026-12-31
+
+### Added
+
+- A calendar and a timeline let those who may edit a row move it by dragging,
+  also with a finger after holding it, or with Shift and the arrow keys. In the
+  timeline the ends of a bar change the first and the last day, and a dialog does
+  the same without dragging. A drag scrolls the page near its edges, and turns
+  the month of a calendar over the month buttons. A move can be undone, also after
+  another view was looked at, and does not write over what somebody else changed
+  in the meantime. See `docs/BASES.md`.
+- The search of the wiki finds rows of Bases by their values: text, numbers,
+  dates, addresses, the names of options and people (with or without the space
+  between their parts), and the titles of linked pages and rows. The result says which value holds the word, and names the
+  row's choices, people and dates. The quick search offers it. Only those who may
+  read both the row and the page of its Base find it, and what they may not read
+  changes neither their results nor their totals. This holds with every database
+  and search backend, and through MCP. No index has to be rebuilt. See
+  `docs/BASES.md`.
+- API: search hits can have `kind: "property"`.
+
+### Fixed
+
+- Enter and Escape that choose among the words of an input method, such as
+  Japanese, no longer open a search result or close a dialog.
+
 ## [1.20.0] - 2026-12-31
 
 ### Added

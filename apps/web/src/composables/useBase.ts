@@ -24,6 +24,7 @@ import { onAccessChange, onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { type TimelineSpan, browserTimeZone, calendarRange, layoutDate, layoutEndDate, timelineRange, today } from '@/lib/baseLayouts'
 import { newId } from '@/lib/bases'
 import { t } from '@/lib/i18n'
+import { useDateMoves } from '@/composables/useDateMoves'
 import { useToast } from '@/composables/useToast'
 
 export interface BaseSource {
@@ -293,6 +294,40 @@ export const useBase = (source: () => BaseSource) => {
     return true
   }
 
+  /** Shows values on a row before they are saved, if the view shows the row. */
+  const showValues = (rowId: string, values: Record<string, Json>): void => {
+    const row = findRow(rowId)
+    if (!row) return
+    patchRow(rowId, { values: Object.fromEntries(Object.entries({ ...row.values, ...values }).filter(([, value]) => value !== null)) })
+  }
+
+  /**
+   * Saves values over those in `expected`, also of a row that the view no longer shows. A failure is
+   * thrown on: the caller says what became of the values and puts back what was shown.
+   */
+  const writeValues = async (rowId: string, values: Record<string, Json>, expected: Record<string, Json>): Promise<BaseRowView | null> => {
+    const current = base.value
+    if (!current) return null
+    showValues(rowId, values)
+    saving += 1
+    let saved
+    try {
+      saved = await Api.bases.updateRow(current.id, rowId, { values, expected })
+    } catch (cause) {
+      scheduleReload(0)
+      throw cause
+    } finally {
+      saving -= 1
+    }
+    accept(saved)
+    if (mattersForOrder(Object.keys(values))) scheduleReload(0)
+    return saved.row
+  }
+
+  /** Moves of dates, kept here so that they can still be taken back after another view was looked at. */
+  const dateMoves = useDateMoves({ showValues, writeValues })
+  watch(() => base.value?.id, () => dateMoves.clear())
+
   /** `setValues` for the editor of one value: answers why it did not work, or null. */
   const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
     let reason: string | null = null
@@ -488,9 +523,9 @@ export const useBase = (source: () => BaseSource) => {
 
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
-    focus, span, showDates, pressButton,
+    focus, span, showDates, pressButton, dateMoves,
     findRow, reload, loadMore, attempt, accept, keepReferences,
-    setValues, saveValue, setTitle, addRow, moveRow, releaseRow, trashRow,
+    setValues, saveValue, showValues, writeValues, setTitle, addRow, moveRow, releaseRow, trashRow,
     changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,
   }
 }
