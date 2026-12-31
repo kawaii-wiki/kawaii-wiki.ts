@@ -74,3 +74,17 @@ describe('visual Markdown conversion', () => {
     expect(roundTrip('_ask [@Ana](/_u/u-1) about `a_`_, now\n')).toBe('*ask [@Ana](/_u/u-1) about `a_`*, now\n')
   })
 })
+
+// A browser splits a title at a line break, and puts what follows the selection into the second one.
+test('keeps what a browser left in a second title of a callout, or beside its parts', () => {
+  const root = document.createElement('div')
+  root.innerHTML = markdownToEditableHtml('```callout\ntype: info\ntitle: Notice\n\nBody\n```\n')
+  const callout = root.querySelector('aside')!
+  const second = document.createElement('div')
+  second.dataset.calloutTitle = 'true'
+  second.textContent = 'First line'
+  callout.querySelector('[data-callout-body]')!.before(second)
+  callout.append('Beside')
+  expect(editableDomToMarkdown(root)).toBe('```callout\ntype: info\ntitle: Notice\n\nFirst line\n\nBody\n\nBeside\n```\n')
+})
+

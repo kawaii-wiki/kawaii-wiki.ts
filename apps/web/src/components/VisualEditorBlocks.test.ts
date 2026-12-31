@@ -641,8 +641,52 @@ describe('synced blocks in the visual editor', () => {
     expect(markdown()).toContain('|  |  |\n| --- | --- |\n|  | d |\n| e | f |')
   })
 
+  const CALLOUT = '```callout\ntype: info\ntitle: Notice\n\nFirst\n\nSecond\n```\n'
+  const titleAndBody = (editor: Element): [Node, Node] => [
+    editor.querySelector('[data-callout-title]')!.firstChild!,
+    editor.querySelector('[data-callout-body] p')!.firstChild!,
+  ]
+
+  // A triple click on the title ends the selection at the start of the body.
+  test('pastes plain text over a whole title without the browser, and keeps the body', async () => {
+    const { editor, markdown } = await untouched(CALLOUT)
+    const [title, body] = titleAndBody(editor.element)
+    await select(title, 0, body, 0)
+    expect(await transfer(editor.element, 'paste', '', 'Copied\nline')).toBe(true)
+    expect(markdown()).toBe(CALLOUT.replace('title: Notice', 'title: Copied line'))
+  })
+
+  test('ends a selection of a whole title with the title before anything is typed over it', async () => {
+    const { editor } = await untouched(CALLOUT)
+    const [title, body] = titleAndBody(editor.element)
+    await select(title, 0, body, 0)
+    editor.element.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }))
+    expect(title.parentElement!.contains(document.getSelection()!.focusNode)).toBe(true)
+    expect(document.getSelection()!.toString()).toBe('Notice')
+  })
+
+  test('leaves a selection that takes words beyond the title as it is', async () => {
+    const { editor, markdown } = await untouched(CALLOUT)
+    const [title, body] = titleAndBody(editor.element)
+    await select(title, 3, body, 3)
+    editor.element.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true }))
+    expect(document.getSelection()!.focusNode).toBe(body)
+    // The browser would split the title at the line break, so the words are put in here.
+    expect(await transfer(editor.element, 'paste', '', 'One\nTwo')).toBe(true)
+    expect(markdown()).toBe(CALLOUT.replace('title: Notice', 'title: NotOne Two').replace('First', 'st'))
+  })
+
+  test('keeps the line after source that was selected with the start of it', async () => {
+    const { editor, markdown } = await untouched('```\ncode\n```\n\nAfter\n')
+    const source = editor.element.querySelector('pre')!.firstChild as Text
+    await select(source, 0, lines(editor.element)[0]!.firstChild!, 0)
+    expect(await transfer(editor.element, 'paste', '', '```\nother\n```')).toBe(true)
+    expect(markdown()).toBe('```\nother\n```\n\nAfter\n')
+  })
+
   test.each([
     ['text that offers no block', ''],
+    ['text that offers one', '\n<!-- kw:synced v=1 id=abcd1234 -->\n\nOffered\n\n<!-- /kw:synced -->\n'],
     ['text that offers one', '\n<!-- kw:synced v=1 id=abcd1234 -->\n\nOffered\n\n<!-- /kw:synced -->\n'],
   ])('empties the cells that pasted blocks replace, and moves none, in %s', async (_, offered) => {
     const { editor, markdown } = await untouched(`Before\n\n${WIDE}\nAfter\n${offered}`)

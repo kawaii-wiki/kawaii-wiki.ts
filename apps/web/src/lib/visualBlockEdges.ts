@@ -326,6 +326,20 @@ export const keepLinesApart = (root: HTMLElement, selection: Selection, forward:
 }
 
 /**
+ * A browser ends the selection of a whole line, as a triple click makes it, at the
+ * start of what follows. Typed or pasted over, that would split a callout title and
+ * put the next line into it. So a selection that begins in such a line and takes
+ * nothing beyond it is ended with the line.
+ */
+export const endWithItsLine = (root: HTMLElement, selection: Selection, selector: string): void => {
+  if (!selection.rangeCount || selection.isCollapsed) return
+  const [start, end] = endsOf(selection)
+  const held = closestIn(root, start[0], selector)
+  if (!held || held.contains(end[0]) || saysSomething([held.parentNode!, indexOf(held) + 1], end)) return
+  selection.setBaseAndExtent(...start, held, held.childNodes.length)
+}
+
+/**
  * Takes away what is selected, for what is put in its place, and leaves the cursor
  * where the selection began. A table keeps its cells, as above.
  */

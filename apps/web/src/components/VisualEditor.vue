@@ -16,7 +16,7 @@ import { localizeBlocks } from '@/lib/blockText'
 import { enhanceSyncedBlocks } from '@/lib/syncedBlocks'
 import { isReferenceText } from '@/lib/syncedEdit'
 import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
-import { clearForBlocks, keepAtBlockEdges, keepLinesApart, reachesOverBlockEdge, takeSelected } from '@/lib/visualBlockEdges'
+import { clearForBlocks, endWithItsLine, keepAtBlockEdges, keepLinesApart, reachesOverBlockEdge, takeSelected } from '@/lib/visualBlockEdges'
 import { CARD, cardBeside, FRAME, offerSelected, releaseFrame } from '@/lib/visualSynced'
 import { useSyncedEditing } from '@/composables/useSyncedEditing'
 import { useToast } from '@/composables/useToast'
@@ -617,6 +617,7 @@ function onEditorInput(event: Event): void {
 
 function onBeforeInput(event: Event): void {
   const { inputType } = event as InputEvent
+  if (!(event as InputEvent).isComposing) holdToItsLine()
   if (inputType === 'insertFromDrop') framesBeforeDrop = offeredFrames()
   if (inputType === 'historyUndo' || inputType === 'historyRedo') {
     event.preventDefault()
@@ -1212,23 +1213,39 @@ function pasteBlocks(markdown: string): void {
   insertMarkdownSnippet(markdown)
 }
 
-/** Source and titles take text only. A selection that reaches out of one is replaced as any other is. */
-const takesTextOnly = (): boolean => {
+/** Source and callout titles take text only. */
+const TEXT_ONLY = 'pre, [data-callout-title]'
+
+/** A line of those that is selected whole is replaced by itself, without what follows. */
+function holdToItsLine(): void {
   const selection = window.getSelection()
-  const held = closestIn(editor.value!, selection?.anchorNode, 'pre, [data-callout-title]')
-  return Boolean(held) && held!.contains(selection!.focusNode)
+  if (selection && editor.value?.contains(selection.anchorNode)) endWithItsLine(editor.value, selection, TEXT_ONLY)
+}
+
+/** Where text that replaces the selection begins, if that is in a line of those. */
+const textOnlyStart = (): Element | null => {
+  const selection = window.getSelection()
+  return selection?.rangeCount ? closestIn(editor.value!, selection.getRangeAt(0).startContainer, TEXT_ONLY) : null
+}
+
+/** A selection that reaches out of source or of a title is replaced as any other is. */
+const takesTextOnly = (): boolean => {
+  const held = textOnlyStart()
+  return Boolean(held) && held!.contains(window.getSelection()!.getRangeAt(0).endContainer)
 }
 
 function insertPlainText(text: string): void {
   const selection = window.getSelection()
+  // A title is one line.
+  const words = textOnlyStart()?.matches('[data-callout-title]') ? text.replace(/\s*[\r\n]+\s*/g, ' ') : text
   if (!takesTextOnly()) {
-    if (text) insertHtml(escapeHtml(text).replace(/\r?\n/g, '<br>'))
+    if (words) insertHtml(escapeHtml(words).replace(/\r?\n/g, '<br>'))
     return
   }
   if (!selection?.rangeCount) return
   const range = selection.getRangeAt(0)
   range.deleteContents()
-  range.insertNode(document.createTextNode(text))
+  range.insertNode(document.createTextNode(words))
   range.collapse(false)
   syncFromDom()
 }
@@ -1266,6 +1283,7 @@ function onPaste(event: ClipboardEvent): void {
   }
   if (handleImagePaste(event)) return
   const data = event.clipboardData
+  holdToItsLine()
   if (takesTextOnly()) {
     event.preventDefault()
     insertPlainText(data?.getData('text/plain') ?? '')
@@ -1285,9 +1303,14 @@ function onPaste(event: ClipboardEvent): void {
     return
   }
   const html = data?.getData('text/html')
-  if (!html) return
-  event.preventDefault()
-  insertForeignHtml(html, data!.getData('text/plain'))
+  if (html) {
+    event.preventDefault()
+    insertForeignHtml(html, data!.getData('text/plain'))
+  } else if (textOnlyStart()) {
+    // Left to the browser, words pasted over a selection that begins in a title would split it.
+    event.preventDefault()
+    insertPlainText(data?.getData('text/plain') ?? '')
+  }
 }
 
 /** Set while something of the editor itself is dragged, which the browser may move as it is. */

@@ -574,10 +574,15 @@ const blockMarkdown = (node: Element): string => {
   if (node instanceof HTMLElement && node.dataset.mdBlock === 'callout') {
     const type = node.dataset.calloutType || 'info'
     // Typing over a selection that reaches into a callout takes its title away. What is left is not the title.
-    const titled = node.querySelector('[data-callout-title="true"]')
+    const titled = node.querySelector(':scope > [data-callout-title="true"]')
     const title = titled ? markdownText(titled) : ''
-    const body = node.querySelector('[data-callout-body="true"]')
-    const bodyMarkdown = body ? childrenMarkdown(body).trim() : ''
+    // An edit that runs across the title can leave a browser with two of them, or with words
+    // beside the parts. Whatever is not the title goes into the body, so that none of it is lost.
+    const rest = Array.from(node.childNodes).flatMap((child) => {
+      if (child === titled) return []
+      return child instanceof Element && child.matches('[data-callout-body="true"]') ? Array.from(child.childNodes) : [child]
+    })
+    const bodyMarkdown = blocksMarkdown(rest).join('\n\n').trim()
     const id = node.dataset.calloutId
     return ['```callout', ...(id ? [`id: ${id}`] : []), `type: ${type}`, `title: ${title}`, '', bodyMarkdown, '```'].join('\n')
   }
