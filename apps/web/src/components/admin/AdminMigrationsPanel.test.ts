@@ -362,6 +362,8 @@ describe('AdminMigrationsPanel', () => {
     }
     await choose('abc')
     expect(panel.get('[role="alert"]').text()).toContain('This is not the file whose upload was started.')
+    // With a file at hand the button goes on by itself, so nothing else asks to choose one.
+    expect(panel.text()).not.toContain('Choose the same file to continue.')
     expect(api.adminUploadMigrationPart).not.toHaveBeenCalled()
 
     const parts: string[] = []
@@ -545,6 +547,24 @@ describe('AdminMigrationsPanel', () => {
     expect(api.adminMigrationChecks.mock.calls.length).toBe(before + 1)
   })
 
+  test('does not report a publish that got nowhere as done', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({ stage: 'result', verdict: 'warnings', publishable: 2, findings: [finding('drafts', { count: 2 })] }))
+    api.adminPublishMigration.mockRejectedValue(new ApiClientError('No answer', 'internal', 500))
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary }))
+    await press(panel, 'Publish 2 draft pages')
+    useDialogs().settle(true)
+    await flushPromises()
+    expect(panel.find('[role="alert"]').exists()).toBe(true)
+    expect(panel.text()).not.toMatch(/Published|0 pages published/)
+  })
+
+  test('lists connecting people as work where restrictions are carried over', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({ findings: [finding('people-unconnected', { severity: 'info' })] }))
+    const panel = await openJob(planned({ target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft', mapRestrictions: true } }))
+    expect(panel.find('ul[aria-label="What was found"]').exists()).toBe(true)
+    expect(panel.find('ul[aria-label="Note"]').exists()).toBe(false)
+  })
+
   test('shows what differs before what was changed here is replaced', async () => {
     api.adminMigrationChecks.mockResolvedValue(checked({ verdict: 'warnings', findings: [
       finding('overwrites-changed', { examples: [{ title: 'a', path: 'notes/a', isInWiki: true, itemId: 'a' }] }),
@@ -631,6 +651,17 @@ describe('AdminMigrationsPanel', () => {
     expect((panel.get('#migration-continues').element as HTMLSelectElement).value).toBe('s1')
     expect((panel.get('#migration-folder').element as HTMLInputElement).value).toBe('team/handbook')
     expect((panel.get('#migration-name').element as HTMLInputElement).value).toBe('')
+  })
+
+  test('names what a newer version follows, and forgets that the file is missing once one is chosen', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown], imported: [handbook], guestsRead: false })
+    const panel = await openJob(job({ phase: 'apply', status: 'done', actions: ['roll-back', 'delete'], summary, importedId: 's1' }))
+    await press(panel, 'Import a newer version')
+    expect(panel.get('form h3').text()).toBe('Newer version of “Handbook”')
+    await submit(panel)
+    expect(panel.text()).toContain('Choose the ZIP archive.')
+    await chooseFile(panel)
+    expect(panel.text()).not.toContain('Choose the ZIP archive.')
   })
 
   test('writes only after a backup is confirmed, and follows the progress until the end', async () => {
