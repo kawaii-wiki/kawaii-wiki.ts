@@ -108,6 +108,8 @@ describe('a database of an export that reads a column as another kind the next t
     const { id } = await exportImport(server, archive())
     const { admin } = server.wiki
     const first = await baseIn(server, admin)
+    expect((await itemsOf(server, id)).find(({ kind }) => kind === 'base')!.issues)
+      .toContainEqual({ severity: 'info', code: 'base-rows-held', message: 'The Base held 6 rows.' })
     const state = propertyOf(first.base, 'State')
     const done = state.config.options!.find(({ name }) => name === 'Done')!
     valueOf(await server.wiki.services.bases.updateRow(admin, first.base.id, first.rows[0]!.id, { values: { [state.id]: done.id } }))

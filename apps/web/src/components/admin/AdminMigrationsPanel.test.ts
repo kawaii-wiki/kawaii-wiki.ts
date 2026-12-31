@@ -298,6 +298,23 @@ describe('AdminMigrationsPanel', () => {
     expect(api.adminMigrationItems).toHaveBeenLastCalledWith('j1', { withIssues: true, limit: 51, offset: 0 })
   })
 
+  test('lists the databases of a job above its items, with what arrived in each', async () => {
+    const tasks = item('b1', {
+      kind: 'base', title: 'Tasks', path: 'work/tasks', state: 'applied', result: 'created',
+      issues: [
+        { severity: 'info', code: 'base-columns', message: '320 rows. Title: Name. Columns: Due (date).' },
+        { severity: 'info', code: 'base-rows-held', message: 'The Base held 320 rows.' },
+      ],
+    })
+    const panel = await openJob(planned({ summary: { ...summary, bases: { ...totals, total: 1, created: 1 } } }), [tasks])
+    expect(api.adminMigrationItems).toHaveBeenCalledWith('j1', { kind: 'base', limit: 21, offset: 0 })
+    const list = panel.findAll('section').find((section) => section.find('h3').exists() && section.get('h3').text() === 'Databases')!
+    expect(list.get('a').attributes('href')).toBe('/work/tasks')
+    expect(list.findAll('li p').map((line) => line.text())).toEqual([
+      'Tasks: New', 'Rows in the database here when this import finished: 320.', 'Rows: 320. Column that becomes the title: Name. Columns: Due (Date)',
+    ])
+  })
+
   test('says which import a newer version updates', async () => {
     const text = (await openJob(planned({
       continues: { name: 'Handbook', importedAt: 1 }, sameAs: [{ id: 'j0', name: 'Earlier', finishedAt: 1 }],

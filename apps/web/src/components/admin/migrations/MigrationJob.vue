@@ -12,6 +12,7 @@ import ModalDialog from '@/components/ModalDialog.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from '../AdminAsyncState.vue'
 import MigrationCapabilities from './MigrationCapabilities.vue'
+import MigrationDatabases from './MigrationDatabases.vue'
 import MigrationItems from './MigrationItems.vue'
 import MigrationNumbers from './MigrationNumbers.vue'
 import MigrationUpload from './MigrationUpload.vue'
@@ -194,6 +195,8 @@ onBeforeUnmount(() => {
         <p v-if="isPlan" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationPlanHint') }}</p>
         <MigrationNumbers class="mt-2" :summary="job.summary" :label="isPlan ? t('migrationPlan') : t('migrationResult')" />
       </section>
+
+      <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="itemsVersion" />
 
       <section v-if="job.inventory" class="grid grid-cols-1 gap-3">
         <h3 class="font-semibold">{{ t('migrationInventory') }}</h3>

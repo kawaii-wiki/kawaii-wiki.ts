@@ -771,6 +771,8 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     const schema = (await bases.schema(base.schema.id))!
     const rows = await bases.rowCount(schema.id)
     const home = await target.pageById(schema.pageId)
+    // Read beside the count of the source, so that the two can be compared.
+    found.push({ severity: 'info', code: 'base-rows-held', message: `The Base held ${rows} rows.` })
     await run.log('info', 'base-imported', `${item.externalId} → Base ${schema.id} on ${home?.path ?? ''}: ${schema.properties.length} properties, ${rows} rows of ${staged.rows ?? '?'} in the source.`)
     await bases.report(principal, schema.id, 'base.update', { source: 'migration', migrationId: run.job.id, rows })
     let done = await remark((await jobs.findItem(item.id))!, found)

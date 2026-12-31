@@ -204,9 +204,10 @@ page are not imported.
 
 ### Check what arrived
 
-The check before the import counts the databases. The preview then says for each
-database how many rows it has, which column becomes the title and what kind each
-other column becomes. The JSON report of the job has, for each database, the number of rows in Notion and in the Base, and for every
+The check before the import counts the databases. The page of the job then lists
+them above everything else: for each, how many rows it has, which column becomes
+the title and what kind each other column becomes, and, after the import, a link
+to it and how many rows it holds. The JSON report of the job has, for each database, the number of rows in Notion and in the Base, and for every
 property and view its key in the source and its ID here. Each row is a page of
 the report with its Notion ID and its ID here. Notion gives at most 10,000 rows
 of one data source to a query.

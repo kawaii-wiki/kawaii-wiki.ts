@@ -13,8 +13,9 @@ Versioning; API compatibility details are in `docs/API.md`.
   rows whose pages are imported, a later import does not undo changes made here,
   and a rollback takes back what nobody changed. The report names what has no
   counterpart and what is not restored, and the JSON report maps every property
-  and view of the source to its ID here. Before the import, the preview says for
-  each database how many rows it has and what kind each column becomes. An
+  and view of the source to its ID here. The page of the job lists the
+  databases first: before the import how many rows each has and what kind each
+  column becomes, after it a link to each and the rows it holds. An
   export does not say what kind a property is: numbers, checkboxes, days,
   addresses and relations are recognized, and, where everyone may see every
   page, a few repeating values become a selection. A page that holds the table

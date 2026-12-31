@@ -1582,6 +1582,8 @@ export const ja = {
   migrationItemsWithDatabases: 'ページ・ファイル・データベース',
   migrationBaseColumns: '行: {rows}。タイトルになる列: {title}。列: {columns}',
   migrationColumn: '{name}（{type}）',
+  migrationBaseRowsHeld: 'この取り込みを終えた時点の、ここのデータベースの行: {rows}。',
+  migrationMoreDatabases: 'ほかのデータベースは下の一覧にあります。',
   migrationLogBaseRows: 'データベースの各行に値を書き込んでいます。',
   migrationShow: '表示する項目',
   migrationShowIdle: 'Wikiを変更しない項目',

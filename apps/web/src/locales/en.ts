@@ -1583,6 +1583,8 @@ export const en = {
   migrationItemsWithDatabases: 'Pages, files and databases',
   migrationBaseColumns: 'Rows: {rows}. Column that becomes the title: {title}. Columns: {columns}',
   migrationColumn: '{name} ({type})',
+  migrationBaseRowsHeld: 'Rows in the database here when this import finished: {rows}.',
+  migrationMoreDatabases: 'The other databases are in the list below.',
   migrationLogBaseRows: 'Writing the values of the rows into the databases.',
   migrationShow: 'Show',
   migrationShowIdle: 'Without changes to the wiki',

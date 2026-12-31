@@ -28,19 +28,22 @@ const rows = computed(() => {
 </script>
 
 <template>
-  <table class="compact-table max-w-lg text-sm" :aria-label="label">
-    <thead class="border-b border-[var(--c-border)] text-[var(--c-text-muted)]">
-      <tr>
-        <td></td>
-        <th v-for="column in columns" :key="column.key" class="py-1.5 pl-3 text-right font-medium" scope="col">{{ column.label }}</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr v-for="row in rows" :key="row.key" class="border-b border-[var(--c-border)] last:border-0">
-        <th class="py-1.5 text-left font-normal" scope="row">{{ row.label }}</th>
-        <td v-for="(count, index) in row.counts" :key="index" class="py-1.5 pl-3 text-right tabular-nums">{{ count }}</td>
-      </tr>
-    </tbody>
-  </table>
+  <!-- The names of the columns stay whole; very large text scrolls the table instead. -->
+  <div class="max-w-lg overflow-x-auto">
+    <table class="compact-table text-sm" :aria-label="label">
+      <thead class="border-b border-[var(--c-border)] text-[var(--c-text-muted)]">
+        <tr>
+          <td></td>
+          <th v-for="column in columns" :key="column.key" class="py-1.5 pl-3 text-right font-medium [overflow-wrap:normal]" scope="col">{{ column.label }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="row in rows" :key="row.key" class="border-b border-[var(--c-border)] last:border-0">
+          <th class="py-1.5 text-left font-normal" scope="row">{{ row.label }}</th>
+          <td v-for="(count, index) in row.counts" :key="index" class="py-1.5 pl-3 text-right tabular-nums">{{ count }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
   <p v-if="summary.unsupported" class="mt-2 text-sm">{{ t('migrationUnsupportedCount', { count: summary.unsupported }) }}</p>
 </template>
