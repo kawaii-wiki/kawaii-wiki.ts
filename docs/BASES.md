@@ -61,15 +61,18 @@ editor saves the view. A link to a view carries settings that are not saved.
 ## Finding rows in the search
 
 The search of the wiki also finds a row by what stands in its values. The result
-says which value holds the word, for example `Status: Blocked`. The words of a
-query may be spread over the title, the text and the values, and a word after a
-minus rules a row out wherever it stands.
+says which value holds the word, and goes on with the row's choices, people and
+dates, for example `Notes: waiting for Kerberos · Status: Blocked`. The words of
+a query may be spread over the title, the text and the values, and a word after a
+minus rules a row out wherever it stands. The quick search (Ctrl+K, or the
+magnifier on a narrow screen) looks at titles, and offers the search of all text
+below the first of them.
 
 | Found by | Not found by |
 | --- | --- |
 | Text, number, URL, email and phone | Formulas and rollups |
 | The names of selected options and statuses | Names of files in values |
-| Dates, as `2027-03-14` or `2027-03-14 09:30` | Check marks |
+| Dates, written as `2027-03-14`, `2027/3/14`, `3/14`, `3月14日` or `2027/3` | Check marks |
 | The names of people | Created and edited times and people |
 | The titles of linked pages and rows | |
 
@@ -157,10 +160,13 @@ change.
 
 A move keeps the length of the row and its time of day. With `endDate`, a move
 takes both properties along. Dates that are filled in by themselves (created and
-edited time) do not move.
+edited time) do not move. In a timeline of a year, dragging moves by whole weeks.
+In the dialog the first and the last day are chosen on their own.
 
-The line below the view says what was moved and offers **Undo** (also Ctrl+Z or
-Cmd+Z inside the view), for the moves made since the view was opened. A save
+The line at the bottom of the view says what was moved from where to where and
+offers **Undo** (also Ctrl+Z or Cmd+Z inside the view), for the moves made since
+the view was opened. After the first one, the button names the row it would move
+back. A save
 names the dates it replaces: when somebody else changed them in the meantime,
 nothing is written over, the row is shown as it is now, and the move can no
 longer be undone.

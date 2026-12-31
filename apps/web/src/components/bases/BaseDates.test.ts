@@ -86,7 +86,7 @@ const press = async (target: DOMWrapper<Element>, key: string, more: object = { 
 const pointer = (target: EventTarget, type: string, at: { x?: number; y?: number; kind?: string } = {}): void => {
   target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, pointerType: at.kind ?? 'mouse', clientX: at.x ?? 0, clientY: at.y ?? 0 }))
 }
-const undoButton = (wrapper: VueWrapper) => wrapper.findAll('[role="status"] button').find((button) => button.text() === 'Undo')
+const undoButton = (wrapper: VueWrapper) => wrapper.findAll('[role="status"] button').find((button) => button.text().startsWith('Undo'))
 const sent = (): unknown[] => bases.updateRow.mock.calls.map(([, id, body]) => [id, body])
 const value = (id: string): Json | undefined => server.rows.get(id)!.values.when
 /** The calendar puts a dragged row on the cell below the pointer, which happy-dom cannot find. */
@@ -119,7 +119,7 @@ describe('a calendar', () => {
     expect(value('a')).toEqual({ start: '2027-03-11' })
     expect(chip(wrapper, 'a').attributes('data-day')).toBe('2027-03-11')
     expect(document.activeElement).toBe(chip(wrapper, 'a').element)
-    expect(wrapper.find('[role="status"]').text()).toContain('Moved “A” to Mar 11, 2027.')
+    expect(wrapper.find('[role="status"]').text()).toContain('Moved “A” from Mar 10, 2027 to Mar 11, 2027.')
 
     await later(2_000)
     await press(chip(wrapper, 'a'), 'ArrowDown')
@@ -162,7 +162,7 @@ describe('a calendar', () => {
     expect(chip(wrapper, 'a').attributes('data-day')).toBe('2027-03-25')
     expect(toast.error).toHaveBeenCalledOnce()
     expect(undoButton(wrapper)).toBeUndefined()
-    expect(wrapper.find('[role="status"]').text()).toBe('')
+    expect(wrapper.find('[role="status"]').text()).toContain('The new dates of “A” were not saved.')
   })
 
   test('takes back only its own last move when somebody else came in between', async () => {
@@ -291,6 +291,64 @@ describe('a calendar', () => {
     expect(document.activeElement?.getAttribute('data-dates')).toBe('a')
   })
 
+  test('keeps the last day where it is while the first is typed', async () => {
+    const { wrapper } = await open('calendar')
+    await wrapper.find('[data-dates="b"]').trigger('click')
+    const [first, last] = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="date"]')
+    // What a date field holds while "12/01" is typed into it, one digit after the other.
+    for (const typed of ['2027-01-16', '2027-12-16', '2027-03-01']) {
+      first!.value = typed
+      first!.dispatchEvent(new Event('input'))
+      await flushPromises()
+      expect(last!.value).toBe('2027-03-18')
+    }
+    document.querySelector('[role="dialog"] form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    expect(value('b')).toEqual({ start: '2027-03-01', end: '2027-03-18' })
+  })
+
+  test('takes a drag back with Ctrl+Z right after it', async () => {
+    const { wrapper } = await open('calendar')
+    under(wrapper, () => '2027-03-12')
+    const a = chip(wrapper, 'a').element
+    pointer(a, 'pointerdown')
+    pointer(a, 'pointermove', { x: 40 })
+    pointer(a, 'pointerup', { x: 40 })
+    await settle()
+    expect(document.activeElement).toBe(chip(wrapper, 'a').element)
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    await settle()
+    expect(value('a')).toEqual({ start: '2027-03-10' })
+  })
+
+  test('says whose move the button takes back after the first, and can be closed', async () => {
+    const { wrapper } = await open('calendar')
+    await press(chip(wrapper, 'a'), 'ArrowRight')
+    await later(2_000)
+    await press(chip(wrapper, 'b'), 'ArrowRight')
+    await settle()
+    expect(undoButton(wrapper)!.text()).toBe('Undo')
+    await undoButton(wrapper)!.trigger('click')
+    await settle()
+    expect(undoButton(wrapper)!.text()).toBe('Undo the move of “A”')
+    await wrapper.find('[role="status"] button[aria-label="Close"]').trigger('click')
+    expect(wrapper.find('[role="status"]').text()).toBe('')
+  })
+
+  test('offers the dates of a row of several days once, and goes to today in the list', async () => {
+    const { wrapper } = await open('calendar')
+    expect(wrapper.findAll('[data-dates="b"]')).toHaveLength(1)
+    expect(wrapper.findAll('li [data-row="b"]').length).toBeGreaterThanOrEqual(3)
+    const scrolled: string[] = []
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => document.body })
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.listDay!) }
+    await wrapper.findAll('button').find((button) => button.text() === 'Today')!.trigger('click')
+    await settle()
+    // Nothing is on the 15th, which is today: the list goes to the next day that has a row.
+    expect(scrolled).toEqual(['2027-03-16'])
+    delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent
+  })
+
   test('says nothing about dragging where no row can be moved', async () => {
     for (const row of server.rows.values()) row.canEdit = false
     const { wrapper } = await open('calendar')
@@ -325,6 +383,23 @@ describe('a timeline', () => {
     expect(value('b')).toEqual({ start: '2027-03-17' })
     expect(opened).toEqual([])
     expect(bar(wrapper, 'locked').element.parentElement!.querySelector('[data-edge]')).toBeNull()
+  })
+
+  test('moves by whole weeks in a year, where a day is too narrow to hit', async () => {
+    // A track of one pixel a day.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 365 } as DOMRect)
+    const { wrapper, state } = await open('timeline')
+    state.showDates('2027-03-15', 'year')
+    await flushPromises()
+    const a = bar(wrapper, 'a').element
+    pointer(a, 'pointerdown', { x: 100 })
+    pointer(a, 'pointermove', { x: 110 })
+    await flushPromises()
+    expect(wrapper.find('[data-landing]').text()).toBe('Mar 17, 2027')
+    pointer(a, 'pointerup', { x: 110 })
+    await settle()
+    expect(value('a')).toEqual({ start: '2027-03-17' })
+    expect(wrapper.find('[data-landing]').exists()).toBe(false)
   })
 
   test('writes the second date property of the view', async () => {

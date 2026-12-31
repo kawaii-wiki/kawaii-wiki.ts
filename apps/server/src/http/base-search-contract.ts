@@ -134,7 +134,14 @@ export const baseValueSearchTests = (start: () => Promise<SearchWiki> | SearchWi
     expect([hit!.kind, hit!.path]).toEqual(['property', login.path as string])
     expect(hit!.snippet).toContain('Notes: ')
     expect(hit!.snippet).toContain('<mark>Kerberos</mark>')
-    expect((await t.search(t.other, 'blocked')).hits[0]!.snippet).toBe('State: <mark>Blocked</mark>')
+    // The excerpt goes on with what tells rows of one title apart: choices, people and dates.
+    expect((await t.search(t.other, 'blocked')).hits[0]!.snippet).toBe('State: <mark>Blocked</mark> · Owner: Editha · Due: 2027-03-14 09:30')
+    // A day or a month is found as people write it.
+    for (const query of ['2027-03-14', '2027/03/14', '2027/3/14', '3/14', '3月14日', '2027年3月14日', '2027/3', '2027年3月', '3/14 blocked']) {
+      expect([query, (await t.search(t.other, query)).titles]).toEqual([query, ['Fix login']])
+    }
+    for (const query of ['3/15', '2027/04', '2026/03/14', '14/3', '3/14 -3/14']) expect([query, (await t.search(t.other, query)).total]).toEqual([query, 0])
+    expect((await t.search(t.other, '3/14')).hits[0]!.snippet).toContain('Due: 2027-<mark>03-14</mark> 09:30')
     expect((await t.search(t.other, 'kerberos blocked')).hits[0]!.snippet).toContain('State: <mark>Blocked</mark> · Notes: ')
 
     // A word in the title, the text and a value still lists the row once.
@@ -152,10 +159,12 @@ export const baseValueSearchTests = (start: () => Promise<SearchWiki> | SearchWi
     const t = await setUp(start)
     const tasks = await t.base('docs/tasks')
     const notes = await t.addProperty(tasks, '<b>Notes</b>', 'text')
-    await t.addRow(tasks, 'Row', { [notes]: '<img src=x onerror=alert(1)> osprey' })
+    const kind = await t.addProperty(tasks, 'Kind', 'select', { options: [{ name: '<script>x</script>', color: 'red' }] })
+    await t.addRow(tasks, 'Row', { [notes]: '<img src=x onerror=alert(1)> osprey', [kind]: await t.optionId(tasks, 'Kind', '<script>x</script>') })
     const [hit] = (await t.search(t.other, 'osprey')).hits
     expect(hit!.snippet).not.toContain('<img')
     expect(hit!.snippet).not.toContain('<b>')
+    expect(hit!.snippet).not.toContain('<script')
     expect(hit!.snippet).toContain('<mark>osprey</mark>')
   }, TIMEOUT_MS)
 

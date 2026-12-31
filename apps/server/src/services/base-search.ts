@@ -31,6 +31,8 @@ const OPTION_TYPES = ['select', 'status', 'multi_select'] as const
  * names of files in values, check marks and the times and people that every page has.
  */
 const SEARCHED_TYPES = [...TEXT_TYPES, ...OPTION_TYPES, 'person', 'page', 'relation'] as const
+/** What tells rows of the same title apart: their excerpt names these, whether or not a word is in them. */
+const CONTEXT_TYPES = new Set<string>(['date', 'select', 'status', 'person'])
 
 const WORD = /[\p{L}\p{N}]/u
 
@@ -78,6 +80,19 @@ const plainText = (type: string, value: Json): string => {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 
+/**
+ * A day or a month as people write it, such as 2027/03/14, 3/14, 3月14日 or 2027年3月, in the form that
+ * dates are kept in: `2027-03-14`, `-03-14`, `2027-03`. `null`: the word is no such thing.
+ */
+export const asStoredDate = (term: string): string | null => {
+  const month = /^(\d{4})[/年](\d{1,2})月?$/.exec(term)
+  const day = /^(?:(\d{4})[/年])?(\d{1,2})[/月](\d{1,2})日?$/.exec(term)
+  const [year, monthOfYear, dayOfMonth] = day ? [day[1], day[2], day[3]] : [month?.[1], month?.[2], undefined]
+  if (!monthOfYear || Number(monthOfYear) < 1 || Number(monthOfYear) > 12) return null
+  if (dayOfMonth !== undefined && (Number(dayOfMonth) < 1 || Number(dayOfMonth) > 31)) return null
+  return `${year ?? ''}-${monthOfYear.padStart(2, '0')}${dayOfMonth === undefined ? '' : `-${dayOfMonth.padStart(2, '0')}`}`
+}
+
 /** A needle as it stands in the stored text of a value. */
 const stored = (needle: string): string => JSON.stringify(needle).slice(1, -1)
 
@@ -95,7 +110,7 @@ export interface BaseSearch {
 
 export interface BaseSearchOptions {
   readonly repository: BaseSearchRepository
-  readonly bases: Pick<BaseRepository, 'list' | 'findPages' | 'cellsOfProperties' | 'listLinks' | 'listBackLinks'>
+  readonly bases: Pick<BaseRepository, 'list' | 'findPages' | 'cellsOfProperties' | 'cellsOfRows' | 'listLinks' | 'listBackLinks'>
   readonly users: () => Promise<readonly { readonly id: string; readonly name: string }[]>
 }
 
@@ -124,10 +139,11 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
     const names = people.length ? await users() : []
 
     const readTextual = async (term: string, matches: Matches): Promise<void> => {
-      for (const cell of await repository.cellsHolding([...textual.keys()], [stored(term)])) {
+      const date = asStoredDate(term)
+      for (const cell of await repository.cellsHolding([...textual.keys()], date ? [stored(term), date] : [stored(term)])) {
         const property = textual.get(cell.propertyId)!
         const text = plainText(property.type, decode(cell))
-        if (holdsWord(text, term)) note(matches, cell.rowId, property, text)
+        if (holdsWord(text, term) || (date && property.type === 'date' && text.includes(date))) note(matches, cell.rowId, property, text)
       }
     }
 
@@ -187,8 +203,27 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
       }
     }
 
+    const byId = new Map(properties.filter(({ type }) => CONTEXT_TYPES.has(type)).map((property) => [property.id, property]))
+    /** The text of such a value: a date, or the names behind the ids of options and people. */
+    const said = (property: Column, value: Json): string => {
+      if (property.type === 'date') return plainText(property.type, value)
+      const known = property.type === 'person' ? names : optionsOf(property)
+      return (Array.isArray(value) ? value as readonly string[] : [value as string]).flatMap((id) => known.find((item) => item.id === id)?.name ?? []).join(', ')
+    }
+
     return {
       any: properties.length > 0,
+      /** By row, what its excerpt names besides the matches. Only for rows that the reader may see. */
+      async context(rowIds: readonly string[]): Promise<Matches> {
+        const found: Matches = new Map()
+        if (!byId.size || !rowIds.length) return found
+        for (const cell of await bases.cellsOfRows([...rowIds])) {
+          const property = byId.get(cell.propertyId)
+          const text = property ? said(property, decode(cell)) : ''
+          if (property && text) note(found, cell.rowId, property, text)
+        }
+        return found
+      },
       async matches(term: string): Promise<Matches> {
         const matches: Matches = new Map()
         const titled = linked.length || relations.length
@@ -221,12 +256,21 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
 
   const WEIGHT = { title: 10, description: 5, value: 3, content: 1 } as const
 
-  /** `Name: value` for each value that holds a word, once, in the order of the columns of the Base. */
-  const excerpt = (matches: readonly Match[], terms: readonly string[]): string => [...new Map(matches.map((match) => [match.property.id, match])).values()]
-    .sort((a, b) => a.property.position.localeCompare(b.property.position))
-    .slice(0, MAX_EXCERPTS)
-    .map(({ property, text }) => `${escapeHtml(property.name)}: ${bestTextWindow(text, terms)}`)
-    .join(' · ')
+  /**
+   * `Name: value` for each value that holds a word, once, and then for the dates, choices and people of
+   * the row, each in the order of the columns of the Base.
+   */
+  const excerpt = (matches: readonly Match[], context: readonly Match[], terms: readonly string[]): string => {
+    const ordered = (list: readonly Match[]): Match[] => [...new Map(list.map((match) => [match.property.id, match])).values()]
+      .sort((a, b) => a.property.position.localeCompare(b.property.position))
+    const matched = ordered(matches).slice(0, MAX_EXCERPTS)
+    const shown = new Set(matched.map(({ property }) => property.id))
+    return [
+      ...matched.map(({ property, text }) => `${escapeHtml(property.name)}: ${bestTextWindow(text, terms)}`),
+      ...ordered(context).filter(({ property }) => !shown.has(property.id)).slice(0, MAX_EXCERPTS)
+        .map(({ property, text }) => `${escapeHtml(property.name)}: ${escapeHtml(text)}`),
+    ].join(' · ')
+  }
 
   return {
     async find(query, filters, canRead) {
@@ -271,6 +315,9 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
         rows = rows.filter(({ id }) => !said.has(id))
       }
 
+      const context = await values.context(rows.map(({ id }) => id))
+      // Marked in the excerpt as it is written there.
+      const marked = [...wanted, ...wanted.flatMap((term) => asStoredDate(term)?.replace(/^-/, '') ?? [])]
       const now = Date.now()
       return {
         ruledOut,
@@ -280,7 +327,7 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
           icon: row.icon,
           coverUrl: row.coverUrl,
           coverPosition: row.coverPosition,
-          snippet: excerpt(inValues.flatMap((matches) => own(matches, row)), wanted),
+          snippet: excerpt(inValues.flatMap((matches) => own(matches, row)), own(context, row), marked),
           rank: finalScore({ title: row.title, rank: -(weights.get(row.id) ?? 0), updatedAt: row.updatedAt }, query, now),
           kind: 'property' as const,
           updatedAt: row.updatedAt,

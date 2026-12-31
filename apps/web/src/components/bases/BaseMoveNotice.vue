@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import type { BaseProperty } from '@kawaii-wiki/core'
 import type { DateMoves } from '@/composables/useDateMoves'
+import type { BaseRowView } from '@/lib/api'
 import { browserTimeZone, daysText, rowDays } from '@/lib/baseLayouts'
 import { useI18n } from '@/lib/i18n'
 
@@ -11,19 +12,34 @@ const emit = defineEmits<{ undo: [] }>()
 const { t } = useI18n()
 const zone = browserTimeZone()
 
+const days = (row: BaseRowView): string => {
+  const covered = rowDays(row, props.date, props.end, zone)
+  return covered ? daysText(covered) : ''
+}
 const text = computed(() => {
-  const last = props.moves.last.value
-  const days = last && rowDays(last.row, props.date, props.end, zone)
-  return days ? t(last.undone ? 'baseDatesPutBack' : 'baseDatesMoved', { title: last.row.title, days: daysText(days) }) : ''
+  const news = props.moves.news.value
+  if (!news) return ''
+  const { title } = news.row
+  if (news.kind === 'failed') return t('baseDatesNotSaved', { title })
+  return news.kind === 'moved'
+    ? t('baseDatesMoved', { title, from: days(news.before), days: days(news.row) })
+    : t('baseDatesPutBack', { title, days: days(news.row) })
+})
+/** After anything but a move, the button says whose move it would take back. */
+const undoLabel = computed(() => {
+  const next = props.moves.nextUndo.value
+  if (!next) return ''
+  return props.moves.news.value?.kind === 'moved' ? t('baseUndoMove') : t('baseUndoMoveOf', { title: next.title })
 })
 </script>
 
 <template>
   <!-- It stays at the bottom of the window while the view is on screen, and is there before it has something to say. -->
-  <div class="sticky bottom-2 z-10" role="status">
-    <p v-if="text" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 text-sm">
-      <span class="min-w-0 flex-1 break-words">{{ text }}</span>
-      <button v-if="moves.canUndo.value" class="btn-ghost" type="button" @click="emit('undo')">{{ t('baseUndoMove') }}</button>
+  <div class="pointer-events-none sticky bottom-2 z-10 flex justify-center" role="status">
+    <p v-if="text" class="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] py-1 pl-3 pr-1 text-sm">
+      <span class="min-w-0 break-words">{{ text }}</span>
+      <button v-if="undoLabel" class="btn-ghost" type="button" @click="emit('undo')">{{ undoLabel }}</button>
+      <button class="btn-ghost" type="button" :aria-label="t('close')" @click="moves.dismiss()"><span aria-hidden="true">✕</span></button>
     </p>
   </div>
 </template>

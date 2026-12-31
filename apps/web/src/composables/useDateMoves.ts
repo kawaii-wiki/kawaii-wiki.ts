@@ -24,6 +24,14 @@ export interface DateMove {
   readonly at: number
 }
 
+/** What happened last, to be told to the person. */
+export interface DateNews {
+  readonly kind: 'moved' | 'putBack' | 'failed'
+  /** The row as it is now, and as it was before. */
+  readonly row: BaseRowView
+  readonly before: BaseRowView
+}
+
 interface Saving {
   target: DateValues
   confirmed: DateValues
@@ -38,42 +46,42 @@ const only = (values: Readonly<Record<string, Json>>, keys: readonly string[]): 
 export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'>) => {
   const saving = new Map<string, Saving>()
   const done = shallowRef<readonly DateMove[]>([])
-  /** What was done last, to be said aloud: a move, or one taken back. */
-  const last = shallowRef<{ readonly row: BaseRowView; readonly undone: boolean } | null>(null)
+  const news = shallowRef<DateNews | null>(null)
 
-  const forget = (rowId: string): void => {
-    done.value = done.value.filter(({ row }) => row.id !== rowId)
-    if (last.value?.row.id === rowId) last.value = null
-  }
   const withValues = (row: BaseRowView, values: DateValues): BaseRowView => ({ ...row, values: { ...row.values, ...values } })
 
+  const failed = (row: BaseRowView): void => {
+    done.value = done.value.filter((move) => move.row.id !== row.id)
+    news.value = { kind: 'failed', row, before: row }
+  }
+
   /** `expected` are the values that the person saw, and that the save must find. */
-  const send = (rowId: string, values: DateValues, expected: DateValues): Promise<boolean> => {
-    const running = saving.get(rowId)
+  const send = (row: BaseRowView, values: DateValues, expected: DateValues): Promise<boolean> => {
+    const running = saving.get(row.id)
     if (running) {
       running.target = { ...running.target, ...values }
       running.confirmed = { ...expected, ...running.confirmed }
-      state.showValues(rowId, values)
+      state.showValues(row.id, values)
       return running.done
     }
     let finish: (saved: boolean) => void = () => {}
     const job: Saving = { target: values, confirmed: expected, done: new Promise((resolve) => { finish = resolve }) }
-    saving.set(rowId, job)
+    saving.set(row.id, job)
     void (async () => {
       for (;;) {
         const sent = job.target
-        const saved = await state.writeValues(rowId, sent, only(job.confirmed, Object.keys(sent)))
+        const saved = await state.writeValues(row.id, sent, only(job.confirmed, Object.keys(sent)))
         if (!saved) {
-          state.showValues(rowId, job.confirmed)
-          forget(rowId)
-          saving.delete(rowId)
+          state.showValues(row.id, job.confirmed)
+          failed(row)
+          saving.delete(row.id)
           return finish(false)
         }
         job.confirmed = { ...job.confirmed, ...only(saved.values, Object.keys(sent)) }
         if (job.target === sent) break
-        state.showValues(rowId, job.target)
+        state.showValues(row.id, job.target)
       }
-      saving.delete(rowId)
+      saving.delete(row.id)
       finish(true)
     })()
     return job.done
@@ -94,19 +102,26 @@ export const useDateMoves = (state: Pick<BaseState, 'showValues' | 'writeValues'
       ? { row: withValues(row, after), before: { ...before, ...previous.before }, after: { ...previous.after, ...after }, at: now }
       : { row: withValues(row, after), before, after, at: now }
     done.value = [...joins ? done.value.slice(0, -1) : done.value.slice(1 - KEPT), record]
-    last.value = { row: record.row, undone: false }
-    return send(row.id, after, before)
+    news.value = { kind: 'moved', row: record.row, before: withValues(record.row, record.before) }
+    return send(row, after, before)
   }
 
   const undo = async (): Promise<boolean> => {
     const record = done.value.at(-1)
     if (!record) return false
     done.value = done.value.slice(0, -1)
-    last.value = { row: withValues(record.row, record.before), undone: true }
-    return await send(record.row.id, record.before, record.after)
+    news.value = { kind: 'putBack', row: withValues(record.row, record.before), before: record.row }
+    return await send(record.row, record.before, record.after)
   }
 
-  return { move, undo, last, canUndo: computed(() => done.value.length > 0) }
+  return {
+    move,
+    undo,
+    news,
+    /** The row that taking back would move next. */
+    nextUndo: computed(() => done.value.at(-1)?.row ?? null),
+    dismiss(): void { news.value = null },
+  }
 }
 
 export type DateMoves = ReturnType<typeof useDateMoves>
