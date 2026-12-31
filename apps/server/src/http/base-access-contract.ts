@@ -222,6 +222,25 @@ export const baseColumnAccessTests = (start: () => Promise<Wiki> | Wiki): void =
     expect(await found(t.hr)).toEqual([])
   }, TIMEOUT_MS)
 
+  test('the page of a row holds none of its values, however it is taken away', async () => {
+    const t = await setUp(start)
+    const path = encodeURIComponent(t.ada.path as string)
+    const share = await t.wiki.must('POST', '/api/page/share', t.admin.token, { path: t.ada.path })
+    const token = JSON.stringify(share).match(/"token":"([^"]+)"/)![1]!
+    await t.wiki.must('POST', '/api/page/copy', t.admin.token, { fromPath: t.ada.path, newPath: 'docs/ada-copy' })
+    const answers = [
+      await t.text('GET', `/api/page?path=${path}`, t.admin),
+      await t.text('GET', `/api/page/history?path=${path}`, t.admin),
+      await t.text('GET', `/api/export/page?path=${path}&format=markdown`, t.admin),
+      await t.text('GET', `/api/shared/${token}`, t.staff),
+      await t.text('GET', '/api/page?path=docs%2Fada-copy', t.admin),
+      JSON.stringify((await callTool(t.wiki, await t.wiki.key(t.admin), 'get_page', { path: t.ada.path })).data),
+    ]
+    // Each did answer with the page, and not with a refusal that would hold nothing either.
+    for (const answer of answers) expect(answer).toContain('Ada')
+    expect(answers.join('\n')).not.toMatch(HELD)
+  }, TIMEOUT_MS)
+
   test('every way to write that would reach a limited column is refused to the others', async () => {
     const t = await setUp(start)
     const before = await t.stored(t.people, t.ada.id as string)
