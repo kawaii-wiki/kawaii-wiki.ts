@@ -136,6 +136,77 @@ space, is set in the interface and not with variables. See [Spaces](SPACES.md).
 | `SMTP_FROM` | site-derived address | RFC 5322 From value |
 | `KAWAII_WIKI_SMTP_TIMEOUT_MS` | `10000` | SMTP operation timeout |
 
+## Metrics and tracing
+
+Both are off until you set them.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `KAWAII_WIKI_METRICS_TOKEN` | unset | Turns on `GET /api/metrics` for requests with `Authorization: Bearer <token>`; at least 16 characters |
+| `KAWAII_WIKI_TRACING_ENDPOINT` | unset | Where to send traces as OTLP/JSON over HTTP, such as `http://localhost:4318/v1/traces` |
+| `KAWAII_WIKI_TRACING_AUTHORIZATION` | unset | `Authorization` header for the collector, if it asks for one |
+
+### What is slow, and what fails
+
+`/api/metrics` is in the Prometheus text format. Without a token there is no such
+address; with one, only that token opens it, not a signed-in administrator. Make a
+token with `openssl rand -hex 32` and give it to the scraper:
+
+```yaml
+scrape_configs:
+  - job_name: kawaii-wiki
+    metrics_path: /api/metrics
+    authorization:
+      credentials_file: /etc/prometheus/kawaii-wiki.token
+    static_configs:
+      - targets: ['wiki.internal:4000']
+```
+
+| Metric | What it tells |
+| --- | --- |
+| `kawaii_wiki_http_requests_total` | Answered requests by `method`, `route` and `status` |
+| `kawaii_wiki_http_request_duration_seconds` | How long they took, as a histogram by `method` and `route` |
+| `kawaii_wiki_problems_total` | Warnings and errors in the log by `level`, `type` and `action` |
+| `process_resident_memory_bytes`, `process_start_time_seconds`, `kawaii_wiki_build_info` | The process and its version |
+
+`route` is the pattern that matched, such as `/api/bases/:id`, never the address
+that was asked for. No label holds a page title, a path, a name, an id or a
+secret. Counts start again when the server does.
+
+The kinds in `kawaii_wiki_problems_total` include a Base query over one second
+(`bases` / `slow_query`), a webhook that was not delivered (`webhooks` /
+`delivery_failed`), mail that was not sent (`mail` / `send_failed`), an automation
+that failed (`bases` / `automation_failed`), a file whose text could not be read
+(`attachment.text` / `failed`), a search index that lags (`search` /
+`index_failed`), a failed Git sync (`git`), and an unexpected error (`error` /
+`http.unhandled`). The log line beside each says which one it was. For example,
+alert on failures with:
+
+```promql
+increase(kawaii_wiki_problems_total{level="error"}[10m]) > 0
+```
+
+and see the slowest routes with:
+
+```promql
+histogram_quantile(0.95, sum by (route, le) (rate(kawaii_wiki_http_request_duration_seconds_bucket[5m])))
+```
+
+Each server process counts its own requests, so scrape every instance.
+
+### Where the time of a request went
+
+With a tracing endpoint, every request is one span, with one span below it for each
+call it made to the database or the search index, named after the code
+(`bases.listProperties`). Spans carry the route pattern, the method and the status,
+and nothing that was asked or answered. A `traceparent` header of a proxy is
+followed. A request that makes more than 200 such calls keeps the first 200 and
+says how many it left out. Spans are dropped, not queued without end, while the
+collector is away.
+
+kawaii-wiki writes these spans itself instead of adding the OpenTelemetry SDK and
+its packages, so it reads none of the `OTEL_*` variables.
+
 ## Assets, network, and webhooks
 
 | Variable | Default | Purpose |

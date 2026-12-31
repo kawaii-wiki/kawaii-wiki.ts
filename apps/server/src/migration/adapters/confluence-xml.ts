@@ -214,6 +214,7 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
     tree, limits, jiraUrl: options.jiraUrl, userName: index.userName, isDeactivated: index.isDeactivated,
     restrictionsOf: (node) => index.pages.get(node.id)?.access,
     spaceReaders: (key) => index.readers.find(({ spaceKey }) => spaceKey === key)?.principals,
+    spaceRights: (key) => index.rightsOf(key),
   }
   const bodies = new Map<string, ExportPage>()
   const commentIds = new Set<string>()
@@ -278,7 +279,7 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
 
 export const confluenceXmlAdapter: ArchiveAdapter<Options> = {
   id: 'confluence-xml',
-  version: 2,
+  version: 3,
   input: 'archive',
   fields: [
     { name: 'spaces', kind: 'text' },

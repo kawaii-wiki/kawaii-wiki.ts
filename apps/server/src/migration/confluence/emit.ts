@@ -6,7 +6,7 @@
 import { readInlineCommentMarkers, type CommentAnchor } from '@kawaii-wiki/core'
 import type {
   MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceComment, SourcePage, SourcePerson, SourcePrincipal,
-  SourceRestriction, SourceRevision, SourceUnreadable,
+  SourceRestriction, SourceRevision, SourceSpaceRights, SourceUnreadable,
 } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { migrationReference, referencesIn } from '../references.ts'
@@ -37,6 +37,8 @@ export interface EmitSettings {
   restrictionsOf?(node: ContentNode): OwnRestriction | null | undefined
   /** Whom the source lets view a space, where it says so by account or group. */
   spaceReaders?(spaceKey: string): readonly SourcePrincipal[] | undefined
+  /** Whom a space lets in, when the source says. */
+  spaceRights?(spaceKey: string): SourceSpaceRights | undefined
   /** A file of another page by the id that the source uses for it. */
   file?(fileId: string): Attachment | undefined
 }
@@ -200,20 +202,31 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, 
   }
   let linked: readonly FileLink[] | undefined
 
+  const pageFor = (target: PageTarget, noted: LinkNotes): Link => {
+    const found = find(target)
+    // A title that the page wrote itself tells its readers nothing new.
+    const isWritten = target.id === undefined && target.title !== undefined && !target.title.startsWith('@')
+    if (found) {
+      if (isWritten && tree.isAmbiguous(target.spaceKey ?? node.spaceKey, target.title!, target.day)) noted.ambiguous.add(target.title!)
+      return pageLink(found, settings, node, isWritten, noted)
+    }
+    const title = target.title ?? target.id ?? 'page'
+    // A page of another space stays a link to Confluence, when its address is known.
+    const href = base && target.title && target.spaceKey
+      ? inLink(`${base}/display/${encodeURIComponent(target.spaceKey)}/${encodeURIComponent(target.title)}`) : null
+    return { href, title }
+  }
+
   return {
-    page(target) {
+    page: (target) => pageFor(target, notes),
+    included(target) {
       const found = find(target)
-      // A title that the page wrote itself tells its readers nothing new.
-      const isWritten = target.id === undefined && target.title !== undefined && !target.title.startsWith('@')
-      if (found) {
-        if (isWritten && tree.isAmbiguous(target.spaceKey ?? node.spaceKey, target.title!, target.day)) notes.ambiguous.add(target.title!)
-        return pageLink(found, settings, node, isWritten, notes)
-      }
-      const title = target.title ?? target.id ?? 'page'
-      // A page of another space stays a link to Confluence, when its address is known.
-      const href = base && target.title && target.spaceKey
-        ? inLink(`${base}/display/${encodeURIComponent(target.spaceKey)}/${encodeURIComponent(target.title)}`) : null
-      return { href, title }
+      if (!found || !PAGE_TYPES.has(found.type)) return pageFor(target, notes)
+      // That the link to it is withheld is said only if the link is what stands there in the end.
+      const spare = createLinkNotes()
+      const link = pageFor(target, spare)
+      for (const title of spare.ambiguous) notes.ambiguous.add(title)
+      return { ...link, page: pageExternalId(found.id) }
     },
     attachment(filename, owner) {
       const page = owner ? find(owner) : node
@@ -358,13 +371,17 @@ const restrictionsFor = (node: ContentNode, settings: EmitSettings): SourceRestr
 }
 
 /** What a page item says about who may see and edit it. */
-const accessOf = (node: ContentNode, settings: EmitSettings): Pick<SourcePage, 'restrictions' | 'spaceReaders'> => {
+const accessOf = (node: ContentNode, settings: EmitSettings): Pick<SourcePage, 'restrictions' | 'spaceReaders' | 'space'> => {
   const restrictions = restrictionsFor(node, settings)
-  const spaceReaders = settings.tree.home(node.spaceKey)?.id === node.id ? settings.spaceReaders?.(node.spaceKey) : undefined
+  const home = settings.tree.home(node.spaceKey)
+  const spaceReaders = home?.id === node.id ? settings.spaceReaders?.(node.spaceKey) : undefined
+  const rights = home?.id === node.id ? settings.spaceRights?.(node.spaceKey) : undefined
+  const name = settings.tree.spaces.find(({ key }) => key === node.spaceKey)?.name
   return {
     // A page that is restricted and names nothing here is one whose restrictions are not known.
     ...(restrictions?.length ? { restrictions } : {}),
     ...(spaceReaders?.length ? { spaceReaders } : {}),
+    space: { key: node.spaceKey, ...(name ? { name } : {}), ...(home ? { home: nodeExternalId(home) } : {}), ...(rights ? { rights } : {}) },
   }
 }
 

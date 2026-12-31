@@ -280,6 +280,121 @@ describe('AdminMigrationsPanel', () => {
     expect(await create()).toMatchObject({ target: { mapRestrictions: true } })
   })
 
+  test('carries space members over unless somebody unticks it, and not into a folder', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown, { ...markdown, id: 'confluence-xml' }], imported: [] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('confluence-xml')
+    const box = () => panel.get('input[aria-describedby="migration-map-spaces-hint"]')
+    const state = () => box().element as HTMLInputElement
+    expect(state().checked).toBe(true)
+    await chooseFile(panel)
+    const create = async (): Promise<unknown> => {
+      api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('No', 'validation', 400))
+      await submit(panel)
+      return api.adminCreateMigration.mock.lastCall?.[0]
+    }
+    expect(await create()).toMatchObject({ target: { mapSpacePermissions: true } })
+    await panel.get('#migration-folder').setValue('old')
+    expect([state().checked, state().disabled]).toEqual([false, true])
+    expect(panel.text()).toContain('Not possible with a folder chosen.')
+    expect(await create()).not.toHaveProperty('target.mapSpacePermissions')
+    await panel.get('#migration-folder').setValue('')
+    expect(state().checked).toBe(true)
+    await box().setValue(false)
+    expect(await create()).not.toHaveProperty('target.mapSpacePermissions')
+  })
+
+  const opened = (more: Partial<NonNullable<MigrationChecks['spaceAccess']>[number]>) => ({
+    key: 'hr', name: 'People', pages: 1, held: 0, readers: 'members' as const, members: [], missing: [], extra: [],
+    restricted: 0, shownElsewhere: 0, exists: false, isHeld: false, isToWrite: false, isForAllLeftOut: false, remarks: [], ...more,
+  })
+
+  test('shows who will open each space, side by side, and who will not', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      spaceAccess: [
+        opened({
+          pages: 3, restricted: 1, shownElsewhere: 4, exists: true,
+          members: [{ type: 'group', name: 'Staff', role: 'viewer' }, { type: 'everyone', name: null, role: 'viewer' }],
+          missing: [{ name: 'Aiko', isConnected: true, role: 'editor' }, { name: 'night-shift', isConnected: false }],
+          isForAllLeftOut: true,
+          extra: [{ type: 'user', name: 'Ken' }],
+        }),
+        opened({ key: 'old', name: 'Old' }),
+        opened({ key: 'ops', name: 'ops', pages: 0, held: 4, readers: 'none' }),
+      ],
+    }))
+    const panel = await openJob(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['roll-back', 'delete'], summary }))
+    const table = panel.findAll('table').find((found) => found.text().includes('Who can open each space'))!
+    const [people, old, ops] = table.findAll('tbody tr').map((row) => row.text())
+    expect(people).toContain('People hr')
+    expect(people).toContain('Staff (Viewer), Everyone (Viewer)')
+    expect(people).toContain('Members who match nobody of the source that is connected: Ken.')
+    expect(people).toContain('Not members, although the source let them in: everybody who was signed in there, Aiko (Can edit), night-shift (not connected)')
+    expect(people).toContain('Add them to the space, or import a newer version.')
+    expect(people).toContain('Pages of other spaces that show content of this one: 4.')
+    expect(people).toContain('1 restricted')
+    expect(old).toContain('Only administrators of this wiki.')
+    expect(ops).toContain('Nothing of it is imported.')
+    expect(ops).toContain('4 held back')
+    expect(ops).toContain('Import a newer version to bring it in.')
+  })
+
+  test('applies a change of members alone, after saying who opens it until then', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      spaceAccess: [opened({
+        exists: true, isToWrite: true,
+        members: [{ type: 'group', name: 'HR', role: 'editor' }], current: [{ type: 'group', name: 'All staff', role: 'editor' }],
+      })],
+    }))
+    // No page changes.
+    const unchanged = { ...summary, pages: { ...totals, total: 3, unchanged: 3 }, unsupported: 0 }
+    const panel = await openJob(planned({ adapter: 'confluence-xml', summary: unchanged }))
+    await press(panel, 'Import into the wiki')
+    expect(panel.text()).toContain('After importing: HR (Can edit)')
+    expect(panel.text()).toContain('Now: All staff (Can edit)')
+    expect(api.adminMigrationChecks).toHaveBeenCalledTimes(2)
+  })
+
+  test('names before writing every space, those first that somebody has to look at', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      spaceAccess: [
+        opened({ key: 'fine', name: 'Fine', members: [{ type: 'group', name: 'Staff', role: 'viewer' }] }),
+        opened({ key: 'ops', name: 'Held', pages: 0, held: 4, readers: 'none', isHeld: true }),
+      ],
+    }))
+    const panel = await openJob(planned({ adapter: 'confluence-xml' }))
+    await press(panel, 'Import into the wiki')
+    const dialog = panel.get('[role="dialog"]').text()
+    expect(dialog).toContain('Nothing of it is imported.')
+    expect(dialog.indexOf('Held')).toBeLessThan(dialog.indexOf('Fine'))
+  })
+
+  test('looks again at who reads what after somebody is connected among the checks', async () => {
+    const group = {
+      id: 'g1', site: 'https://old.example.com', externalId: 'staff-id', name: 'staff', groupKey: null, groupName: null,
+      mappedAt: null, createdAt: 1,
+    }
+    api.adminMigrationGroups.mockResolvedValue({ total: 1, groups: [group] })
+    api.adminGroups.mockResolvedValue([{ key: 'staff', name: 'staff' }])
+    api.adminMigrationChecks.mockResolvedValue(checked({ findings: [finding('groups-unconnected', { severity: 'info' })] }))
+    const panel = await openJob(planned({
+      adapter: 'confluence-xml', target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft', mapSpacePermissions: true },
+    }))
+    const connecting = panel.get('ul[aria-label="People and groups to connect"] details')
+    ;(connecting.element as HTMLDetailsElement).open = true
+    await connecting.trigger('toggle')
+    await flushPromises()
+    const before = api.adminMigrationChecks.mock.calls.length
+    await connecting.get('select[aria-label="Group here for staff"]').setValue('staff')
+    api.adminMapMigrationGroup.mockResolvedValueOnce({ id: 'g1', groupKey: 'staff' })
+    await connecting.get('button[aria-label="Connect staff"]').trigger('submit')
+    await flushPromises()
+    expect(api.adminMigrationChecks.mock.calls.length).toBe(before + 1)
+    // The counts above are from before, and the screen says so.
+    expect(panel.text()).toContain('The connections have changed.')
+  })
+
   test('connects a group of an import only when somebody says so', async () => {
     const group = {
       id: 'g1', site: 'https://old.example.com', externalId: 'staff-id', name: 'staff', groupKey: null, groupName: null,
@@ -708,7 +823,7 @@ describe('AdminMigrationsPanel', () => {
   test('lists connecting people as work where restrictions are carried over', async () => {
     api.adminMigrationChecks.mockResolvedValue(checked({ findings: [finding('people-unconnected', { severity: 'info' })] }))
     const panel = await openJob(planned({ target: { pathPrefix: '', conflicts: 'keep', defaultStatus: 'draft', mapRestrictions: true } }))
-    expect(panel.find('ul[aria-label="What was found"]').exists()).toBe(true)
+    expect(panel.find('ul[aria-label="People and groups to connect"]').exists()).toBe(true)
     expect(panel.find('ul[aria-label="Note"]').exists()).toBe(false)
   })
 

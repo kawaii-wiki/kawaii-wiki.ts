@@ -45,6 +45,23 @@ export const isComputedType = (type: string): type is ComputedPropertyType =>
 export const isActionType = (type: string): type is ActionPropertyType =>
   (ACTION_PROPERTY_TYPES as readonly string[]).includes(type)
 export const isPropertyType = (type: string): type is PropertyType => (PROPERTY_TYPES as readonly string[]).includes(type)
+/**
+ * Every page says who made and changed it, so a column that repeats that cannot be limited. Nor can one
+ * of files: they are attachments of the row's page, which whoever can see the page finds among its files.
+ */
+export const canLimit = ({ type }: { readonly type: string }): boolean => !isDerivedType(type) && type !== 'file'
+
+/**
+ * The limit as it is stored. Anything that is not a list of ids is left out, so that a limit that
+ * cannot be read hides the column rather than showing it.
+ */
+export const readAccess = (input: unknown): PropertyAccess => {
+  const list = (value: unknown): string[] => Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 200))].slice(0, ACCESS_LIMITS.subjects)
+    : []
+  const given = typeof input === 'object' && input !== null ? input as { readonly users?: unknown; readonly groups?: unknown } : {}
+  return { users: list(given.users), groups: list(given.groups) }
+}
 
 export const OPTION_COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'] as const
 export type OptionColor = (typeof OPTION_COLORS)[number]
@@ -79,7 +96,21 @@ export interface PropertyConfig {
   readonly formula?: StoredFormula
   readonly rollup?: RollupConfig
   readonly button?: ButtonConfig
+  /** Who may see this column. Without it, everyone who may see the row. */
+  readonly access?: PropertyAccess
 }
+
+/**
+ * The people and groups that may see a limited column. Whoever manages the space of the Base's page
+ * sees it too. An empty list leaves it to them.
+ */
+export interface PropertyAccess {
+  readonly users: readonly string[]
+  /** The keys of groups. */
+  readonly groups: readonly string[]
+}
+
+export const ACCESS_LIMITS = { subjects: 100 } as const
 
 export interface RelationConfig {
   /** The Base whose rows are linked. */
@@ -142,6 +173,8 @@ export interface BaseProperty {
   /** A type this version does not know is kept with its values, and cannot be edited. */
   readonly type: string
   readonly config: PropertyConfig
+  /** Told to readers, not kept: only some see this property, by its own limit or that of one it shows. */
+  readonly limited?: boolean
 }
 
 /** `2026-12-29`, or a wall-clock time in a named time zone: `2026-12-29T09:30` with `Asia/Tokyo`. */

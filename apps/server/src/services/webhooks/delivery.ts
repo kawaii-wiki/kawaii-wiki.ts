@@ -134,6 +134,8 @@ export interface WebhookDeliveryOptions {
   readonly now: () => number
   readonly findSubscription: (id: string) => Promise<WebhookSubscriptionRecord | undefined>
   readonly policy?: Partial<WebhookDeliveryPolicy>
+  /** A try that did not get through. The status is null when nothing answered. */
+  readonly onFailure?: (deliveryId: string, status: number | null) => void
 }
 
 export interface WebhookDeliveryService {
@@ -152,6 +154,7 @@ export const createWebhookDelivery = (
     now,
     findSubscription,
     policy: inputPolicy,
+    onFailure,
   }: WebhookDeliveryOptions,
 ): WebhookDeliveryService => {
   const policy = normalizePolicy(inputPolicy)
@@ -200,6 +203,7 @@ export const createWebhookDelivery = (
       }, fetcher, resolver, allowPrivateTargets)
       const responseBody = await readLimitedResponseText(response, policy.maxResponseBytes).catch(() => '')
       const updatedAt = now()
+      if (!response.ok) onFailure?.(delivery.id, response.status)
       await repository.update(delivery.id, {
           status: response.ok ? 'succeeded' : 'failed',
           attempts,
@@ -212,6 +216,7 @@ export const createWebhookDelivery = (
       })
     } catch (error) {
       const updatedAt = now()
+      onFailure?.(delivery.id, null)
       await repository.update(delivery.id, {
           status: 'failed',
           attempts,

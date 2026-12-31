@@ -8,6 +8,7 @@ import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
 import { createPageService, type PageService } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
+import { movesUnseenColumns } from './base-access.ts'
 import { createBaseSearch } from './base-search.ts'
 import { createUserService, isUserActive, type UserService } from './users.ts'
 import { createAssetService, defaultAssetUrl, type AssetService } from './assets.ts'
@@ -57,6 +58,7 @@ import {
   type WebhookService,
 } from './webhooks.ts'
 import type { ServiceDataLayer } from '../repositories/index.ts'
+import { observedObject, type Tracer } from '../observability/tracing.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 
 export interface ServiceOptions {
@@ -72,6 +74,8 @@ export interface ServiceOptions {
   readonly mail?: MailEnv
   readonly mailSender?: MailSender
   readonly logger?: StructuredLogger
+  /** Times what requests ask of the data layer. Absent unless tracing is turned on. */
+  readonly tracer?: Tracer
   readonly webhookFetcher?: WebhookFetcher
   readonly webhookResolver?: WebhookHostnameResolver
   readonly allowPrivateWebhookTargets?: boolean
@@ -170,11 +174,19 @@ const defaultLocalization: LocalizationEnv = {
   dateFormat: null,
 }
 
+const observedData = <T extends ServiceDataLayer & { readonly searchIndexer: SearchIndexer }>(data: T, tracer: Tracer): T => ({
+  ...data,
+  repositories: Object.fromEntries(Object.entries(data.repositories).map(([name, repository]) =>
+    [name, observedObject(name, repository as object, tracer)])) as unknown as T['repositories'],
+  pageWrites: observedObject('pageWrites', data.pageWrites, tracer),
+  searchIndexer: observedObject('search', data.searchIndexer, tracer),
+})
+
 export const createServiceLayer = (
   data: ServiceDataLayer & { readonly searchIndexer: SearchIndexer; readonly ping: () => Promise<void> },
   options: ServiceOptions = {},
 ): Services => {
-  const { repositories, pageWrites, searchIndexer } = data
+  const { repositories, pageWrites, searchIndexer } = options.tracer ? observedData(data, options.tracer) : data
   const authz = createAuthzService(repositories.authz, repositories.spaces, repositories.pageRestrictions)
   const auth = options.auth ?? defaultAuth
   const assetUpload = options.assetUpload ?? defaultAssetUpload
@@ -235,6 +247,7 @@ export const createServiceLayer = (
     hides: authz.hides,
     policy: authz.policy,
     partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
+    movesUnseenColumns: (principal, moves, parted) => movesUnseenColumns(principal, moves, parted, repositories.bases),
     // Names that imported versions of a page were written under, where no account here is that person.
     importedAuthors: async (pageId) => new Map((await repositories.importedContent.listByPage(pageId))
       .flatMap(({ kind, refId, authorName }) => (kind === 'revision' && authorName ? [[refId, authorName] as const] : []))),
@@ -325,6 +338,7 @@ export const createServiceLayer = (
       resolver: options.webhookResolver,
       allowPrivateTargets: options.allowPrivateWebhookTargets,
       policy: options.webhookPolicy,
+      onDeliveryFailure: (deliveryId, status) => options.logger?.warn({ type: 'webhooks', action: 'delivery_failed', deliveryId, status }),
       pageService,
       automationPrincipal: () => authz.systemPrincipal('automation'),
     },
@@ -336,6 +350,7 @@ export const createServiceLayer = (
     access: pageAccess,
     assets,
     users: () => repositories.admin.listUsers(),
+    groups: () => repositories.authz.listGroups(),
     timeZone: () => settings.public().timezone,
     onChange: options.onBaseChange,
     onRowWritten: (written) => baseAutomations.rowWritten(written),

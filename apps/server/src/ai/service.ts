@@ -331,13 +331,14 @@ export const createAiService = ({
    * Pages by the words of the question. What pages say and what they hold as rows of Bases are ranked
    * apart, so that many rows with a matching value do not push out the pages that say it.
    */
-  const byWords = async (question: string, candidates: readonly PageListingRecord[]): Promise<string[]> => {
+  const byWords = async (reader: Principal, question: string, candidates: readonly PageListingRecord[]): Promise<string[]> => {
     if (!candidates.length) return []
     const byPath = new Map(candidates.map((page) => [page.path, page.id]))
     const paths = [...byPath.keys()]
     const rankings = []
     for (const term of termsOf(question)) {
       const among = {
+        reader,
         readablePaths: paths,
         canRead: (path: string) => byPath.has(path),
         // Comments are not sent, so they do not choose what is either.
@@ -619,7 +620,7 @@ export const createAiService = ({
         const candidateIds = new Set(candidates.map(({ id }) => id))
         const before = history.at(-1)?.sources.cited?.map(({ pageId }) => pageId).filter((id) => candidateIds.has(id)) ?? []
         // More than are sent, because a page without text, as a row of a Base often is, gives its place to the next.
-        const ranked = fuse([await byWords(asked, candidates), [...meaning?.keys() ?? []], before]).slice(0, DOCUMENTS * 4)
+        const ranked = fuse([await byWords(who.value, asked, candidates), [...meaning?.keys() ?? []], before]).slice(0, DOCUMENTS * 4)
 
         const historyChars = history.reduce((sum, turn) => sum + turn.question.length + turn.answer.length, 0)
         const share = Math.max(0, Math.floor((config.maxInputChars - historyChars - asked.length) / Math.max(1, Math.min(ranked.length, DOCUMENTS))))
@@ -706,7 +707,7 @@ export const createAiService = ({
         if (!spend.ok) return spend
         meaning = await spending(spend.value, () => meaningOf(asked, candidates, deadline(signal)))
       }
-      const words = await byWords(asked, candidates)
+      const words = await byWords(who.value, asked, candidates)
       const near = [...meaning?.keys() ?? []]
       const fresh = await renewed(who.value)
       if (!fresh) return err(unauthorized())

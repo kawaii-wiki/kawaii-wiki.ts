@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BaseProperty, Json, Principal } from '@kawaii-wiki/core'
+import { extractSyncedContent, type BaseProperty, type Json, type Principal } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
 import { restrictionRecord } from '../../repositories/page-restrictions.ts'
@@ -243,6 +243,40 @@ describe('a job from the Notion API', () => {
 
     const again = await apiImport(server, { allPagesOpen: true }, await lastImport(server))
     expect(again.done).toMatchObject({ status: 'done', summary: { pages: { created: 0, updated: 0 }, assets: { created: 0 } } })
+  }, TIMEOUT_MS)
+
+  test('shows synced content from the page of the original, to those who may read that page', async () => {
+    const server = await setup()
+    await apiImport(server, { allPagesOpen: true })
+    const page = async (path: string) => valueOf(await server.wiki.services.pages.getByPath(path))
+    const shown = async () => {
+      const { uses } = extractSyncedContent((await page('home/guide')).content)
+      return await server.wiki.services.syncedBlocks.resolve(server.wiki.admin, uses)
+    }
+    const home = await page('home')
+    expect(extractSyncedContent(home.content).blocks).toHaveLength(1)
+    expect(await contentOf(server, 'home/guide')).not.toContain('Shared words')
+    expect(await shown()).toMatchObject([{ state: 'shown', page: home.id }])
+    expect((await shown())[0]).toHaveProperty('markdown', 'Shared words')
+
+    valueOf(await server.wiki.services.pages.update('home', { content: home.content.replace('Shared words', 'Changed once') }, server.wiki.admin))
+    expect((await shown())[0]).toHaveProperty('markdown', 'Changed once')
+  }, TIMEOUT_MS)
+
+  test('brings no synced content of an original that is left out, and a link stands there', async () => {
+    const server = await setup()
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN } }, server.wiki.admin))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    const home = (await itemsOf(server, id)).find(({ title }) => title === 'Home')!
+    valueOf(await server.service.decide(id, home.id, { included: false }, server.wiki.admin))
+    await run(server, id, 'apply')
+
+    const guide = await contentOf(server, 'home/guide')
+    expect(guide).toContain('Synced content of [another page](')
+    expect(guide).not.toContain('Shared words')
+    expect(guide).not.toContain('```synced')
+    expect((await itemsOf(server, id)).find(({ title }) => title === 'Guide')!.issues.map(({ code }) => code)).toContain('synced-linked')
   }, TIMEOUT_MS)
 
   test('a later run brings what changed in Notion, and keeps what was edited in the wiki', async () => {

@@ -8,7 +8,7 @@ import type { RichColor } from '@kawaii-wiki/core'
 import { type Block, colourOf, type Cell, type Inline, type ListItem } from '../confluence/ir.ts'
 import { safeUrl } from '../confluence/urls.ts'
 import { type Json, jsonOf, listOf, stringOf } from './client.ts'
-import { notionAddress, notionId, unsigned } from './ids.ts'
+import { externalIdOf, notionAddress, notionId, unsigned } from './ids.ts'
 import { linkTo, type Note, pageReference, paragraphOf, textOf } from './model.ts'
 import { plainText, richText } from './rich-text.ts'
 
@@ -18,8 +18,9 @@ export interface BlockNode {
   /** What the block has under the name of its type. */
   readonly data: Json
   readonly children: readonly BlockNode[]
-  /** A synced block that stands for content elsewhere: what became of it. */
-  readonly synced?: { readonly state: 'copied' } | { readonly state: 'linked'; readonly pageId: string } | { readonly state: 'unavailable' }
+  /** A synced block: the original, or a place that shows the block `block` of another page, when that can be read. */
+  readonly synced?:
+    { readonly state: 'source' } | { readonly state: 'reference'; readonly pageId: string; readonly block: string } | { readonly state: 'unavailable' }
 }
 
 /** A file that Notion holds, under the block that shows it. */
@@ -226,16 +227,18 @@ const linkBlock = (id: string | null, title: string): Block[] => (id ? [paragrap
 
 const syncedBlock = (node: BlockNode, context: BlockContext): Block[] => {
   const { synced } = node
-  if (synced?.state === 'linked') {
-    context.note('lossy', 'notion-synced-linked', 'Synced content of another page is not copied; a link to that page stands there.', at(node))
-    return [paragraphOf([textOf('Synced content of '), linkTo(pageReference(synced.pageId), [textOf('another page')])])]
+  if (synced?.state === 'reference') {
+    return [{
+      t: 'synced', page: externalIdOf(synced.pageId), block: synced.block,
+      fallback: [textOf('Synced content of '), linkTo(pageReference(synced.pageId), [textOf('another page')])],
+    }]
   }
   if (synced?.state === 'unavailable') {
     context.note('lossy', 'notion-synced-unavailable', 'Synced content that could not be read is missing.', at(node))
     return [paragraphOf([textOf('Synced content that could not be read.')])]
   }
-  if (synced) context.note('info', 'synced-copied', 'A synced block became an ordinary copy.', at(node))
-  return blocksOf(node.children, context)
+  const content = blocksOf(node.children, context)
+  return synced ? [{ t: 'synced-source', id: node.id, c: content }] : content
 }
 
 const columns = (node: BlockNode, context: BlockContext): Block[] => {

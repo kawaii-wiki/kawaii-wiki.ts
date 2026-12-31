@@ -127,6 +127,17 @@ export const checkBaseRepository = async (bases: BaseRepository, pages: PageWrit
   await bases.saveSettings({ baseId: 'base', locked: true, defaultTemplate: null })
   await bases.saveSettings({ baseId: 'base', locked: false, defaultTemplate: 'weekly' })
   expect(await bases.findSettings('base')).toEqual({ baseId: 'base', locked: false, defaultTemplate: 'weekly' })
+  // The layout of the pages of rows: written over, and taken away.
+  expect(await bases.findRowLayout('base')).toBeUndefined()
+  await bases.saveRowLayout('base', '[{"property":"a","hidden":true}]')
+  // As long as the layout of a Base with the most properties that one can have.
+  const longest = JSON.stringify(Array.from({ length: 200 }, (_, index) => ({ property: `0199aaaa-bbbb-7ccc-8ddd-${String(index).padStart(12, '0')}`, hidden: true })))
+  await bases.saveRowLayout('base', longest)
+  expect(await bases.findRowLayout('base')).toBe(longest)
+  await bases.saveRowLayout('base', null)
+  expect(await bases.findRowLayout('base')).toBeUndefined()
+  await bases.saveRowLayout('right', '[]')
+
   const template = { id: 'weekly', baseId: 'base', name: 'Weekly', title: '', content: large, cells: '{}', position: 'b', createdAt: 1, updatedAt: 1 }
   await bases.saveTemplate(template)
   await bases.saveTemplate({ ...template, id: 'daily', position: 'a' })
@@ -218,10 +229,11 @@ const checkLinks = async (bases: BaseRepository, pages: PageWriteRepository, flo
     viewId: 'asked', baseId: 'right', token: 'asked', audience: 'public', ownerId: 'ana', approved: 'digest',
     submissions: 0, maxSubmissions: 1, createdAt: 1, updatedAt: 1,
   })
-  await bases.replace((await bases.find('right'))!, await bases.listProperties('right'), await bases.listViews('right'), [write('x', 'right'), write('y', 'right')], { settings, templates })
+  await bases.replace((await bases.find('right'))!, await bases.listProperties('right'), await bases.listViews('right'), [write('x', 'right'), write('y', 'right')], { settings, templates, rowLayout: '[{"property":"liked","hidden":false}]' })
   expect(await flows.findForm('asked')).toBeUndefined()
   expect(await all()).toEqual(['likes a x', 'likes b x'])
   expect(await bases.findSettings('right')).toEqual(settings)
+  expect(await bases.findRowLayout('right')).toBe('[{"property":"liked","hidden":false}]')
   expect(await bases.listTemplates('right')).toEqual(templates)
 
   // The property on the other side takes over, with every link turned round.

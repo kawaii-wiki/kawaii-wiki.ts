@@ -14,6 +14,7 @@ import {
   STATUS_GROUPS,
   TITLE_PROPERTY,
   VALUE_LIMITS,
+  canLimit,
   formulaTypeOf,
   isEditableType,
   isPropertyType,
@@ -42,6 +43,7 @@ const emit = defineEmits<{
   changed: [base: BaseDetail, property: BaseProperty]
   /** Somebody else was faster: the Base has to be read again. */
   stale: []
+  access: [property: BaseProperty]
 }>()
 const { t } = useI18n()
 
@@ -65,6 +67,7 @@ const expression = ref('')
 /** The settings of a relation or a rollup, as their own fields have them. */
 const link = ref<Record<string, unknown>>({})
 const button = shallowRef<Record<string, unknown>>({})
+/** Who may see the column; `null` is everyone who may see the row. */
 const saving = ref(false)
 const error = ref<string | null>(null)
 const preview = ref<PropertyChange | null>(null)
@@ -112,6 +115,10 @@ watch(type, (next, before) => {
   if (next === 'status' && ['select', 'multi_select'].includes(before)) options.value = options.value.map((option) => ({ ...option, group: option.group ?? 'todo' }))
 })
 watch([options, name], () => { preview.value = null }, { deep: true })
+
+const limitable = computed(() => canLimit({ type: type.value }))
+/** Whoever decides who sees it, and whoever may want to look that up. */
+const showsAudience = computed(() => Boolean(props.property && limitable.value && (props.base.canLimit || props.property.limited)))
 
 const config = computed<PropertyConfig | Record<string, unknown>>(() => {
   if (isLinked.value) return link.value
@@ -231,6 +238,13 @@ const save = async (): Promise<void> => {
         v-if="open && type === 'button'" :base="base" :property="property" :references="references ?? { users: {}, pages: {}, files: {} }" @update:model-value="button = $event"
       />
       <BaseLinkSettings v-if="isLinked" :key="type" :base="base" :property="property" :type="type === 'relation' ? 'relation' : 'rollup'" @update:model-value="link = $event" />
+
+      <div v-if="showsAudience" class="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span>{{ t(property?.limited ? 'baseAccessLineChosen' : 'baseAccessLineAll') }}</span>
+        <button class="btn-ghost" type="button" @click="emit('access', property!)">{{ t('baseWhoSeesMenu') }}</button>
+      </div>
+      <p v-else-if="property?.config.access" class="text-sm text-amber-800 dark:text-amber-200" role="alert">{{ t('baseAccessDropped') }}</p>
+      <p v-else-if="type === 'file'" class="text-sm text-[var(--c-text-muted)]">{{ t('baseAccessFiles') }}</p>
 
       <section v-if="preview" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" role="alert">
         <h3 class="font-semibold">{{ t('baseLossTitle', { count: preview.lost }) }}</h3>

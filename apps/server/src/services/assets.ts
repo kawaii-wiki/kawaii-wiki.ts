@@ -246,6 +246,8 @@ export interface AssetService {
   settle(page: { readonly id: string; readonly path: string }): Promise<void>
   /** The same for all pages of a space, after it was closed. */
   settleSpace(key: string): Promise<void>
+  /** The ids of all pages of a space, also archived ones and those in the trash. */
+  pageIdsIn(key: string): Promise<string[]>
   /**
    * Forget the files that belong to a space whose pages are gone. One that anything elsewhere still needs
    * stays: a page in the trash and an older version count too. The bytes of the others are left to the caller.
@@ -600,6 +602,7 @@ export const createAssetService = (repository: AssetRepository, options: AssetSe
     async settleSpace(key) {
       await settleAssets(key, await repository.listPageIdsIn(key))
     },
+    pageIdsIn: (key) => repository.listPageIdsIn(key),
     async eraseSpace(key) {
       const erased: AssetView[] = []
       for (const asset of [...await repository.listActive(), ...await repository.listDeleted()]) {

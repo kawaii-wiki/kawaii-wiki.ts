@@ -32,6 +32,7 @@ import {
 import type { BaseAutomationRecord, BaseAutomationRunRecord, BaseFlowRepository } from '../repositories/base-flows.ts'
 import type { BaseRepository } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import { limitedProperties, withoutLimited } from './base-access.ts'
 import type { BaseChange, BaseService, OpenBase, RowWritten } from './bases.ts'
 import type { IdempotencyService } from './idempotency.ts'
 import type { PageAccessService } from './page-access.ts'
@@ -97,7 +98,7 @@ export interface BaseAutomationService {
 
 export interface BaseAutomationOptions {
   readonly repository: BaseFlowRepository
-  readonly bases: Pick<BaseRepository, 'find' | 'findPages'>
+  readonly bases: Pick<BaseRepository, 'find' | 'findPages' | 'listProperties'>
   readonly service: () => Pick<BaseService, 'openBase' | 'checkActions' | 'planActions' | 'updateRow' | 'addRow'>
   readonly access: Pick<PageAccessService, 'visible'>
   readonly principalOf: (actorId: string) => Promise<Principal | null>
@@ -187,8 +188,14 @@ export const createBaseAutomationService = ({
 
   const lockedRefusal = (): AppError => conflict('This Base is locked; unlock it before you change its automations')
 
-  const report = (principal: Principal, opened: OpenBase, action: string, data: Record<string, unknown>): void =>
-    onChange({ action, actorId: principal.id, baseId: opened.base.id, home: opened.home.path, data })
+  /** For the audit log and the webhooks, which are told nothing that a limited column is set to. */
+  const report = async (principal: Principal, opened: OpenBase, action: string, data: Record<string, unknown>): Promise<void> => {
+    const limited = await limitedProperties(null, opened.base.id, opened.all, bases)
+    onChange({
+      action, actorId: principal.id, baseId: opened.base.id, home: opened.home.path,
+      data: limited.size ? withoutLimited(action, data, opened.all, limited) : data,
+    })
+  }
 
   /** The record of an automation as it is saved now, checked with the rights of whoever saves it. */
   const checked = async (
@@ -213,7 +220,7 @@ export const createBaseAutomationService = ({
   const save = async (principal: Principal, opened: OpenBase, record: BaseAutomationRecord, action: string): Promise<Result<AutomationView, AppError>> => {
     await repository.saveAutomation(record)
     const { trigger, actions } = configOf(record)
-    report(principal, opened, action, { automationId: record.id, name: record.name, enabled: record.enabled, trigger, actions })
+    await report(principal, opened, action, { automationId: record.id, name: record.name, enabled: record.enabled, trigger, actions })
     return ok(await viewOf(record))
   }
 
@@ -309,6 +316,11 @@ export const createBaseAutomationService = ({
       const found = await service().openBase(owner, run.baseId)
       if (!found.ok || !found.value.canEdit) {
         return await fail(run, automation, stopped(forbidden('The person behind this automation may no longer change this Base')))
+      }
+      // Whether a change set it off says what the column holds.
+      const { trigger } = configOf(automation)
+      if (trigger.type === 'row_changed' && found.value.limited.has(trigger.property)) {
+        return await fail(run, automation, stopped(forbidden('The person behind this automation may no longer see what it watches')))
       }
       const here: Chain = { originId: run.originId, ran: [...JSON.parse(run.chain) as string[], run.automationId], actorId: run.actorId }
       const record = automation
@@ -433,7 +445,7 @@ export const createBaseAutomationService = ({
       if (!before || before.baseId !== baseId || !await mayRead(principal, opened, configOf(before))) return err(missing())
       if (opened.settings.locked) return err(lockedRefusal())
       await repository.removeAutomation(id)
-      report(principal!, opened, 'base.automation.delete', { automationId: id, name: before.name })
+      await report(principal!, opened, 'base.automation.delete', { automationId: id, name: before.name })
       return ok({ id })
     },
 

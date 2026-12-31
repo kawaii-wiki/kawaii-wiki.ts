@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createRenderer, extractMentionedUserIds, renderMarkdown } from '@kawaii-wiki/core'
+import { createRenderer, extractMentionedUserIds, extractSyncedContent, renderMarkdown } from '@kawaii-wiki/core'
 import type { MigrationItem, SourceBase, SourcePage } from '../adapter.ts'
 import { checkMigrationAdapter } from '../adapter-contract.ts'
 import { notionApiAdapter } from '../adapters/notion-api.ts'
@@ -8,6 +8,7 @@ import { openArchive } from '../archive.ts'
 import { writeMarkdown } from '../confluence/markdown.ts'
 import { referencesIn, replaceReferences } from '../references.ts'
 import { createSourceHttp } from '../source-http.ts'
+import { findSyncedPlaces } from '../synced.ts'
 import { PNG, zipOf } from '../test-support.ts'
 import { block, FILES, hex, htmlExport, ID, markdownExport, markdownFiles, notion, TOKEN, type FakeOptions, type Workspace, workspace } from './test-workspace.ts'
 
@@ -166,11 +167,15 @@ describe('the Notion API', () => {
     expect(home.comments?.[1]).toMatchObject({ body: 'It is.', parentKey: home.comments?.[0]?.key, author: { name: 'Aoi' } })
   })
 
-  test('copies what one page shows of another only when everyone may see every page', async () => {
+  test('writes synced content once, on the page of the original, and copies it nowhere', async () => {
     const closed = await readApi()
-    expect(contentOf(closed.items, ID.guide)).toContain(`Synced content of [another page](<${idOf(ID.home)}>)`)
-    expect(contentOf(closed.items, ID.guide)).not.toContain('Shared words')
-    expect(codesOf(closed.items, ID.guide)).toContain('notion-synced-linked')
+    for (const { items } of [closed, await readApi({ allPagesOpen: true })]) {
+      expect(extractSyncedContent(pageOf(items, ID.home).content).blocks.map(({ id }) => id)).toEqual([hex(ID.synced)])
+      expect(findSyncedPlaces(pageOf(items, ID.guide).content).map(({ page, block }) => ({ page, block })))
+        .toEqual([{ page: idOf(ID.home), block: hex(ID.synced) }])
+      expect(contentOf(items, ID.guide)).toContain(`Synced content of [another page](<${idOf(ID.home)}>)`)
+      expect(contentOf(items, ID.guide)).not.toContain('Shared words')
+    }
     // Values of rows are in their cells, not in the page of the database; what Notion computes from other pages is nowhere.
     expect(contentOf(closed.items, ID.tasks)).not.toContain('Done')
     expect(contentOf(closed.items, ID.first)).not.toContain('42')
@@ -180,7 +185,6 @@ describe('the Notion API', () => {
 
     const open = await readApi({ allPagesOpen: true })
     expect(open.items.some(({ restricted }) => restricted)).toBe(false)
-    expect(contentOf(open.items, ID.guide)).toContain('Shared words')
     expect(pageOf(open.items, ID.first).row?.values['id:sc']).toBe('42')
     expect(baseOf(open.items).properties.find(({ name }) => name === 'Score')?.values).toBe(true)
   })

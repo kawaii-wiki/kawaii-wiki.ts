@@ -37,13 +37,14 @@ administrator includes it.
 
 Choosing everyone also copies what Notion shows on one page but keeps elsewhere:
 
-- the content of a synced block whose original is on another page (API),
 - the values of formulas and rollups (API and HTML export),
 - the values in a view of a database that a page of an HTML export shows.
 
-Otherwise the API writes a link for a synced block whose original is on
-another page, and such a view lists its rows by title only. The values of a row
+Otherwise such a view lists its rows by title only. The values of a row
 of a [database](#databases) are its own: they come only when its page comes.
+
+Text of a [synced block](#synced-blocks) is never copied to another page over
+the API, whatever the choice.
 
 An export does not mark synced blocks. What it writes on a page is imported as
 the text of that page, also when the original stands on another one, whoever
@@ -123,7 +124,7 @@ version of**. Otherwise it counts as another source.
 | Image, file, PDF, video, audio that Notion holds | File of the wiki; types that the wiki does not allow, such as video and audio, are reported as failed |
 | Image, video or file from elsewhere | Stays where it is, shown or linked |
 | Bookmark, link preview, embed | Card with the link |
-| Synced block | API: a copy, or a link to the original ([who may read](#who-may-read-the-imported-pages)). Export: what it writes on each page |
+| Synced block | API: a [synced block](#synced-blocks) that shows the original. Export: what it writes on each page |
 | Mention of a page, link to a page | Link to the imported page |
 | Mention of a person, date | The name as text, the day |
 | Database, data source | A page that holds a [Base](BASES.md); the rows are pages below it ([databases](#databases)) |
@@ -257,6 +258,22 @@ pages without values. The preview says so before anything is written.
 
 An export and the API are different sources: importing the same pages both ways
 does not update them, and the pages of the first import are in the way.
+
+## Synced blocks
+
+Over the API, an original becomes a block of its page, and every place that
+shows it becomes a [synced block](SYNCED_BLOCKS.md): the text stands once, and
+an edit of the original shows everywhere. A reader sees it with their rights for
+the page of the original; who cannot open that page sees a link.
+
+The page of the original has to be imported too, by this job or an earlier one
+of the same source. Where it did not come or is held back, a link stands there,
+and a later import turns it into the block. A link also stands in a table cell,
+where blocks would show each other in a circle, and beyond 3 nested blocks. The
+report says which.
+
+An export does not say which text is synced: each page holds its own copy, and
+they can drift apart.
 
 ## Limits
 

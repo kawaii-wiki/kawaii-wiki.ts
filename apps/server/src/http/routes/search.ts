@@ -34,6 +34,7 @@ export const createSearchRoutes = ({ requireSearchRead, canReadAssets }: SearchR
         },
       },
       {
+        reader: principal,
         readablePaths: [...readablePaths],
         canRead: (path) => readablePaths.has(path),
         commentsHiddenAt: visible.flatMap(({ path }, index) => (showsComments[index] ? [] : [path])),

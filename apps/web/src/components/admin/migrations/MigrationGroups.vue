@@ -13,6 +13,8 @@ import AdminAsyncState from '../AdminAsyncState.vue'
 
 type Group = MigrationGroupList['groups'][number]
 
+/** Somebody has been connected, or not any more: who reads what an import brings changes with it. */
+const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const LIMIT = 50
 
@@ -51,6 +53,7 @@ async function connect(group: Group): Promise<void> {
   failure.value = null
   try {
     await Api.adminMapMigrationGroup(group.id, choiceOf(group) || null)
+    emit('changed')
     await reload()
     const { [group.id]: _done, ...others } = choices.value
     choices.value = others

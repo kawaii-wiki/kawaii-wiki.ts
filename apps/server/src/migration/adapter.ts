@@ -97,6 +97,32 @@ export interface SourcePrincipal {
   readonly deactivated?: boolean
 }
 
+/** What a space of the source lets one person or group do, as far as this wiki can say the same. */
+export interface SourceGrant extends SourcePrincipal {
+  readonly role: 'viewer' | 'editor' | 'full'
+  /** They can change something there, and not all that an editor can here, so they only view. */
+  readonly partial?: boolean
+}
+
+/** Whom a space of the source lets in. */
+export interface SourceSpaceRights {
+  /** The people and groups that are let view the space. */
+  readonly grants: readonly SourceGrant[]
+  /** Others who are let view it, and whom a space here cannot name. */
+  readonly others?: ReadonlyArray<'anonymous' | 'signed-in' | 'unnamed'>
+}
+
+/** The space of the source that a page is in. */
+export interface SourceSpaceRef {
+  readonly key: string
+  /** What the source calls it, for a space that an import makes. */
+  readonly name?: string
+  /** The external id of its home page, when it has one. */
+  readonly home?: string
+  /** On the home page, when the source says who is let in. */
+  readonly rights?: SourceSpaceRights
+}
+
 /** What one page or folder of the source restricts. */
 export interface SourceRestriction {
   /** The item of this source that has it, when it is a page. */
@@ -181,8 +207,9 @@ export interface SourcePage extends SourceItem {
    * mapped, and `restricted` decides alone. Empty when nothing is restricted.
    */
   readonly restrictions?: readonly SourceRestriction[]
-  /** Who views the whole space, on its home page and only for the report: space permissions are not carried over. */
+  /** Who views the whole space, on its home page and only for the report: what is carried over is in `space.rights`. */
   readonly spaceReaders?: readonly SourcePrincipal[]
+  readonly space?: SourceSpaceRef
   /**
    * The page is a row of a Base of this source. The values go into cells of the
    * Base, which are read by those who may read the page: never put in `content`

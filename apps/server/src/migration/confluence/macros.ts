@@ -6,6 +6,7 @@
  */
 import type { Context, FileLink, PageTarget, PageTree } from './context.ts'
 import { type Block, code, link, type ListItem, type Node, paragraph, status, strong, text, toBlocks, toInlines } from './ir.ts'
+import { excerptBlockId, FIRST_EXCERPT, WHOLE_PAGE } from '../synced.ts'
 import { lookup } from './model.ts'
 import { safeUrl } from './urls.ts'
 
@@ -101,12 +102,19 @@ const codeMacro: Handler = (macro, context) => {
   return title ? [paragraph([strong([text(title)])]), block] : [block]
 }
 
-const included: Handler = (macro, context) => {
+/**
+ * Content of another page. Where it stands on lines of its own and the page is known, the platform
+ * makes a synced block of it; otherwise a link to that page stands there, as it also does when the
+ * platform cannot.
+ */
+const included = (selector: (macro: Macro) => string): Handler => (macro, context) => {
   const target = macro.params.get('')?.page ?? macro.params.get('page')?.page
   if (!target) return unknown(macro, context)
+  const found = macro.inLine ? context.resolve.page(target) : context.resolve.included?.(target) ?? context.resolve.page(target)
+  const words = [text('→ '), found.href ? link(found.href, [text(found.title)]) : text(found.title)]
+  if (!macro.inLine && found.page) return [{ t: 'synced', page: found.page, block: selector(macro), fallback: words }]
   context.notes.issue('lossy', 'include-linked', 'Content included from another page became a link to it.', macro.at)
-  const found = context.resolve.page(target)
-  return [paragraph([text('→ '), found.href ? link(found.href, [text(found.title)]) : text(found.title)])]
+  return [paragraph(words)]
 }
 
 const statusMacro: Handler = (macro) =>
@@ -255,10 +263,13 @@ export const MACROS: Readonly<Record<string, Handler>> = {
   },
   excerpt: (macro, context) => {
     if (value(macro, 'hidden') === 'true') context.notes.issue('info', 'excerpt-shown', 'A hidden excerpt is shown on the page.', macro.at)
-    return body(macro)
+    const content = body(macro)
+    // Other pages show it, and name it by its name in the source. Within a line it stays part of the line.
+    return macro.inLine ? content : [{ t: 'synced-source', id: excerptBlockId(value(macro, 'name')), c: toBlocks(content) }]
   },
-  'excerpt-include': included,
-  include: included,
+  // Without a name, Confluence shows the first excerpt of the page.
+  'excerpt-include': included((macro) => (value(macro, 'name') ? excerptBlockId(value(macro, 'name')) : FIRST_EXCERPT)),
+  include: included(() => WHOLE_PAGE),
   details: passThrough,
   detailssummary: dynamic,
   section: (macro) => {

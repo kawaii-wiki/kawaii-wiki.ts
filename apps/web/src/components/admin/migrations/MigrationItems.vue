@@ -4,7 +4,7 @@ import { Api, type MigrationItemView } from '@/lib/api'
 import type { MigrationItemQuery } from '@/lib/api'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
-import { migrationRemark, migrationResultLabel } from '@/lib/migrations'
+import { migrationRemark, migrationResultLabel, isHeldForSpace } from '@/lib/migrations'
 import { useDialogs } from '@/composables/useDialogs'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
@@ -101,7 +101,8 @@ defineExpose({ showConflicts })
 
 const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => [
   // The result already says that nothing changed.
-  ...((reason || message) && reason !== 'unchanged' && !(props.allApart && reason === 'restricted-staging') ? [migrationRemark({ code: reason, message })] : []),
+  ...((reason || message) && reason !== 'unchanged' && !(props.allApart && reason === 'restricted-staging')
+    && !(reason === 'restricted' && isHeldForSpace(issues)) ? [migrationRemark({ code: reason, message })] : []),
   ...issues.map(migrationRemark),
 ]
 const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /^https?:\/\//i.test(url) ? url : undefined)

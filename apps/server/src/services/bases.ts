@@ -13,6 +13,7 @@ import {
   type FormulaDiagnostic,
   type FormulaProperty,
   type Json,
+  type PropertyAccess,
   type RelationConfig,
   type RelationRole,
   type DateInterval,
@@ -23,6 +24,8 @@ import {
   type ValueFinder,
   type ValueNames,
   type ViewConfig,
+  type RowLayoutEntry,
+  ACCESS_LIMITS,
   DATE_INTERVALS,
   RELATION_ROLES,
   VALUE_LIMITS,
@@ -32,6 +35,7 @@ import {
   BudgetExhausted,
   bindFormula,
   can,
+  canLimit,
   conflict,
   defaultConfig,
   err,
@@ -47,6 +51,10 @@ import {
   ok,
   keepUnseen,
   optionsOf,
+  orderRowProperties,
+  parseRowLayout,
+  readRowLayout,
+  savedRowLayout,
   parseAggregates,
   parseConfig,
   parseFilter,
@@ -58,13 +66,14 @@ import {
   positionBetween,
   positionsAfter,
   rateLimited,
+  readAccess,
   readViewConfig,
   rollupsFor,
   rollupType,
   slugifySegment,
   TITLE_PROPERTY,
   validationError,
-  valueText,
+  valueText, isPersonalPath, namedManagersAt, managesSpaceAt, type Role,
 } from '@kawaii-wiki/core'
 import type {
   BaseKind,
@@ -94,7 +103,8 @@ import {
   valuesByRow,
 } from './base-query.ts'
 import { type BaseImports, createBaseImports } from './base-imports.ts'
-import { areSides, canBeRowOf, canRelate, shownProperties } from './base-rows.ts'
+import { bothLimits, limitLinks, limitedProperties, withAccess, withoutLimited } from './base-access.ts'
+import { areSides, canBeRowOf, canRelate, visibleProperties } from './base-rows.ts'
 import { type ButtonDependencies, type PressedButton, configureButton, planPress } from './base-buttons.ts'
 import { type LinkChange, closesLoop, linksAfter } from './base-loops.ts'
 import { TEMPLATE_LIMITS, canFill, keepUnread, namesPages } from './base-templates.ts'
@@ -130,6 +140,8 @@ export interface BaseView {
   readonly version: number
   /** The view belongs to the text of one page and not to the Base. */
   readonly embedded: boolean
+  /** It filters, sorts or groups by a property that this reader does not see, which is left out. */
+  readonly partial?: boolean
 }
 
 export interface BaseDetail extends BaseSummary {
@@ -137,9 +149,13 @@ export interface BaseDetail extends BaseSummary {
   readonly locked: boolean
   /** The template of rows that name none. Only told to those who can use templates. */
   readonly defaultTemplate: string | null
+  /** Whether this reader decides who sees a property: they manage the space and may change the Base. */
+  readonly canLimit: boolean
   readonly schemaVersion: number
   readonly properties: readonly BaseProperty[]
   readonly views: readonly BaseView[]
+  /** The properties in the order of the page of a row, and which of them it does not show at first. */
+  readonly rowLayout: readonly RowLayoutEntry[]
 }
 
 export interface BaseRowView {
@@ -206,12 +222,16 @@ export interface PropertyInput {
   readonly name: string
   readonly type: string
   readonly config?: unknown
+  /** Who may see the column, see `PropertyAccess`. Left out: everyone who may see the row. */
+  readonly access?: unknown
 }
 
 export interface PropertyPatch {
   readonly name?: string
   readonly type?: string
   readonly config?: unknown
+  /** Who may see the column. `null` takes the limit off; left out, it stays. */
+  readonly access?: unknown
   /** Place it behind this property. `null`: first. */
   readonly after?: string | null
   readonly expectedVersion: number
@@ -239,6 +259,31 @@ export interface BaseTemplate {
   readonly content: string
   readonly values: Readonly<Record<string, Json>>
   readonly updatedAt: number
+}
+
+/** A person or group that a column can be limited to. */
+export interface AccessCandidate {
+  readonly type: 'user' | 'group'
+  /** The id of a user, or the key of a group. */
+  readonly id: string
+  readonly name: string
+  readonly disabled?: boolean
+  /** How many are in a group. */
+  readonly members?: number
+}
+
+/** Who sees a property, and who can be chosen to. */
+export interface PropertyAudience {
+  /** Whether this reader decides who sees it. */
+  readonly canChange: boolean
+  /** Those who can be chosen; without `canChange`, only those who are. */
+  readonly choices: readonly AccessCandidate[]
+  /** Who sees every property of this Base, as they manage its space. */
+  readonly always: readonly string[]
+  /** The limited properties that this one shows, whose limits hold for it too. */
+  readonly shows: readonly string[]
+  /** The properties that show this one, which are limited with it. */
+  readonly shownIn: readonly string[]
 }
 
 export interface TemplateInput {
@@ -348,7 +393,11 @@ export interface BaseService {
   /** What a page has to do with Bases: those that belong to it, and the one it is a row of. */
   ofPage(principal: Principal | null, path: string): Promise<Result<{ bases: BaseOfPage[]; row: { base: BaseDetail; row: BaseRowView; references: BaseReferences } | null }, AppError>>
   create(principal: Principal | null, input: { page: string; name?: string; description?: string; kind?: BaseKind; viewName?: string; properties?: readonly PropertyInput[] }): Promise<Result<BaseDetail, AppError>>
-  update(principal: Principal | null, id: string, patch: { name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle; locked?: boolean; defaultTemplate?: string | null }): Promise<Result<BaseDetail, AppError>>
+  /** `expectedRowLayout` is the arrangement that `rowLayout` was made from. Another one in its place is not written over. */
+  update(principal: Principal | null, id: string, patch: {
+    name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle; locked?: boolean; defaultTemplate?: string | null
+    rowLayout?: unknown; expectedRowLayout?: unknown
+  }): Promise<Result<BaseDetail, AppError>>
   remove(principal: Principal | null, id: string): Promise<Result<{ id: string }, AppError>>
 
   addProperty(principal: Principal | null, id: string, input: PropertyInput & { after?: string | null; expectedVersion: number }): Promise<Result<PropertyChange, AppError>>
@@ -389,6 +438,8 @@ export interface BaseService {
   exportCsv(principal: Principal | null, id: string, input: BaseQueryInput & { readonly columns?: readonly string[] }): Promise<Result<CsvExport, AppError>>
   /** Creates a row for each row of a file, or says what would become of it. */
   importCsv(principal: Principal | null, id: string, input: CsvImportInput): Promise<Result<CsvImportResult & { readonly pages: readonly PageRecord[] }, AppError>>
+  /** Who sees a property, for somebody who sees it and is signed in. */
+  audience(principal: Principal | null, id: string, propertyId: string): Promise<Result<PropertyAudience, AppError>>
   /** People to choose from in a cell. */
   people(principal: Principal | null, id: string, search: string): Promise<Result<{ id: string; name: string }[], AppError>>
   /** Pages to choose from in a cell, by their title or path. */
@@ -400,7 +451,9 @@ export interface BaseServiceOptions {
   readonly pages: Pick<PageService, 'create' | 'findAny' | 'list'>
   readonly access: Pick<PageAccessService, 'canSee' | 'visible' | 'requireRead' | 'readExact'>
   readonly assets: Pick<AssetService, 'findVisible'>
-  readonly users: () => Promise<readonly { readonly id: string; readonly name: string; readonly disabledAt: number | null }[]>
+  readonly users: () => Promise<readonly { readonly id: string; readonly name: string; readonly disabledAt: number | null; readonly role?: Role }[]>
+  /** The groups that a property can be limited to. */
+  readonly groups?: () => Promise<readonly { readonly key: string; readonly name: string; readonly members?: number }[]>
   readonly timeZone: () => string
   readonly onChange?: (change: BaseChange) => void
   /** Waited for, so that what has to follow a write is noted before the write is answered. */
@@ -448,6 +501,13 @@ const brief = (value: Json | undefined): Json => {
   return text.length <= 500 ? value ?? null : `${text.slice(0, 500)}…`
 }
 
+/** Anonymous readers. No limit lets them in. */
+const GUEST_GROUP = 'guests'
+
+const sameList = (one: readonly string[], other: readonly string[]): boolean => one.length === other.length && one.every((entry) => other.includes(entry))
+const sameLimit = (one: PropertyAccess | undefined, other: PropertyAccess | undefined): boolean =>
+  one === undefined || other === undefined ? one === other : sameList(one.users, other.users) && sameList(one.groups, other.groups)
+
 const toView = (view: BaseViewRecord, properties: readonly BaseProperty[]): BaseView => ({
   id: view.id,
   baseId: view.baseId,
@@ -457,6 +517,14 @@ const toView = (view: BaseViewRecord, properties: readonly BaseProperty[]): Base
   version: view.version,
   embedded: view.pageId !== null,
 })
+
+/** A view as this reader has it, saying so when what they cannot see is missing from its rows' choice and order. */
+const shownView = (view: BaseViewRecord, { properties, all, limited }: Pick<OpenBase, 'properties' | 'all' | 'limited'>): BaseView => {
+  const shown = toView(view, properties)
+  if (!limited.size) return shown
+  const rows = ({ config: { filter, sorts, groupBy } }: BaseView): string => JSON.stringify([filter, sorts, groupBy])
+  return rows(shown) === rows(toView(view, all)) ? shown : { ...shown, partial: true }
+}
 
 /** The place behind one of the items, or in front of all of them. */
 const placeBehind = (items: readonly { readonly id: string; readonly position: string }[], after: string | null, self?: string): string => {
@@ -490,12 +558,14 @@ export interface OpenBase {
   readonly properties: readonly BaseProperty[]
   /** With those that are not shown, too: what is shown can be computed from them. */
   readonly all: readonly BaseProperty[]
+  /** Those of them that a limit keeps from the reader. */
+  readonly limited: ReadonlySet<string>
 }
 
 export const createBaseService = ({
   repository, pages, access, assets, users, timeZone, onChange = () => undefined, queryLimits = {}, computeLimits = {},
   onRowWritten = async () => undefined, onViewSaved = async () => undefined, onViewRemoved = async () => undefined,
-  automations = async () => 0,
+  automations = async () => 0, groups = async () => [],
 }: BaseServiceOptions): BaseService => {
   const engine = createBaseQueryEngine(repository, access, queryLimits)
   const newId = (): string => crypto.randomUUID()
@@ -528,9 +598,9 @@ export const createBaseService = ({
     const canEdit = base.lifecycle === 'active' && can(principal, 'page:update', { path: home.path })
     const stored = records.map(toProperty)
     const all = stored.some(({ type }) => isComputedType(type)) ? await computationOf(principal, id, stored).typed(id) : stored
-    const properties = await shownProperties(principal, all, { repository, access })
+    const { properties, limited } = await visibleProperties(principal, id, all, { repository, access })
     const settings = await repository.findSettings(id) ?? { baseId: id, locked: false, defaultTemplate: null }
-    return { base, home, canEdit, records, properties, all, settings }
+    return { base, home, canEdit, records, properties, all, limited, settings }
   }
 
   /** For a change of the properties or of the views that everyone shares, which a lock stops. */
@@ -558,19 +628,47 @@ export const createBaseService = ({
     updatedAt: base.updatedAt,
   })
 
-  const detailOf = async (principal: Principal | null, { base, home, properties, settings, canEdit }: OpenBase): Promise<BaseDetail> => ({
-    ...summaryOf(principal, base, home),
-    locked: settings.locked,
-    defaultTemplate: canEdit ? settings.defaultTemplate : null,
-    schemaVersion: base.schemaVersion,
-    properties,
-    views: (await repository.listViews(base.id)).filter(({ pageId }) => pageId === null).map((view) => toView(view, properties)),
-  })
+  const storedRowLayout = async (baseId: string): Promise<RowLayoutEntry[]> => {
+    const stored = await repository.findRowLayout(baseId)
+    return stored ? readRowLayout(JSON.parse(stored)) : []
+  }
+  /** The layout as somebody is shown it, who is shown these properties. */
+  const rowLayoutOf = (properties: readonly BaseProperty[], stored: readonly RowLayoutEntry[]): RowLayoutEntry[] =>
+    orderRowProperties(properties, stored).map(({ property, hidden }) => ({ property: property.id, hidden }))
+
+  const detailOf = async (principal: Principal | null, opened: OpenBase): Promise<BaseDetail> => {
+    const { base, home, properties, settings, canEdit } = opened
+    // With nobody as the reader: all that only some see.
+    const marked = await limitedProperties(null, base.id, properties, repository)
+    return {
+      ...summaryOf(principal, base, home),
+      locked: settings.locked,
+      defaultTemplate: canEdit ? settings.defaultTemplate : null,
+      canLimit: canEdit && !settings.locked && managesSpaceAt(principal, home.path),
+      schemaVersion: base.schemaVersion,
+      properties: properties.map((property) => marked.has(property.id) ? { ...property, limited: true } : property),
+      views: (await repository.listViews(base.id)).filter(({ pageId }) => pageId === null).map((view) => shownView(view, opened)),
+      rowLayout: rowLayoutOf(properties, await storedRowLayout(base.id)),
+    }
+  }
 
   const detail = async (principal: Principal | null, id: string): Promise<BaseDetail> => await detailOf(principal, await open(principal, id))
 
+  /**
+   * What the audit log and the webhooks are told of a change. They do not ask who is told, so nothing that
+   * a limited column holds, or is set or filtered to, goes along. `known` are the properties as they were.
+   */
+  const publicData = async (baseId: string, known: readonly BaseProperty[], action: string, data: BaseChange['data']): Promise<BaseChange['data']> => {
+    const now = (await repository.listProperties(baseId)).map(toProperty)
+    const limited = new Set([
+      ...await limitedProperties(null, baseId, known, repository), ...await limitedProperties(null, baseId, now, repository),
+    ])
+    return data && limited.size ? withoutLimited(action, data, [...known, ...now], limited) : data
+  }
+
   const report = async (
-    principal: Principal | null, { base, home }: Pick<OpenBase, 'base' | 'home'>, action: string, data: BaseChange['data'], row?: BaseChange['row'],
+    principal: Principal | null, { base, home, all = [] }: Pick<OpenBase, 'base' | 'home'> & { readonly all?: readonly BaseProperty[] },
+    action: string, data: BaseChange['data'], row?: BaseChange['row'],
     /** Bases that were related before the change. */
     before: readonly string[] = [],
   ): Promise<void> => {
@@ -578,12 +676,19 @@ export const createBaseService = ({
     const related = /^base\.(row|property|delete)/.test(action) ? [...new Set([...before, ...await relatedTo(base.id)])] : []
     onChange({
       action, actorId: principal?.id ?? null, baseId: base.id, home: home.path,
-      ...(row ? { row: { id: row.id, path: row.path } } : {}), ...(related.length ? { related } : {}), data,
+      ...(row ? { row: { id: row.id, path: row.path } } : {}), ...(related.length ? { related } : {}),
+      data: await publicData(base.id, all, action, data),
     })
   }
 
-  /** `computed` takes the place of what a query compared relations, formulas and rollups as. */
-  const rowView = (principal: Principal | null, base: BaseRecord, { entry, row }: QueriedRow, computed?: ComputedRow, ids: readonly string[] = []): BaseRowView => ({
+  /**
+   * `computed` takes the place of what a query compared relations, formulas and rollups as. Of what is
+   * stored, only the values of the `shown` properties are told.
+   */
+  const rowView = (
+    principal: Principal | null, base: BaseRecord, { entry, row }: QueriedRow, shown: readonly BaseProperty[],
+    computed?: ComputedRow, ids: readonly string[] = [],
+  ): BaseRowView => ({
     id: entry.id,
     path: entry.path,
     title: entry.title,
@@ -596,7 +701,10 @@ export const createBaseService = ({
     updatedAt: row.updatedAt,
     updatedBy: row.updatedBy,
     canEdit: base.lifecycle === 'active' && can(principal, 'page:update', { path: entry.path }),
-    values: computed ? { ...Object.fromEntries(Object.entries(row.values).filter(([id]) => !ids.includes(id))), ...computed.values } : row.values,
+    values: {
+      ...Object.fromEntries(Object.entries(row.values).filter(([id]) => !ids.includes(id) && shown.some((property) => property.id === id))),
+      ...computed?.values,
+    },
     ...(computed && Object.keys(computed.errors).length ? { errors: computed.errors } : {}),
   })
 
@@ -658,6 +766,7 @@ export const createBaseService = ({
   const archived = conflict('This Base is archived; restore it before you change it')
   const locked = (): AppError => conflict('This Base is locked; unlock it before you change its properties or views')
   const hiddenRowsAffected = conflict('Rows that you cannot see would be changed too; ask someone who can see every row to change this property')
+  const hiddenColumnsLost = conflict('Properties that you cannot see would lose their values; ask whoever manages this space to do this')
 
   /** The rows with these ids that a relation can link to and the reader may see. */
   const rowsOfRelation = async (principal: Principal | null, relation: RelationConfig, ids: readonly string[]): Promise<BaseRowEntry[]> => {
@@ -820,7 +929,7 @@ export const createBaseService = ({
     const ids = computedIds(properties)
     // A new computation: what was worked out before this row was written is stale.
     const computed = ids.length ? (await computationOf(principal, base.id, all).compute(base.id, [found.entry], ids, true)).get(rowId) : undefined
-    const row = rowView(principal, base, found, computed, ids)
+    const row = rowView(principal, base, found, properties, computed, ids)
     return { row, references: await referencesOf(principal, [row], properties) }
   }
 
@@ -884,9 +993,49 @@ export const createBaseService = ({
     id: property.id, baseId, name: property.name, type: property.type, config: JSON.stringify(property.config), position, createdAt, updatedAt: now,
   })
 
-  const newProperty = ({ name, type, config }: PropertyInput, taken: readonly BaseProperty[]): BaseProperty => {
+  /**
+   * The limit that a property is to have: `input` as asked for, null to lift it, undefined to keep it.
+   * Only whoever manages the space of the Base's page changes it.
+   */
+  const limitOf = async (
+    principal: Principal | null, home: Pick<LinkedPage, 'path'>, property: Pick<BaseProperty, 'name' | 'type'>,
+    input: unknown, before?: PropertyAccess,
+  ): Promise<PropertyAccess | undefined> => {
+    // A change of type does not take a limit off by the way: that is asked for.
+    if (input !== null && (input ?? before) !== undefined && !canLimit(property)) {
+      refuse(property.type === 'file'
+        ? validationError(`"${property.name}" holds files, which whoever can see the page finds among its attachments, so it cannot be limited`, property.name)
+        : validationError(`"${property.name}" shows what every page says anyway, so it cannot be limited`, property.name))
+    }
+    if (input === undefined) return before
+    let limit: PropertyAccess | undefined
+    if (input !== null) {
+      const { users: people, groups: keys } = (typeof input === 'object' ? input : {}) as { readonly users?: unknown; readonly groups?: unknown }
+      const isList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((id) => typeof id === 'string')
+      if (!isList(people) || !isList(keys)) return refuse(validationError('Who may see a property is a list of people and a list of groups', 'access'))
+      if (people.length + keys.length > ACCESS_LIMITS.subjects) refuse(validationError('A property can name 100 people and groups at most', 'access'))
+      limit = readAccess(input)
+      // Whoever is named already stays, also an account or group that is gone since.
+      const knownPeople = new Set([...(await users()).map(({ id }) => id), ...before?.users ?? []])
+      const knownGroups = new Set([...(await groups()).map(({ key }) => key).filter((key) => key !== GUEST_GROUP), ...before?.groups ?? []])
+      if (!limit.users.every((id) => knownPeople.has(id)) || !limit.groups.every((key) => knownGroups.has(key))) {
+        refuse(validationError('A person or group that may see the property does not exist', 'access'))
+      }
+    }
+    if (!sameLimit(limit, before) && !managesSpaceAt(principal, home.path)) refuse(forbidden('Only whoever manages this space decides who sees a property'))
+    return limit
+  }
+
+  const limited = (property: BaseProperty, limit: PropertyAccess | undefined): BaseProperty =>
+    ({ ...property, config: withAccess(property.config, limit) })
+
+  /** Whether a column that this person cannot see holds something that a removal would take with it. */
+  const holdsUnseen = ({ all, limited: unseen }: OpenBase): boolean =>
+    all.some(({ id, type }) => unseen.has(id) && (isEditableType(type) || type === 'relation'))
+
+  const newProperty = ({ name, type, config }: PropertyInput, taken: readonly BaseProperty[], all?: readonly BaseProperty[]): BaseProperty => {
     if (!isPropertyType(type)) refuse(validationError('This type of property is not known', 'type'))
-    const property = { id: newId(), name: uniqueName(name, taken), type }
+    const property = { id: newId(), name: uniqueName(name, taken, undefined, all), type }
     return { ...property, config: need(parseConfig(property, config ?? defaultConfig(type, newId))) }
   }
 
@@ -988,7 +1137,10 @@ export const createBaseService = ({
       const target = await work.load(targetBase)
       if (!target?.visible) return refuse(validationError('The Base of the relation was not found', draft.name))
       const found = typeof wanted.target === 'string' ? target.byId.get(wanted.target) : undefined
-      const [property] = found ? await shownProperties(principal, [found], { repository, access }) : []
+      const readable = found && found.id !== TITLE_PROPERTY.id
+        ? (await visibleProperties(principal, targetBase, target.properties, { repository, access })).properties
+        : [TITLE_PROPERTY]
+      const property = readable.find(({ id }) => id === found?.id)
       if (!property) return refuse(validationError('The property to roll up does not exist', draft.name))
       const type = await work.typeOf(targetBase, property.id)
       const calculation = wanted.function
@@ -1053,11 +1205,18 @@ export const createBaseService = ({
     }
   }
 
-  const uniqueName = (input: string, taken: readonly BaseProperty[], self?: string): string => {
+  /** `all` are those of the Base also that the editor is not shown: what is typed under their names would be read as theirs. */
+  const uniqueName = (input: string, taken: readonly BaseProperty[], self?: string, all: readonly BaseProperty[] = []): string => {
     const name = cleanName(input, 'name', VALUE_LIMITS.propertyName)
-    if (taken.some((property) => property.id !== self && property.name === name)) refuse(validationError(`There is a property called "${name}" already`, 'name'))
+    const has = (list: readonly BaseProperty[]): boolean => list.some((property) => property.id !== self && property.name === name)
+    if (has(taken)) refuse(validationError(`There is a property called "${name}" already`, 'name'))
+    if (has(all)) refuse(validationError(`A property that you cannot see is called "${name}" already`, 'name'))
     return name
   }
+
+  /** The name after a change: the one it has stays, also where an older Base holds it twice. */
+  const renamed = (input: string | undefined, before: BaseProperty, { properties, all }: OpenBase): string =>
+    input === undefined || input.trim() === before.name ? before.name : uniqueName(input, properties, before.id, all)
 
   /**
    * What becomes of the values of a property. New options and the list of lost cells come from the
@@ -1239,9 +1398,13 @@ export const createBaseService = ({
     const { base, home, properties } = opened
     const given = input.values ?? {}
     const template = await templateFor(opened, input.template)
-    const filled = (template ? await templateValues(principal, opened, template, given) : []).filter(({ value }) => value !== null)
+    // What the Base itself gives a new row also goes into columns that this person cannot see, though not
+    // links, which take the rights of the one who makes them.
+    const filledBy = [...properties, ...opened.all.filter(({ id, type }) => opened.limited.has(id) && isEditableType(type))]
+    const filled = (template ? await templateValues(principal, { ...opened, properties: filledBy }, template, given) : [])
+      .filter(({ value }) => value !== null)
     const taken = { ...given, ...Object.fromEntries(filled.map(({ property }) => [property.id, true])) }
-    const own = [...await defaultsOf(principal, properties, taken), ...await parseValues(principal, properties, given, {})]
+    const own = [...await defaultsOf(principal, filledBy, taken), ...await parseValues(principal, properties, given, {})]
       .filter(({ value }) => value !== null)
     const linksFor = async ({ property, value }: { readonly property: BaseProperty; readonly value: Json }) =>
       await linkChanges(principal, base.id, property, [], value as string[], null)
@@ -1425,7 +1588,8 @@ export const createBaseService = ({
       for (const property of input.properties ?? []) {
         if (isComputed(property.type)) refuse(validationError('Add relations, formulas and rollups to a Base that exists', 'properties'))
         if (isActionType(property.type)) refuse(validationError('Add buttons to a Base that exists', 'properties'))
-        properties.push(newProperty(property, properties))
+        const made = newProperty(property, properties)
+        properties.push(limited(made, await limitOf(principal, page, made, property.access)))
       }
       const positions = positionsAfter(null, properties.length)
       const view: BaseViewRecord = {
@@ -1442,7 +1606,7 @@ export const createBaseService = ({
       if (!can(principal, 'page:update', { path: opened.home.path })) refuse(forbidden())
       if (opened.base.lifecycle !== 'active' && patch.lifecycle !== 'active') refuse(conflict('This Base is archived; restore it before you change it'))
       const renames = patch.name !== undefined || patch.description !== undefined || patch.kind !== undefined
-      if (opened.settings.locked && patch.locked !== false && renames) refuse(locked())
+      if (opened.settings.locked && patch.locked !== false && (renames || patch.rowLayout !== undefined)) refuse(locked())
       const settings = {
         baseId: id,
         locked: patch.locked ?? opened.settings.locked,
@@ -1458,13 +1622,27 @@ export const createBaseService = ({
         ...(patch.lifecycle === undefined ? {} : { lifecycle: patch.lifecycle }),
       }
       // Nothing is written before all of it is checked: a refused change must not unlock the Base.
+      const rowLayout = patch.rowLayout === undefined ? undefined : need(parseRowLayout(patch.rowLayout, opened.properties))
+      if (rowLayout) {
+        // One at a time, so that of two arrangements made from the same one the later is told.
+        await inTurn(id, async () => {
+          const stored = await storedRowLayout(id)
+          if (patch.expectedRowLayout !== undefined && JSON.stringify(rowLayoutOf(opened.properties, stored)) !== JSON.stringify(readRowLayout(patch.expectedRowLayout))) {
+            refuse(conflict('The arrangement of the properties was changed in the meantime; look at it and save again'))
+          }
+          const unseen = new Set(opened.all.map((property) => property.id))
+          for (const property of opened.properties) unseen.delete(property.id)
+          const saved = savedRowLayout(stored, rowLayout, opened.all, unseen)
+          await repository.saveRowLayout(id, saved.length ? JSON.stringify(saved) : null)
+        })
+      }
       if (patch.locked !== undefined || patch.defaultTemplate !== undefined) await repository.saveSettings(settings)
       await repository.update(id, { ...changes, updatedAt: Date.now() })
       const before = Object.fromEntries(Object.keys(changes).map((key) => [key, opened.base[key as keyof typeof changes]]))
       const changed = (['locked', 'defaultTemplate'] as const).filter((key) => patch[key] !== undefined)
       await report(principal, opened, 'base.update', {
         before: { ...before, ...Object.fromEntries(changed.map((key) => [key, opened.settings[key]])) },
-        after: { ...changes, ...Object.fromEntries(changed.map((key) => [key, settings[key]])) },
+        after: { ...changes, ...Object.fromEntries(changed.map((key) => [key, settings[key]])), ...(rowLayout ? { rowLayout: rowLayout.map(({ property, hidden }) => ({ property, hidden })) } : {}) },
       })
       return await detail(principal, id)
     }),
@@ -1473,6 +1651,7 @@ export const createBaseService = ({
       const opened = await open(principal, id)
       if (!can(principal, 'page:delete', { path: opened.home.path })) refuse(forbidden())
       if (opened.settings.locked) refuse(locked())
+      if (holdsUnseen(opened)) refuse(hiddenColumnsLost)
       await repository.remove(id)
       await report(principal, opened, 'base.delete', { name: opened.base.name, properties: opened.properties.map(({ name, type }) => ({ name, type })) })
       return { id }
@@ -1481,10 +1660,11 @@ export const createBaseService = ({
     addProperty: (principal, id, input) => attempt(async () => {
       const opened = await openForSchema(principal, id)
       if (opened.properties.length >= BASE_LIMITS.properties) refuse(validationError(`A Base has at most ${BASE_LIMITS.properties} properties`, 'properties'))
-      const draft = () => ({ id: newId(), name: uniqueName(input.name, opened.properties), type: input.type })
-      const { property, related } = isComputed(input.type)
+      const draft = () => ({ id: newId(), name: uniqueName(input.name, opened.properties, undefined, opened.all), type: input.type })
+      const { property: made, related } = isComputed(input.type)
         ? await configure(principal, opened, draft(), input.config)
-        : { property: isActionType(input.type) ? await configureButton(buttons, principal, opened, draft(), input.config) : newProperty(input, opened.properties), related: [] }
+        : { property: isActionType(input.type) ? await configureButton(buttons, principal, opened, draft(), input.config) : newProperty(input, opened.properties, opened.all), related: [] }
+      const property = limited(made, await limitOf(principal, opened.home, made, input.access))
       const after = input.after === undefined ? opened.records.at(-1)?.id ?? null : shownPlace(opened.properties, input.after)
       const position = placeBehind(opened.records, after)
       const now = Date.now()
@@ -1506,12 +1686,13 @@ export const createBaseService = ({
         if (isComputed(before.type) || isComputed(type) || isActionType(before.type) || isActionType(type)) {
           // Their values are not kept, so there is nothing to convert.
           if (type !== before.type) refuse(validationError(`"${before.name}" cannot be changed to this type`, 'type'))
-          const draft = { id: propertyId, type, name: patch.name === undefined ? before.name : uniqueName(patch.name, opened.properties, propertyId) }
-          const { property } = patch.config === undefined
+          const draft = { id: propertyId, type, name: renamed(patch.name, before, opened) }
+          const { property: made } = patch.config === undefined
             ? { property: { ...draft, config: before.config } }
             : isActionType(type)
               ? { property: await configureButton(buttons, principal, opened, draft, patch.config) }
               : await configure(principal, opened, draft, patch.config, before)
+          const property = limited(made, await limitOf(principal, opened.home, made, patch.access, before.config.access))
           if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost: 0, failures: [] }
           const position = patch.after === undefined ? record.position : placeBehind(opened.records, shownPlace(opened.properties, patch.after), propertyId)
           const now = Date.now()
@@ -1530,10 +1711,11 @@ export const createBaseService = ({
         const conversion = refits
           ? await convertCells(principal, before, { type, ...(patch.config === undefined ? {} : { config: patch.config }) }, stored)
           : null
-        const property: BaseProperty = {
+        const made: BaseProperty = {
           id: propertyId, type, config: conversion?.config ?? before.config,
-          name: patch.name === undefined ? before.name : uniqueName(patch.name, opened.properties, propertyId),
+          name: renamed(patch.name, before, opened),
         }
+        const property = limited(made, await limitOf(principal, opened.home, made, patch.access, before.config.access))
         const lost = conversion?.failures.length ?? 0
         const failures = (conversion?.failures ?? []).slice(0, BASE_LIMITS.failures)
         if (patch.dryRun) return { base: await detailOf(principal, opened), property, lost, failures }
@@ -1575,7 +1757,9 @@ export const createBaseService = ({
         const { inverse: _, inverseOf, role: __, ...alone } = config.relation!
         // The side that stays goes on showing the same links, and takes over storing them.
         if (inverseOf === propertyId) turn = { from: propertyId, to: record.id }
-        related.push({ ...record, config: JSON.stringify({ ...config, relation: alone }), updatedAt: now })
+        // It takes over the limit too: without this side, nothing else would hide what it shows.
+        const kept = withAccess({ ...config, relation: alone }, bothLimits(config.access, property.config.access))
+        related.push({ ...record, config: JSON.stringify(kept), updatedAt: now })
       }
       if (!await repository.changeSchema({ baseId: id, expectedVersion, now, remove: [propertyId], related, ...(turn ? { turn } : {}) })) refuse(propertiesChanged)
       await report(principal, opened, 'base.property.delete', { propertyId, before: { name: property.name, type: property.type, config: property.config as Json } }, undefined, linked)
@@ -1584,7 +1768,7 @@ export const createBaseService = ({
 
     view: (principal, viewId) => attempt(async () => {
       const { opened, view } = await openView(principal, viewId)
-      return { base: await detailOf(principal, opened), view: toView(view, opened.properties) }
+      return { base: await detailOf(principal, opened), view: shownView(view, opened) }
     }),
 
     addView: (principal, id, input) => attempt(async () => {
@@ -1612,7 +1796,7 @@ export const createBaseService = ({
       }
       await repository.createView(view)
       await report(principal, opened, 'base.view.create', { viewId: view.id, name: view.name, type, ...(page ? { page: page.path } : {}) })
-      return toView(view, opened.properties)
+      return shownView(view, opened)
     }),
 
     updateView: (principal, viewId, patch) => attempt(async () => {
@@ -1633,7 +1817,7 @@ export const createBaseService = ({
       const after = { ...view, ...changes }
       await onViewSaved(principal, after)
       await report(principal, opened, 'base.view.update', { viewId, before: shown(view), after: shown(after) })
-      return toView({ ...after, version: patch.expectedVersion + 1 }, opened.properties)
+      return shownView({ ...after, version: patch.expectedVersion + 1 }, opened)
     }),
 
     removeView: (principal, viewId) => attempt(async () => {
@@ -1658,7 +1842,7 @@ export const createBaseService = ({
       })
       const shown: BaseRowView[] = []
       const show = (rows: readonly QueriedRow[]): BaseRowView[] => {
-        const views = rows.map((row) => rowView(principal, base, row, computed?.get(row.entry.id), ids))
+        const views = rows.map((row) => rowView(principal, base, row, properties, computed?.get(row.entry.id), ids))
         shown.push(...views)
         return views
       }
@@ -1699,6 +1883,10 @@ export const createBaseService = ({
       for (let round = 0; ; round += 1) {
         const opened = await open(principal, id)
         const entry = await openRowForEditing(principal, opened, rowId)
+        // Whether such a cell still holds what is expected would say what it holds.
+        if (Object.keys(patch.expected ?? {}).some((propertyId) => opened.limited.has(propertyId))) {
+          refuse(validationError('A value belongs to a property that does not exist', 'values'))
+        }
         const current: Record<string, Json> = valuesByRow(await repository.cellsOfRows([rowId])).get(rowId) ?? {}
         // A relation is compared as the set of rows the editor can see; what it links to besides is left alone.
         const relations = opened.properties.filter(({ type }) => type === 'relation').map((property) => property.id)
@@ -1758,6 +1946,7 @@ export const createBaseService = ({
     releaseRow: (principal, id, rowId) => attempt(async () => {
       const opened = await openForEditing(principal, id)
       const entry = await openRowForEditing(principal, opened, rowId)
+      if (holdsUnseen(opened)) refuse(hiddenColumnsLost)
       const values = valuesByRow(await repository.cellsOfRows([rowId])).get(rowId) ?? {}
       await repository.removeRow(rowId)
       await report(principal, opened, 'base.row.release', {
@@ -1888,6 +2077,28 @@ export const createBaseService = ({
       ))
       if (!input.dryRun) await report(principal, opened, 'base.import', { ...origin, firstRow: input.firstRow ?? 1, created: result.created, skipped: result.skipped, problems: result.problemCount })
       return result
+    }),
+
+    audience: (principal, id, propertyId) => attempt(async () => {
+      if (!principal) return refuse(forbidden())
+      const opened = await open(principal, id)
+      const property = opened.properties.find((candidate) => candidate.id === propertyId) ?? refuse(notFound('Property not found'))
+      const canChange = opened.canEdit && !opened.settings.locked && canLimit(property) && managesSpaceAt(principal, opened.home.path)
+      const [accounts, known] = await Promise.all([users(), groups()])
+      const chosen = property.config.access
+      const choices: AccessCandidate[] = [
+        ...known.filter(({ key }) => key !== GUEST_GROUP)
+          .map(({ key, name, members }) => ({ type: 'group' as const, id: key, name, ...(members === undefined ? {} : { members }) })),
+        ...accounts.map(({ id: userId, name, disabledAt }) => ({ type: 'user' as const, id: userId, name, ...(disabledAt === null ? {} : { disabled: true }) })),
+      ].filter(({ type, id: subject }) => canChange || (type === 'user' ? chosen?.users : chosen?.groups)?.includes(subject))
+        .sort((a, b) => a.name.localeCompare(b.name))
+
+      const personal = isPersonalPath(opened.home.path)
+      const managers = namedManagersAt(opened.home.path, principal.policy).flatMap(({ subjectType, subjectId }) =>
+        subjectType === 'user' ? accounts.filter(({ id: userId }) => userId === subjectId).map(({ name }) => name)
+          : known.filter(({ key }) => subjectType === 'group' && key === subjectId).map(({ name }) => name))
+      const administrators = personal ? [] : accounts.filter(({ role, disabledAt }) => role === 'admin' && disabledAt === null).map(({ name }) => name)
+      return { canChange, choices, always: [...new Set([...administrators, ...managers])], ...await limitLinks(opened.base.id, propertyId, opened.properties, repository) }
     }),
 
     people: (principal, id, search) => attempt(async () => {

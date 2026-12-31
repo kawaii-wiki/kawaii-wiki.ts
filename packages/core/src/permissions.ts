@@ -380,6 +380,27 @@ export const isHiddenByRestriction = (
 ): boolean => restrictionRole(principal, path, spaceRulesAt(path, policy), policy) === null
 
 /**
+ * Whether somebody manages the space at this path: its members with full access, its owner if it is
+ * personal, and otherwise the administrators of the site. They are above restrictions on pages and
+ * above limits on the columns of Bases, so that nothing gets out of their reach.
+ */
+export const managesSpaceAt = (
+  principal: Principal | null,
+  path: string,
+  policy: PermissionPolicy | undefined = principal?.policy,
+): boolean => heldSpaceRole(principal, spaceRulesAt(path, policy), policy) === 'full'
+
+/**
+ * Whom the space at this path names as managing it, besides the administrators of the site. To tell
+ * people who that is: deciding is `managesSpaceAt`.
+ */
+export const namedManagersAt = (path: string, policy: PermissionPolicy | undefined): readonly Pick<SpaceMember, 'subjectType' | 'subjectId'>[] => {
+  const space = spaceRulesAt(path, policy)
+  if (space.type === 'personal') return space.ownerId ? [{ subjectType: 'user', subjectId: space.ownerId }] : []
+  return space.members.filter(({ role }) => role === 'full')
+}
+
+/**
  * Whether somebody must not learn about anything at this path, because its space
  * or a restriction leaves them out. Questions about a page ask this; questions
  * about a space itself ask `isHiddenBySpace`.

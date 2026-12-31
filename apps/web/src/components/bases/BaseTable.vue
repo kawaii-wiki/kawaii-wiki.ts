@@ -4,7 +4,7 @@
  * Only one cell is a tab stop, so the keyboard gets past a long table in one step.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue'
-import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor, isEditableType, queryable } from '@kawaii-wiki/core'
+import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor, isEditableType, queryable, canLimit } from '@kawaii-wiki/core'
 import type { BaseReferences, BaseRowGroup, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { aggregateLabels, aggregateText, groupText, orderedColumns, titleProperty, typeLabel, valueForGroup, valueIn } from '@/lib/bases'
@@ -21,6 +21,7 @@ const emit = defineEmits<{
   select: [ids: readonly string[], on: boolean]
   addProperty: []
   editProperty: [property: BaseProperty]
+  access: [property: BaseProperty]
   removeProperty: [property: BaseProperty]
 }>()
 const { t } = useI18n()
@@ -238,6 +239,10 @@ const setTotal = (id: string, name: string): void => {
               @click="menu = menu?.property.id === column.property.id ? null : { property: column.property, index, anchor: $event.currentTarget as HTMLElement }"
             >
               <span class="min-w-0 truncate">{{ column.property.name }}</span>
+              <span v-if="column.property.limited" class="shrink-0 text-[var(--c-text-muted)]" :title="t('baseColumnLimited')">
+                <AppIcon name="lock" :size="13" />
+                <span class="sr-only">{{ t('baseColumnLimited') }}</span>
+              </span>
               <span v-if="sortOf(column.property.id)" aria-hidden="true">{{ sortOf(column.property.id) === 'ascending' ? '↑' : '↓' }}</span>
             </button>
             <span class="base-resizer" aria-hidden="true" @pointerdown.prevent="startResize($event, column.property.id, widthOf(column.width, index === 0))" @pointermove="resize" @pointerup="endResize" @pointercancel="drag = null"></span>
@@ -332,6 +337,7 @@ const setTotal = (id: string, name: string): void => {
 
   <AnchoredPanel v-if="menu" :key="menu.property.id" :anchor="menu.anchor" :label="menu.property.name" panel-class="w-64" @close="menu = null">
     <p class="px-3 py-1 text-[var(--c-text-muted)]">{{ menu.index === 0 ? t('baseTitleExplain') : typeLabel(menu.property.type) }}</p>
+    <button v-if="menu.index > 0 && canLimit(menu.property) && (menu.property.limited || (canEditSchema && state.base.value?.canLimit))" class="menu-item" type="button" @click="emit('access', menu.property); menu = null">{{ t('baseWhoSeesMenu') }}</button>
     <button v-if="canEditSchema && menu.index > 0" class="menu-item" type="button" @click="emit('editProperty', menu.property); menu = null">{{ t('baseEditProperty') }}</button>
     <template v-if="menu.property.type !== 'button'">
       <button class="menu-item" type="button" @click="sortBy(menu.property.id, 'asc')">{{ t('baseSortAscending') }}</button>

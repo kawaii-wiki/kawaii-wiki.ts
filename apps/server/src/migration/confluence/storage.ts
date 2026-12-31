@@ -258,6 +258,16 @@ const emoticon = (element: XmlElement): Node => {
   return text(attributes['ac:emoji-fallback'] ?? emoticonOf(attributes['ac:name'] ?? attributes['ac:emoji-shortname'] ?? ''))
 }
 
+/** Macros whose content is a block: Confluence writes one that stands alone on its line into a paragraph. */
+const OWN_LINE = new Set(['excerpt', 'excerpt-include', 'include'])
+
+const aloneIn = (element: XmlElement): XmlElement | null => {
+  const content = element.children.filter((child) => (child.type === 'text' ? child.text.trim() !== '' : child.name !== 'br'))
+  const [only] = content
+  return content.length === 1 && only && isElement(only) && (only.name === 'ac:structured-macro' || only.name === 'ac:macro')
+    && OWN_LINE.has(only.attributes['ac:name'] ?? '') ? only : null
+}
+
 const convert = (element: XmlElement, reading: Reading, inLine: boolean): Node[] => {
   const { context } = reading
   const { name } = element
@@ -279,7 +289,8 @@ const convert = (element: XmlElement, reading: Reading, inLine: boolean): Node[]
   switch (name) {
     case 'p': {
       if (element.attributes.style) context.notes.issue('info', 'format-dropped', 'Some formatting, such as underlining or raised text, is not kept.', reading.at(element))
-      return toBlocks(inside())
+      const alone = aloneIn(element)
+      return toBlocks(alone ? convert(alone, reading, false) : inside())
     }
     case 'br': return [{ t: 'break' }]
     case 'hr': return [{ t: 'rule' }]

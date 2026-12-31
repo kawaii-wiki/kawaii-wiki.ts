@@ -182,6 +182,24 @@ const remarks: Texts = {
   'restriction-nobody': 'migrationWhyRestrictionNobody',
   'restriction-too-many': 'migrationWhyRestrictionTooMany',
   'space-readers-unmapped': 'migrationWhySpaceReadersUnmapped',
+  // What becomes of spaces whose permissions are carried over
+  'space-members': 'migrationWhySpaceMembers',
+  'space-members-none': 'migrationWhySpaceMembersNone',
+  'space-members-left-out': 'migrationWhySpaceMembersLeftOut',
+  'space-members-deactivated': 'migrationWhySpaceMembersDeactivated',
+  'space-members-anonymous': 'migrationWhySpaceMembersAnonymous',
+  'space-members-signed-in': 'migrationWhySpaceMembersSignedIn',
+  'space-members-unnamed': 'migrationWhySpaceMembersUnnamed',
+  'space-members-narrowed': 'migrationWhySpaceMembersNarrowed',
+  'space-members-unknown': 'migrationWhySpaceMembersUnknown',
+  'space-members-existing': 'migrationWhySpaceMembersExisting',
+  'space-members-kept-changes': 'migrationWhySpaceMembersKeptChanges',
+  'space-not-closable': 'migrationWhySpaceNotClosable',
+  'space-in-use': 'migrationWhySpaceInUse',
+  'space-other-members': 'migrationWhySpaceOtherMembers',
+  'space-opened': 'migrationWhySpaceOpened',
+  'space-outside': 'migrationWhySpaceOutside',
+  'space-not-prepared': 'migrationWhySpaceNotPrepared',
   // What the log says about restrictions
   'restriction-set': 'migrationLogRestrictionSet',
   'restriction-changed': 'migrationLogRestrictionChanged',
@@ -288,6 +306,9 @@ const remarks: Texts = {
   'placeholder-dropped': 'migrationWhyPlaceholder',
   'decisions-listed': 'migrationWhyDecisions',
   'synced-copied': 'migrationWhySynced',
+  'synced-linked': 'migrationWhySyncedLinked',
+  'synced-cycle': 'migrationWhySyncedCycle',
+  'synced-too-deep': 'migrationWhySyncedTooDeep',
   'table-cells-merged': 'migrationWhyCellsMerged',
   'table-header-cells': 'migrationWhyHeaderCells',
   'table-cell-flattened': 'migrationWhyCellFlattened',
@@ -481,6 +502,10 @@ const found: Texts = {
   'gone-from-source': 'migrationFoundGoneFromSource',
   'left-out': 'migrationFoundLeftOut',
   'restricted-left-out': 'migrationFoundRestrictedLeftOut',
+  'space-left-out': 'migrationFoundSpaceLeftOut',
+  'space-members-missing': 'migrationFoundSpaceMembersMissing',
+  'space-members-extra': 'migrationFoundSpaceMembersExtra',
+  'synced-places': 'migrationFoundSyncedPlaces',
   'link-anchor': 'migrationFoundLinkAnchor',
   simplified: 'migrationFoundSimplified',
   unsupported: 'migrationFoundUnsupported',
@@ -550,6 +575,7 @@ export interface MigrationPrefill {
   readonly defaultStatus?: MigrationJobDetails['target']['defaultStatus']
   readonly restrictedSpace?: string
   readonly mapRestrictions?: boolean
+  readonly mapSpacePermissions?: boolean
   /** What the adapter was told, without credentials. */
   readonly options?: Readonly<Record<string, unknown>>
 }
@@ -572,6 +598,12 @@ export const migrationStateLabel = ({ phase, status, outcome, actions }: Pick<Mi
 
 /** Remarks about one link, which the server names by its words where it has some. */
 const LINK_REMARKS: ReadonlySet<string> = new Set(['broken-link', 'link-restricted', 'link-failed', 'link-excluded', 'link-removed', 'link-anchor'])
+
+/** Why an item is held back for its space, which says more than that it is treated as restricted. */
+const SPACE_BLOCKS: ReadonlySet<string> = new Set(
+  ['not-closable', 'in-use', 'other-members', 'opened', 'outside', 'not-prepared'].map((why) => `space-${why}`),
+)
+export const isHeldForSpace = (issues: ReadonlyArray<{ readonly code: string }>): boolean => issues.some(({ code }) => SPACE_BLOCKS.has(code))
 
 /** A remark in the interface language, or as the server wrote it when its code is new. */
 export const migrationRemark = ({ code, message, position }: {

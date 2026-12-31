@@ -6,10 +6,11 @@
  * the tools that read its backups use: Hibernate objects, the text of pages in
  * `BodyContent`, files in `attachments/<page>/<file>/<version>`.
  */
-import type { SourcePrincipal } from '../adapter.ts'
+import type { SourcePrincipal, SourceSpaceRights } from '../adapter.ts'
 import type { MigrationArchive } from '../archive.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { type Comment, type ContentNode, type ContentType, lookup, type OwnRestriction, type Restriction, type Space } from './model.ts'
+import { type SpaceAllowance, spaceRightsOf } from './shared.ts'
 import { type ExportObject, readObjects } from './xml-objects.ts'
 
 const DESCRIPTOR = 'exportDescriptor.properties'
@@ -80,6 +81,8 @@ export interface ExportIndex {
   userName(key: string): string | undefined
   isDeactivated(key: string): boolean
   readonly readers: readonly ExportReaders[]
+  /** Whom a space lets in, when the export says. */
+  rightsOf(spaceKey: string): SourceSpaceRights | undefined
   readonly templates: number
   readonly drafts: number
   readonly trashed: number
@@ -156,7 +159,9 @@ interface Collected {
   readonly sets: Map<string, { readonly kind: string; readonly owner?: string }>
   readonly setEntries: Map<string, readonly string[]>
   readonly permissions: Map<string, { readonly user?: string; readonly group?: string; readonly set?: string }>
-  readonly spaceReaders: Array<{ readonly spaceId: string; readonly user?: string; readonly group?: string }>
+  readonly spacePermissions: Array<{
+    readonly spaceId: string; readonly type: string; readonly user?: string; readonly group?: string; readonly everyone?: string
+  }>
   readonly users: Map<string, string>
   readonly displayNames: Map<string, string>
   readonly inactive: Set<string>
@@ -169,6 +174,11 @@ interface Collected {
   templates: number
   /** Drafts that stand beside the earlier versions of a page. */
   drafts: number
+}
+
+/** The permissions of a space that decide what a role here lets somebody do. */
+const SPACE_OPERATIONS: Readonly<Record<string, SpaceAllowance['operation']>> = {
+  VIEWSPACE: 'view', SETSPACEPERMISSIONS: 'admin', EDITSPACE: 'create', REMOVEPAGE: 'delete', CREATEATTACHMENT: 'attach',
 }
 
 const PAGE_CLASSES: Readonly<Record<string, ContentType>> = {
@@ -257,8 +267,11 @@ const collect = (into: Collected, object: ExportObject): void => {
       break
     case 'SpacePermission': {
       const spaceId = idOf(object, 'space')
-      if (spaceId && valueOf(object, 'type') === 'VIEWSPACE') {
-        into.spaceReaders.push({ spaceId, user: idOf(object, 'userSubject'), group: valueOf(object, 'group') })
+      if (spaceId) {
+        into.spacePermissions.push({
+          spaceId, type: valueOf(object, 'type') ?? '', user: idOf(object, 'userSubject'), group: valueOf(object, 'group'),
+          everyone: valueOf(object, 'allUsersSubject'),
+        })
       }
       break
     }
@@ -280,7 +293,7 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
   const into: Collected = {
     spaces: [], pages: [], comments: [], attachments: [], bodyPages: new Map(), bodyTypes: new Map(), properties: new Map(),
     labels: new Map(), labellings: [], restricted: new Set(), restrictionSets: new Set(), sets: new Map(),
-    setEntries: new Map(), permissions: new Map(), spaceReaders: [], users: new Map(), displayNames: new Map(),
+    setEntries: new Map(), permissions: new Map(), spacePermissions: [], users: new Map(), displayNames: new Map(),
     inactive: new Set(), versions: new Map(), history: new Map(), bodyOwners: new Map(), appObjects: 0, templates: 0, drafts: 0,
   }
   for await (const object of readObjects(archive.stream(ENTITIES), signal)) {
@@ -403,7 +416,7 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
   }
 
   const readers = into.spaces.map((space, index): ExportReaders => {
-    const found = into.spaceReaders.filter(({ spaceId }) => spaceId === space.id)
+    const found = into.spacePermissions.filter(({ spaceId, type }) => spaceId === space.id && type === 'VIEWSPACE')
     const groups = [...new Set(found.flatMap(({ group }) => group ?? []))].sort()
     const users = [...new Set(found.flatMap(({ user }) => user ?? []))]
     const anonymous = found.some(({ user, group }) => !user && !group)
@@ -415,6 +428,20 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
       principals: anonymous ? [] : [...users.map(personOf), ...groups.map(groupOf)],
     }
   }).filter(({ groups, users, anonymous }) => groups.length > 0 || users > 0 || anonymous)
+
+  // A space that has no permission at all is one that the export says nothing about: somebody administers every space.
+  const rights = new Map(into.spaces.flatMap((space, index): Array<[string, SourceSpaceRights]> => {
+    const found = into.spacePermissions.filter(({ spaceId }) => spaceId === space.id)
+    if (!found.length) return []
+    return [[spaces[index]!.key, spaceRightsOf(found.flatMap(({ type, user, group, everyone }): SpaceAllowance[] => {
+      const operation = lookup(SPACE_OPERATIONS, type)
+      if (!operation) return []
+      if (user) return [{ operation, principal: personOf(user) }]
+      if (group) return [{ operation, principal: groupOf(group) }]
+      // Older exports name nobody for visitors who are not signed in.
+      return [{ operation, other: everyone === 'authenticated-users' ? 'signed-in' : 'anonymous' }]
+    }))]]
+  }))
 
   let { drafts } = into
   let trashed = 0
@@ -468,6 +495,7 @@ export const readExportIndex = async (archive: MigrationArchive, signal: AbortSi
     spaces,
     pages,
     readers,
+    rightsOf: (spaceKey) => rights.get(spaceKey),
     templates: into.templates,
     drafts,
     trashed,

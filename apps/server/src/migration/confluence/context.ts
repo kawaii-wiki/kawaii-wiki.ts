@@ -11,6 +11,8 @@ export interface Link {
   readonly title: string
   /** Nothing is linked because not everyone who reads the page may see the target, which is noted apart. */
   readonly isWithheld?: boolean
+  /** The id of the target in the source, when it is a page that can be shown here: see `Resolver.included`. */
+  readonly page?: string
 }
 
 export interface PageTarget {
@@ -32,6 +34,11 @@ export interface PageTree {
 
 export interface Resolver {
   page(target: PageTarget): Link
+  /**
+   * A page whose content is shown in this one, with its id. Each reader is shown what that reader may
+   * open, so naming the page for that tells nobody anything; `href` and `title` are for when it cannot be.
+   */
+  included?(target: PageTarget): Link
   /** A file by its name, attached to this page or to `owner`. */
   attachment(filename: string, owner?: PageTarget): FileLink
   /** A file by the id that ADF uses. */

@@ -9,6 +9,9 @@
  * Whoever opens a form approves what it shows and takes. A change of the view, of the type of a property
  * that it asks or, on a public form, of the choices of one closes it until someone who may change the
  * Base stands behind it again: none of these may bring values of rows to someone outside.
+ *
+ * A form can ask about a limited column, and whoever fills it in may write it, as long as the person
+ * behind the form can see it.
  */
 import { Buffer } from 'node:buffer'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -206,6 +209,12 @@ export const createBaseFormService = ({
   const configOf = (view: BaseViewRecord, opened: OpenBase): FormConfig =>
     readViewConfig(JSON.parse(view.config), opened.properties).form ?? { fields: [] }
 
+  /** Whether the form asks about a column, or notes who answered in one, that this person cannot see. */
+  const asksUnseen = (view: BaseViewRecord, opened: OpenBase): boolean => {
+    const form = readViewConfig(JSON.parse(view.config), opened.all).form
+    return [...form?.fields.map(({ property }) => property) ?? [], form?.respondent ?? ''].some((id) => opened.limited.has(id))
+  }
+
   /** The view of a form that can be opened: one of the Base's own. */
   const formView = async (viewId: string): Promise<BaseViewRecord | undefined> => {
     const view = await bases.findView(viewId)
@@ -236,7 +245,8 @@ export const createBaseFormService = ({
     if (!owner || !found?.ok) return { record, view, closed: 'owner' }
     const opened = found.value
     if (opened.base.lifecycle !== 'active') return { record, view, closed: 'archived' }
-    if (!opened.canEdit) return { record, view, closed: 'owner' }
+    // A limit on a column that the form asks has to leave it to the person behind the form.
+    if (!opened.canEdit || asksUnseen(view, opened)) return { record, view, closed: 'owner' }
     // What was removed since is no longer shown; what was added or became another thing was never approved,
     // also when a form cannot ask what it became.
     const retyped = opened.properties.some((property) => approved.has(askedPiece(property)) && !approved.has(typePiece(property)))
@@ -347,6 +357,7 @@ export const createBaseFormService = ({
 
   /** Why this person cannot open the form for this audience, if they cannot. */
   const refusalFor = async (view: BaseViewRecord, opened: OpenBase, audience: FormAudience): Promise<AppError | null> => {
+    if (asksUnseen(view, opened)) return forbidden('This form asks about properties that you cannot see; ask whoever manages this space to open it')
     if (audience === 'members') return null
     const blocked = await publicBlock(opened.home.path)
     if (blocked === 'site') return forbidden('Public links are turned off on this site')

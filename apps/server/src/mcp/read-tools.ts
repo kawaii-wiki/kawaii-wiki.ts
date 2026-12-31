@@ -175,7 +175,7 @@ export const readTools: readonly Tool[] = [
     const found = await context.services.search.search(
       query,
       { limit, offset, scope: 'page', filters: { label, spaceKey: space, pathPrefix } },
-      { readablePaths: [...paths], canRead: (path) => paths.has(path) },
+      { reader: context.principal, readablePaths: [...paths], canRead: (path) => paths.has(path) },
     )
     return ok({ data: {
       hits: found.hits.map((hit) => ({ path: hit.path, title: hit.title, snippet: plainSnippet(hit.snippet), updatedAt: hit.updatedAt })),

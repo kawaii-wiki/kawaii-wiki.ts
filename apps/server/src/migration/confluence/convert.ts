@@ -15,7 +15,7 @@ import { type Simplification, writeMarkdown } from './markdown.ts'
 import { readStorage } from './storage.ts'
 import type { ParsedXml, XmlElement } from './xml.ts'
 
-export const CONVERTER_VERSION = 3
+export const CONVERTER_VERSION = 4
 
 export type PageBody =
   | { readonly format: 'storage'; readonly value: string }
@@ -39,6 +39,7 @@ const SIMPLIFIED: Readonly<Record<Simplification, string>> = {
   'layout-flattened': 'Columns follow one another.',
   'too-deep': 'Content that is nested very deeply was flattened.',
   'tabs-flattened': 'Tabs follow one another.',
+  'include-linked': 'Content included from another page became a link to it.',
 }
 
 const read = (body: PageBody, context: Context): Node[] => {

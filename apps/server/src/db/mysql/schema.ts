@@ -849,6 +849,14 @@ export const baseSettings = mysqlTable(
   },
 )
 
+export const baseRowLayouts = mysqlTable(
+  'base_row_layouts',
+  {
+    baseId: varchar('base_id', { length: 255 }).primaryKey(),
+    layout: text('layout').notNull(),
+  },
+)
+
 export const baseTemplates = mysqlTable(
   'base_templates',
   {

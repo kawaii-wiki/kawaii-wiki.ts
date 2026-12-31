@@ -269,6 +269,10 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
     const pathPrefix = normalizePath(input.pathPrefix ?? '')
     if (pathPrefix.length > MAX_PREFIX) return err(validationError('The folder for the imported pages is too long', 'pathPrefix'))
     if (isPersonalPath(pathPrefix)) return err(notPersonal('pathPrefix'))
+    // Each space of the source becomes a space here, which it only can at the top.
+    if (pathPrefix && input.mapSpacePermissions) {
+      return err(validationError('Space permissions can only be carried over when the pages go to the top, without a folder', 'pathPrefix'))
+    }
     const restrictedSpace = input.restrictedSpace?.trim() ?? ''
     if (restrictedSpace && !await deps.target.isPrivateSpace(restrictedSpace)) {
       return err(validationError('The space for restricted content must be a team space for members only, and every member an administrator', 'restrictedSpace'))
@@ -277,6 +281,7 @@ export const createMigrationService = (deps: MigrationServiceDeps): MigrationSer
       pathPrefix, conflicts: input.conflicts ?? 'keep', defaultStatus: input.defaultStatus ?? 'draft' satisfies PageStatus,
       ...(restrictedSpace ? { restrictedSpace } : {}),
       ...(input.mapRestrictions ? { mapRestrictions: true } : {}),
+      ...(input.mapSpacePermissions ? { mapSpacePermissions: true } : {}),
     })
   }
 

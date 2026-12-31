@@ -82,6 +82,9 @@ const block = (part: Block, keep: Keep): string => {
     case 'embed': return keep(address(part.url))
     case 'rule': return '---'
     case 'recent': return ''
+    case 'synced-source': return textOf(part.c, keep)
+    // A comment holds text only: the link stands for what the source showed there.
+    case 'synced': return line(part.fallback, keep)
   }
 }
 

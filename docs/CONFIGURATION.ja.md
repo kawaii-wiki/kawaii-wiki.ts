@@ -104,6 +104,59 @@ SAML、LDAP、SCIMは `SAML_*`、`LDAP_*`、`SCIM_*` の環境変数で設定し
 | `SMTP_FROM` | サイト由来のアドレス | RFC 5322のFromヘッダー値 |
 | `KAWAII_WIKI_SMTP_TIMEOUT_MS` | `10000` | SMTP操作のタイムアウト（ミリ秒） |
 
+## メトリクスとトレース
+
+どちらも、設定するまで無効です。
+
+| 変数 | 既定値 | 内容 |
+| --- | --- | --- |
+| `KAWAII_WIKI_METRICS_TOKEN` | 未設定 | `Authorization: Bearer <token>` を付けたリクエストに `GET /api/metrics` で答える。16 文字以上 |
+| `KAWAII_WIKI_TRACING_ENDPOINT` | 未設定 | トレースを OTLP/JSON (HTTP) で送る先。例: `http://localhost:4318/v1/traces` |
+| `KAWAII_WIKI_TRACING_AUTHORIZATION` | 未設定 | 送り先が求める場合の `Authorization` ヘッダー |
+
+### 何が遅く、何が失敗しているか
+
+`/api/metrics` は Prometheus のテキスト形式です。トークンがなければ、このアドレス自体がありません。トークンがあるときは、そのトークンだけで開き、ログインした管理者でも開けません。`openssl rand -hex 32` で作り、収集側に渡してください。
+
+```yaml
+scrape_configs:
+  - job_name: kawaii-wiki
+    metrics_path: /api/metrics
+    authorization:
+      credentials_file: /etc/prometheus/kawaii-wiki.token
+    static_configs:
+      - targets: ['wiki.internal:4000']
+```
+
+| メトリクス | 分かること |
+| --- | --- |
+| `kawaii_wiki_http_requests_total` | `method`、`route`、`status` ごとの応答数 |
+| `kawaii_wiki_http_request_duration_seconds` | 応答にかかった時間。`method` と `route` ごとのヒストグラム |
+| `kawaii_wiki_problems_total` | ログに出た警告とエラー。`level`、`type`、`action` ごと |
+| `process_resident_memory_bytes`、`process_start_time_seconds`、`kawaii_wiki_build_info` | プロセスとバージョン |
+
+`route` は一致したパターン (`/api/bases/:id` など) で、実際に要求されたアドレスではありません。どのラベルにも、ページのタイトル、パス、名前、ID、秘密は入りません。件数はサーバーを再起動すると 0 に戻ります。
+
+`kawaii_wiki_problems_total` には、1 秒を超えた Base の問い合わせ (`bases` / `slow_query`)、届かなかった Webhook (`webhooks` / `delivery_failed`)、送れなかったメール (`mail` / `send_failed`)、失敗したオートメーション (`bases` / `automation_failed`)、本文を読めなかった添付ファイル (`attachment.text` / `failed`)、検索インデックスの遅れ (`search` / `index_failed`)、Git 同期の失敗 (`git`)、想定外のエラー (`error` / `http.unhandled`) などが入ります。どれが起きたかは、同時に出るログの行で分かります。たとえば失敗は次の式で通知できます。
+
+```promql
+increase(kawaii_wiki_problems_total{level="error"}[10m]) > 0
+```
+
+遅いルートは次の式で調べます。
+
+```promql
+histogram_quantile(0.95, sum by (route, le) (rate(kawaii_wiki_http_request_duration_seconds_bucket[5m])))
+```
+
+件数はサーバープロセスごとなので、すべてのインスタンスから収集してください。
+
+### リクエストの時間がどこにかかったか
+
+送り先を設定すると、リクエストごとに 1 つのスパンができ、その下に、データベースと検索インデックスの呼び出しごとのスパンが付きます。名前はコード上のもの (`bases.listProperties` など) です。スパンに入るのはルートのパターン、メソッド、ステータスだけで、要求や応答の中身は入りません。プロキシが付けた `traceparent` ヘッダーは引き継ぎます。呼び出しが 200 回を超えるリクエストは、最初の 200 回を残し、省いた回数を記録します。送り先が止まっている間は、際限なく溜めずに捨てます。
+
+OpenTelemetry SDK とその依存パッケージを増やさず、kawaii-wiki 自身がスパンを書きます。そのため `OTEL_*` の変数は読みません。
+
 ## アセット、ネットワーク、Webhook
 
 | 変数 | デフォルト | 用途 |

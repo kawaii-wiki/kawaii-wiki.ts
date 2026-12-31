@@ -6,7 +6,7 @@
  * rows: they are read again, so nothing can be applied twice.
  */
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { type BaseProperty, type Json, type ViewConfig, readViewConfig } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, type RowLayoutEntry, type ViewConfig, readViewConfig } from '@kawaii-wiki/core'
 import {
   Api,
   ApiClientError,
@@ -24,6 +24,7 @@ import { onAccessChange, onBaseEvent, onWikiEvent } from '@/lib/realtime'
 import { type TimelineSpan, browserTimeZone, calendarRange, layoutDate, layoutEndDate, timelineRange, today } from '@/lib/baseLayouts'
 import { newId } from '@/lib/bases'
 import { t } from '@/lib/i18n'
+import { useCarryOver } from '@/composables/useCarryOver'
 import { useDateMoves } from '@/composables/useDateMoves'
 import { useToast } from '@/composables/useToast'
 
@@ -95,7 +96,12 @@ export const useBase = (source: () => BaseSource) => {
     const date = layoutDate(config.value, properties)
     const end = type === 'timeline' ? layoutEndDate(config.value, properties) : undefined
     const range = type === 'calendar' ? calendarRange(focus.value) : timelineRange(focus.value, span.value)
-    return { groupBy: [], aggregates: [], ...(date ? { range: { property: date.id, ...(end ? { end: end.id } : {}), ...range } } : {}) }
+    return {
+      groupBy: [], aggregates: [],
+      ...(date ? { range: { property: date.id, ...(end ? { end: end.id } : {}), ...range } } : {}),
+      // Days are read from the first to the last, unless the view sorts by something else.
+      ...(date && !config.value.sorts?.length ? { sorts: [{ property: date.id, direction: 'asc' as const }] } : {}),
+    }
   }
 
   const queryBody = (): BaseQueryBody => ({
@@ -327,6 +333,17 @@ export const useBase = (source: () => BaseSource) => {
   /** Moves of dates, kept here so that they can still be taken back after another view was looked at. */
   const dateMoves = useDateMoves({ showValues, writeValues })
   watch(() => base.value?.id, () => dateMoves.clear())
+  /** Kept here for the same reason: a carry-over goes on, and can be taken back, whatever view is looked at. */
+  const carryOver = useCarryOver({
+    hold: () => {
+      saving += 1
+      return () => {
+        saving -= 1
+        scheduleReload(0)
+      }
+    },
+  })
+  watch(() => base.value?.id, () => carryOver.dismiss())
 
   /** `setValues` for the editor of one value: answers why it did not work, or null. */
   const saveValue = async (rowId: string, propertyId: string, value: Json, expected: Json, found?: BaseReferences): Promise<string | null> => {
@@ -521,12 +538,28 @@ export const useBase = (source: () => BaseSource) => {
     await reload()
   }
 
+  /**
+   * Arranges the properties on the pages of rows, over the arrangement that `expected` is. Answers why it
+   * could not, with the Base read again. Unsaved settings of the view are left as they are.
+   */
+  const arrangeRows = async (rowLayout: RowLayoutEntry[], expected: readonly RowLayoutEntry[]): Promise<string | null> => {
+    const id = base.value!.id
+    try {
+      const next = await Api.bases.update(id, { rowLayout, expectedRowLayout: expected })
+      if (base.value?.id === id) base.value = next
+      return null
+    } catch (cause) {
+      await reload()
+      return friendlyError(cause)
+    }
+  }
+
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
-    focus, span, showDates, pressButton, dateMoves,
+    focus, span, showDates, pressButton, dateMoves, carryOver,
     findRow, reload, loadMore, attempt, accept, keepReferences,
     setValues, saveValue, showValues, writeValues, setTitle, addRow, moveRow, releaseRow, trashRow,
-    changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,
+    changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase, arrangeRows,
   }
 }
 

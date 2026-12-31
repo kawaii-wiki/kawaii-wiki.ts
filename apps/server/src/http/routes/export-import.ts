@@ -99,6 +99,7 @@ const importedBaseSchema = t.Object({
     id: t.String(), name: t.String(), title: t.String(), content: t.String(), values: t.Record(t.String(), t.Unknown()),
   }))),
   automations: t.Optional(t.Array(t.Object({ id: t.String(), name: t.String(), enabled: t.Boolean(), config: t.Unknown() }))),
+  rowLayout: t.Optional(t.Array(t.Object({ property: t.String(), hidden: t.Optional(t.Boolean()) }))),
 })
 const importedRestrictionSchema = t.Object({
   path: t.String(),

@@ -21,6 +21,8 @@ const SIMPLIFIED: Readonly<Record<Simplification, string>> = {
   'layout-flattened': 'Columns follow one another.',
   'too-deep': 'Content that is nested very deeply was flattened.',
   'tabs-flattened': 'Tabs follow one another.',
+  // A file has no content of another page. The writer of the text knows the code for the sources that have.
+  'include-linked': 'Content shown from another page became a link to it.',
 }
 
 export interface AssembledPage {

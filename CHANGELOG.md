@@ -5,6 +5,74 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.23.0] - 2027-01-01
+
+### Added
+
+- Imports from Confluence and Notion keep content that is written once and
+  shown in several places: `excerpt-include`, `include` and Notion's synced
+  blocks (API) become synced blocks, so one edit shows everywhere. Readers see
+  them with their rights for the page of the original; where a block cannot be
+  made, a link stands there and the report says why.
+- Confluence imports (REST and XML export) carry space permissions over: the
+  space with the same key becomes members-only with the connected people and
+  groups as full, editor or viewer. The import screen has it ticked; an API
+  request has to send `target.mapSpacePermissions`. The checks show who will be
+  able to open each space before anything is written, and whom the source let in
+  who will not. Pages of a space that cannot be given exactly that are held
+  back. No real Confluence or Notion was available to test either.
+- A calendar and a timeline tell the status and the person of each row, mark
+  what is overdue and not finished, and read their rows by date unless the view
+  sorts otherwise. In the calendar a row of several days is one bar. A timeline
+  marks today, keeps its dates in view while scrolling, and at its closest shows
+  five weeks from the week before, instead of the calendar month.
+- A Base chooses which properties the pages and panels of its rows show, and in
+  what order. Whoever may edit it arranges them there; a lock stops it. See
+  `docs/BASES.md`.
+- **Carry unfinished rows to the next sprint** moves what is left in one step,
+  after naming the rows, any of which can be kept back, and can be undone.
+- API: a Base has `rowLayout`, and `PATCH /api/bases/:id` saves it, with
+  `expectedRowLayout` against writing over another change.
+- A property of a Base can be limited to people and groups: whoever manages the
+  space chooses **Who can see this…** in the menu of the column. To everyone
+  else the Base behaves as if it did not have the property, also in formulas and
+  rollups that read it, filters, sorts and totals, CSV files, backups,
+  templates, automations, the search, AI and MCP. Audit entries and webhooks say
+  that it changed and not what it holds. Without a limit nothing changes. See
+  `docs/BASES.md`.
+- API: `access` on properties, `limited` on those that only some see, `canLimit`
+  on a Base, `partial` on a view that is shown without a part of it, and
+  `GET /api/bases/:id/properties/:propertyId/access`.
+- Whoever runs the wiki can see what is slow or failing. With
+  `KAWAII_WIKI_METRICS_TOKEN`, `GET /api/metrics` gives request counts and
+  durations by route, and counts of warnings and errors by kind, in the
+  Prometheus format. With `KAWAII_WIKI_TRACING_ENDPOINT`, each request and its
+  database calls are sent as OTLP traces. Both are off by default, neither names a
+  page, a path or a person, and no package was added. See
+  `docs/CONFIGURATION.md`.
+- A webhook that was not delivered, mail that was not sent and a search index that
+  could not be updated are now written to the log.
+
+### Changed
+
+- A Notion synced block whose original is on another page is no longer copied,
+  also when everyone may read the imported pages: the original's page has to be
+  imported, and otherwise a link stands there.
+- The Confluence converter has version 4. A later import of the same source
+  writes pages again whose text it now converts differently.
+- Moving a page to another space, restoring a Base, taking a row out of one and
+  deleting one are refused to someone who cannot see a limited column that the
+  change would destroy, replace or hand to others.
+
+### Fixed
+
+- The date filters of the search page no longer move by a day when the page is
+  reloaded, nor does the review date of a page template when it is saved again.
+- A search that failed, or has not run yet, no longer says that there are no
+  results, and offers to try again. The date filters have visible names. A failed
+  "load more" keeps the count and the button, and a slow answer no longer
+  replaces the answer to a later search.
+
 ## [1.22.0] - 2026-12-31
 
 ### Added

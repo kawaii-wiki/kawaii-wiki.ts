@@ -13,6 +13,8 @@ import AdminAsyncState from '../AdminAsyncState.vue'
 
 type Identity = MigrationIdentityList['identities'][number]
 
+/** Somebody has been connected, or not any more: who reads what an import brings changes with it. */
+const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const LIMIT = 50
 
@@ -50,6 +52,7 @@ async function connect(identity: Identity, form: HTMLFormElement): Promise<void>
   failure.value = null
   try {
     await Api.adminMapMigrationIdentity(identity.id, choiceOf(identity) || null)
+    emit('changed')
     await reload()
     const { [identity.id]: _done, ...others } = choices.value
     choices.value = others

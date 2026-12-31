@@ -37,6 +37,11 @@ export interface TargetOptions {
    * held back, or goes into the restricted space.
    */
   readonly mapRestrictions?: boolean
+  /**
+   * Give the space of this wiki the members that the space of the source has, as far as they are
+   * connected, and make it for members only. Where that cannot be done exactly, its pages are held back.
+   */
+  readonly mapSpacePermissions?: boolean
 }
 
 /** An earlier import whose pages and files a job updates. */
@@ -70,6 +75,8 @@ export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url
   readonly brought?: boolean
   /** An administrator said in the preview that it is to be imported. */
   readonly includedByAdmin?: boolean
+  /** A page of the job shows all of this one, which offers all of its text for that. */
+  readonly includedWhole?: boolean
   /** What the job put at the path of the page. */
   readonly restrictionChange?: RestrictionChange
   /** The job has dealt with the values of its row. */

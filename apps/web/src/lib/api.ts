@@ -34,6 +34,7 @@ import type {
   BaseRowView,
   BaseSummary,
   BaseView,
+  PropertyAudience,
   PropertyChange,
   PageReviewView,
   ReviewerView,
@@ -82,6 +83,7 @@ import type {
   ApiKeyScope,
   CommentAnchor,
   Json,
+  RowLayoutEntry,
   ViewConfig,
   ExtractedCalendarEvent,
   PublicAuthProvider,
@@ -91,6 +93,7 @@ import type {
   SettingsPatch,
   SiteSettings,
   SyncedRef,
+  PropertyAccess,
 } from '@kawaii-wiki/core'
 import { API_BASE_URL } from './url'
 import { dropAssetSession, syncAssetSession } from './assetSession'
@@ -214,7 +217,7 @@ export const forgetToken = (refused: string): void => {
 export interface MigrationJobInput {
   adapter: string
   name?: string
-  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace' | 'review'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean }
+  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace' | 'review'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean; mapSpacePermissions?: boolean }
   /** Id of the earlier import that the source is a newer version of. */
   continues?: string
   options?: Record<string, string | boolean>
@@ -557,10 +560,22 @@ export interface PageBases {
   bases: BaseOfPage[]
   row: (BaseRowAnswer & { base: BaseDetail }) | null
 }
+export type { PropertyAudience }
+/** A person or group that a property can be limited to. */
+export interface AccessCandidate {
+  type: 'user' | 'group'
+  /** The id of a user, or the key of a group. */
+  id: string
+  name: string
+  disabled?: boolean
+  members?: number
+}
 export interface PropertyBody {
   name: string
   type: string
   config?: unknown
+  /** Who may see the property. `null` in a change lifts the limit; left out, it stays as it is. */
+  access?: PropertyAccess | null
 }
 export interface PropertyPatchBody extends Partial<PropertyBody> {
   after?: string | null
@@ -1601,10 +1616,14 @@ export const Api = {
     ofPage: (path: string) => call<PageBases>(client().api.page.bases.get({ query: { path } })),
     create: (body: { page: string; name?: string; kind?: 'page' | 'inline'; viewName?: string; properties?: PropertyBody[] }) =>
       call<{ base: BaseDetail }>(client().api.bases.post(body)).then((d) => d.base),
-    update: (id: string, body: { name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived'; locked?: boolean; defaultTemplate?: string | null }) =>
+    update: (id: string, body: {
+      name?: string; description?: string; kind?: 'page' | 'inline'; lifecycle?: 'active' | 'archived'; locked?: boolean; defaultTemplate?: string | null
+      rowLayout?: readonly RowLayoutEntry[]; expectedRowLayout?: readonly RowLayoutEntry[]
+    }) =>
       call<{ base: BaseDetail }>(client().api.bases({ id }).patch(body)).then((d) => d.base),
     remove: (id: string) => call<{ id: string }>(client().api.bases({ id }).delete()),
 
+    audience: (id: string, propertyId: string) => call<PropertyAudience>(client().api.bases({ id }).properties({ propertyId }).access.get()),
     addProperty: (id: string, body: PropertyBody & { after?: string | null; expectedVersion: number }) =>
       call<PropertyChange>(client().api.bases({ id }).properties.post(body)),
     updateProperty: (id: string, propertyId: string, body: PropertyPatchBody) =>

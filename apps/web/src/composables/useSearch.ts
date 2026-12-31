@@ -68,10 +68,22 @@ export const useSearch = (options: UseSearchOptions = {}) => {
   const error = ref<string | null>(null)
   const recentSearches = ref<string[]>(readRecentSearches())
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** The query that the hits answer. Empty before an answer, and after a failure. */
+  const answered = ref('')
+  /** Counts the requests, so that an answer that was overtaken changes nothing. */
+  let latest = 0
 
   const hasMore = computed(() => hits.value.length < total.value)
+  /**
+   * The query that is known to find nothing, or an empty string. A search that is running, has not
+   * been sent yet or failed does not tell that.
+   */
+  const nothingFor = computed(() => q.value.trim() && !loading.value && !error.value && !hits.value.length ? answered.value : '')
 
   function clear(): void {
+    latest += 1
+    loading.value = false
+    answered.value = ''
     hits.value = []
     total.value = 0
     offset.value = 0
@@ -87,6 +99,7 @@ export const useSearch = (options: UseSearchOptions = {}) => {
       return null
     }
     if (!opts.append) offset.value = 0
+    const mine = ++latest
     loading.value = true
     error.value = null
     try {
@@ -97,6 +110,8 @@ export const useSearch = (options: UseSearchOptions = {}) => {
         sort: sort.value,
         filters: filters.value,
       })
+      if (mine !== latest) return null
+      answered.value = query
       hits.value = opts.append ? [...hits.value, ...result.hits] : result.hits
       total.value = result.total
       offset.value = hits.value.length
@@ -105,12 +120,17 @@ export const useSearch = (options: UseSearchOptions = {}) => {
       recentSearches.value = rememberSearch(query)
       return result
     } catch (e) {
-      if (!opts.append) hits.value = []
-      total.value = 0
+      if (mine !== latest) return null
+      // What was found before loading more is still true, and can be asked for again.
+      if (!opts.append) {
+        answered.value = ''
+        hits.value = []
+        total.value = 0
+      }
       error.value = friendlyError(e)
       return null
     } finally {
-      loading.value = false
+      if (mine === latest) loading.value = false
     }
   }
 
@@ -143,6 +163,7 @@ export const useSearch = (options: UseSearchOptions = {}) => {
     loading,
     error,
     hasMore,
+    nothingFor,
     recentSearches,
     run,
     schedule,

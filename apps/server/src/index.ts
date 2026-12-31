@@ -20,9 +20,12 @@ import type { SearchIndexer } from './services/search.ts'
 import { createAttachmentExtractor } from './attachments/sandbox.ts'
 import { startAttachmentTextWorker, type AttachmentTextWorker } from './attachments/worker.ts'
 import { consoleStructuredLogger } from './observability/logging.ts'
+import { countProblems, processMetrics } from './observability/metrics.ts'
 import { createAssetStorage } from './storage/assets.ts'
 
 const env = loadEnv()
+// The workers beside the app log through this, so that their failures are counted too.
+const workerLogger = countProblems(consoleStructuredLogger, processMetrics)
 mkdirSync(join(env.dataDir, 'assets'), { recursive: true })
 
 /** Open the connection for the configured driver, migrating server DBs on boot. */
@@ -61,6 +64,7 @@ if (env.search.backend === 'elasticsearch') {
     ...database.elasticsearch,
     client,
     indexPrefix: config.indexPrefix,
+    logger: workerLogger,
   })
   searchIndexer = elasticsearch
   elasticsearchHealth = () => elasticsearch.health()
@@ -77,7 +81,7 @@ const attachmentTextWorker: AttachmentTextWorker | undefined = env.attachmentTex
       storage: assetStorage,
       extract: createAttachmentExtractor(env.attachmentText),
       extractionTimeoutMs: env.attachmentText.timeoutMs,
-      logger: consoleStructuredLogger,
+      logger: workerLogger,
     })
   : undefined
 

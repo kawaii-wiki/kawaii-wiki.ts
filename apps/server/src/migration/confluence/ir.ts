@@ -56,6 +56,10 @@ export type Block =
   | { readonly t: 'tabs'; readonly tabs: ReadonlyArray<{ readonly title: string; readonly c: readonly Block[] }> }
   | { readonly t: 'recent'; readonly limit: number }
   | { readonly t: 'rule' }
+  /** Content that other places of the source show, by the id that they name it by. */
+  | { readonly t: 'synced-source'; readonly id: string; readonly c: readonly Block[] }
+  /** A place that shows content of another page of the source; `fallback` stands there when that cannot be. */
+  | { readonly t: 'synced'; readonly page: string; readonly block: string; readonly fallback: readonly Inline[] }
 
 /** What a reader makes of an element: part of a line, or blocks of their own. */
 export type Node = Inline | Block
@@ -130,6 +134,8 @@ export const toInlines = (nodes: readonly Node[]): Inline[] => {
     else if (node.t === 'formula') add([{ t: 'math', v: node.v }])
     else if (node.t === 'diagram') add([code(node.v.replace(/\s+/g, ' ').trim())])
     else if (node.t === 'tabs') add(node.tabs.flatMap((tab) => [text(tab.title), text(' '), ...toInlines(tab.c)]))
+    else if (node.t === 'synced-source') add(toInlines(node.c))
+    else if (node.t === 'synced') add(node.fallback)
   }
   return line
 }

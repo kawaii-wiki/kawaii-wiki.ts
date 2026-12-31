@@ -17,6 +17,7 @@ import type { Planner } from './plan.ts'
 import { migrationReference, replaceReferences } from './references.ts'
 import type { JobRun } from './run.ts'
 import type { OpenedSource } from './source.ts'
+import { findSyncedPlaces, WHOLE_PAGE } from './synced.ts'
 import {
   fidelityOf,
   historyFileOf,
@@ -67,8 +68,9 @@ const peopleOf = ({ provenance, history = [], comments = [], row }: SourcePage):
   ].flatMap((person) => (person?.key ? [person] : []))
 
 /** Whom the permissions of a page name, so that an administrator can connect them. */
-const principalsOf = ({ restrictions = [], spaceReaders = [] }: SourcePage): SourcePrincipal[] =>
-  [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders].filter(({ key }) => key)
+const principalsOf = ({ restrictions = [], spaceReaders = [], space }: SourcePage): SourcePrincipal[] =>
+  [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders, ...space?.rights?.grants ?? []]
+    .filter(({ key }) => key)
 
 const groupsOf = (principals: readonly SourcePrincipal[], source: string, now: number): ExternalGroupRecord[] => {
   const found = new Map<string, ExternalGroupRecord>()
@@ -190,7 +192,7 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
     // cells of its row, which are compared one by one.
     const {
       path: _path, metadata: _metadata, restricted: _restricted, parent: _parent, provenance: _provenance, comments: _comments,
-      restrictions: _restrictions, spaceReaders: _spaceReaders, row, ...hashed
+      restrictions: _restrictions, spaceReaders: _spaceReaders, space: _space, row, ...hashed
     } = staged
     const size = Buffer.byteLength(staged.content) + (row ? Buffer.byteLength(JSON.stringify(row)) : 0)
     const shortened: MigrationIssue[] = title.trim().length > MAX_TITLE
@@ -363,6 +365,21 @@ const placeItem = async (
   await run.changeItem(item.id, await planner.place(item))
 }
 
+/**
+ * A page that another one shows as a whole offers all of its text. That is noted on it before
+ * anything is planned, as what it will say depends on it.
+ */
+const noteIncluded = async (run: JobRun, deps: StageDeps, item: MigrationItemRecord): Promise<void> => {
+  if (item.kind !== 'page' || !item.data) return
+  for (const { page, block } of findSyncedPlaces(parseJson<StagedPage>(item.data).content ?? '')) {
+    if (block !== WHOLE_PAGE) continue
+    const shown = await deps.jobs.findItem(itemIdOf(run.job.id, page))
+    if (shown?.kind !== 'page' || shown.state !== 'staged' || !shown.data) continue
+    const staged = parseJson<StagedPage>(shown.data)
+    if (!staged.includedWhole) await run.changeItem(shown.id, { data: JSON.stringify({ ...staged, includedWhole: true }) })
+  }
+}
+
 /** Forgets the place of a page that no administrator chose. */
 const unplaceItem = async (run: JobRun, item: MigrationItemRecord): Promise<void> => {
   if (item.kind === 'page' && !parseJson<StagedPage>(item.data).chosenPath) await run.changeItem(item.id, { targetPath: null })
@@ -381,7 +398,10 @@ const planItems = async (run: JobRun, deps: StageDeps, planner: Planner, step: '
       const item = await deps.jobs.findItem(id)
       if (!item) continue
       if (step === 'unplace') await unplaceItem(run, item)
-      else if (step === 'place') await placeItem(run, deps, planner, item)
+      else if (step === 'place') {
+        await noteIncluded(run, deps, item)
+        await placeItem(run, deps, planner, item)
+      }
       else await run.changeItem(id, await decided(planner, kind, item))
     }
     const last = items.at(-1)

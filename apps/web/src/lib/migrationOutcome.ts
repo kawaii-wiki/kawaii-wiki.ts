@@ -6,7 +6,9 @@
 import type { CheckSeverity, MigrationCheck, MigrationChecks, MigrationItemView, MigrationJobDetails } from '@/lib/api'
 import { formatBytes } from '@/lib/assets'
 import { activeLocale, formatLocalDateTime, t, type MessageKey } from '@/lib/i18n'
-import { migrationFindingText, migrationRemark, migrationResultLabel, migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
+import {
+  isHeldForSpace, migrationFindingText, migrationRemark, migrationResultLabel, migrationSourceLabel, migrationStateLabel,
+} from '@/lib/migrations'
 
 type Summary = NonNullable<MigrationJobDetails['summary']>
 
@@ -100,6 +102,9 @@ export const verdictText = (checks: MigrationChecks): string => {
   const also: ReadonlyArray<readonly [MessageKey, number]> = [
     ['migrationVerdictDrafts', drafts],
     ['migrationVerdictRestricted', countOf(checks, 'restricted-left-out')],
+    ['migrationVerdictSpaceHeld', countOf(checks, 'space-left-out')],
+    ['migrationVerdictSpaceExtra', countOf(checks, 'space-members-extra')],
+    ['migrationVerdictSpaceMissing', countOf(checks, 'space-members-missing')],
     ['migrationVerdictLeftOut', countOf(checks, 'left-out')],
     ['migrationVerdictConflicts', countOf(checks, 'conflict')],
     ['migrationVerdictGone', countOf(checks, 'gone-from-source')],
@@ -144,6 +149,66 @@ export const countOf = (checks: MigrationChecks | null, code: string): number =>
 export const severityLabel = ({ severity }: Pick<MigrationCheck, 'severity'>): string =>
   t(severity === 'blocker' ? 'migrationChecksStops' : severity === 'warning' ? 'migrationWarning' : 'migrationNote')
 
+export type SpaceOpening = NonNullable<MigrationChecks['spaceAccess']>[number]
+
+const ROLES = { viewer: 'spaceRoleViewer', editor: 'spaceRoleEditor', full: 'spaceRoleFull' } as const
+const subjectName = ({ type, name }: { readonly type: string; readonly name: string | null }): string =>
+  (type === 'everyone' ? t('spaceEveryone') : name ?? '')
+const listed = (names: readonly string[]): string => names.join(t('listSeparator'))
+const membersText = (members: SpaceOpening['members']): string => (members.length
+  ? listed(members.map((member) => t('migrationSpaceAccessMember', { name: subjectName(member), role: t(ROLES[member.role]) })))
+  : t('migrationSpaceAccessAdmins'))
+
+/** `alert` is what opens a space to more than the source did; a `note` explains. */
+export interface SpaceLine {
+  readonly text: string
+  readonly tone: 'main' | 'alert' | 'note'
+}
+
+/** What is said of who opens a space, line by line, so that the screen and the report say the same. */
+export const spaceOpeningLines = (space: SpaceOpening, isWritten: boolean): SpaceLine[] => {
+  const lines: SpaceLine[] = []
+  const say = (text: string, tone: SpaceLine['tone'] = 'main'): void => { lines.push({ text, tone }) }
+  if (space.readers === 'members') {
+    if (space.current) {
+      say(t('migrationSpaceAccessAfter', { members: membersText(space.members) }))
+      say(t('migrationSpaceAccessNow', { members: membersText(space.current) }))
+    } else say(membersText(space.members))
+  } else if (space.readers === 'open') say(t('migrationSpaceAccessOpen'), 'alert')
+  else {
+    say(t('migrationSpaceAccessNone'))
+    if (space.held && !space.isHeld) say(t(isWritten ? 'migrationSpaceAccessNewer' : 'migrationSpaceAccessAgain'))
+  }
+  if (space.extra.length) {
+    const names = listed(space.extra.map(subjectName))
+    // While somebody of the source is connected to nobody, a member here may be that very person.
+    if (space.missing.some(({ isConnected }) => !isConnected)) say(t('migrationSpaceAccessUnmatched', { names }))
+    else say(t('migrationSpaceAccessExtra', { names }), 'alert')
+  }
+  const missing = [
+    ...(space.isForAllLeftOut ? [t('migrationSpaceAccessSignedIn')] : []),
+    ...space.missing.map(({ name, isConnected, role }) => {
+      if (!isConnected) return t('migrationSpaceAccessUnconnected', { name })
+      return role ? t('migrationSpaceAccessMember', { name, role: t(ROLES[role]) }) : name
+    }),
+  ]
+  if (missing.length) {
+    say(t(space.readers === 'none' ? 'migrationSpaceAccessSource' : 'migrationSpaceAccessMissing', { names: listed(missing) }))
+    // Neither a newer version nor a member of its own adds everybody, which the remark about them says.
+    if (space.readers === 'members' && isWritten && space.missing.length) say(t('migrationSpaceAccessMissingHow'), 'note')
+  }
+  if (space.shownElsewhere) say(t('migrationSpaceAccessShownElsewhere', { count: space.shownElsewhere }), 'note')
+  for (const remark of space.remarks) say(migrationRemark(remark), 'note')
+  return lines
+}
+
+/** The pages of a space: those that come, and those that wait or that only some read. */
+export const spacePagesLines = ({ pages, held, restricted }: SpaceOpening): string[] => [
+  String(pages),
+  ...(held ? [t('migrationSpaceAccessHeld', { count: held })] : []),
+  ...(restricted ? [t('migrationSpaceAccessRestricted', { count: restricted })] : []),
+]
+
 /** What a finding says about one of its examples beyond the name. */
 export const exampleRemarks = ({ issues = [], links = [], more }: MigrationCheck['examples'][number]): string[] => [
   ...(links.length ? [t('migrationBrokenLinks', { names: links.map((text) => t('migrationQuoted', { text })).join(t('listSeparator')) })] : []),
@@ -159,7 +224,8 @@ export interface MigrationJsonReport {
 }
 
 const remarksOfItem = (item: MigrationItemView): string[] => [
-  ...((item.reason || item.message) && item.reason !== 'unchanged' ? [migrationRemark({ code: item.reason, message: item.message })] : []),
+  ...((item.reason || item.message) && item.reason !== 'unchanged' && !(item.reason === 'restricted' && isHeldForSpace(item.issues))
+    ? [migrationRemark({ code: item.reason, message: item.message })] : []),
   ...item.issues.map(migrationRemark),
 ]
 
@@ -229,6 +295,9 @@ export const teamReport = ({ job, items, checks }: MigrationJsonReport, origin: 
     return `<li><strong>${escape(severityLabel(finding))}</strong>${escape(t('labelSeparator'))}${escape(migrationFindingText(finding, checks.stage))}`
       + ` (${finding.count})${named ? `<ul>${named}${rest}</ul>` : ''}</li>`
   }).join('')
+  const spaces = (checks.spaceAccess ?? []).map((space) => `<tr><th scope="row">${escape(space.name)} (${escape(space.key)})</th>`
+    + `<td>${spaceOpeningLines(space, !isPlan).map(({ text }) => escape(text)).join('<br>')}</td>`
+    + `<td>${spacePagesLines(space).map(escape).join('<br>')}</td></tr>`).join('')
   const others = items.filter((item) => NOT_AS_PLANNED.has(item.result))
   const heading = t('migrationTeamReportTitle', { name: job.name })
   return `<!doctype html><html lang="${activeLocale()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">`
@@ -236,6 +305,9 @@ export const teamReport = ({ job, items, checks }: MigrationJsonReport, origin: 
     + `<p>${escape(migrationSourceLabel(job.adapter))} · ${escape(migrationStateLabel({ ...job, actions: ['check'] }))}`
     + ` · ${escape(t('migrationChecksAt', { time: formatLocalDateTime(checks.generatedAt) }))}</p>`
     + `<h2>${escape(t('migrationTeamReportVerdict'))}</h2><p><strong>${escape(verdictText(checks))}</strong></p>`
+    + (spaces ? `<h2>${escape(t('migrationSpaceAccess'))}</h2><table><thead><tr><th>${escape(t('migrationSpaceAccessSpace'))}</th>`
+      + `<th>${escape(t('migrationSpaceAccessReaders'))}</th><th>${escape(t('migrationSpaceAccessPages'))}</th></tr></thead>`
+      + `<tbody>${spaces}</tbody></table>` : '')
     + `<h2>${escape(t(isPlan ? 'migrationPlan' : 'migrationResult'))}</h2><table><thead><tr><th></th>`
     + `<th>${escape(t('migrationChecksExpected'))}</th><th>${escape(t(isPlan ? 'migrationChecksPlanned' : 'migrationChecksPresent'))}</th>`
     + `<th>${escape(t('migrationContentsDetail'))}</th></tr></thead><tbody>${rows}</tbody></table>`

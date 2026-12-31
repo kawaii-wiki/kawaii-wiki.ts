@@ -3,8 +3,11 @@ import {
   type BaseProperty,
   type DateInterval,
   type Json,
+  type RowLayoutEntry,
   type ViewConfig,
   type ViewType,
+  optionsOf,
+  orderRowProperties,
   addDays,
   addMonths,
   dayOf,
@@ -14,7 +17,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { BaseRowView } from './api'
 import { type MessageKey, activeLocale } from './i18n'
-import { dateOf, valueIn } from './bases'
+import { dateOf, orderedColumns, valueIn } from './bases'
 
 export const viewTypeLabels: Readonly<Record<ViewType, MessageKey>> = {
   table: 'baseTable', board: 'baseBoard', list: 'baseList', gallery: 'baseGallery', calendar: 'baseCalendar', timeline: 'baseTimeline', chart: 'baseChart',
@@ -64,10 +67,17 @@ export type TimelineSpan = 'month' | 'quarter' | 'year'
 const SPAN_MONTHS: Readonly<Record<TimelineSpan, number>> = { month: 1, quarter: 3, year: 12 }
 export const timelineStep = (span: TimelineSpan): number => SPAN_MONTHS[span]
 
+/** The weeks that a timeline shows at its closest. */
+const TIMELINE_WEEKS = 5
+
+/** At its closest, from the week before that of the day: what is overdue and what comes next are both there. */
 export const timelineRange = (day: string, span: TimelineSpan): DayRange => {
+  if (span === 'month') {
+    const from = addDays(day, -weekdayOf(day) - 7)
+    return { from, to: addDays(from, TIMELINE_WEEKS * 7 - 1) }
+  }
   const month = Number(day.slice(5, 7))
-  const first = span === 'month' ? monthStart(day)
-    : span === 'quarter' ? `${day.slice(0, 4)}-${String(month - ((month - 1) % 3)).padStart(2, '0')}-01`
+  const first = span === 'quarter' ? `${day.slice(0, 4)}-${String(month - ((month - 1) % 3)).padStart(2, '0')}-01`
     : `${day.slice(0, 4)}-01-01`
   return { from: first, to: addDays(addMonths(first, SPAN_MONTHS[span]), -1) }
 }
@@ -105,6 +115,73 @@ export const rowDays = (row: BaseRowView, date: BaseProperty, end: BaseProperty 
   const to = ends ? ends[1] : starts[1]
   return { from: starts[0], to: to < starts[0] ? starts[0] : to }
 }
+
+/** Where a row of one or several days lies in one week of a calendar. */
+export interface WeekBar<T> {
+  readonly item: T
+  /** The first day of the week that it is on, and over how many it lies. */
+  readonly column: number
+  readonly length: number
+  /** The line, from 0. No two bars of one line share a day. */
+  readonly lane: number
+  /** Whether it goes on before the first, or after the last, of these days. */
+  readonly before: boolean
+  readonly after: boolean
+}
+
+/**
+ * Lays what lasts some days into the lines of a week: by the day it begins on there, the longer first,
+ * each on the first line that is free. What begins together and lasts as long keeps the order it came in.
+ */
+export const weekBars = <T>(items: readonly { readonly item: T; readonly days: DayRange }[], week: readonly string[]): WeekBar<T>[] => {
+  const first = week[0]!
+  const last = week[week.length - 1]!
+  const found = items.flatMap(({ item, days }) => {
+    if (days.to < first || days.from > last) return []
+    const column = days.from < first ? 0 : daysBetween(first, days.from)
+    const length = daysBetween(first, days.to > last ? last : days.to) - column + 1
+    return [{ item, column, length, before: days.from < first, after: days.to > last }]
+  }).sort((one, other) => one.column - other.column || other.length - one.length)
+  /** The first column of each line that nothing lies on yet. */
+  const free: number[] = []
+  return found.map((bar) => {
+    const lane = free.findIndex((column) => column <= bar.column)
+    const taken = lane < 0 ? free.length : lane
+    free[taken] = bar.column + bar.length
+    return { ...bar, lane: taken }
+  })
+}
+
+/** Days without the year, as long as they are near enough to today for it to be clear. */
+export const shortDays = ({ from, to }: DayRange, now: string): string => {
+  const format = (day: string): string => new Intl.DateTimeFormat(activeLocale(), {
+    month: 'numeric', day: 'numeric', ...(Math.abs(daysBetween(now, day)) > 180 ? { year: 'numeric' as const } : {}), timeZone: 'UTC',
+  }).format(new Date(`${day}T00:00:00Z`))
+  return from === to ? format(from) : `${format(from)} – ${format(to)}`
+}
+
+/** Whether the status of a row is one of those that finish it. */
+export const isFinished = (row: BaseRowView, status: BaseProperty | undefined): boolean =>
+  status?.type === 'status' && optionsOf(status).some(({ id, group }) => group === 'done' && id === row.values[status.id])
+
+/** Past its last day and not finished. Only a status property tells what is finished. */
+export const isLate = (row: BaseRowView, days: DayRange, status: BaseProperty | undefined, now: string): boolean =>
+  status?.type === 'status' && days.to < now && !isFinished(row, status)
+
+/** The properties that a view puts first, in its order of them: its columns, or else as the page of a row shows them. */
+export const forwardProperties = (properties: readonly BaseProperty[], config: ViewConfig, layout: readonly RowLayoutEntry[] = []): BaseProperty[] =>
+  (config.columns?.length ? orderedColumns(properties, config) : orderRowProperties(properties, layout)).filter(({ hidden }) => !hidden).map(({ property }) => property)
+
+/**
+ * What a calendar and a timeline tell of a row besides its title: its state, and who has it. These are
+ * the first status and the first person of the properties that the view puts first. A Base without a
+ * status property may keep it in a choice that says so by its name.
+ */
+export const glanceProperties = (shown: readonly BaseProperty[]): { status?: BaseProperty; person?: BaseProperty } => ({
+  status: shown.find(({ type }) => type === 'status')
+    ?? shown.find(({ type, name }) => type === 'select' && /status|^state$|ステータス|状態|進捗/i.test(name.trim())),
+  person: shown.find(({ type }) => type === 'person'),
+})
 
 export interface NestedRow {
   readonly row: BaseRowView

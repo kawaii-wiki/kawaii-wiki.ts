@@ -36,6 +36,10 @@ import {
   type StagedBase,
   type StagedPage,
 } from './staged.ts'
+import {
+  blockIssue, createSpaceMembers, SPACE_BLOCK_CODES, SPACE_CODES, type SpaceBlock, type SpaceDecision,
+} from './space-members.ts'
+import { createSyncedPlaces, SYNCED_CODES } from './synced-places.ts'
 import type { MigrationTarget } from './target.ts'
 
 const MAX_PATH = 500
@@ -129,6 +133,13 @@ export interface Planner {
   restrictedHereOf(item: MigrationItemRecord): Promise<PageRecord | null>
   /** The page that the item of a page meets in the wiki: its own from an earlier import, or another at its path. */
   pageMetBy(item: MigrationItemRecord): Promise<PageRecord | null>
+  /** Whether the job carries the space permissions of its source over. */
+  readonly mapsSpaces: boolean
+  /**
+   * What an import writes before anything goes into the space of this page. Null when the job does not
+   * carry space permissions over, or this page does not go into a space of its own.
+   */
+  spaceOf(item: MigrationItemRecord): Promise<SpaceDecision | null>
 }
 
 export interface PlannerDeps {
@@ -138,7 +149,7 @@ export interface PlannerDeps {
   readonly target: Pick<
     MigrationTarget,
     'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'isPrivatePlace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
-    | 'isAccount' | 'isGroup' | 'restrictionsHolding' | 'bases' | 'isReadableByViewers'
+    | 'isAccount' | 'isGroup' | 'restrictionsHolding' | 'bases' | 'isReadableByViewers' | 'spaces' | 'pageIdsIn' | 'isAdministrator'
   >
 }
 
@@ -162,6 +173,7 @@ const REPLACEMENT: MigrationIssue = {
 const ACCESS_CODES: ReadonlySet<string> = new Set([
   'view-restriction-mapped', 'edit-restriction-mapped', 'edit-restriction-ignored', 'restriction-narrowed',
   'restriction-unknown', 'restriction-nobody', 'restriction-too-many', 'space-readers-unmapped',
+  ...SPACE_CODES,
 ])
 const NAMED = 20
 const listed = (names: readonly string[]): string =>
@@ -176,9 +188,13 @@ const WHY_UNMAPPED: Readonly<Record<Unmapped, readonly [code: string, message: s
 export const createPlanner = (
   { jobs, origins, content: people, target }: PlannerDeps,
   job: Pick<MigrationJobRecord, 'id' | 'source' | 'options'>,
+  /** While applying, nothing goes into a space that has not been written first. */
+  { spacesPrepared = false }: { readonly spacesPrepared?: boolean } = {},
 ): Planner => {
   const source = job.source ?? ''
-  const { pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions = false } = parseJson<JobOptions>(job.options).target
+  const {
+    pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions = false, mapSpacePermissions = false,
+  } = parseJson<JobOptions>(job.options).target
   const isStaging = (path: string): boolean => Boolean(restrictedSpace) && spaceKeyOf(path) === restrictedSpace
   /** Held back only because some people alone may see it, and nobody has said anything else about it. */
   const isUndecided = (item: MigrationItemRecord): boolean => !item.included && item.reason === 'restricted'
@@ -356,7 +372,7 @@ export const createPlanner = (
     if (missing.length) {
       found.push(lossy('restriction-narrowed', `These are named by the source and connected to nobody here, so they are left out: ${listed(missing)}`))
     }
-    if (staged.spaceReaders?.length) {
+    if (staged.spaceReaders?.length && !mapSpacePermissions) {
       found.push(lossy('space-readers-unmapped',
         'Who may view a space is not carried over. Give the space of this wiki its members yourself. '
         + `In the source it was: ${listed(staged.spaceReaders.map(({ name, key }) => name || key))}`))
@@ -423,6 +439,21 @@ export const createPlanner = (
     item.state === 'staged' || item.state === 'skipped'
       ? (item.included && (item.action !== 'none' || PAGE_EXISTS.has(item.reason ?? ''))) || isAboutToBeStaged(item)
       : item.state !== 'failed'
+
+  const synced = createSyncedPlaces({ jobs, origins, target }, {
+    jobId: job.id, source, conflicts,
+    // A page that waits for its restriction to be set comes too, although the plan has not got to it.
+    comes: async (item) => comesFromThisJob(item)
+      || (mapRestrictions && isUndecided(item) && item.targetPath !== null && (await accessOf(item)).kind === 'restrict'),
+  })
+
+  const spaces = mapSpacePermissions ? createSpaceMembers({ jobs, origins, target }, { id: job.id, source }, membersFor) : null
+  /** Nothing is said about the space of what goes where only administrators read. */
+  const spaceFor = async (staged: StagedPage, path: string | null, isPrepared: boolean): Promise<SpaceDecision | null> =>
+    (spaces && !(path && isStaging(path)) ? await spaces.of(staged, isPrepared) : null)
+  /** Why something is held back for its space, unless an administrator has said to take it. */
+  const heldFor = (space: SpaceDecision | null, path: string | null, isAsked: boolean | undefined): SpaceBlock | undefined =>
+    (space && !isAsked ? space.why ?? (path && spaceKeyOf(path) !== space.key ? 'outside' : undefined) : undefined)
 
   const unresolvedBecause = (item: MigrationItemSummary | undefined, origin: ContentOriginRecord | undefined): Unresolved => {
     if (item?.state === 'failed') return 'link-failed'
@@ -527,13 +558,16 @@ export const createPlanner = (
     const {
       metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
       provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
-      chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders,
+      chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders, space: _space,
       includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, row: _row, rowDone: _rowDone,
-      rowChange: _rowChange, rowCells: _rowCells, ...page
+      rowChange: _rowChange, rowCells: _rowCells, includedWhole: _includedWhole, ...page
     } = staged
-    const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
+    // What other pages of the source show becomes a reference first; the links that are left are resolved after.
+    const placed = await synced.write(await synced.textOf(item, staged), item.externalId)
+    const references = referencesIn(`${placed.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
-    const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
+    const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code) && !SYNCED_CODES.has(code))
+    issues.push(...placed.issues)
     // Read once, when the first link needs a remark: a page can have thousands of them.
     let linkWords: ReadonlyMap<string, string> | undefined
     const remark = (code: string, message: string, reference: MigrationReference): void => {
@@ -555,7 +589,7 @@ export const createPlanner = (
     const input = {
       ...page,
       title: item.title,
-      content: resolve(page.content),
+      content: resolve(placed.content),
       ...(page.coverUrl === undefined ? {} : { coverUrl: resolve(page.coverUrl) }),
     }
     return { input: { ...input, path: item.targetPath ?? '' }, hash: sha256Hex(stableJson(defined(input))), issues }
@@ -751,6 +785,8 @@ export const createPlanner = (
     decideBase,
     mapsRestrictions: mapRestrictions,
     accessOf,
+    mapsSpaces: mapSpacePermissions,
+    spaceOf: (item) => spaceFor(parseJson<StagedPage>(item.data), item.targetPath, false),
     restrictedHolderOf: (item) => restrictedHolderOf(item),
     restrictedHereOf: (item) => restrictedHereOf(item),
     async pageMetBy(item) {
@@ -758,7 +794,8 @@ export const createPlanner = (
       return (origin ? await target.pageById(origin.targetId) : await target.pageByPath(item.targetPath ?? '')) ?? null
     },
     folderPathOf: async (item) => await folderPathFor(parseJson<StagedAsset>(item.data)),
-    async resolve(texts, page) {
+    async resolve(written, page) {
+      const texts = await Promise.all(written.map(async (text) => (await synced.write(text, null)).content))
       const references = texts.flatMap(referencesIn)
       // A file that waits for this page is stored after these texts are written, and only if the page shows it.
       const ids = references.flatMap(({ kind, externalId }) => (kind === 'asset' ? [itemIdOf(job.id, externalId)] : []))
@@ -782,22 +819,32 @@ export const createPlanner = (
       const isBoundAt = (path: string | null): boolean => !isMapped && boundToSpace(restrictedSpace, restricted, staged, path)
       const toStaging = isUndecided(item) && isBoundAt(item.targetPath)
       const toMapping = isUndecided(item) && isMapped
+      const space = await spaceFor(staged, item.targetPath, spacesPrepared)
+      const held = heldFor(space, item.targetPath, staged.includedByAdmin)
+      /** An earlier plan held it back for its space alone, which takes it now. */
+      const toSpace = isUndecided(item) && Boolean(space) && !held && !restricted
       // An earlier plan included it because its restriction could be set, and that no longer is so.
       const isLost = mapRestrictions && restricted && item.included && !isMapped && !staged.includedByAdmin && !isBoundAt(item.targetPath)
-      const about = await accessIssues(staged, access)
+      // What is said about a space as a whole is said by its home page, or by every page where there is none.
+      const isReporting = !staged.space?.home || staged.space.home === item.externalId
+      const about = [
+        ...await accessIssues(staged, access),
+        ...(held ? [blockIssue(held, space!.key)] : isReporting && !space?.why ? space?.report ?? [] : []),
+      ]
       // An earlier import may have left it where more than administrators read. Whatever happens to it now, say so.
       const warned = async (issues: readonly MigrationIssue[]): Promise<MigrationIssue[]> => {
         const others = issues.filter(({ code }) => code !== SINCE_IMPORT.code && code !== REPLACED_BY_REVIEW && !ACCESS_CODES.has(code))
         const isOpen = restricted && !(isMapped && item.reason !== 'excluded') && (restrictedSpace || mapRestrictions || !item.included)
         return [...others, ...about, ...(isOpen && await isImportedInTheOpen(item) ? [SINCE_IMPORT] : [])]
       }
-      if (isLost || (!item.included && !toStaging && !toMapping)) {
-        const reason = isLost || item.reason === 'restricted' ? 'restricted' : 'excluded'
+      const isHeld = Boolean(held) && item.reason !== 'excluded'
+      if (isLost || isHeld || (!item.included && !toStaging && !toMapping && !toSpace)) {
+        const reason = isLost || isHeld || item.reason === 'restricted' ? 'restricted' : 'excluded'
         const issues = await warned(parseJson<MigrationIssue[]>(item.issues))
         return {
           changes: {
             ...leave(reason), issues: JSON.stringify(issues), issueCount: issues.length, fidelity: fidelityOf(issues),
-            ...(isLost ? { included: false } : {}),
+            ...(isLost || isHeld ? { included: false } : {}),
           },
           write: null,
         }
@@ -806,8 +853,8 @@ export const createPlanner = (
       const issues = await warned(content.issues)
       const remarks: MigrationItemChanges = {
         issues: JSON.stringify(issues), issueCount: issues.length, fidelity: fidelityOf(issues),
-        // Nobody had to say so: the restricted space, or the restriction that is set, is for this.
-        ...(toStaging || toMapping ? { included: true } : {}),
+        // Nobody had to say so: the restricted space, the restriction that is set, or the space, is for this.
+        ...(toStaging || toMapping || toSpace ? { included: true } : {}),
       }
       const stay = (changes: MigrationItemChanges) => ({ changes: { ...remarks, ...changes }, write: null })
       const valid = validatePageInput(content.input)
@@ -823,6 +870,11 @@ export const createPlanner = (
       // For the path where it is written, which may not be the one that was planned.
       const there = access && spot !== item.targetPath ? await accessOf({ ...item, targetPath: spot }) : access
       if (isMapped && there?.kind !== 'restrict' && !staged.includedByAdmin) return stay({ ...leave('restricted'), included: false })
+      // A page that somebody moved here out of the space of its source would be read by those of another.
+      if (space && !staged.includedByAdmin && !isStaging(spot) && spaceKeyOf(spot) !== space.key) {
+        const told = [...issues, blockIssue('outside', space.key)]
+        return stay({ ...leave('restricted'), included: false, issues: JSON.stringify(told), issueCount: told.length, fidelity: fidelityOf(told) })
+      }
       const goal: MigrationItemChanges = place
         ? { action: 'update', targetId: place.id, targetPath: place.path }
         : { action: 'create', targetId: await newPageId(item) }
@@ -848,35 +900,50 @@ export const createPlanner = (
       const isBound = !isMapped && boundToSpace(restrictedSpace, staged.restricted, parseJson<StagedPage>(holderItem?.data || '{}'), holder)
       const toStaging = isUndecided(item) && isBound
       const toMapping = isUndecided(item) && isMapped
-      if (mapRestrictions && staged.restricted && item.included && !isMapped && !isBound && !staged.includedByAdmin) {
-        return { ...leave('restricted'), included: false }
+      // A file goes by the space of its page, and by what an administrator said about that one.
+      const holderData = parseJson<StagedPage>(holderItem?.data || '{}')
+      const space = await spaceFor(holderData, holder, spacesPrepared)
+      const held = heldFor(space, holder, staged.includedByAdmin || holderData.includedByAdmin)
+      // What holds a file back is said with it, as it is with a page, and only for as long as it does.
+      const before = parseJson<MigrationIssue[]>(item.issues)
+      const block = held && item.reason !== 'excluded' ? blockIssue(held, space!.key) : null
+      const told = [...before.filter(({ code }) => !SPACE_BLOCK_CODES.has(code)), ...(block ? [block] : [])]
+      const said: MigrationItemChanges = block || told.length !== before.length
+        ? { issues: JSON.stringify(told), issueCount: told.length, fidelity: fidelityOf(told) } : {}
+      const decided = async (): Promise<MigrationItemChanges> => {
+        if (block) return { ...leave('restricted', block.message), included: false }
+        const toSpace = isUndecided(item) && Boolean(space) && !staged.restricted
+        if (mapRestrictions && staged.restricted && item.included && !isMapped && !isBound && !staged.includedByAdmin) {
+          return { ...leave('restricted'), included: false }
+        }
+        if (!item.included && !toStaging && !toMapping && !toSpace) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
+        const included: MigrationItemChanges = toStaging || toMapping || toSpace ? { included: true } : {}
+        const origin = await originOf(item.externalId)
+        // A file that was deleted here stays deleted, also in a newer version, and a deleted page gets no new files.
+        if ((origin?.kind === 'asset' && await isDeletedHere(origin)) || await isHolderDeleted(holderItem)) {
+          return { ...included, ...leave(TARGET_DELETED) }
+        }
+        if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
+        // A file that is part of its page does not come alone: nothing would show it.
+        if (staged.withPage && holderItem?.action === 'none' && holderItem.reason !== 'unchanged') {
+          // Where the page was left out by hand, or is here already, the file says the same of itself.
+          const same = holderItem.reason === 'excluded' || holderItem.reason === ALREADY_HERE ? holderItem.reason : PAGE_LEFT
+          return { ...included, ...leave(same) }
+        }
+        if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
+        // Its page is where an earlier import put it, which more than administrators may read.
+        if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
+        // Or a public link opens its page, and with it the files that the page shows.
+        if (isBound && !await target.isPrivatePlace(holder ?? restrictedSpace!)) return { ...included, ...leave(TARGET_OPEN) }
+        const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
+        if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
+        const copy = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
+        if (copy === TARGET_DELETED) return leave(TARGET_DELETED)
+        if (copy) return { ...leave('duplicate'), targetId: copy.targetId, targetPath: copy.targetPath }
+        const reason = isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null
+        return { ...included, action: 'create', reason, message: null, ...await newAsset(item, origin) }
       }
-      if (!item.included && !toStaging && !toMapping) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
-      const included: MigrationItemChanges = toStaging || toMapping ? { included: true } : {}
-      const origin = await originOf(item.externalId)
-      // A file that was deleted here stays deleted, also in a newer version, and a deleted page gets no new files.
-      if ((origin?.kind === 'asset' && await isDeletedHere(origin)) || await isHolderDeleted(holderItem)) {
-        return { ...included, ...leave(TARGET_DELETED) }
-      }
-      if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
-      // A file that is part of its page does not come alone: nothing would show it.
-      if (staged.withPage && holderItem?.action === 'none' && holderItem.reason !== 'unchanged') {
-        // Where the page was left out by hand, or is here already, the file says the same of itself.
-        const same = holderItem.reason === 'excluded' || holderItem.reason === ALREADY_HERE ? holderItem.reason : PAGE_LEFT
-        return { ...included, ...leave(same) }
-      }
-      if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
-      // Its page is where an earlier import put it, which more than administrators may read.
-      if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
-      // Or a public link opens its page, and with it the files that the page shows.
-      if (isBound && !await target.isPrivatePlace(holder ?? restrictedSpace!)) return { ...included, ...leave(TARGET_OPEN) }
-      const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
-      if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
-      const copy = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
-      if (copy === TARGET_DELETED) return leave(TARGET_DELETED)
-      if (copy) return { ...leave('duplicate'), targetId: copy.targetId, targetPath: copy.targetPath }
-      const reason = isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null
-      return { ...included, action: 'create', reason, message: null, ...await newAsset(item, origin) }
+      return { ...said, ...await decided() }
     },
   }
 }
