@@ -240,6 +240,13 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     return next
   }
 
+  /** Changes the options of a property, checked and coloured as those that somebody adds here. */
+  const saveOptions = async (baseId: string, property: BaseProperty, options: readonly SelectOption[]): Promise<void> => {
+    const config = parseConfig(property, { ...property.config, options })
+    if (!config.ok) throw new Error(config.error.message)
+    await bases.setOptions(baseId, property.id, config.value.options!)
+  }
+
   /** The plain properties that are not known yet, and new options of those that are. */
   const addPlain = async (base: FoundBase, staged: StagedBase): Promise<MigrationIssue[]> => {
     const { schema, note: known } = base
@@ -251,7 +258,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       const existing = schema.properties.find((property) => property.id === id)
       if (existing) {
         known.properties[wanted.key] = id
-        if (!WITH_OPTIONS.has(existing.type) || !wanted.options?.length) continue
+        if (!WITH_OPTIONS.has(existing.type) || !wanted.options?.length || wanted.optionsFromRows) continue
         const ids = { ...known.options[wanted.key] }
         const options = addOptions(schema.id, wanted, [...optionsOf(existing)], ids, found)
         if (options.length > optionsOf(existing).length) {
@@ -259,7 +266,7 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
             found.push(issue('base-locked', 'The Base is locked here, so what the source added to it does not come.'))
             continue
           }
-          await bases.setOptions(schema.id, id, options)
+          await saveOptions(schema.id, existing, options)
         }
         known.options[wanted.key] = ids
         continue
@@ -271,7 +278,8 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
         continue
       }
       const ids: Record<string, string> = {}
-      const options = WITH_OPTIONS.has(wanted.type) ? addOptions(schema.id, wanted, [], ids, found) : undefined
+      const options = WITH_OPTIONS.has(wanted.type)
+        ? addOptions(schema.id, wanted.optionsFromRows ? { ...wanted, options: [] } : wanted, [], ids, found) : undefined
       const draft = { id, name: freeName(wanted.name, [...schema.properties, ...fresh]), type: wanted.type }
       const config = parseConfig(draft, { options, numberFormat: wanted.numberFormat, currency: wanted.currency })
       if (!config.ok || schema.properties.length + fresh.length >= MAX_PROPERTIES) {
@@ -302,7 +310,10 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     const holder = await itemFor(staged.pageExternalId)
     const leave = async (reason: string): Promise<void> => void await work.change(item, { state: 'skipped', action: 'none', reason })
     let schema = await bases.schema(item.targetId)
-    if (!schema && item.action !== 'create') return await leave('target-deleted')
+    // Gone although there was one, or this job has made it before: somebody has deleted it, and it stays so.
+    if (!schema && (item.action !== 'create' || (await originOf(item.externalId))?.targetId === item.targetId)) {
+      return await leave('target-deleted')
+    }
     const home = schema ? await target.pageById(schema.pageId) : await pageOf(staged.pageExternalId)
     if (!home || home.lifecycle !== 'active') return await leave('base-page-missing')
     // Its properties and views are read by whoever reads its page.
@@ -560,7 +571,8 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     // What was noted for another page of the same source says nothing about this one.
     const noted = await originOf(rowExternalId(item.externalId))
     const origin = noted?.targetId === page.id ? noted : undefined
-    if (!current && origin && !staged.rowChange) return await leave('row-removed-here', 'It was taken out of the Base here, and stays out.')
+    // What the import has noted was written once. Also an attempt that runs again leaves such a row out.
+    if (!current && origin) return await leave('row-removed-here', 'It was taken out of the Base here, and stays out.')
     if (current && current.baseId !== base.schema.id) return await leave('row-in-other-base', 'It is a row of another Base here.')
     const known = origin?.kind === 'row' ? parseJson<RowNote>(origin.metadata).cells : {}
     return { staged, row, page, base, current, origin, known, found }
@@ -612,10 +624,41 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     return found
   }
 
+  /**
+   * Adds the options that the values of this row name, where they were read from
+   * the values of rows: a row that does not come adds none.
+   */
+  const addRowOptions = async ({ base, page, row, found }: Row): Promise<FoundBase> => {
+    let isNoted = false
+    for (const [key, value] of Object.entries(row.values)) {
+      const wanted = describedBy(base).get(key)
+      const property = base.schema.properties.find((candidate) => candidate.id === base.note.properties[key])
+      if (!wanted?.optionsFromRows || !property || !WITH_OPTIONS.has(property.type)) continue
+      const option = wanted.options?.find((candidate) => candidate.key === value)
+      const ids = { ...base.note.options[key] }
+      if (!option || Object.hasOwn(ids, option.key) || !await bases.takes(base.schema.id, page.id)) continue
+      const options = addOptions(base.schema.id, { ...wanted, options: [option] }, [...optionsOf(property)], ids, found)
+      if (options.length > optionsOf(property).length) {
+        if (base.schema.locked) {
+          found.push(issue('base-locked', 'The Base is locked here, so what the source added to it does not come.'))
+          continue
+        }
+        await saveOptions(base.schema.id, property, options)
+      }
+      base.note.options[key] = ids
+      isNoted = true
+    }
+    if (!isNoted) return base
+    await note(base)
+    if (base.item) await added(base.item)
+    return { ...base, schema: (await bases.schema(base.schema.id))! }
+  }
+
   /** The cells of one row, without the links to other rows. */
   const fillCells = async (item: MigrationItemRecord): Promise<void> => {
-    const row = await rowOf(item)
-    if (!row) return
+    const read = await rowOf(item)
+    if (!read) return
+    const row = { ...read, base: await addRowOptions(read) }
     const { base, found } = row
     const incoming: Record<string, Json | null> = {}
     for (const [key, value] of Object.entries(row.row.values)) {
@@ -645,13 +688,13 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       if (value !== null && !Array.isArray(value)) continue
       const wanted = [...new Set((value ?? []) as readonly string[])]
       const targets = await pageIdsOf(wanted)
-      const rows = await bases.rows([...targets.values()])
+      const rows = await bases.basesOf([...targets.values()])
       // In the order of the source, so that the same links are kept each time when there are too many.
       const linked: string[] = []
       const unresolved: string[] = []
       for (const externalId of wanted) {
         const id = targets.get(externalId)
-        if (id && rows.get(id)?.baseId === relation.base) linked.push(id)
+        if (id && rows.get(id) === relation.base) linked.push(id)
         else unresolved.push(externalId)
       }
       if (unresolved.length) {
@@ -828,8 +871,11 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
     let isKept = false
     if (current && change.added) {
       const isUntouched = current.linkedFrom === 0 && ids.every((id) => (relations.has(id) ? current.values[id] === undefined : isAsWritten(id)))
-      if (isUntouched) await bases.removeRow(item.targetId)
-      else isKept = true
+      if (isUntouched) {
+        // The record first: a row that is gone while its record is there counts as taken out by somebody.
+        await origins.remove(originIdOf(source, external))
+        await bases.removeRow(item.targetId)
+      } else isKept = true
     } else if (current) {
       const cells = Object.keys(change.after).filter((id) => !relations.has(id) && isAsWritten(id))
       const values = Object.fromEntries(cells.map((id) => [id, change.before[id] ?? null]))
@@ -837,10 +883,10 @@ export const createBaseWork = (run: JobRun, deps: ItemDeps, planner: Planner, pr
       isKept = Object.keys(change.after).some((id) => !isAsWritten(id) && hashOf(current.values[id]) !== hashOf(change.before[id]))
     }
     if (isKept) await run.log('warning', 'row-kept', `Values of a row were changed here and stay: ${item.externalId}`)
-    // A new row that stays is still the row of the source.
-    if (!(isKept && change.added)) {
+    // A new row that stays is still the row of the source. So is one that somebody has taken out: it stays out.
+    if (!change.added) {
       if (change.origin) await origins.save(change.origin)
-      else await origins.remove(originIdOf(source, external))
+      else if (current) await origins.remove(originIdOf(source, external))
     }
     const { rowChange: _change, rowDone: _done, ...rest } = staged
     await work.change(item, { data: JSON.stringify(rest) })

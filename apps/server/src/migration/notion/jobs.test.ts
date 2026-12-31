@@ -148,6 +148,41 @@ describe('a database of an export that reads a column as another kind the next t
   }, TIMEOUT_MS)
 })
 
+describe('the options that an export names', () => {
+  /** Nine rows, three of each state but for the first, which alone says `Secret`. */
+  const archive = (): Uint8Array => {
+    const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => ({ name: `row ${index}`, state: index === 1 ? 'Secret' : index % 2 ? 'Open' : 'Done' }))
+    const database = `Work ${hex(ID.tasks)}`
+    return markdownExport({
+      [`${database}.csv`]: ['Name,State', ...rows.map(({ name, state }) => `${name},${state}`), ''].join('\r\n'),
+      ...Object.fromEntries(rows.map(({ name, state }, index) => [
+        `${database}/${name} ${String(index).padStart(32, 'd')}.md`, `# ${name}\n\nState: ${state}\n`,
+      ])),
+    })
+  }
+  const statesOf = async (server: TestProcess) => {
+    const { base } = await baseIn(server, server.wiki.admin)
+    return propertyOf(base, 'State').config.options!.map(({ name, color }) => [name, color])
+  }
+
+  test('come with the rows that have them, so that a row left out names none', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-export', options: { allPagesOpen: true } }, admin))
+    valueOf(await server.service.upload(id, 0, archive()))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    const left = (await itemsOf(server, id)).find(({ title }) => title === 'row 1')!
+    valueOf(await server.service.decide(id, left.id, { included: false }, admin))
+    await run(server, id, 'apply')
+    expect(await statesOf(server)).toEqual([['Done', 'gray'], ['Open', 'gray']])
+
+    // The row is taken the next time, and brings its option.
+    await exportImport(server, archive(), await lastImport(server))
+    expect(await statesOf(server)).toEqual([['Done', 'gray'], ['Open', 'gray'], ['Secret', 'gray']])
+  }, TIMEOUT_MS)
+})
+
 describe('a job from the Notion API', () => {
   test('brings the pages with their links and files, and a second run adds nothing', async () => {
     const space = workspace()
@@ -257,7 +292,7 @@ class Killed extends Error {}
 const killedAt = (call: number): { wrap: NonNullable<ProcessOptions['wrap']>; isDead: () => boolean } => {
   let writes = 0
   let isDead = false
-  const reads = new Set(['schema', 'rows', 'rowCount', 'relationsInto'])
+  const reads = new Set(['schema', 'rows', 'basesOf', 'takes', 'rowCount', 'relationsInto'])
   const guard = <T extends object>(part: T, isBase: boolean): T => new Proxy(part, {
     get(object, name) {
       const value: unknown = Reflect.get(object, name)
@@ -430,6 +465,79 @@ describe('a database that becomes a Base', () => {
     }
     expect(stops).toBeGreaterThan(10)
   }, 4 * TIMEOUT_MS)
+
+  test('leaves out a row that was taken out here, also when the same job runs again', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    const { admin } = server.wiki
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN } }, admin))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    valueOf(await server.service.apply(id, true, admin))
+    // One file is not stored at the first attempt, so that the job can be run again.
+    let failed = false
+    const wrap = <T extends object>(part: T, name: string): T => (name !== 'target' ? part : new Proxy(part, {
+      get(object, key) {
+        const value = Reflect.get(object, key) as unknown
+        if (key !== 'createAsset' || failed) return value
+        return async () => {
+          failed = true
+          return { ok: false, error: { kind: 'internal', message: 'The disk is full for a moment' } }
+        }
+      },
+    }))
+    await workOff(createTestProcess(server.wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher, wrap }))
+    // The first task names a row that is not imported, so its links are looked at again.
+    const before = await baseIn(server, admin)
+    expect(before.rows.map(({ title }) => title)).toEqual(['First task', 'Second task'])
+    valueOf(await server.wiki.services.bases.releaseRow(admin, before.base.id, before.rows[0]!.id))
+
+    expect((await run(server, id, 'resume')).status).toBe('done')
+
+    expect((await baseIn(server, admin)).rows.map(({ title }) => title)).toEqual(['Second task'])
+    const codes = (await itemsOf(server, id)).flatMap(({ issues }) => issues.map(({ code }) => code))
+    expect(codes).toContain('row-removed-here')
+  }, TIMEOUT_MS)
+
+  test('does not make a Base again that was deleted here before the job went on', async () => {
+    const space = workspace()
+    const server = await setup(space)
+    const { db } = open.at(-1)!
+    const { admin } = server.wiki
+    const { id } = valueOf(await server.service.create({ adapter: 'notion-api', options: { allPagesOpen: true }, secrets: { token: TOKEN } }, admin))
+    await run(server, id, 'check')
+    await run(server, id, 'prepare')
+    valueOf(await server.service.apply(id, true, admin))
+    // Stops once the Base and its first properties are there.
+    const { wrap } = killedAt(2)
+    await workOff(createTestProcess(server.wiki, { adapters: ADAPTERS, fetcher: notion(space).fetcher, wrap }))
+      .catch((error: unknown) => { if (!(error instanceof Killed)) throw error })
+    const [made] = valueOf(await server.wiki.services.bases.list(admin))
+    valueOf(await server.wiki.services.bases.remove(admin, made!.id))
+
+    db.$client.exec("update migration_jobs set next_attempt_at = 0 where status = 'active'")
+    await workOff(server)
+
+    expect(valueOf(await server.service.get(id))).toMatchObject({ status: 'done' })
+    expect(valueOf(await server.wiki.services.bases.list(admin))).toEqual([])
+    expect((await itemsOf(server, id)).find(({ kind }) => kind === 'base')).toMatchObject({ state: 'skipped', reason: 'target-deleted' })
+  }, TIMEOUT_MS)
+
+  test('does not bring back, after a rollback, a row that had been taken out before it', async () => {
+    const server = await setup()
+    const { admin } = server.wiki
+    const { id } = await apiImport(server, { allPagesOpen: true })
+    const { base, rows } = await baseIn(server, admin)
+    valueOf(await server.wiki.services.bases.releaseRow(admin, base.id, rows[1]!.id))
+    // Written on since, so the rollback keeps the page.
+    valueOf(await server.wiki.services.pages.update(rows[1]!.path, { content: 'Written here.' }, admin))
+    const source = await lastImport(server)
+    await run(server, id, 'rollBack')
+
+    await apiImport(server, { allPagesOpen: true }, source)
+
+    expect((await baseIn(server, admin)).rows.map(({ title }) => title)).toEqual(['First task'])
+  }, TIMEOUT_MS)
 
   test('is taken back with its pages, but not where it was worked on since', async () => {
     const server = await setup()

@@ -52,6 +52,10 @@ export interface BaseImports {
   schema(baseId: string): Promise<ImportedSchema | null>
   /** Of these pages, those that are rows. */
   rows(pageIds: readonly string[]): Promise<ReadonlyMap<string, ImportedRow>>
+  /** Of these pages, the Base of each that is a row. Nothing else of the rows is read. */
+  basesOf(pageIds: readonly string[]): Promise<ReadonlyMap<string, string>>
+  /** Whether `writeRow` would take the page, for what is to be shown there before the row is written. */
+  takes(baseId: string, pageId: string): Promise<boolean>
   rowCount(baseId: string): Promise<number>
   /** The relations of any Base that lead to this one. */
   relationsInto(baseId: string): Promise<readonly { readonly baseId: string; readonly propertyId: string }[]>
@@ -123,6 +127,17 @@ export const createBaseImports = ({ repository, addComputed, report, endPosition
     return found
   }
 
+  /** The Base and the entry of the page in it, when the page is or can be a row there. */
+  const placeOf = async (baseId: string, pageId: string) => {
+    const base = await repository.find(baseId)
+    if (!base || base.lifecycle !== 'active') return null
+    const [page] = await repository.findPages([pageId])
+    const [home] = await repository.findPages([base.pageId])
+    if (!page || !home || page.lifecycle !== 'active' || pageId === base.pageId || !mayHold(home.path, page.path)) return null
+    const [entry] = await repository.findRows([pageId])
+    return entry && entry.baseId !== baseId ? null : { base, entry }
+  }
+
   const changeSchema = async (
     baseId: string,
     change: (records: readonly BasePropertyRecord[], now: number) => {
@@ -141,6 +156,8 @@ export const createBaseImports = ({ repository, addComputed, report, endPosition
 
   return {
     rows,
+    basesOf: async (pageIds) => new Map((await repository.findRows(pageIds)).map(({ id, baseId }) => [id, baseId])),
+    takes: async (baseId, pageId) => (await placeOf(baseId, pageId)) !== null,
     addComputed,
     report,
 
@@ -228,14 +245,10 @@ export const createBaseImports = ({ repository, addComputed, report, endPosition
     },
 
     async writeRow({ actorId, baseId, pageId, values }) {
-      const base = await repository.find(baseId)
-      if (!base || base.lifecycle !== 'active') return 'refused'
+      const place = await placeOf(baseId, pageId)
+      if (!place) return 'refused'
+      const { base, entry } = place
       const properties = await propertiesOf(baseId)
-      const [page] = await repository.findPages([pageId])
-      const [home] = await repository.findPages([base.pageId])
-      if (!page || !home || page.lifecycle !== 'active' || pageId === base.pageId || !mayHold(home.path, page.path)) return 'refused'
-      const [entry] = await repository.findRows([pageId])
-      if (entry && entry.baseId !== baseId) return 'refused'
 
       const cells: { propertyId: string; value: string | null }[] = []
       const add: { propertyId: string; rowId: string; targetId: string }[] = []

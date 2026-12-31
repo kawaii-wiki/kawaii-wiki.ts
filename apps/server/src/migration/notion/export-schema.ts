@@ -140,7 +140,7 @@ export const exportSchema = async (
     properties.push({
       key, name, type,
       // An option is known by its name, so that its value also fits where the column is text.
-      ...(choices ? { options: choices.map((choice) => ({ key: choice, name: choice })) } : {}),
+      ...(choices ? { options: choices.map((choice) => ({ key: choice, name: choice })), optionsFromRows: true } : {}),
       ...(type === 'number' ? { numberFormat: values.some((value) => value.includes(',')) ? 'comma' as const : 'plain' as const } : {}),
       ...(target ? { relation: { base: baseIdOf(target) } } : {}),
     })

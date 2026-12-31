@@ -195,7 +195,8 @@ of the property or the views. Columns in which every value is a number, a
 checkbox, a day, an address or a link to rows of one database become those
 kinds. When you ticked that everyone may see every page, a column in which up to
 20 short values repeat becomes a selection of them; a selection shows its
-options to all who read the database, so without the tick it stays text. All
+options to all who read the database, so without the tick it stays text. An
+option comes with a row that has it, so a row that you leave out names none. All
 other columns are long text. Change a kind in the Base when it was taken wrong.
 
 Rows come in the order of the table. Each row gets its values from its own page,

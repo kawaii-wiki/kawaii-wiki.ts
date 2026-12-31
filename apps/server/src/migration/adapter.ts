@@ -229,6 +229,8 @@ export interface SourceProperty {
   /** A property type of this wiki. */
   readonly type: string
   readonly options?: readonly SourceOption[]
+  /** The options are values of rows, so each comes only with a row that has it. */
+  readonly optionsFromRows?: boolean
   readonly numberFormat?: string
   readonly currency?: string
   /**

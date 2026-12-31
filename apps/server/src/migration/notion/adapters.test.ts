@@ -448,7 +448,7 @@ describe('a Notion export', () => {
     const open = await readExport(markdownExport(files), { allPagesOpen: true })
     expect(pagesOf(open.items).filter((page) => page.row).map(({ title }) => title)).toEqual(rows.map(([name]) => name))
     expect(baseOf(open.items).properties).toEqual([
-      { key: 'column:State', name: 'State', type: 'select', options: [{ key: 'Open', name: 'Open' }, { key: 'Done', name: 'Done' }] },
+      { key: 'column:State', name: 'State', type: 'select', options: [{ key: 'Open', name: 'Open' }, { key: 'Done', name: 'Done' }], optionsFromRows: true },
     ])
     expect(pagesOf(open.items).find(({ title }) => title === 'Mid')!.row!.values).toEqual({ 'column:State': 'Open' })
 
