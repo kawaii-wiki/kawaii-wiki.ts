@@ -804,7 +804,7 @@ describe('a database beside the checks and decisions of a newer import', () => {
     // Restricted and written on here: the newer file has no text that shows it, so it is held back.
     const [row] = (await baseIn(server, admin)).rows
     await server.wiki.services.restrictions.place(row!.path, [restrictionRecord(
-      { path: row!.path, scope: 'subtree', members: [{ subjectType: 'user', subjectId: admin.id, role: 'admin' }] }, admin.id, Date.now(),
+      { path: row!.path, scope: 'subtree', members: [{ subjectType: 'user', subjectId: admin.id, role: 'full' }] }, admin.id, Date.now(),
     )])
     valueOf(await server.wiki.services.pages.update(row!.path, { content: 'Written here.' }, admin))
     propertiesOf(space, ID.first).Attached = attached('c')
