@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
 import { createTestProcess, createTestWiki, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess } from '../test-support.ts'
-import { line, pdfDocument, samplePdfFile, sampleWordFile, wordFile } from './test-files.ts'
+import { line, paragraph, pdfDocument, run as wordRun, samplePdfFile, sampleWordFile, wordFile } from './test-files.ts'
 
 const TIMEOUT_MS = 180_000
 const open: Array<{ db: DB; dir: string }> = []
@@ -137,6 +137,18 @@ describe('an import of Word and PDF files', () => {
     const [page] = valueOf(await process.service.items(staged.id, { kind: 'page' }, { limit: 5, offset: 0 }))
     valueOf(await process.service.decide(staged.id, page!.id, { included: true, path: 'team/handbook-2' }, wiki.admin))
     expect(valueOf(await process.service.get(staged.id)).summary).toMatchObject({ pages: { created: 1, conflicts: 0 }, assets: { created: 1, leftOut: 0, failed: 0 } })
+  }, TIMEOUT_MS)
+
+  test('says before writing which files are not attached to their page', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const hidden = wordFile({ body: paragraph(wordRun('kept ') + wordRun('secret', '<w:vanish/>')) })
+    const staged = await stageArchive(process, zipOf({ 'a.docx': hidden, 'b.docx': wordFile({ body: line('Other') }) }), { adapter: 'documents' })
+    let report = ''
+    for await (const part of valueOf(await process.service.report(staged.id, 'json', 'en', { section: 'checks' })).parts) report += part
+    const { checks } = JSON.parse(report) as { checks: { findings: Array<{ code: string; count: number; examples: Array<{ path: string }> }> } }
+    const withheld = checks.findings.find(({ code }) => code === 'original-not-attached')
+    expect(withheld).toMatchObject({ count: 1, examples: [{ path: 'a' }] })
   }, TIMEOUT_MS)
 
   test('says before writing which pages have one title', async () => {
