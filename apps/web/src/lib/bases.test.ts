@@ -34,6 +34,8 @@ describe('values as text', () => {
     expect(valueLabel(property('select', { options }), 'deleted', none)).toBe('deleted')
     expect(valueLabel(property('text'), null, none)).toBe('')
     expect(valueLabel(property('from_the_future'), { x: 1 }, none)).toBe('{"x":1}')
+    // A column that was just turned into dates can still show the text that it held.
+    expect(valueLabel(property('date'), '2026-12-31', none)).toBe('2026-12-31')
   })
 
   test('totals are rounded for reading', () => {
