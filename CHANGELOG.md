@@ -5,6 +5,11 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Webhooks, link previews and imports no longer reuse a kept-alive connection,
+  which could lead to another address than the one that was just checked.
+
 ## [1.15.1] - 2026-12-31
 
 ### Fixed
