@@ -1248,10 +1248,13 @@ const takesTextOnly = (): boolean => {
 
 function insertPlainText(text: string): void {
   const selection = window.getSelection()
+  const held = textOnlyStart()
+  const lines = text.replace(/\r\n?/g, '\n')
   // A title is one line.
-  const words = textOnlyStart()?.matches('[data-callout-title]') ? text.replace(/\s*[\r\n]+\s*/g, ' ') : text
+  const words = held?.matches('[data-callout-title]') ? lines.replace(/\s*\n\s*/g, ' ') : lines
   if (!takesTextOnly()) {
-    if (words) insertHtml(escapeHtml(words).replace(/\r?\n/g, '<br>'))
+    // In source a line break is a character of the text. An element for it would not be saved.
+    if (words) insertHtml(held ? escapeHtml(words) : escapeHtml(words).replace(/\n/g, '<br>'))
     return
   }
   if (!selection?.rangeCount) return
@@ -1318,7 +1321,7 @@ function onPaste(event: ClipboardEvent): void {
   if (html) {
     event.preventDefault()
     insertForeignHtml(html, data!.getData('text/plain'))
-  } else if (textOnlyStart()) {
+  } else if (textOnlyStart()?.matches('[data-callout-title]')) {
     // Left to the browser, words pasted over a selection that begins in a title would split it.
     event.preventDefault()
     insertPlainText(data?.getData('text/plain') ?? '')

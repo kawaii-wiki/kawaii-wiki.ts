@@ -690,6 +690,23 @@ describe('synced blocks in the visual editor', () => {
     expect(document.getSelection()!.toString()).toBe('Notice')
   })
 
+  // Source keeps the line breaks that the browser puts in, but not an element that stands for one.
+  test('keeps both lines pasted over a selection from source into the text after it', async () => {
+    const { editor, markdown } = await untouched('```js\nconst a = 1\n```\n\nAfter\n')
+    // A code block is edited as its Markdown, fences and all.
+    const code = editor.element.querySelector('pre')!.firstChild!
+    const after = lines(editor.element).at(-1)!.firstChild!
+    const from = code.textContent!.indexOf('a = 1')
+    await select(code, from, after, 2)
+    // Plain text is left to the browser.
+    expect(await transfer(editor.element, 'paste', '', 'one\ntwo')).toBe(false)
+
+    // Formatted text that nothing can be made of is put in as its words.
+    await select(code, from, after, 2)
+    expect(await transfer(editor.element, 'paste', '<video></video>', 'one\r\ntwo')).toBe(true)
+    expect(markdown()).toContain('const one\ntwo')
+  })
+
   test('leaves a selection that takes words beyond the title as it is', async () => {
     const { editor, markdown } = await untouched(CALLOUT)
     const [title, body] = titleAndBody(editor.element)

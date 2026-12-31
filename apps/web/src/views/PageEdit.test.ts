@@ -327,6 +327,38 @@ describe('PageEdit', () => {
     expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: OFFERING, expectedUpdatedAt: 10 })
   })
 
+  const roundTripThroughSettings = async (wrapper: VueWrapper): Promise<void> => {
+    await openSettings(wrapper)
+    await wrapper.findAll('button').find((button) => button.text() === 'Back to editor')!.trigger('click')
+    await settle()
+  }
+
+  // A new shared editor would join the others and put their older text over what is typed here.
+  test('keeps the text of a block made while editing together after the page settings, and shares it no more', async () => {
+    api.updatePage.mockResolvedValue(page({ updatedAt: 30 }))
+    api.syncedBlocks.ofPage.mockResolvedValue({ page: 'p1', path: 'docs/source', blocks: [] })
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, OFFERING)
+    await roundTripThroughSettings(mounted.wrapper)
+
+    expect(sharedEditor(mounted.wrapper).exists()).toBe(false)
+    // The editor in its place is the one that is not given a room.
+    expect(mounted.wrapper.get<HTMLTextAreaElement>('textarea[aria-label="Editor content"]').element.value).toBe(OFFERING)
+    expect(mounted.wrapper.text()).toContain('is not edited together')
+    await saveButton(mounted.wrapper).trigger('click')
+    await settle()
+    expect(api.updatePage).toHaveBeenCalledWith('docs/source', { content: OFFERING, expectedUpdatedAt: 10 })
+  })
+
+  test('goes on editing together after the page settings where no block was made', async () => {
+    const mounted = await mountEdit()
+    wrappers.push(mounted.wrapper)
+    await typeShared(mounted.wrapper, '# Shared text')
+    await roundTripThroughSettings(mounted.wrapper)
+    expect(sharedEditor(mounted.wrapper).exists()).toBe(true)
+  })
+
   test('shows the review date as the local day it was saved for', async () => {
     api.getPage.mockResolvedValue(page({ reviewAt: new Date('2026-12-30T00:00:00').getTime() }))
     const mounted = await mountEdit()

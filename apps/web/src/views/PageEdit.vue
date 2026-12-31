@@ -309,7 +309,12 @@ watch([content, savedContent], () => {
   if (offersSyncedBlocks(savedContent.value)) blockFound.value = 'opened'
   else if (offersSyncedBlocks(content.value)) blockFound.value = 'made'
 })
-// A shared editor that is on screen when a block is made stays there, without the others.
+// A shared editor that is on screen when a block is made stays there, without the others. Once the
+// page settings have taken its place, none comes back: a new one would join the others and put their
+// older text over what is typed here.
+watch([editorView, blockFound], ([view, found]) => {
+  if (view === 'settings' && found) collabDisabledForSession.value = true
+})
 const useCollaborativeMarkdown = computed(
   () => isEdit.value && editorMode.value === 'markdown' && originalPath.value && !collabDisabledForSession.value && blockFound.value !== 'opened',
 )
