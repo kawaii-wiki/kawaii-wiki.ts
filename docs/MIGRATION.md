@@ -131,8 +131,9 @@ A newer version is read in full, files included, and asks a connected source as
 much as the first import did. Only what changed is written. It never takes away a
 restriction, and a page that somebody restricted here stays restricted: a new
 file of such a page comes only where the text of the page shows it, so that the
-same people can open it. A job that stops in the middle goes on where it stopped,
-also this one.
+same people can open it. Another page that shows the file keeps the earlier
+version until a later import, or has no link to it when there is none. A job that
+stops in the middle goes on where it stopped, also this one.
 
 Without that choice, the archive counts as another source, even if its files have
 the same names: many folders of notes contain a `README.md`. A page at the same

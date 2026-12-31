@@ -62,6 +62,11 @@ const rows = ({ db }: Setup, sql: string): Array<Record<string, unknown>> => db.
 const filesOf = (server: Setup): unknown[] => rows(server, 'SELECT filename, deleted_at IS NULL AS live FROM assets ORDER BY filename, live')
 
 /** Everything that an import could add to: pages, their versions, comments, files, restrictions and who is told. */
+const findingsOf = async ({ service }: Setup, id: string): Promise<MigrationChecks['findings']> => {
+  let text = ''
+  for await (const part of valueOf(await service.report(id, 'json', 'en', { section: 'checks' })).parts) text += part
+  return (JSON.parse(text) as { checks: MigrationChecks }).checks.findings
+}
 const tracesOf = (server: Setup): Record<string, unknown> => Object.fromEntries([
   'pages', 'page_revisions', 'page_comments', 'assets', 'page_restrictions', 'content_attributions', 'content_origins', 'notifications',
   'page_redirects', 'page_reviews',
@@ -300,11 +305,6 @@ describe('a file that several pages share', () => {
     const ren = valueOf(await services.users.create({ email: 'ren@example.com', name: 'Ren', password: 'a long enough password', role: 'editor' }))
     const person = (await server.service.identities({ limit: 50, offset: 0 })).identities.find(({ name }) => name === 'Ren')!
     valueOf(await server.service.mapIdentity(person.id, ren.id, admin))
-  }
-  const findingsOf = async ({ service }: Setup, id: string): Promise<MigrationChecks['findings']> => {
-    let text = ''
-    for await (const part of valueOf(await service.report(id, 'json', 'en', { section: 'checks' })).parts) text += part
-    return (JSON.parse(text) as { checks: MigrationChecks }).checks.findings
   }
   /** The guide of the source links to a page that is then deleted here. */
   const linking = entitiesXml().replace('<p>Back ', '<p><ac:link><ri:page ri:content-title="Boxed" /></ac:link></p><p>Back ')
@@ -624,8 +624,11 @@ describe('a page that somebody restricted here', () => {
     await run(server, (await stageArchive(server, xmlExport(), { adapter: 'confluence-xml' })).id, 'apply')
     return server
   }
-  const importAgain = async (server: Setup, archive: Uint8Array) =>
-    await run(server, (await stageArchive(server, archive, { adapter: 'confluence-xml', continues: await lastImport(server) })).id, 'apply')
+  const preview = async (server: Setup, archive: Uint8Array) =>
+    await stageArchive(server, archive, { adapter: 'confluence-xml', continues: await lastImport(server) })
+  const importAgain = async (server: Setup, archive: Uint8Array) => await run(server, (await preview(server, archive)).id, 'apply')
+  const brokenLinksOf = async (server: Setup, id: string): Promise<string[]> =>
+    (await findingsOf(server, id)).find(({ code }) => code === 'broken-link')?.examples.map(({ title }) => title) ?? []
 
   test('gets a new file with its new text, which only those who may read the page can open', async () => {
     const server = await restricted()
@@ -642,5 +645,63 @@ describe('a page that somebody restricted here', () => {
     const done = await importAgain(server, newer(true))
     expect(await outcomeOf(server, done.id)).toMatchObject({ Guide: 'conflicts changed-here link-restricted-source', 'other.png': 'leftOut restricted' })
     expect(filesOf(server)).toEqual([{ filename: 'diagram.png', live: 1 }])
+  }, TIMEOUT_MS)
+
+  /** The export in which the home page shows a file of the guide, which the text of the guide does not show. */
+  const borrowing = (bytes: Uint8Array, xml = entitiesXml()): Uint8Array => withAttachment('101', 'other.png', xml.replace(
+    '<p>Welcome. See', '<p><ac:image><ri:attachment ri:filename="other.png"><ri:page ri:content-title="Guide" /></ri:attachment></ac:image></p><p>Welcome. See',
+  ), bytes)
+  const NEWER_FILE = new Uint8Array([...PNG, 0])
+  const shownAtHome = async (server: Setup): Promise<string | undefined> => /\/assets\/[^)]*other\.png/.exec(await contentOf(server, 'docs') ?? '')?.[0]
+  const isThere = (server: Setup, address: string | undefined): boolean =>
+    rows(server, 'SELECT storage_name FROM assets WHERE deleted_at IS NULL').some((file) => address === `/assets/${String(file.storage_name)}`)
+
+  test('leaves the other pages with the earlier version of a file whose new one is held back', async () => {
+    const server = await setup({ adapters: migrationAdapters })
+    await run(server, (await stageArchive(server, borrowing(PNG), { adapter: 'confluence-xml' })).id, 'apply')
+    const earlier = await shownAtHome(server)
+    expect(isThere(server, earlier)).toBe(true)
+    await edit(server, 'docs/guide', 'Rewritten here')
+    await restrict(server, 'docs/guide')
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const preview = await stageArchive(server, borrowing(NEWER_FILE), { adapter: 'confluence-xml', continues: await lastImport(server) })
+      expect((await outcomeOf(server, preview.id)).Home).toStartWith('unchanged')
+      const done = await run(server, preview.id, 'apply')
+      expect(await outcomeOf(server, done.id)).toMatchObject({ 'other.png': 'leftOut restricted' })
+      expect((await outcomeOf(server, done.id)).Home).toStartWith('unchanged')
+      expect(await shownAtHome(server)).toBe(earlier)
+    }
+
+    valueOf(await server.wiki.services.restrictions.remove(server.wiki.admin, 'docs/guide', true))
+    await importAgain(server, borrowing(NEWER_FILE))
+    expect(await shownAtHome(server)).not.toBe(earlier)
+    expect(isThere(server, await shownAtHome(server))).toBe(true)
+  }, TIMEOUT_MS)
+
+  test('gives the other pages no address of a new file that is held back', async () => {
+    const server = await restricted()
+    await edit(server, 'docs/guide', 'Rewritten here')
+    await restrict(server, 'docs/guide')
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const planned = await preview(server, borrowing(PNG))
+      expect(await brokenLinksOf(server, planned.id)).toEqual(['Home'])
+      const done = await run(server, planned.id, 'apply')
+      expect(await outcomeOf(server, done.id)).toMatchObject({ 'other.png': 'leftOut restricted' })
+      expect(await contentOf(server, 'docs')).toContain('other.png')
+      expect(await shownAtHome(server)).toBeUndefined()
+    }
+  }, TIMEOUT_MS)
+
+  test('gives the other pages its new file in the same run, where the restricted page takes it', async () => {
+    const server = await restricted()
+    await restrict(server, 'docs/guide')
+    const shownByBoth = entitiesXml().replace('</ac:image></p>', '</ac:image><ac:image><ri:attachment ri:filename="other.png" /></ac:image></p>')
+    const planned = await preview(server, borrowing(PNG, shownByBoth))
+    // Applying links it, so the preview does not say that the link leads nowhere.
+    expect(await brokenLinksOf(server, planned.id)).toEqual([])
+    await run(server, planned.id, 'apply')
+    expect(isThere(server, await shownAtHome(server))).toBe(true)
+    expect(await contentOf(server, 'docs/guide')).toContain((await shownAtHome(server))!)
   }, TIMEOUT_MS)
 })

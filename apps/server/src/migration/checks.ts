@@ -275,7 +275,7 @@ export const createInspection = (
    */
   const remarksOf = async (item: MigrationItemSummary, record: MigrationItemRecord, issues: readonly MigrationIssue[]) =>
     (!isResult && item.action !== 'none' && issues.some(({ code }) => PLANNED_LINK_CODES.has(code) || code === 'link-anchor')
-      ? (await planner.contentOf(record)).issues
+      ? (await planner.contentOf(record, true)).issues
       : issues)
 
   const inspectPage = async (

@@ -97,7 +97,11 @@ export interface Planner {
   decidePage(item: MigrationItemRecord): Promise<PageDecision>
   decideAsset(item: MigrationItemRecord): Promise<MigrationItemChanges>
   /** The page as it would be written, with all links resolved. */
-  contentOf(item: MigrationItemRecord): Promise<PageContent>
+  /**
+   * `isForecast`: what the page will say once the job is applied, for the checks of a preview, where a file that
+   * waits for its page counts as there if the job writes that page with it. Nothing is written from this.
+   */
+  contentOf(item: MigrationItemRecord, isForecast?: boolean): Promise<PageContent>
   /** The path whose space a file belongs to: that of the page that holds it, so that both have the same readers. */
   folderPathOf(item: MigrationItemRecord): Promise<string>
   /** Other texts of the source, such as comments and earlier versions, with their links resolved. */
@@ -370,6 +374,36 @@ export const createPlanner = (
     return await restrictedHolder(staged, await holderOf(staged))
   }
 
+  /** The page of a file that the source leaves open, when somebody here has restricted it. */
+  const restrictedHereOf = async (item: MigrationItemRecord): Promise<PageRecord | null> => {
+    const staged = parseJson<StagedAsset>(item.data)
+    if (staged.restricted || !staged.pageExternalId) return null
+    const origin = await originOf(staged.pageExternalId)
+    const page = origin?.kind === 'page' ? await target.pageById(origin.targetId) : null
+    return page?.lifecycle === 'active' && (await target.restrictionsHolding(page.path)).length ? page : null
+  }
+
+  /** Whether the job updates a page to a text that shows the file. */
+  const isWrittenWith = async (page: MigrationItemRecord | null, externalId: string): Promise<boolean> => {
+    if (page?.action !== 'update') return false
+    const { content, coverUrl = '' } = parseJson<StagedPage>(page.data)
+    return referencesIn(`${content}\n${coverUrl}`).some((reference) => reference.kind === 'asset' && reference.externalId === externalId)
+  }
+
+  /**
+   * Whether a file is not stored yet and waits for its page, restricted here: it goes in only if that page
+   * shows it. Whatever else names it must not do so in advance, or it names a file that may never be there.
+   */
+  const mayBeHeldBack = async (item: MigrationItemSummary, pageExternalId: string | undefined, isForecast: boolean): Promise<boolean> => {
+    // A copy goes by a file that is, or will be, stored whatever its own page shows.
+    if (item.reason === 'duplicate' || await target.assetById(item.targetId)) return false
+    const file = await jobs.findItem(item.id)
+    if (!file) return false
+    const staged = parseJson<StagedAsset>(file.data)
+    if (staged.pageExternalId === pageExternalId || !await restrictedHereOf(file)) return false
+    return !isForecast || !await isWrittenWith(await holderOf(staged), item.externalId)
+  }
+
   const comesFromThisJob = (item: MigrationItemSummary): boolean =>
     item.state === 'staged' || item.state === 'skipped'
       ? item.included && (item.action !== 'none' || PAGE_EXISTS.has(item.reason ?? ''))
@@ -394,10 +428,13 @@ export const createPlanner = (
     item: MigrationItemSummary | undefined,
     origin: ContentOriginRecord | undefined,
     isComing: boolean,
+    pageExternalId: string | undefined,
+    isForecast: boolean,
   ): Promise<Address> => {
     // It will not be written again, whatever the plan said before it was deleted.
     if (origin?.kind === reference.kind && await isDeletedHere(origin)) return { why: 'link-removed' }
-    if (item?.kind === reference.kind && item.targetPath && (isComing || comesFromThisJob(item))) {
+    if (item?.kind === reference.kind && item.targetPath && (isComing || comesFromThisJob(item))
+      && !(reference.kind === 'asset' && await mayBeHeldBack(item, pageExternalId, isForecast))) {
       return { address: reference.kind === 'page' ? `/${item.targetPath}` : target.assetUrl(item.targetPath) }
     }
     const why = { why: unresolvedBecause(item?.kind === reference.kind ? item : undefined, origin) }
@@ -410,9 +447,12 @@ export const createPlanner = (
     return page?.lifecycle === 'active' && !await target.hides(page.path) ? { address: `/${page.path}` } : why
   }
 
-  /** `coming`: files that are planned after the page which shows them, and come with it. */
+  /**
+   * `coming`: files that are planned after the page which shows them, and come with it.
+   * `pageExternalId`: the page whose text has the references, when it is the text that the page gets.
+   */
   const addressesOf = async (
-    references: readonly MigrationReference[], coming: ReadonlySet<string> = new Set(),
+    references: readonly MigrationReference[], coming: ReadonlySet<string> = new Set(), pageExternalId?: string, isForecast = false,
   ): Promise<Map<string, Address>> => {
     const ids = [...new Set(references.map(({ externalId }) => externalId))]
     const items = new Map((await jobs.findItems(ids.map((id) => itemIdOf(job.id, id)))).map((item) => [item.externalId, item]))
@@ -422,7 +462,7 @@ export const createPlanner = (
       const { kind, externalId } = reference
       const found = items.get(externalId)
       const isComing = kind === 'asset' && coming.has(externalId) && found?.reason !== 'excluded'
-      addresses.set(`${kind}:${externalId}`, await addressOf(reference, found, known.get(externalId), isComing))
+      addresses.set(`${kind}:${externalId}`, await addressOf(reference, found, known.get(externalId), isComing, pageExternalId, isForecast))
     }
     return addresses
   }
@@ -467,7 +507,7 @@ export const createPlanner = (
     return coming
   }
 
-  const contentOf = async (item: MigrationItemRecord): Promise<PageContent> => {
+  const contentOf = async (item: MigrationItemRecord, isForecast = false): Promise<PageContent> => {
     const staged = parseJson<StagedPage>(item.data)
     const {
       metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
@@ -476,7 +516,7 @@ export const createPlanner = (
       includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, ...page
     } = staged
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
-    const addresses = await addressesOf(references, await filesComing(staged, references))
+    const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
     const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
     const remark = (code: string, message: string, { fallback }: MigrationReference): void => {
       const position = fallback.slice(0, 300)
@@ -606,15 +646,6 @@ export const createPlanner = (
   const isHolderDeleted = async (holder: MigrationItemRecord | null): Promise<boolean> => {
     const origin = holder && await originOf(holder.externalId)
     return origin?.kind === 'page' && await isDeletedHere(origin)
-  }
-
-  /** The page of a file that the source leaves open, when somebody here has restricted it. */
-  const restrictedHereOf = async (item: MigrationItemRecord): Promise<PageRecord | null> => {
-    const staged = parseJson<StagedAsset>(item.data)
-    if (staged.restricted || !staged.pageExternalId) return null
-    const origin = await originOf(staged.pageExternalId)
-    const page = origin?.kind === 'page' ? await target.pageById(origin.targetId) : null
-    return page?.lifecycle === 'active' && (await target.restrictionsHolding(page.path)).length ? page : null
   }
 
   /**
