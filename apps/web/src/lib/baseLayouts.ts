@@ -2,7 +2,6 @@
 import {
   type BaseProperty,
   type DateInterval,
-  type DateValue,
   type Json,
   type ViewConfig,
   type ViewType,
@@ -15,7 +14,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { BaseRowView } from './api'
 import type { MessageKey } from './i18n'
-import { valueIn } from './bases'
+import { dateOf, valueIn } from './bases'
 
 export const viewTypeLabels: Readonly<Record<ViewType, MessageKey>> = {
   table: 'baseTable', board: 'baseBoard', list: 'baseList', gallery: 'baseGallery', calendar: 'baseCalendar', timeline: 'baseTimeline', chart: 'baseChart',
@@ -82,8 +81,8 @@ const cellDays = (value: Json, timeZone: string): readonly [string, string] | nu
     const day = dayOf(value, timeZone)
     return [day, day]
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-  return daysOf(value as unknown as DateValue, timeZone)
+  const date = dateOf(value)
+  return date && daysOf(date, timeZone)
 }
 
 /** The days that a row covers: those of its date, or from its date to its end date. `null`: it has no date. */
