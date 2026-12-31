@@ -17,7 +17,7 @@ import type { MigrationJobInput } from './service.ts'
 import { mergedMembers, undoneMembers } from './space-members.ts'
 import type { MigrationTarget } from './target.ts'
 import {
-  createTestProcess, createTestWiki, run, valueOf, workOff, type ProcessOptions, type TestProcess, zipOf,
+  createTestProcess, createTestWiki, PNG, run, valueOf, workOff, type ProcessOptions, type TestProcess, zipOf,
 } from './test-support.ts'
 
 const TIMEOUT_MS = 60_000
@@ -113,9 +113,12 @@ ${Object.entries(NAMES).map(([name, shown], at) => [
     object('ConfluenceUserImpl', `user-${name}`, text('name', name)),
     object('InternalUser', `${900 + at}`, text('name', name), text('displayName', shown)),
   ].join('\n')).join('\n')}
+${object('Attachment', '310', text('title', 'chart.png'), text('version', '1'), reference('containerContent', 'Page', '101'), text('contentStatus', 'current'), list('contentProperties', 'ContentProperty', ['311']))}
+${object('ContentProperty', '311', text('name', 'MEDIA_TYPE'), text('stringValue', 'image/png'))}
 ${granted.join('\n')}
 </hibernate-generic>
 `,
+    'attachments/101/310/1': PNG,
   })
 }
 
@@ -217,6 +220,15 @@ describe('an import that carries space permissions over', () => {
     }
     expect(await edits(server, server.ren)).toBe(true)
     expect(await edits(server, server.mia)).toBe(false)
+    // The file of a page is reached by those who reach the page.
+    const item = await itemOf(server, job.id, 'attachment:101/chart.png')
+    expect(item.state).toBe('applied')
+    const file = (await server.wiki.database.migrations.findItem(item.id))!.targetPath!
+    expect(await server.wiki.services.assets.accessPaths(file)).toEqual(['docs/guide'])
+    const opens = async (user: UserRecord | null) => server.wiki.services.assets.canOpen(user && await principal(server, user), file)
+    expect(await opens(server.ren)).toBe(true)
+    expect(await opens(server.eve)).toBe(false)
+    expect(await opens(null)).toBe(false)
   }, TIMEOUT_MS)
 
   test('leaves out whom it cannot say, names them, and keeps the space closed to them', async () => {
@@ -290,6 +302,7 @@ describe('an import that carries space permissions over', () => {
       await connect(server)
       const job = await imported(server)
       expect(await exists(server, 'docs/guide')).toBe(isTaken)
+      expect((await itemOf(server, job.id, 'attachment:101/chart.png')).state).toBe(isTaken ? 'applied' : 'skipped')
       expect(await members(server)).toEqual(before)
       expect(await codes(server, job.id, 'page:100')).toContain(isTaken ? 'space-members-existing' : 'space-other-members')
       expect(await sees(server, server.sam)).toBe(false)
