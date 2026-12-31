@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { changesOf } from './aiChanges'
-import { applySuggestion, targetOf } from './aiSuggestion'
+import { aimAt, applySuggestion, targetOf } from './aiSuggestion'
 
 const selected = { whole: false, from: 4, text: 'two' }
 
@@ -62,5 +62,13 @@ describe('applySuggestion', () => {
     expect(applySuggestion('a\n\nb', { whole: false, from: 0, text: 'a' }, 'x\n', 'insert')).toBe('a\n\nx\n\nb')
     expect(applySuggestion('a\n', { whole: true, from: 0, text: 'a\n' }, 'x', 'insert')).toBe('a\n\nx')
     expect(applySuggestion('', { whole: true, from: 0, text: '' }, 'x', 'insert')).toBe('x')
+  })
+
+  test('aims at the page as it is now, and keeps a part that is held while it is still there', () => {
+    const held = { whole: false, from: 4, text: 'two' }
+    expect(aimAt('one two three', null, held)).toBeNull()
+    expect(aimAt('one three', null, held)?.target).toEqual({ whole: true, from: 0, text: 'one three' })
+    expect(aimAt('one two four', null, { whole: true, from: 0, text: 'one two' })?.target.text).toBe('one two four')
+    expect(aimAt('one two three', { from: -1, text: 'three' }, held)?.target.text).toBe('three')
   })
 })

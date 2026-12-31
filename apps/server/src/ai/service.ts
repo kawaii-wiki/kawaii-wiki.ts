@@ -74,7 +74,6 @@ const HISTORY_PAIRS = 4
 const MAX_ANSWER_CHARS = 64_000
 const CONVERSATIONS = 50
 const EXCERPT_CHARS = 160
-const EXCERPT_LEAD = 60
 
 export interface AiScope {
   readonly spaceKey?: string
@@ -179,31 +178,56 @@ const inScope = (path: string, { spaceKey, pathPrefix }: AiScope): boolean => {
 
 const plain = createRenderer()
 
-/** The words around the first of the terms, from where its sentence begins if that is near. */
-const excerptOf = (passage: string, question: string): string => {
-  const text = plain.toPlainText(passage).replace(/\s+/g, ' ').trim()
-  const lower = text.toLocaleLowerCase()
-  const found = termsOf(question).map((term) => lower.indexOf(term)).filter((at) => at >= 0)
-  const at = found.length ? Math.min(...found) : 0
-  let start = Math.max(0, at - EXCERPT_LEAD)
-  for (let i = at - 1; i >= start; i--) {
-    if ('。.!?！？'.includes(text[i]!)) {
-      start = i + 1
-      break
-    }
+/** Pairs of letters, which find shared words also where words are not spaced. */
+const pairsOf = (text: string): Set<string> => {
+  const found = new Set<string>()
+  for (const word of text.toLocaleLowerCase().match(/[\p{L}\p{N}ー]+/gu) ?? []) {
+    for (let index = 0; index + 1 < word.length; index += 1) found.add(word.slice(index, index + 2))
   }
-  const excerpt = text.slice(start, start + EXCERPT_CHARS).trim()
-  return `${start > 0 ? '…' : ''}${excerpt}${start + EXCERPT_CHARS < text.length ? '…' : ''}`
+  return found
 }
 
-/** The id of the heading above the words that are quoted, to open the page there. */
-const anchorOf = (content: string, passage: string, question: string): string => {
-  const from = content.indexOf(passage.split('\n')[0]!)
-  if (from < 0) return ''
-  const lower = content.toLocaleLowerCase()
-  const found = termsOf(question).map((term) => lower.indexOf(term, from)).filter((at) => at >= 0 && at < from + passage.length)
-  const lineEnd = content.indexOf('\n', found.length ? Math.min(...found) : from)
-  const above = plain.renderMarkdown(content.slice(0, lineEnd < 0 ? content.length : lineEnd)).html
+interface Quote {
+  /** The sentence of the passage that shares most with what is wanted, and what follows it. */
+  readonly excerpt: string
+  /** The line of the Markdown that it begins on. */
+  readonly line: string
+}
+
+/** A line by itself as words. A row of a table is not read as one without the rest of it. */
+const wordsInLine = (line: string): string => plain.toPlainText(/^\s*\|/.test(line)
+  ? line.replace(/:?-{3,}:?/g, '').replace(/\|/g, ' ')
+  : line)
+
+const quoteOf = (passage: string, wanted: string): Quote => {
+  const sentences = passage.split('\n').flatMap((line) => wordsInLine(line).split(/(?<=[。！？!?])|(?<=\.)\s+/)
+    .map((sentence) => ({ line, text: sentence.replace(/\s+/g, ' ').trim() }))
+    .filter(({ text }) => text))
+  const pairs = [...pairsOf(wanted)]
+  let best = 0
+  let most = 0
+  for (const [index, { text }] of sentences.entries()) {
+    const lower = text.toLocaleLowerCase()
+    const shared = pairs.filter((pair) => lower.includes(pair)).length
+    if (shared > most) [best, most] = [index, shared]
+  }
+  const rest = sentences.slice(best).map(({ text }) => text).join(' ')
+  const excerpt = rest.slice(0, EXCERPT_CHARS).trim()
+  return {
+    excerpt: `${best > 0 ? '…' : ''}${excerpt}${rest.length > EXCERPT_CHARS ? '…' : ''}`,
+    line: sentences[best]?.line ?? '',
+  }
+}
+
+/** What the answer said where it named a source, which is what to show of that source. */
+const saidOf = (answer: string, n: number): string =>
+  answer.split('\n').filter((line) => line.includes(`[${n}]`)).join(' ')
+
+/** The id of the heading above the quoted line, to open the page there. */
+const anchorOf = (content: string, { line }: Quote): string => {
+  const at = line ? content.indexOf(line) : -1
+  if (at < 0) return ''
+  const above = plain.renderMarkdown(content.slice(0, at + line.length)).html
   return [...above.matchAll(/<h[1-3][^>]*\sid="([^"]*)"/g)].at(-1)?.[1] ?? ''
 }
 
@@ -613,14 +637,15 @@ export const createAiService = ({
         const citations: AiCitation[] = []
         for (const [index, number] of from.entries()) {
           const { page, text } = documents[number - 1]!
+          const quote = quoteOf(text, `${asked}\n${saidOf(answer, index + 1)}`)
           citations.push({
             n: index + 1,
             pageId: page.id,
             path: page.path,
             title: page.title,
             revisionId: await revisionOf(page),
-            excerpt: excerptOf(text, asked),
-            anchor: anchorOf(page.content, text, asked),
+            excerpt: quote.excerpt,
+            anchor: anchorOf(page.content, quote),
             draft: !isPublished(page),
             changed: false,
           })
@@ -670,12 +695,12 @@ export const createAiService = ({
       for (const pageId of fuse([words, near]).slice(0, HITS)) {
         const page = await readable(fresh, pageId)
         if (!page) continue
-        const passage = passageOf(page, asked, meaning?.get(pageId), DOCUMENT_CHARS)
+        const quote = quoteOf(passageOf(page, asked, meaning?.get(pageId), DOCUMENT_CHARS), asked)
         hits.push({
           path: page.path,
           title: page.title,
-          snippet: excerptOf(passage, asked),
-          anchor: anchorOf(page.content, passage, asked),
+          snippet: quote.excerpt,
+          anchor: anchorOf(page.content, quote),
           draft: !isPublished(page),
           match: words.includes(pageId) ? near.includes(pageId) ? 'both' as const : 'words' as const : 'meaning' as const,
         })
@@ -717,7 +742,7 @@ export const createAiService = ({
           const page = (await look(pageId))!
           const cited = (await pageReads.listRevisions(page.id)).find((revision) => revision.id === revisionId)
           const changed = Boolean(cited) && cited!.content !== page.content
-          const passage = changed ? '' : passageOf(page, question, undefined, DOCUMENT_CHARS)
+          const quote = changed ? null : quoteOf(passageOf(page, question, undefined, DOCUMENT_CHARS), `${question}\n${saidOf(record.content, n)}`)
           citations.push({
             n,
             pageId,
@@ -725,8 +750,8 @@ export const createAiService = ({
             title: page.title,
             revisionId,
             // What the page says now would pass for the words that were used; the version is linked instead.
-            excerpt: passage && excerptOf(passage, question),
-            anchor: passage && anchorOf(page.content, passage, question),
+            excerpt: quote?.excerpt ?? '',
+            anchor: quote ? anchorOf(page.content, quote) : '',
             draft: !isPublished(page),
             changed,
           })

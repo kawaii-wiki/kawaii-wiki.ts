@@ -75,6 +75,18 @@ export const targetOf = (
   return { target: { whole: false, from: found.from, text: found.text }, selectionUnused: false }
 }
 
+/**
+ * What to send when the writing help is opened, or when the page changes while it is
+ * open: the text as it is now. With nothing newly selected, a part that a suggestion
+ * is held for stays the target while it is still there; null says to keep it.
+ */
+export const aimAt = (
+  content: string,
+  selected: { readonly from: number; readonly text: string } | null,
+  held: AiTarget | null,
+): ReturnType<typeof targetOf> | null =>
+  !selected && held && !held.whole && content.includes(held.text) ? null : targetOf(content, selected)
+
 /** Where the sent text is now. Null when it changed, so that nothing else is overwritten. */
 const placeOfSent = (content: string, { whole, from, text }: AiTarget): number | null => {
   if (whole) return content === text ? 0 : null

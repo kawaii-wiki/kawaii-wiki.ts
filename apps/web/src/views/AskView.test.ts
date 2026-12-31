@@ -167,4 +167,77 @@ describe('AskView', () => {
     // The question that failed is not left in the chat as if it had been asked.
     expect(wrapper.find('article').exists()).toBe(false)
   })
+
+  const old = {
+    id: 'c1', title: 'Old question', updatedAt: 1,
+    messages: [{ id: 'm1', role: 'user', content: 'Old question', citations: [], withheld: false }],
+  }
+  const press = async (wrapper: Awaited<ReturnType<typeof open>>, text: string) => {
+    await wrapper.findAll('button').find((button) => button.text().startsWith(text))!.trigger('click')
+    await flushPromises()
+  }
+
+  test('does not stop a question when another chat is looked at, and leads back to it', async () => {
+    let arrive: (value: unknown) => void = () => {}
+    api.aiAsk.mockImplementation(() => new Promise((resolve) => { arrive = resolve }))
+    api.aiConversations.mockResolvedValue([{ id: 'c1', title: 'Old question', updatedAt: 1 }])
+    api.aiConversation.mockResolvedValue(old)
+    const wrapper = await open()
+    await wrapper.get('#ai-question').setValue('Where?')
+    await wrapper.get('form').trigger('submit')
+
+    await press(wrapper, 'Old question')
+    expect((api.aiAsk.mock.calls[0]![1] as AbortSignal).aborted).toBe(false)
+    expect(wrapper.get('aside').text()).toContain('Where?')
+    expect(wrapper.text()).toContain('Another question is still being answered.')
+    expect(wrapper.text()).not.toContain('The AI is writing')
+
+    await press(wrapper, 'Where?')
+    expect(wrapper.get('article').text()).toContain('Where?')
+    expect(wrapper.text()).toContain('The AI is writing')
+
+    await press(wrapper, 'New chat')
+    arrive({ conversationId: 'c2', answer: 'There.', citations: [], truncated: false })
+    await flushPromises()
+    // The answer belongs to its chat, not to the one on the screen.
+    expect(wrapper.find('article').exists()).toBe(false)
+    expect(wrapper.get('aside').text()).not.toContain('Being answered')
+  })
+
+  test('keeps a question that failed while another chat was on the screen', async () => {
+    let fail: (cause: Error) => void = () => {}
+    api.aiAsk.mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+    api.aiConversations.mockResolvedValue([{ id: 'c1', title: 'Old question', updatedAt: 1 }])
+    api.aiConversation.mockResolvedValue(old)
+    const wrapper = await open()
+    await wrapper.get('#ai-question').setValue('Where?')
+    await wrapper.get('form').trigger('submit')
+    await press(wrapper, 'Old question')
+    fail(new Error('No luck'))
+    await flushPromises()
+    expect(wrapper.get<HTMLTextAreaElement>('#ai-question').element.value).toBe('')
+
+    await press(wrapper, 'Where?')
+    expect(wrapper.get<HTMLTextAreaElement>('#ai-question').element.value).toBe('Where?')
+    expect(wrapper.text()).toContain('No luck')
+  })
+
+  test('says in a copied answer that it rests on drafts', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    api.aiAsk.mockResolvedValue({
+      conversationId: null,
+      answer: 'There [1].',
+      citations: [{ n: 1, pageId: 'p', path: 'docs/a', title: 'A', revisionId: 'r1', excerpt: '', draft: true, changed: false }],
+      truncated: false,
+    })
+    const wrapper = await open()
+    await wrapper.get('#ai-question').setValue('Where?')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await press(wrapper, 'Copy answer')
+    const [copied] = writeText.mock.calls[0]! as [string]
+    expect(copied.startsWith('Includes text from drafts that are not published.\nThere [1].')).toBe(true)
+    expect(copied).toContain('[1] A (Draft, not published) http')
+  })
 })

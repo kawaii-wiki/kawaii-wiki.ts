@@ -69,6 +69,19 @@ describe('AdminAiPanel', () => {
     expect(api.updateSpace).toHaveBeenCalledWith('hr', { aiPolicy: 'local' })
   })
 
+  test('asks before a space is opened to outside services, also while none is set up', async () => {
+    api.adminAi.mockResolvedValue({
+      ...view, provider: { ...view.provider, locality: 'local', host: null, baseUrl: 'http://127.0.0.1:11434' },
+    })
+    api.spaces.mockResolvedValue([{ ...space, aiPolicy: 'local' }])
+    confirm.mockResolvedValue(false)
+    const wrapper = await open()
+    await wrapper.get('select').setValue('any')
+    await flushPromises()
+    expect(confirm.mock.lastCall![0].message).toContain('the pages of “Personnel” are sent there too')
+    expect(api.updateSpace).not.toHaveBeenCalled()
+  })
+
   test('asks before AI is turned off', async () => {
     confirm.mockResolvedValue(false)
     const wrapper = await open()

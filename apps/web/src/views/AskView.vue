@@ -1,4 +1,6 @@
 <script lang="ts">
+import { shallowRef } from 'vue'
+
 /**
  * A question that is on its way. It stays when the view is left, so that coming back
  * finds it. Only for chats that are kept: the answer is then read again from the
@@ -11,7 +13,12 @@ interface Pending {
   readonly controller: AbortController
   readonly answer: Promise<AiAnswer>
 }
-let pending: Pending | null = null
+const pending = shallowRef<Pending | null>(null)
+/** A question that failed while something else was on the screen. */
+const unanswered = shallowRef<(Pick<Pending, 'userId' | 'question' | 'conversationId'> & { readonly message: string }) | null>(null)
+let mounted = 0
+/** The question whose answer has been announced while no view was there to show it. */
+let announced: Pending | null = null
 </script>
 
 <script setup lang="ts">
@@ -24,6 +31,7 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { useAuth } from '@/stores/auth'
 import { useDialogs } from '@/composables/useDialogs'
+import { useToast } from '@/composables/useToast'
 import AiAnswerBody from '@/components/ai/AiAnswerBody.vue'
 import AiProviderNotice from '@/components/ai/AiProviderNotice.vue'
 import FormField from '@/components/FormField.vue'
@@ -44,6 +52,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuth()
 const dialogs = useDialogs()
+const toast = useToast()
 const { t, formatDateTime } = useI18n()
 
 const text = (value: unknown): string => typeof value === 'string' ? value : ''
@@ -57,12 +66,20 @@ const question = ref(text(route.query.q).slice(0, AI_QUESTION_MAX_CHARS))
 const spaceKey = ref('')
 /** The turn whose text was last copied. */
 const copied = ref<string | null>(null)
-const busy = ref(false)
+/** The waiting question whose chat is on the screen. */
+const showing = shallowRef<Pending | null>(null)
+const busy = computed(() => showing.value !== null && showing.value === pending.value)
 const error = ref<string | null>(null)
 const field = ref<HTMLTextAreaElement | null>(null)
 const thread = ref<HTMLElement | null>(null)
 let turnNumber = 0
 let gone = false
+/** Moved on whenever another chat takes the screen, so that a late load is dropped. */
+let loads = 0
+/** The turn that shows the waiting question. */
+let askedId = ''
+/** The chat was not there when the question was asked, so it is read again with the answer. */
+let readAgain = false
 
 const unavailable = computed(() => status.value?.reason === 'sign_in' ? 'aiSignIn'
   : status.value?.reason === 'disabled' ? 'aiDisabled' : 'aiNotConfigured')
@@ -99,29 +116,31 @@ async function load(): Promise<void> {
   }
   const space = text(route.query.space)
   if (status.value?.spaces.some(({ key }) => key === space)) spaceKey.value = space
-  if (pending && pending.userId !== auth.user?.id) abandon()
+  if ((pending.value ?? unanswered.value) && (pending.value ?? unanswered.value)!.userId !== auth.user?.id) abandon()
   const chat = text(route.query.chat)
-  const waiting = pending
-  if (waiting && !question.value && (!chat || chat === waiting.conversationId)) {
-    if (waiting.conversationId) await show(waiting.conversationId)
-    await follow(waiting, true)
-    return
+  const about = pending.value ?? unanswered.value
+  if (about && !question.value && (!chat || chat === about.conversationId)) {
+    await (pending.value ? resume() : takeBack())
+  } else {
+    if (pending.value) attend(pending.value)
+    if (signedIn.value && chat) await open(chat)
   }
-  if (signedIn.value && chat) await open(chat)
   await nextTick()
-  if (question.value) field.value?.focus()
+  if (!turns.value.length) field.value?.focus()
 }
 
 /** Gives the question up: nothing more is waited for, and the server stops. */
 function abandon(): void {
-  pending?.controller.abort()
-  pending = null
-  busy.value = false
+  pending.value?.controller.abort()
+  pending.value = null
+  unanswered.value = null
 }
 
 function reset(): void {
-  // A question that is followed here is given up; one that only waits elsewhere is left alone.
-  if (busy.value) abandon()
+  // A chat that is kept gets its answer anyway; without one there would be nowhere to show it.
+  if (busy.value && !status.value?.retentionDays) abandon()
+  showing.value = null
+  loads += 1
   conversationId.value = null
   turns.value = []
   question.value = ''
@@ -136,9 +155,10 @@ async function newChat(): Promise<void> {
 }
 
 async function show(id: string): Promise<void> {
+  const mine = ++loads
   try {
     const found = await Api.aiConversation(id)
-    if (gone) return
+    if (gone || mine !== loads) return
     conversationId.value = found.id
     turns.value = [...found.messages]
     keepInAddress(found.id)
@@ -147,59 +167,104 @@ async function show(id: string): Promise<void> {
     const asked = thread.value?.querySelectorAll('[data-role="user"]')
     asked?.[asked.length - 1]?.scrollIntoView?.({ block: 'start' })
   } catch (cause) {
+    if (mine !== loads) return
     error.value = friendlyError(cause)
     keepInAddress(null)
   }
 }
 
 async function open(id: string): Promise<void> {
+  if (pending.value?.conversationId === id) return resume()
   reset()
   await show(id)
 }
 
-/** Waits for the answer. `again` when this is not the view that asked. */
-async function follow(current: Pending, again = false): Promise<void> {
-  busy.value = true
-  const asked: Turn = { id: `asked-${++turnNumber}`, role: 'user', content: current.question, citations: [] }
-  turns.value.push(asked)
-  try {
-    const answered = await current.answer
-    // Left for the next view when this one is gone.
-    if (gone || pending !== current) return
-    pending = null
-    busy.value = false
-    if (again && answered.conversationId) {
-      await show(answered.conversationId)
-    } else {
-      turns.value.push({
-        id: `answered-${turnNumber}`,
-        role: 'assistant',
-        content: answered.answer ?? '',
-        citations: answered.citations,
-        truncated: answered.truncated,
-        ...(answered.answer === null ? { nothingAbout: current.question } : {}),
-      })
-      if (answered.conversationId) {
-        conversationId.value = answered.conversationId
-        keepInAddress(answered.conversationId)
-      }
+function addAsked(content: string): void {
+  askedId = `asked-${++turnNumber}`
+  turns.value.push({ id: askedId, role: 'user', content, citations: [] })
+}
+
+/** Goes back to the question that is waiting. */
+async function resume(): Promise<void> {
+  const current = pending.value
+  if (!current) return
+  reset()
+  showing.value = current
+  readAgain = true
+  if (current.conversationId) await show(current.conversationId)
+  else keepInAddress(null)
+  // Another chat has taken the screen, or the answer has arrived and brought its own thread.
+  if (showing.value !== current || pending.value !== current) return
+  addAsked(current.question)
+  attend(current)
+}
+
+/** Goes back to a question that could not be answered, to send it again. */
+async function takeBack(): Promise<void> {
+  const failed = unanswered.value
+  if (!failed) return
+  unanswered.value = null
+  if (failed.conversationId) await open(failed.conversationId)
+  else await newChat()
+  question.value = failed.question
+  error.value = failed.message
+}
+
+/** Waits for the answer. Asking for it twice does no harm: the first to hear of it settles it. */
+function attend(current: Pending): void {
+  void current.answer.then(
+    (answered) => arrived(current, answered),
+    (cause: unknown) => failed(current, cause),
+  )
+}
+
+async function arrived(current: Pending, answered: AiAnswer): Promise<void> {
+  // Left for the view that comes next when this one is gone.
+  if (gone || pending.value !== current) return
+  const here = showing.value === current
+  pending.value = null
+  showing.value = null
+  if (!here) {
+    if (announced !== current) toast.success(t('aiAnswerArrived'))
+  } else if (readAgain && answered.conversationId) {
+    await show(answered.conversationId)
+  } else {
+    turns.value.push({
+      id: `answered-${turnNumber}`,
+      role: 'assistant',
+      content: answered.answer ?? '',
+      citations: answered.citations,
+      truncated: answered.truncated,
+      ...(answered.answer === null ? { nothingAbout: current.question } : {}),
+    })
+    if (answered.conversationId) {
+      conversationId.value = answered.conversationId
+      keepInAddress(answered.conversationId)
     }
-    if (answered.conversationId) await loadConversations()
-  } catch (cause) {
-    if (gone || pending !== current) return
-    pending = null
-    busy.value = false
-    error.value = friendlyError(cause)
+  }
+  if (answered.conversationId) await loadConversations()
+}
+
+function failed(current: Pending, cause: unknown): void {
+  if (gone || pending.value !== current) return
+  const here = showing.value === current
+  pending.value = null
+  showing.value = null
+  const message = friendlyError(cause)
+  if (here) {
     // By its id: what the list gives back is not the object that was put in.
-    turns.value = turns.value.filter((turn) => turn.id !== asked.id)
+    turns.value = turns.value.filter(({ id }) => id !== askedId)
     question.value = current.question
+    error.value = message
+  } else {
+    unanswered.value = { userId: current.userId, question: current.question, conversationId: current.conversationId, message }
+    toast.error(t('aiNotAnswered'))
   }
 }
 
 async function ask(): Promise<void> {
   const asked = question.value.trim()
-  if (!asked || busy.value || noSpaces.value) return
-  abandon()
+  if (!asked || pending.value || noSpaces.value) return
   const controller = new AbortController()
   const current: Pending = {
     userId: auth.user?.id,
@@ -212,29 +277,50 @@ async function ask(): Promise<void> {
       ...(spaceKey.value ? { spaceKey: spaceKey.value } : {}),
     }, controller.signal),
   }
-  // Somebody may have to come back for it, so a failure is not left unheard.
-  current.answer.catch(() => {})
-  pending = current
+  // Said wherever the person is by then. A failure is kept for whoever comes back.
+  current.answer.then(() => {
+    if (mounted || pending.value !== current) return
+    announced = current
+    toast.success(t('aiAnswerArrived'))
+  }, () => {})
+  pending.value = current
+  unanswered.value = null
+  showing.value = current
+  readAgain = false
   error.value = null
   question.value = ''
-  await follow(current)
+  addAsked(asked)
+  attend(current)
 }
 
 function giveUp(): void {
-  const last = turns.value.at(-1)
+  const waiting = showing.value
   abandon()
-  if (last?.role === 'user') {
-    turns.value.pop()
-    question.value = last.content
-  }
+  if (!waiting) return
+  turns.value = turns.value.filter(({ id }) => id !== askedId)
+  question.value = waiting.question
+}
+
+/** The question that a turn answered. */
+const questionOf = (turn: Turn): string =>
+  turns.value.slice(0, turns.value.indexOf(turn)).findLast(({ role }) => role === 'user')?.content ?? ''
+
+async function askAgain(turn: Turn): Promise<void> {
+  question.value = questionOf(turn)
+  await ask()
 }
 
 /** The answer with where it came from, to hand on. */
 async function copy(turn: Turn): Promise<void> {
-  const sources = turn.citations.map((citation) =>
-    `[${citation.n}] ${citation.title} ${new URL(router.resolve(sourceRoute(citation)).href, window.location.origin).href}`)
+  // What is not published says so also where it is pasted.
+  const warning = turn.citations.some(({ draft }) => draft) ? [t('aiFromDraft')] : []
+  const sources = turn.citations.map((citation) => [
+    `[${citation.n}] ${citation.title}`,
+    ...(citation.draft ? [`(${t('aiDraft')})`] : []),
+    new URL(router.resolve(sourceRoute(citation)).href, window.location.origin).href,
+  ].join(' '))
   try {
-    await navigator.clipboard.writeText([turn.content, ...sources].join('\n'))
+    await navigator.clipboard.writeText([...warning, turn.content, ...sources].join('\n'))
     copied.value = turn.id
   } catch {
     copied.value = null
@@ -243,8 +329,10 @@ async function copy(turn: Turn): Promise<void> {
 
 async function remove(conversation: AiConversationSummary): Promise<void> {
   const message = t('aiDeleteChatConfirm', { title: conversation.title })
-  if (!await dialogs.confirm({ message, confirmLabel: t('aiDeleteChatAction'), danger: true })) return
+  const title = t('aiDeleteChatAction')
+  if (!await dialogs.confirm({ title, message, confirmLabel: title, danger: true })) return
   try {
+    if ((pending.value ?? unanswered.value)?.conversationId === conversation.id) abandon()
     await Api.aiDeleteConversation(conversation.id)
     if (conversationId.value === conversation.id) await newChat()
     await loadConversations()
@@ -268,11 +356,15 @@ watch(() => text(route.query.q), async (asked) => {
   await nextTick()
   field.value?.focus()
 })
-onMounted(load)
+onMounted(() => {
+  mounted += 1
+  void load()
+})
 onBeforeUnmount(() => {
   // A chat that is kept gets its answer also when the view is left; otherwise nobody would see it.
   if (!status.value?.retentionDays) abandon()
   gone = true
+  mounted -= 1
 })
 </script>
 
@@ -322,18 +414,30 @@ onBeforeUnmount(() => {
               <p v-else-if="turn.withheld" class="mt-1 text-[var(--c-text-muted)]">{{ t('aiWithheld') }}</p>
               <div v-else-if="turn.nothingAbout" class="mt-1">
                 <p class="text-[var(--c-text-muted)]">{{ t('aiNoAnswer') }}</p>
+                <p v-if="excluded" class="text-[var(--c-text-muted)]">{{ t('aiExcludedSpaces', { names: excluded }) }}</p>
                 <RouterLink class="quiet-link text-sm" :to="{ path: '/_search', query: { q: turn.nothingAbout } }">{{ t('aiSearchInstead') }}</RouterLink>
               </div>
               <template v-else>
                 <p v-if="turn.citations.some(({ draft }) => draft)" class="mt-1 font-semibold text-amber-700 dark:text-amber-400">
                   {{ t('aiFromDraft') }}
                 </p>
+                <div v-if="turn.citations.some(({ changed }) => changed)" class="mt-1 flex flex-wrap items-center gap-2">
+                  <p class="font-semibold text-amber-700 dark:text-amber-400">{{ t('aiSourcesChanged') }}</p>
+                  <button v-if="status.available && !noSpaces" class="btn-ghost text-sm" type="button" :disabled="Boolean(pending)" @click="askAgain(turn)">
+                    {{ t('aiAskAgain') }}
+                  </button>
+                </div>
                 <AiAnswerBody class="mt-1" :text="turn.content" :citations="turn.citations" />
                 <p v-if="turn.truncated" class="mt-2 text-sm text-amber-700 dark:text-amber-400">{{ t('aiTruncated') }}</p>
-                <div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
-                  <button class="btn-ghost" type="button" @click="copy(turn)">{{ t(copied === turn.id ? 'aiCopied' : 'aiCopyAnswer') }}</button>
+                <div class="mt-2 text-sm">
+                  <button v-if="turn.citations.length" class="btn-ghost" type="button" @click="copy(turn)">
+                    {{ t(copied === turn.id ? 'aiCopied' : 'aiCopyAnswer') }}
+                  </button>
                   <!-- An answer that names no page may only say that there is none. -->
-                  <RouterLink v-if="!turn.citations.length" class="quiet-link" to="/_search">{{ t('search') }}</RouterLink>
+                  <template v-else>
+                    <p v-if="excluded" class="text-[var(--c-text-muted)]">{{ t('aiExcludedSpaces', { names: excluded }) }}</p>
+                    <RouterLink class="quiet-link" :to="{ path: '/_search', query: { q: questionOf(turn) } }">{{ t('aiSearchInstead') }}</RouterLink>
+                  </template>
                 </div>
                 <template v-if="turn.citations.length">
                   <h3 class="mt-3 text-sm font-semibold">{{ t('aiSources') }}</h3>
@@ -345,7 +449,7 @@ onBeforeUnmount(() => {
                         <span v-if="citation.draft" class="font-semibold text-amber-700 dark:text-amber-400">{{ t('aiDraft') }}</span>
                         <span class="min-w-0 break-all font-mono text-[var(--c-text-muted)]">/{{ citation.path }}</span>
                       </div>
-                      <p v-if="citation.excerpt" class="mt-1 line-clamp-2 break-words text-[var(--c-text-muted)]">{{ citation.excerpt }}</p>
+                      <p v-if="citation.excerpt" class="mt-1 line-clamp-3 break-words text-[var(--c-text-muted)]">{{ citation.excerpt }}</p>
                       <p v-if="citation.changed && citation.revisionId" class="mt-1">
                         {{ t('aiSourceChanged') }}
                         <RouterLink class="quiet-link" :to="{ path: '/_history/' + citation.path, query: { revision: citation.revisionId } }">
@@ -358,14 +462,17 @@ onBeforeUnmount(() => {
               </template>
             </article>
           </div>
-          <div v-if="busy" class="mt-4 text-sm text-[var(--c-text-muted)]" role="status">
-            <p>{{ t('aiWaiting') }}</p>
-            <p v-if="status.retentionDays">{{ t('aiKeptInList') }}</p>
+          <div v-if="busy" class="mt-4 text-sm text-[var(--c-text-muted)]">
+            <div role="status">
+              <p>{{ t('aiWaiting') }}</p>
+              <p v-if="status.retentionDays">{{ t('aiKeptInList') }}</p>
+            </div>
+            <button class="btn-ghost mt-2" type="button" @click="giveUp">{{ t('aiStop') }}</button>
           </div>
           <p v-if="error" class="mt-4 text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
 
           <form v-if="status.available && !noSpaces" class="mt-5 grid gap-3" @submit.prevent="ask">
-            <FormField :label="t('aiQuestion')" for-id="ai-question" :hint="t('aiSendHint')">
+            <FormField :label="t(turns.length ? 'aiFollowUp' : 'aiQuestion')" for-id="ai-question" :hint="t('aiSendHint')">
               <textarea
                 id="ai-question"
                 ref="field"
@@ -383,17 +490,29 @@ onBeforeUnmount(() => {
                 <option v-for="space in status.spaces" :key="space.key" :value="space.key">{{ space.name }}</option>
               </select>
             </FormField>
-            <div class="flex flex-wrap gap-2">
-              <button class="btn-primary" type="submit" :disabled="busy || !question.trim()">{{ t('aiAskAction') }}</button>
-              <button v-if="busy" class="btn-ghost" type="button" @click="giveUp">{{ t('aiStop') }}</button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button class="btn-primary" type="submit" :disabled="Boolean(pending) || !question.trim()">{{ t('aiAskAction') }}</button>
+              <span v-if="pending && !busy" class="text-sm text-[var(--c-text-muted)]" role="status">{{ t('aiOneAtATime') }}</span>
             </div>
           </form>
         </section>
 
         <aside v-if="conversations.length || status.available" class="min-w-0 grow basis-[15rem]" :aria-label="t('aiChats')">
           <h2 class="text-sm font-semibold">{{ t('aiChats') }}</h2>
-          <p v-if="!conversations.length" class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('aiNoChats') }}</p>
+          <p v-if="!conversations.length && !pending && !unanswered" class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('aiNoChats') }}</p>
           <ul class="mt-1 divide-y divide-[var(--c-border)]">
+            <li v-if="pending && !busy" class="py-2">
+              <button class="quiet-link block w-full break-words text-left text-sm" type="button" @click="resume">
+                <span class="line-clamp-2">{{ pending.question }}</span>
+                <span class="block text-xs text-[var(--c-text-muted)]">{{ t('aiAnswering') }}</span>
+              </button>
+            </li>
+            <li v-if="unanswered" class="py-2">
+              <button class="quiet-link block w-full break-words text-left text-sm" type="button" @click="takeBack">
+                <span class="line-clamp-2">{{ unanswered.question }}</span>
+                <span class="block text-xs text-red-700 dark:text-red-400">{{ t('aiNotAnswered') }}</span>
+              </button>
+            </li>
             <li v-for="conversation in conversations" :key="conversation.id" class="flex flex-wrap items-center gap-2 py-2">
               <button
                 class="min-w-0 flex-1 break-words text-left text-sm"

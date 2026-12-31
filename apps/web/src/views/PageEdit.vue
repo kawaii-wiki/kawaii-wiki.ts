@@ -28,7 +28,7 @@ import EditorComments from '@/components/EditorComments.vue'
 import { useDraftComments } from '@/composables/useDraftComments'
 import { usePageComments } from '@/composables/usePageComments'
 import { useAiStatus } from '@/composables/useAiStatus'
-import { applySuggestion, targetOf, type AiSuggestionMode, type AiTarget } from '@/lib/aiSuggestion'
+import { aimAt, applySuggestion, type AiSuggestionMode, type AiTarget } from '@/lib/aiSuggestion'
 import type { CommentPlace } from '@/lib/api'
 import type { Thread } from '@/lib/commentThreads'
 import type { AssistableEditor, CommentableEditor } from '@/lib/editorComments'
@@ -314,21 +314,27 @@ watch(() => originalPath.value, () => {
   assistTarget.value = null
 })
 
+/** Points the writing help at the text as it is now, never at what it was when last opened. */
+function aim(selected: { readonly from: number; readonly text: string } | null): void {
+  const aimed = aimAt(content.value, selected, assistDialog.value?.holding ? assistTarget.value : null)
+  if (!aimed) return
+  assistTarget.value = aimed.target
+  assistSelectionUnused.value = aimed.selectionUnused
+}
+// Somebody else may write while the dialog is open.
+watch(() => content.value, () => {
+  if (assistOpen.value) aim(null)
+})
+
 function openAssist(): void {
-  const selected = editorElement.value?.selectedText?.() ?? null
-  // With nothing newly selected, what was asked for before is still there, with what it was asked about.
-  if (selected || !assistTarget.value || !assistDialog.value?.holding) {
-    const { target, selectionUnused } = targetOf(content.value, selected)
-    assistTarget.value = target
-    assistSelectionUnused.value = selectionUnused
-  }
+  aim(editorElement.value?.selectedText?.() ?? null)
   assistProblem.value = null
   assistOpen.value = true
 }
 
-async function useSuggestion(suggestion: string, mode: AiSuggestionMode): Promise<void> {
-  if (!assistTarget.value) return
-  const next = applySuggestion(content.value, assistTarget.value, suggestion, mode)
+/** `made` is the text that the suggestion was written for. */
+async function useSuggestion(suggestion: string, mode: AiSuggestionMode, made: AiTarget): Promise<void> {
+  const next = applySuggestion(content.value, made, suggestion, mode)
   if (next === null) {
     assistProblem.value = t('aiTargetChanged')
     return

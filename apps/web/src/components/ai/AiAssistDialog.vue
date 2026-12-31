@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   AI_ASSIST_ACTIONS,
   AI_INSTRUCTION_MAX_CHARS,
-  AI_LANGUAGE_MAX_CHARS,
   spaceKeyOf,
   type AiAssistAction,
 } from '@kawaii-wiki/core'
@@ -14,6 +13,7 @@ import { friendlyError } from '@/lib/friendlyErrors'
 import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
 import { readMigratedStorage, writeStorage } from '@/lib/storage'
 import { useSpaces } from '@/stores/spaces'
+import { useToast } from '@/composables/useToast'
 import ModalDialog from '@/components/ModalDialog.vue'
 import FormField from '@/components/FormField.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -31,10 +31,11 @@ const props = defineProps<{
   /** Why the last suggestion could not be put into the page. */
   problem?: string | null
 }>()
-const emit = defineEmits<{ close: []; apply: [suggestion: string, mode: AiSuggestionMode] }>()
+const emit = defineEmits<{ close: []; apply: [suggestion: string, mode: AiSuggestionMode, made: AiTarget] }>()
 
 const { t } = useI18n()
 const spaces = useSpaces()
+const toast = useToast()
 const actions = {
   rewrite: 'aiActionRewrite',
   summarize: 'aiActionSummarize',
@@ -46,6 +47,7 @@ const actions = {
 const ACTION_KEY = 'kawaii-wiki.ts:ai-action'
 const LANGUAGE_KEY = 'kawaii-wiki.ts:ai-language'
 const PREVIEW_CHARS = 80
+const LANGUAGES = ['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'fr', 'de', 'es']
 
 const nameOfLanguage = (code: string): string =>
   new Intl.DisplayNames([activeLocale()], { type: 'language' }).of(code)!
@@ -53,51 +55,70 @@ const nameOfLanguage = (code: string): string =>
 const action = ref<AiAssistAction>(AI_ASSIST_ACTIONS.find((one) => one === readMigratedStorage(ACTION_KEY)) ?? 'rewrite')
 const instruction = ref('')
 // Most often the other language of the two that the screens have.
-const language = ref(readMigratedStorage(LANGUAGE_KEY) ?? nameOfLanguage(activeLocale() === 'ja' ? 'en' : 'ja'))
+const language = ref(LANGUAGES.find((code) => code === readMigratedStorage(LANGUAGE_KEY)) ?? (activeLocale() === 'ja' ? 'en' : 'ja'))
 const busy = ref(false)
 const error = ref<string | null>(null)
-const result = ref<(AiAssistResult & { readonly action: AiAssistAction }) | null>(null)
+/** The suggestion, with the text it was written for and whether a selection had to be left out. */
+const result = ref<(AiAssistResult & { readonly action: AiAssistAction; readonly target: AiTarget; readonly unused: boolean }) | null>(null)
+/** The suggestion as it will be taken: it can be corrected first. */
+const edited = ref('')
 /** The form is folded away once there is a suggestion, so that the suggestion has the room. */
 const asking = ref(false)
 const view = ref<'suggestion' | 'changes'>('suggestion')
 const copied = ref<'aiCopied' | 'aiCopyManually' | null>(null)
 const heading = ref<HTMLElement | null>(null)
+const actionField = ref<HTMLSelectElement | null>(null)
 let request: AbortController | null = null
-/** The text that the request and the suggestion were made for. */
-let madeFor = ''
-
-const forTarget = computed(() => JSON.stringify([props.path, props.target.whole, props.target.text]))
+/** The page and the text of the latest request. */
+let sent: { readonly path: string; readonly target: AiTarget } | null = null
 const allowed = computed(() => props.status.allowedHere !== false)
 const manages = computed(() => spaces.list.find(({ key }) => key === spaceKeyOf(props.path))?.role === 'full')
 const tooLong = computed(() => props.target.text.length > props.status.maxInputChars)
 const ready = computed(() => !tooLong.value
   && (action.value !== 'custom' || Boolean(instruction.value.trim()))
-  && (action.value !== 'translate' || Boolean(language.value.trim()))
   && (action.value === 'custom' || Boolean(props.target.text.trim())))
 /** Enough of what would be sent to tell which text it is: where it begins and where it ends. */
 const preview = computed(() => {
   const text = props.target.text.replace(/\s+/g, ' ').trim()
   return text.length > PREVIEW_CHARS * 2 ? `${text.slice(0, PREVIEW_CHARS)} … ${text.slice(-PREVIEW_CHARS)}` : text
 })
-const languages = computed(() => ['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'fr', 'de', 'es'].map(nameOfLanguage))
 /** A rewrite is judged by what it changes, so that can be looked at. */
 const comparable = computed(() => result.value?.action === 'rewrite' || result.value?.action === 'custom')
 const changes = computed(() => (result.value && comparable.value
-  ? changesOf(props.target.text, result.value.text, activeLocale())
+  ? changesOf(result.value.target.text, edited.value, activeLocale())
   : []))
+/** The page was written on after the suggestion: what it was made for is not what is there now. */
+const stale = computed(() => {
+  const made = result.value
+  return Boolean(made) && (made!.target.whole !== props.target.whole || made!.target.text !== props.target.text)
+})
 
 /** The ways to take the suggestion into the page. */
 const choices = computed(() => {
   const made = result.value
   if (!made) return []
-  const replace = { mode: 'replace' as const, label: props.target.whole ? 'aiReplacePage' as const : 'aiReplaceSelection' as const }
-  const insert = { mode: 'insert' as const, label: props.target.whole ? 'aiAppend' as const : 'aiInsertBelow' as const }
+  const { whole } = made.target
+  // The part it was written for is no longer there: nothing says where it would go.
+  if (stale.value && !whole) return []
+  const replace = { mode: 'replace' as const, label: whole ? 'aiReplacePage' as const : 'aiReplaceSelection' as const }
+  const insert = { mode: 'insert' as const, label: whole ? 'aiAppend' as const : 'aiInsertBelow' as const }
   // A continuation is only the new text: in place of the old one it would lose the old one.
-  if (made.action === 'continue') return [insert]
+  // And replacing a page that was written on since would lose what was written.
+  if (made.action === 'continue' || stale.value) return [insert]
+  // A rewritten page after the page itself would only say everything twice.
+  if (made.action === 'rewrite' && whole) return [replace]
   // What would overwrite more than was meant is not offered first: a summary, a cut-off
   // text, or a translation of the whole page.
-  const careful = made.action === 'summarize' || made.truncated || (made.action === 'translate' && props.target.whole)
+  const careful = made.action === 'summarize' || made.truncated || (made.action === 'translate' && whole)
   return careful ? [insert, replace] : [replace, insert]
+})
+/** Copying is offered first where every way into the page may do harm. */
+const copyFirst = computed(() => {
+  const made = result.value
+  if (!made) return false
+  if (made.unused || !choices.value.length) return true
+  if (made.action === 'continue') return false
+  return stale.value || (made.truncated && made.action === 'rewrite' && made.target.whole)
 })
 
 function stop(): void {
@@ -119,21 +140,25 @@ async function write(): Promise<void> {
   busy.value = true
   error.value = null
   const asked = action.value
-  madeFor = forTarget.value
+  const target = { ...props.target }
+  const unused = Boolean(props.selectionUnused)
+  sent = { path: props.path, target }
   writeStorage(ACTION_KEY, asked)
   if (asked === 'translate') writeStorage(LANGUAGE_KEY, language.value)
   try {
     const written = await Api.aiAssist({
       action: asked,
       path: props.path,
-      text: props.target.text,
+      text: target.text,
       ...(instruction.value.trim() ? { instruction: instruction.value } : {}),
-      ...(asked === 'translate' ? { language: language.value } : {}),
+      ...(asked === 'translate' ? { language: nameOfLanguage(language.value) } : {}),
     }, mine.signal)
     if (request !== mine) return
     // The one before stays until here, so that a failure or a stop loses nothing.
-    result.value = { ...written, action: asked }
+    result.value = { ...written, action: asked, target, unused }
+    edited.value = written.text
     asking.value = false
+    if (!props.open) toast.success(t('aiSuggestionArrived'))
     copied.value = null
     view.value = asked === 'rewrite' ? 'changes' : 'suggestion'
     await nextTick()
@@ -147,7 +172,7 @@ async function write(): Promise<void> {
 
 async function copy(): Promise<void> {
   try {
-    await navigator.clipboard.writeText(result.value!.text)
+    await navigator.clipboard.writeText(edited.value)
     copied.value = 'aiCopied'
   } catch {
     view.value = 'suggestion'
@@ -155,9 +180,19 @@ async function copy(): Promise<void> {
   }
 }
 
+async function changeRequest(): Promise<void> {
+  asking.value = true
+  await nextTick()
+  actionField.value?.focus()
+}
+
 watch(() => props.open, (open) => {
-  // Closing stops nothing and loses nothing: what was asked for is still there for the same text.
-  if (!open || madeFor === forTarget.value) return
+  if (!open) return
+  copied.value = null
+  // Closing stops nothing and loses nothing, and neither does writing on the page. Selecting
+  // other text, or going to another page, is a new request.
+  if (!sent || (sent.path === props.path && (props.target.whole || props.target.text === sent.target.text))) return
+  sent = null
   stop()
   discard()
   error.value = null
@@ -185,21 +220,22 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
     <template v-else>
       <form v-if="asking || !result" class="mt-3 grid gap-3" @submit.prevent="write">
         <FormField :label="t('aiTask')" for-id="ai-action">
-          <select id="ai-action" v-model="action" class="input" :disabled="busy">
+          <select id="ai-action" ref="actionField" v-model="action" class="input" :disabled="busy">
             <option v-for="value in AI_ASSIST_ACTIONS" :key="value" :value="value">{{ t(actions[value]) }}</option>
           </select>
         </FormField>
         <FormField v-if="action === 'translate'" :label="t('aiTargetLanguage')" for-id="ai-language">
-          <input id="ai-language" v-model="language" class="input" list="ai-languages" :maxlength="AI_LANGUAGE_MAX_CHARS" :disabled="busy" />
-          <datalist id="ai-languages">
-            <option v-for="name in languages" :key="name" :value="name"></option>
-          </datalist>
+          <select id="ai-language" v-model="language" class="input" :disabled="busy">
+            <option v-for="code in LANGUAGES" :key="code" :value="code">{{ nameOfLanguage(code) }}</option>
+          </select>
         </FormField>
         <FormField :label="t(action === 'custom' ? 'aiInstruction' : 'aiInstructionOptional')" for-id="ai-instruction">
           <textarea id="ai-instruction" v-model="instruction" class="input" rows="2" :maxlength="AI_INSTRUCTION_MAX_CHARS" :disabled="busy"></textarea>
         </FormField>
         <div class="text-sm text-[var(--c-text-muted)]">
-          <p class="font-medium text-[var(--c-text)]">{{ t(target.whole ? 'aiTargetPage' : 'aiTargetSelection', { count: target.text.length }) }}</p>
+          <p class="font-medium text-[var(--c-text)]">
+            {{ t(target.whole ? 'aiTargetPage' : 'aiTargetSelection', { count: target.text.length, n: target.text.length.toLocaleString(activeLocale()) }) }}
+          </p>
           <p v-if="selectionUnused" class="text-amber-700 dark:text-amber-400" role="alert">{{ t('aiSelectionUnused') }}</p>
           <p v-if="preview" class="my-1 line-clamp-3 break-words border-l-2 border-[var(--c-border)] pl-3">{{ preview }}</p>
           <AiProviderNotice v-if="status.provider" :provider="status.provider" sentence="aiSendsTo" />
@@ -209,7 +245,9 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
           {{ t('aiTooLong', { count: status.maxInputChars.toLocaleString(activeLocale()) }) }}
         </p>
         <div class="flex flex-wrap items-center gap-2">
-          <button :class="result ? 'btn-ghost' : 'btn-primary'" type="submit" :disabled="busy || !ready">{{ t(result ? 'aiWriteAgain' : 'aiWrite') }}</button>
+          <button :class="result ? 'btn-ghost' : 'btn-primary'" type="submit" :disabled="busy || !ready">
+            {{ t(selectionUnused ? 'aiWriteWholePage' : result ? 'aiWriteAgain' : 'aiWrite') }}
+          </button>
           <button v-if="busy" class="btn-ghost" type="button" @click="stop">{{ t('aiStop') }}</button>
           <button class="btn-ghost" type="button" @click="emit('close')">{{ t('close') }}</button>
         </div>
@@ -238,7 +276,7 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
           v-else-if="change.kind === 'added'"
           class="bg-green-100 text-green-800 underline dark:bg-green-950 dark:text-green-200"
         >{{ change.text }}</ins><span v-else>{{ change.text }}</span></template></div>
-        <textarea v-else class="input min-h-48 text-sm" :value="result.text" :aria-label="t('aiSuggestion')" readonly></textarea>
+        <textarea v-else v-model="edited" class="input min-h-48 text-sm" :aria-label="t('aiSuggestion')"></textarea>
         <p v-if="result.truncated" class="text-sm text-amber-700 dark:text-amber-400">{{ t('aiTruncated') }}</p>
         <div v-if="result.removed.length" class="text-sm text-amber-700 dark:text-amber-400">
           <p>{{ t('aiRemoved') }}</p>
@@ -246,25 +284,25 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
             <li v-for="address in result.removed" :key="address">{{ address }}</li>
           </ul>
         </div>
-        <p v-if="selectionUnused && !asking" class="text-sm text-amber-700 dark:text-amber-400">{{ t('aiSelectionUnused') }}</p>
-        <!-- Stays in sight while a long suggestion is read. -->
-        <div class="sticky bottom-0 -mx-4 -mb-4 grid gap-2 border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3">
+        <p v-if="result.unused && !asking" class="text-sm text-amber-700 dark:text-amber-400">{{ t('aiSelectionUnused') }}</p>
+        <!-- Stays in sight while a long suggestion is read, where the window is tall enough to spare the room. -->
+        <div class="-mx-4 -mb-4 grid gap-2 border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3 [@media(min-height:600px)]:sticky [@media(min-height:600px)]:-bottom-4">
+          <p v-if="stale" class="text-sm text-amber-700 dark:text-amber-400" role="alert">{{ t(result.target.whole ? 'aiPageChanged' : 'aiPartChanged') }}</p>
           <p v-if="problem" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ problem }}</p>
           <div class="flex flex-wrap gap-2">
-            <!-- With a selection that could not be found, every way in is about the whole page: copying is safest. -->
-            <button v-if="selectionUnused" class="btn-primary" type="button" @click="copy">{{ t('aiCopy') }}</button>
+            <button v-if="copyFirst" class="btn-primary" type="button" @click="copy">{{ t('aiCopy') }}</button>
             <button
               v-for="(choice, index) in choices"
               :key="choice.mode"
-              :class="index === 0 && !selectionUnused ? 'btn-primary' : 'btn-ghost'"
+              :class="index === 0 && !copyFirst ? 'btn-primary' : 'btn-ghost'"
               type="button"
               :disabled="Boolean(problem) && choice.mode === 'replace'"
-              @click="emit('apply', result.text, choice.mode)"
+              @click="emit('apply', edited, choice.mode, result.target)"
             >
               {{ t(choice.label) }}
             </button>
-            <button v-if="!selectionUnused" class="btn-ghost" type="button" @click="copy">{{ t('aiCopy') }}</button>
-            <button v-if="!asking" class="btn-ghost" type="button" @click="asking = true">{{ t('aiChangeRequest') }}</button>
+            <button v-if="!copyFirst" class="btn-ghost" type="button" @click="copy">{{ t('aiCopy') }}</button>
+            <button v-if="!asking" class="btn-ghost" type="button" @click="changeRequest">{{ t('aiChangeRequest') }}</button>
             <button class="btn-ghost" type="button" @click="discard">{{ t('aiDiscard') }}</button>
             <button v-if="!asking" class="btn-ghost" type="button" @click="emit('close')">{{ t('close') }}</button>
           </div>

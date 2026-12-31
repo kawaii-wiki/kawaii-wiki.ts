@@ -80,7 +80,7 @@ watch(() => route.path, async () => {
           <AppIcon name="plus" :size="14" />{{ t('newPage') }}
         </RouterLink>
       </div>
-      <RouterLink v-if="ai?.available" to="/_ask" class="btn-ghost mb-2 w-full justify-start" @click="mobileNavOpen = false">
+      <RouterLink v-if="ai?.available" to="/_ask" class="btn-ghost mb-2 w-full justify-start border border-[var(--c-border)]" @click="mobileNavOpen = false">
         {{ t('aiAskWiki') }}
       </RouterLink>
       <PageTree v-if="pages.list.length || spaces.list.length" :pages="pages.list" />
@@ -128,7 +128,7 @@ watch(() => route.path, async () => {
             </button>
           </div>
         </div>
-        <RouterLink v-if="desktopSidebarOpen && ai?.available" to="/_ask" class="btn-ghost mb-2 w-full justify-start">
+        <RouterLink v-if="desktopSidebarOpen && ai?.available" to="/_ask" class="btn-ghost mb-2 w-full justify-start border border-[var(--c-border)]">
           {{ t('aiAskWiki') }}
         </RouterLink>
         <PageTree v-if="desktopSidebarOpen && (pages.list.length || spaces.list.length)" :pages="pages.list" />

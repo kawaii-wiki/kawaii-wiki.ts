@@ -9,7 +9,7 @@ kawaii-wiki can use an AI provider that you choose, for three things:
   The suggestion is shown as text, and the page changes only when you choose to use it.
 - **Ask the wiki**: questions and follow-up questions, answered from pages that you can read, with the
   pages and the versions that were used.
-- **Search by meaning**: finds pages whose words differ from your search.
+- **Search by meaning** (“Also find pages that use other words” on the search page): finds pages whose words differ from your search.
 
 All of it is off by default.
 
@@ -28,6 +28,8 @@ Three people decide, and all three have to say yes:
 3. For each space, someone with full access to it chooses in the space's settings which providers may
    receive its text: **None** (the default), **This network only**, or **Also outside services**.
    A space that nobody has set up counts as None. Personal spaces are never used.
+**Also outside services** is asked about before it is saved, also while every provider is on your
+network: it holds for whatever provider the operator sets later.
 
 ## Providers
 
@@ -103,16 +105,19 @@ the request (`store: false`); that does not replace the provider's terms.
 
 ## What people see
 
-- **Writing help** shows what will be sent, then the suggestion; a rewrite is compared with the old
-  text. Nothing changes until a button that puts it into the page is pressed, and the editor can
-  undo it. Closing the dialog stops nothing and keeps the suggestion. In the visual editor the
+- **Writing help** shows what will be sent, then the suggestion, which can be corrected before it is
+  used; a rewrite is compared with the old text. Nothing changes until a button that puts it into the
+  page is pressed, and the editor can undo it. Closing the dialog stops nothing and keeps the
+  suggestion. If the page was written on since, the dialog says so, no longer offers to replace the
+  page with it, and a new request sends the page as it is now. In the visual editor the
   selected words are matched to the Markdown; where they cannot be told apart, the dialog says that
   the whole page is the target and offers copying first.
 - **Ask the wiki** is reached from the sidebar, from search and from the command palette (Ctrl+K).
-  Each answer lists its pages with the words that were used, opens them at that heading, marks
-  drafts, and links the older version when a page has changed since. The spaces that are not looked
-  in are named. You can go elsewhere in the wiki while an answer is written; reloading stops it.
-  While AI is off, kept chats can still be read and deleted.
+  Each answer lists its pages, quotes the sentence of each that comes closest to what was said, and
+  opens them at that heading. It marks drafts, also in the copied text, and when a page has changed
+  since, links the older version and offers to ask again. The spaces that are not looked in are named.
+  You can open another chat or another page of the wiki while an answer is written; reloading stops
+  it. While AI is off, kept chats can still be read and deleted.
 
 ## Who may use it, and permissions
 

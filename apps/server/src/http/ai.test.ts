@@ -159,6 +159,18 @@ describe('access rules', () => {
     expect(kept.find(({ path }) => path === 'docs/b')).toMatchObject({ changed: false })
   })
 
+  test('a source is quoted where the answer took it from, not where the page begins', async () => {
+    const wiki = await createAiWiki()
+    await wiki.page('docs/money', 'Expenses are claimed by the 25th.\n\n## Payment\n\nReceipts are kept for three months. The transfer arrives on the 10th of the next month.')
+    await wiki.allow('docs')
+    await wiki.index()
+    wiki.provider.reply = 'The transfer arrives on the 10th [1].'
+    const { body } = await wiki.ask(wiki.admin, 'When are expenses paid?')
+    expect(body.citations).toMatchObject([{ anchor: 'payment' }])
+    const [cited] = body.citations as Array<{ excerpt: string }>
+    expect(cited!.excerpt.startsWith('…The transfer arrives')).toBe(true)
+  })
+
   test('only somebody who may write at a path learns what its space allows', async () => {
     const wiki = await createAiWiki()
     await wiki.page('docs/a', 'Text')

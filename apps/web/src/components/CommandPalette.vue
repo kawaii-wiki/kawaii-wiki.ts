@@ -95,10 +95,11 @@ const items = computed<CommandItem[]>(() => {
   for (const hit of search.hits.value) pushPage(hit.path, hit.title, `/${hit.path}`, pageByPath.value.get(hit.path)?.icon ?? '')
   for (const page of localPages.value) pushPage(page.path, page.title, `/${page.path}`, page.icon)
 
-  // Whatever was typed can be asked as it is. With nothing typed it comes first, where it is seen.
+  // Whatever was typed can be asked as it is. With nothing typed it comes high up, where it is seen,
+  // and not first, so that Enter still opens a page.
   const typed = search.q.value.trim()
   if (ai.value?.available) {
-    out[typed ? 'push' : 'unshift']({
+    out.splice(typed ? out.length : 1, 0, {
       key: 'ask',
       label: typed ? t('aiAskQuery', { query: typed }) : t('aiAskWiki'),
       detail: t('aiOpensAsk'),

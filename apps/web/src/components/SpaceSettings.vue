@@ -97,9 +97,15 @@ const destinations = (policy: SpaceView['aiPolicy']): string[] => [...new Set([a
 async function save(): Promise<void> {
   const { space } = props
   const added = destinations(aiPolicy.value).filter((to) => !destinations(space.aiPolicy).includes(to))
-  if (!isPersonal.value && added.length && space.pages && !await dialogs.confirm({
+  // "Also outside services" holds for whatever provider is set later, so it is asked about also while none is outside.
+  const outside = [ai.value?.provider, ai.value?.embedding].some((endpoint) => endpoint?.locality === 'cloud')
+  const later = aiPolicy.value === 'any' && space.aiPolicy !== 'any' && !outside
+  if (!isPersonal.value && space.pages && (added.length || later) && !await dialogs.confirm({
     title: t('aiAllowSending'),
-    message: t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) }),
+    message: [
+      ...(added.length ? [t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) })] : []),
+      ...(later ? [t('aiConfirmAllowLater', { name: space.name })] : []),
+    ].join(' '),
     confirmLabel: t('aiAllowSending'),
   })) return
   if (access.value !== space.access && !await dialogs.confirm({
@@ -198,7 +204,7 @@ async function importPages(files: FileList | null): Promise<void> {
         </FormField>
         <div v-if="ai?.provider || ai?.reason === 'disabled'" class="text-sm text-[var(--c-text-muted)]">
           <AiProviderNotice v-if="ai.provider" :provider="ai.provider" sentence="aiProviderNow" />
-          <p v-if="ai.embedding && aiPolicy !== 'off'">{{ t('aiDraftsSent') }}</p>
+          <p v-if="ai.embedding && aiPolicy !== 'off' && aiPolicy !== space.aiPolicy">{{ t('aiDraftsSent') }}</p>
           <p v-if="ai.reason === 'disabled'">{{ t('aiDisabled') }}</p>
         </div>
       </template>

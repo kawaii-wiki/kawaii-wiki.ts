@@ -82,6 +82,12 @@ onBeforeUnmount(() => {
 
 type Policy = SpaceView['aiPolicy']
 
+/** What is at stake in a space's choice. */
+const aboutSpace = (space: SpaceView): string => [
+  t('pageCount', { count: space.pages }),
+  ...(space.access === 'members' ? [t('spaceMembersOnly')] : []),
+].join(t('listSeparator'))
+
 /** Where text goes under a space's choice. */
 const destinations = (policy: Policy): string[] => [...new Set(endpoints.value
   .filter((endpoint) => policy === 'any' || (policy === 'local' && endpoint.locality === 'local'))
@@ -98,23 +104,30 @@ async function toggle(): Promise<void> {
     // Turning it on starts sending what spaces allowed before.
     const where = [...new Set(open.flatMap((space) => destinations(space.aiPolicy)))].join(t('listSeparator'))
     const message = t('aiConfirmTurnOn', { count: pagesOf(open), where })
-    if (!await dialogs.confirm({ message, confirmLabel: t('aiTurnOn') })) return
+    if (!await dialogs.confirm({ title: t('aiTurnOn'), message, confirmLabel: t('aiTurnOn') })) return
   }
   await change(() => Api.adminSetAiEnabled(!enabled))
 }
 
 async function rebuild(): Promise<void> {
-  if (!await dialogs.confirm({ message: t('aiConfirmRebuild'), confirmLabel: t('aiRebuild') })) return
+  const title = t('aiRebuild')
+  if (!await dialogs.confirm({ title, message: t('aiConfirmRebuild'), confirmLabel: title })) return
   await change(Api.adminRebuildAiIndex)
 }
 
 async function allow(space: SpaceView, event: Event): Promise<void> {
   const select = event.target as HTMLSelectElement
   const policy = select.value as Policy
-  const added = destinations(policy).filter((to) => !destinations(space.aiPolicy).includes(to))
-  if (view.value!.enabled && added.length && space.pages) {
-    const message = t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) })
-    if (!await dialogs.confirm({ message, confirmLabel: t('aiAllowSending') })) {
+  const added = view.value!.enabled ? destinations(policy).filter((to) => !destinations(space.aiPolicy).includes(to)) : []
+  // "Also outside services" holds for whatever provider is set later, so it is asked about also while none is outside.
+  const later = policy === 'any' && space.aiPolicy !== 'any' && !outside.value
+  if (space.pages && (added.length || later)) {
+    const message = [
+      ...(added.length ? [t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) })] : []),
+      ...(later ? [t('aiConfirmAllowLater', { name: space.name })] : []),
+    ].join(' ')
+    const title = t('aiAllowSending')
+    if (!await dialogs.confirm({ title, message, confirmLabel: title })) {
       select.value = space.aiPolicy
       return
     }
@@ -181,8 +194,8 @@ const averageSeconds = (usage: Usage): string =>
             <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
               <tr>
                 <th class="py-2 pr-3 font-medium">{{ t('aiUse') }}</th>
-                <th class="py-2 pr-3 font-medium">{{ t('aiSends') }}</th>
                 <th class="py-2 pr-3 font-medium">{{ t('aiWhere') }}</th>
+                <th class="py-2 pr-3 font-medium">{{ t('aiSends') }}</th>
                 <th class="py-2 pr-3 font-medium">{{ t('aiModel') }}</th>
                 <th class="py-2 font-medium">{{ t('aiAddress') }}</th>
               </tr>
@@ -190,8 +203,8 @@ const averageSeconds = (usage: Usage): string =>
             <tbody>
               <tr v-for="endpoint in endpoints" :key="endpoint.use" class="border-b border-[var(--c-border)] align-top">
                 <td class="py-2 pr-3">{{ t(endpoint.use) }}</td>
-                <td class="py-2 pr-3">{{ t(endpoint.sends) }}</td>
                 <td class="py-2 pr-3">{{ where(endpoint) }}</td>
+                <td class="py-2 pr-3">{{ t(endpoint.sends) }}</td>
                 <td class="break-all py-2 pr-3">{{ providerName(endpoint.kind) }} / {{ endpoint.model }}</td>
                 <td class="break-all py-2 font-mono">{{ endpoint.baseUrl }}</td>
               </tr>
@@ -217,7 +230,10 @@ const averageSeconds = (usage: Usage): string =>
           </thead>
           <tbody>
             <tr v-for="space in spaces" :key="space.key" class="border-b border-[var(--c-border)]">
-              <th class="break-words py-2 pr-3 text-left font-normal">{{ space.name }}</th>
+              <th class="break-words py-2 pr-3 text-left font-normal">
+                {{ space.name }}
+                <span class="block text-[var(--c-text-muted)]">{{ aboutSpace(space) }}</span>
+              </th>
               <td class="py-2">
                 <select class="input text-sm" :value="space.aiPolicy" :disabled="busy" :aria-label="t('aiPolicyOf', { name: space.name })" @change="allow(space, $event)">
                   <option value="off">{{ t('aiSpacePolicyOff') }}</option>
@@ -236,10 +252,7 @@ const averageSeconds = (usage: Usage): string =>
               ? t('aiIndexBuilding', { indexed: view.index.indexed, pages: view.index.pages })
               : t('aiIndexStatus', { indexed: view.index.indexed, pages: view.index.pages, failed: view.index.failed }) }}
           </p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <button class="btn-ghost" type="button" :disabled="busy || building" @click="rebuild">{{ t('aiRebuild') }}</button>
-            <button class="btn-ghost" type="button" :disabled="loading" @click="reload">{{ t('refresh') }}</button>
-          </div>
+          <button class="btn-ghost mt-2" type="button" :disabled="busy || building" @click="rebuild">{{ t('aiRebuild') }}</button>
         </template>
 
         <h3 class="mt-6 font-semibold">{{ t('aiLimits') }}</h3>
