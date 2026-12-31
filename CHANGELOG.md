@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.15.3] - 2026-12-31
+
 ### Fixed
 
 - A page with a very long line in a code block no longer holds up the server
