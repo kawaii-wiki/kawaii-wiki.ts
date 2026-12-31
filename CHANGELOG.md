@@ -5,14 +5,17 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Webhooks, link previews and imports no longer reuse a kept-alive connection,
+  which could lead to another address than the one that was just checked.
+
 ## [1.15.1] - 2026-12-31
 
 ### Fixed
 
 - Webhooks, link previews and imports over HTTP work again for addresses with a
   host name: every such request failed with "Invalid IP address: undefined".
-- Webhooks, link previews and imports no longer reuse a kept-alive connection,
-  which could lead to another address than the one that was just checked.
 - Changing the type of a Base column to a date no longer fails with an error
   while the rows are being read again.
 - Pictures, attachments and download links show to signed-in readers: in a
