@@ -31,6 +31,23 @@ Versioning; API compatibility details are in `docs/API.md`.
 - A person of an import is connected to an account when you select **Connect**,
   no longer as soon as an account is chosen in the list.
 
+## [1.15.3] - 2026-12-31
+
+### Fixed
+
+- A page with a very long line in a code block no longer holds up the server
+  and the browser for many seconds. Code with a line over 2,000 characters is
+  shown without colours.
+
+## [1.15.2] - 2026-12-31
+
+### Fixed
+
+- The wiki no longer stops loading for a while after several pages have been
+  opened one after another in the same tab (signed in, over HTTP/1.1).
+- Webhooks, link previews and imports no longer reuse a kept-alive connection,
+  which could lead to another address than the one that was just checked.
+
 ## [1.15.1] - 2026-12-31
 
 ### Fixed

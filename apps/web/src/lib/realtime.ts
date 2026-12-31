@@ -32,6 +32,8 @@ export const realtimeStatus = readonly(status)
 let source: EventSource | null = null
 let opening = false
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+/** The page has been left. It may be kept in the back/forward cache, where it must hold no stream. */
+let left = false
 
 const clearReconnect = (): void => {
   if (!reconnectTimer) return
@@ -40,7 +42,7 @@ const clearReconnect = (): void => {
 }
 
 const scheduleReconnect = (): void => {
-  if (reconnectTimer) return
+  if (reconnectTimer || left) return
   status.value = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'reconnecting'
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
@@ -49,7 +51,7 @@ const scheduleReconnect = (): void => {
 }
 
 export function connectRealtime(): void {
-  if (source || opening) return
+  if (source || opening || left) return
   clearReconnect()
   status.value = 'connecting'
   void openRealtime()
@@ -81,10 +83,11 @@ const announceAccessChange = (): void => {
 }
 
 const openRealtime = async (): Promise<void> => {
-  if (source || opening) return
+  if (source || opening || left) return
   opening = true
   const url = await realtimeUrl()
   opening = false
+  if (left) return
   if (!url) {
     scheduleReconnect()
     return
@@ -127,6 +130,23 @@ if (typeof window !== 'undefined') {
       status.value = 'connecting'
       void openRealtime()
     }
+  })
+  // A stream holds one of the few connections a browser keeps per server. A page
+  // left for another one and kept whole would hold it on, and after a handful of
+  // pages nothing else from the wiki would load.
+  window.addEventListener('pagehide', () => {
+    left = true
+    clearReconnect()
+    source?.close()
+    source = null
+  })
+  window.addEventListener('pageshow', (event) => {
+    if (!left) return
+    left = false
+    status.value = 'connecting'
+    void openRealtime()
+    // Nothing was heard while the page was away, so what it shows may be old.
+    if (event.persisted) announceAccessChange()
   })
 }
 
