@@ -655,17 +655,14 @@ describe('before and after something is done to a block', () => {
     expect(await borrows('docs/b')).toEqual({ page: true, subpages: true })
   }, TIMEOUT_MS)
 
-  test('keeps what a shared session saved, and says which line will not be shown', async () => {
+  // A shared session never saves a page that offers a block, so naming one changes nothing.
+  test('refuses blocks that would show each other also in a save that names a shared session', async () => {
     const { admin, addPage, save, read } = await setUp()
     const source = await addPage('docs/source', block('Start'))
     const looping = block(reference(source, 'recipe'))
 
-    const refused = await save('docs/source', looping)
-    expect(refused.status).toBe(422)
-    const saved = await save('docs/source', looping, admin, { collabSession: 'session' })
-    expect(saved.status).toBe(200)
-    expect((saved.body as Json).syncedProblem).toEqual({ reason: 'cycle', line: 3 })
-    expect((await read('docs/source')).content).toBe(looping)
+    for (const extra of [{}, { collabSession: 'session' }]) expect((await save('docs/source', looping, admin, extra)).status).toBe(422)
+    expect((await read('docs/source')).content).toBe(block('Start'))
   }, TIMEOUT_MS)
 
   test('leaves no English of its own in what is read in Japanese', async () => {

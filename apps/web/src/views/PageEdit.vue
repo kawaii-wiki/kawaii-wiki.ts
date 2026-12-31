@@ -2,8 +2,8 @@
 import { friendlyError } from '@/lib/friendlyErrors'
 import { ref, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, provide, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
-import { normalizePath, spaceKeyOf } from '@kawaii-wiki/core'
-import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type SyncedProblem, type UserPreferenceMap } from '@/lib/api'
+import { normalizePath, offersSyncedBlocks, spaceKeyOf } from '@kawaii-wiki/core'
+import { Api, ApiClientError, type AssetUpload, type AssetView, type Page, type UserPreferenceMap } from '@/lib/api'
 import { paramToPath } from '@/router'
 import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
@@ -79,6 +79,7 @@ const {
   conflictDraft,
   dirty,
   savedContent,
+  dirtyBesideText,
   captureDraft,
   applyDraft,
   applyPage: applyPageState,
@@ -95,9 +96,6 @@ const synced = provideSyncedEditing({
   pageId: () => (isEdit.value ? pageId.value : ''),
   saved: () => savedContent.value,
 })
-/** A reference that was saved with the text but will not be shown, until the text is changed. */
-const syncedProblem = ref<SyncedProblem | null>(null)
-watch(content, () => { syncedProblem.value = null })
 const defaultLocale = ref('und')
 const initializing = ref(true)
 const saving = ref(false)
@@ -300,9 +298,28 @@ const saveStatus = computed(() => {
   if (dirty.value) return t('unsavedChanges')
   return t('saved')
 })
+/**
+ * A block that other pages can show is published by Save alone, so a page that has
+ * one is not edited together: the autosave of a shared session would publish what is
+ * half typed. 'opened': the page had one. 'made': one was made in this edit.
+ */
+const blockFound = ref<'' | 'opened' | 'made'>('')
+watch([content, savedContent], () => {
+  if (blockFound.value) return
+  if (offersSyncedBlocks(savedContent.value)) blockFound.value = 'opened'
+  else if (offersSyncedBlocks(content.value)) blockFound.value = 'made'
+})
+// A shared editor that is on screen when a block is made stays there, without the others.
 const useCollaborativeMarkdown = computed(
-  () => isEdit.value && editorMode.value === 'markdown' && originalPath.value && !collabDisabledForSession.value,
+  () => isEdit.value && editorMode.value === 'markdown' && originalPath.value && !collabDisabledForSession.value && blockFound.value !== 'opened',
 )
+/** What is typed is saved by itself as it goes. */
+const autosaving = computed(() => Boolean(useCollaborativeMarkdown.value && !blockFound.value && collabSession.value))
+/** Something of this edit was saved that way. */
+const autosaved = ref(false)
+watch(content, () => { if (autosaving.value) autosaved.value = true })
+/** Leaving loses nothing where the text is saved by itself and nothing else was changed. */
+const losesOnLeaving = computed(() => dirty.value && !(autosaving.value && !dirtyBesideText.value))
 const pagePath = computed(() => path.value || originalPath.value)
 const assetFolder = computed(() => assetFolderFromPagePath(pagePath.value))
 const existingPaths = computed(() => new Set(pagesStore.list.map((page) => page.path)))
@@ -593,7 +610,7 @@ watch(selectedTemplate, (key, previous) => {
 watch(title, applyAutoPath)
 
 function beforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value || saving.value) return
+  if (!losesOnLeaving.value || saving.value) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -601,15 +618,14 @@ function beforeUnload(event: BeforeUnloadEvent): void {
 window.addEventListener('beforeunload', beforeUnload)
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 onBeforeRouteLeave(async () => {
-  if (!dirty.value || saving.value) return true
-  return dialogs.confirm({ message: t('discardUnsavedChanges'), danger: true, confirmLabel: t('discardChanges') })
+  if (!losesOnLeaving.value || saving.value) return true
+  const message = t(autosaved.value ? 'discardBesideAutosave' : 'discardUnsavedChanges')
+  return dialogs.confirm({ message, danger: true, confirmLabel: t('discardChanges') })
 })
 
 async function save(): Promise<void> {
   saving.value = true
   error.value = null
-  syncedProblem.value = null
-  let problem: SyncedProblem | null = null
   /** How many other pages show blocks that this save changes, and blocks that it takes from them. */
   let reached = { updated: 0, dropped: 0 }
   try {
@@ -642,11 +658,10 @@ async function save(): Promise<void> {
       const hides = edits.status === 'draft' || (edits.publishAt ?? 0) > Date.now()
       const hidden = hides && savedContent.value.includes('kw:synced') ? await syncedImpactLine([originalPath.value], 'syncedImpactDraft') : ''
       if (hidden && !await dialogs.confirm({ title: t('save'), message: hidden, confirmLabel: t('save') })) return
-      const session = useCollaborativeMarkdown.value ? collabSession.value : null
+      const session = autosaving.value ? collabSession.value : null
       if (edits.content !== undefined) {
         const { gone, changed } = offeredDifference(savedContent.value, edits.content)
-        // A shared session asked when the text was changed, which was saved as it was typed.
-        const unasked = session ? [] : gone.filter((block) => !synced.accepted.has(block))
+        const unasked = gone.filter((block) => !synced.accepted.has(block))
         const shown = unasked.length ? await synced.warning(unasked, 'syncedImpactSave') : ''
         if (shown && !await dialogs.confirm({ title: t('syncedSaveAnyway'), message: shown, confirmLabel: t('syncedSaveAnyway'), danger: true })) return
         const pagesOf = async (blocks: readonly string[]): Promise<number> => blocks.length
@@ -661,7 +676,6 @@ async function save(): Promise<void> {
           ...(session ? { collabSession: session } : {}),
         })
         originalUpdatedAt.value = updated.updatedAt
-        problem = updated.syncedProblem ?? null
       }
       if (path.value !== originalPath.value) {
         const moved = await Api.movePage(originalPath.value, path.value)
@@ -691,11 +705,6 @@ async function save(): Promise<void> {
     conflictDraft.value = null
     await pagesStore.refresh()
     markSaved()
-    if (problem) {
-      // The text is saved. What is wrong with it is said beside it, where it can be put right.
-      syncedProblem.value = problem
-      return
-    }
     toast.success(savedMessage(reached))
     router.push('/' + path.value)
   } catch (e) {
@@ -992,10 +1001,8 @@ async function archive(): Promise<void> {
       </button>
     </div>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400 mb-3">{{ error }}</p>
-    <p v-if="syncedProblem" role="alert" class="mb-3 text-sm text-amber-700 dark:text-amber-400">
-      {{ t(syncedProblem.reason === 'cycle' ? 'syncedProblemCycle' : 'syncedProblemDeep', { line: syncedProblem.line }) }}
-    </p>
-    <p v-if="collabLeft" role="status" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ t('collabLeft') }}</p>
+    <p v-if="isEdit && editorMode === 'markdown' && blockFound" role="status" class="mb-3 text-sm text-[var(--c-text-muted)]">{{ t('syncedNotShared') }}</p>
+    <p v-else-if="collabLeft" role="status" class="mb-3 text-sm text-amber-700 dark:text-amber-400">{{ t('collabLeft') }}</p>
     <section v-if="conflictDraft" class="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-100">{{ t('unsavedDraftKept') }}</h2>
@@ -1030,6 +1037,7 @@ async function archive(): Promise<void> {
             :asset-folder="assetFolder"
             :mention-path="mentionPath"
             :comments="commentMarks"
+            :alone="Boolean(blockFound)"
             @version="originalUpdatedAt = $event"
             @session="collabSession = $event"
             @detached="leaveSharedEditing"

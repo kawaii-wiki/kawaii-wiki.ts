@@ -12,6 +12,7 @@ import {
   type Principal,
   type PublicSettings,
   unauthorized,
+  offersSyncedBlocks,
 } from '@kawaii-wiki/core'
 import type { Env } from '../env.ts'
 import type { LdapConnector } from '../services/identity/ldap-client.ts'
@@ -731,6 +732,9 @@ export const createApp = ({
     persist: async (room, text, expectedUpdatedAt, author, editors) => {
       const principal = author && await renewPrincipal(author)
       const previous = await services.pages.getByPath(room)
+      // A block that other pages can show is published by Save alone. When a session comes to
+      // hold one, it ends without saving, and each editor saves what they have by hand.
+      if (offersSyncedBlocks(text) || (previous.ok && offersSyncedBlocks(previous.value.content))) return { stored: null }
       const result = await services.pages.saveContent(room, text, principal, expectedUpdatedAt, editors.map(({ id }) => id))
       if (result.ok) {
         void pageWriteEffects({

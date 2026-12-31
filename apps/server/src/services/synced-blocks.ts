@@ -32,7 +32,7 @@ import {
   validationError,
   writeOutSynced,
 } from '@kawaii-wiki/core'
-import type { PageReadRepository, PageRecord } from '../repositories/pages.ts'
+import type { PageRecord } from '../repositories/pages.ts'
 import { isPublished, type PageAccessService } from './page-access.ts'
 import type { PageService, ShowingPage } from './pages.ts'
 
@@ -166,15 +166,12 @@ export interface SyncedBlockService {
     readonly pageId: string
     readonly content: string
     readonly previous: string
-    /** The text was written in a shared editing session, which saves it as it is typed. */
-    readonly shared?: boolean
   }): Promise<SyncedRefusal | null>
 }
 
 export interface SyncedBlockOptions {
   readonly pages: Pick<PageService, 'findById' | 'syncedUses' | 'syncedOffers'>
   readonly access: Pick<PageAccessService, 'canSee' | 'read' | 'visible'>
-  readonly revisions: Pick<PageReadRepository, 'listRevisions'>
   readonly markdown: () => { render(content: string): string }
   /** The rules of access as they are now. */
   readonly policy: () => Promise<PermissionPolicy>
@@ -212,7 +209,7 @@ const revisionOf = (markdown: string): string => new Bun.CryptoHasher('sha256').
 
 const isActive = (page: PageRecord): boolean => (page.lifecycle ?? 'active') === 'active'
 
-export const createSyncedBlockService = ({ pages, access, revisions, markdown, policy }: SyncedBlockOptions): SyncedBlockService => {
+export const createSyncedBlockService = ({ pages, access, markdown, policy }: SyncedBlockOptions): SyncedBlockService => {
   /**
    * One answer to one request: each page is read once, and all of it together is bounded.
    * What would not fit is not put together first and thrown away.
@@ -500,14 +497,12 @@ export const createSyncedBlockService = ({ pages, access, revisions, markdown, p
       })
     },
 
-    async refusal(principal, { pageId, content, previous, shared }) {
+    async refusal(principal, { pageId, content, previous }) {
       const next = extractSyncedContent(content)
       const inBlocks = (uses: readonly SyncedUse[]) => uses.filter((use) => use.within !== null)
       if (!inBlocks(next.uses).length) return null
       const nameOf = (use: SyncedUse): string => `${use.within} ${syncedRefKey(use)}`
-      // By now a shared session has saved what was typed, so it is compared with an older text: the latest of the history.
-      const saved = shared ? (await revisions.listRevisions(pageId))[0]?.content ?? previous : previous
-      const before = new Set(inBlocks(extractSyncedContent(saved).uses).map(nameOf))
+      const before = new Set(inBlocks(extractSyncedContent(previous).uses).map(nameOf))
       const added = inBlocks(next.uses).filter((use) => !before.has(nameOf(use)))
       if (!added.length) return null
 

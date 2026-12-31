@@ -1,7 +1,7 @@
 import { basicSetup } from 'codemirror'
 import { markdown } from '@codemirror/lang-markdown'
 import { autocompletion, startCompletion, type CompletionSource } from '@codemirror/autocomplete'
-import { StateEffect, StateField, type Extension, type Transaction } from '@codemirror/state'
+import { StateEffect, StateField, type Extension } from '@codemirror/state'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { EditorView } from '@codemirror/view'
 import { computed, shallowRef, watch } from 'vue'
@@ -15,7 +15,7 @@ import type { EditorAction } from '@/lib/editorActions'
 import { t, type MessageKey } from '@/lib/i18n'
 import { offerBlock, syncedAt, withdrawBlock, writeOutHere, type SyncedHere, type TextChange } from '@/lib/syncedEdit'
 import { withImpact } from '@/lib/syncedImpact'
-import { agreedRemoval, guardShownBlocks, setShownCounts, shownCountMarks } from '@/lib/syncedMarkers'
+import { setShownCounts, shownCountMarks } from '@/lib/syncedMarkers'
 import { linkPreviewToEmbedFence, markdownLinkForUrl } from '@/lib/linkPreview'
 
 export const useCodeMirrorCommands = (currentView: () => EditorView | null) => {
@@ -131,8 +131,8 @@ const syncedActions = (
   const synced = useSyncedEditing()
   /** What the cursor stands in, which decides what can be ended here. */
   const place = shallowRef<SyncedHere['kind'] | null>(null)
-  const apply = (view: EditorView, change: TextChange, agreed = false): void => {
-    view.dispatch({ changes: change, annotations: agreedRemoval.of(agreed), scrollIntoView: true })
+  const apply = (view: EditorView, change: TextChange): void => {
+    view.dispatch({ changes: change, scrollIntoView: true })
     view.focus()
   }
   const here = (view: EditorView) => syncedAt(view.state.doc.toString(), view.state.selection.main.head)
@@ -161,7 +161,7 @@ const syncedActions = (
     const now = active && here(active)
     if (!active || now?.kind !== 'source' || now.block.id !== found.block.id) return
     synced?.accept(found.block.id)
-    apply(active, withdrawBlock(active.state.doc.toString(), now.block), true)
+    apply(active, withdrawBlock(active.state.doc.toString(), now.block))
   }
 
   /** Put the text of a block where it is referred to, and follow it no longer. */
@@ -195,37 +195,18 @@ const syncedActions = (
     ...(place.value === 'reference' ? [action('synced-write-out', 'toolbarSyncedWriteOut', 'toolbarSyncedWriteOutDetail', ['unsync', '解除'], () => void writeOut())] : []),
   ])
 
-  /** In a shared session, a change that takes a shown block away is made only after a yes. */
-  const askBeforeRemoving = async (blocks: string[], transaction: Transaction): Promise<void> => {
-    const shown = await synced!.warning(blocks, 'syncedImpactNow')
-    if (shown && !await dialogs.confirm({ title: t('syncedRemoveTitle'), message: shown, confirmLabel: t('syncedRemoveAnyway'), danger: true })) return
-    const view = currentView()
-    if (!view) return
-    // The change was made for the text as it was then.
-    if (view.state.doc !== transaction.startState.doc) {
-      toast.show(t('syncedChangedMeanwhile'))
-      return
-    }
-    for (const block of blocks) synced!.accept(block)
-    view.dispatch({ changes: transaction.changes, selection: transaction.newSelection, annotations: agreedRemoval.of(true), scrollIntoView: true })
-    view.focus()
-  }
-
   watch(() => synced?.counts.value, (counts) => {
     if (counts) currentView()?.dispatch({ effects: setShownCounts.of(counts) })
   })
 
   /** What an editor of the source needs for the actions to fit the place of the cursor. */
-  const extensions = (isOwn?: (transaction: Transaction) => boolean): Extension[] => [
+  const extensions = (): Extension[] => [
     EditorView.updateListener.of((update) => {
       if (!update.docChanged && !update.selectionSet) return
       const doc = update.state.doc.toString()
       place.value = doc.includes('synced') ? syncedAt(doc, update.state.selection.main.head)?.kind ?? null : null
     }),
     shownCountMarks(() => synced?.counts.value ?? new Map(), (count) => t('syncedShownOn', { count })),
-    ...(synced && isOwn
-      ? [guardShownBlocks({ counts: () => synced.counts.value, isOwn, ask: (blocks, transaction) => void askBeforeRemoving(blocks, transaction) })]
-      : []),
   ]
 
   return { actions, extensions }

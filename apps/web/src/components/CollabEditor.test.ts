@@ -164,6 +164,21 @@ describe('CollabEditor', () => {
     expect(provider.disconnect).toHaveBeenCalled()
   })
 
+  test('leaves the others, and keeps passing its own text up, when it is to go on alone', async () => {
+    const { wrapper, provider } = await mountEditor()
+    provider.doc.getMap('meta').set('room', 'session-1')
+    provider.fire('sync', true)
+    await wrapper.setProps({ alone: true })
+    expect(provider.disconnect).toHaveBeenCalled()
+    expect(wrapper.emitted('session')!.at(-1)).toEqual([null])
+    expect(wrapper.emitted('detached')).toBeUndefined()
+
+    provider.doc.getText('content').insert(0, 'typed alone')
+    expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['typed alone'])
+    provider.fire('connection-close')
+    expect(Api.realtimeTicket).toHaveBeenCalledTimes(1)
+  })
+
   test('hands over when no ticket can be had', async () => {
     vi.spyOn(Api, 'realtimeTicket').mockRejectedValue(new Error('offline'))
     const CollabEditor = (await import('./CollabEditor.vue')).default

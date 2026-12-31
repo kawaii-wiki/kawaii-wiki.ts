@@ -1,17 +1,10 @@
-/**
- * What the Markdown editors show and keep around the blocks that a page offers:
- * how many pages show each, and in a shared session, whose text is saved as it
- * is typed, a question before a change of one's own takes a shown block away.
- */
-import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension, type Text, type Transaction } from '@codemirror/state'
+/** What the Markdown editors show beside the blocks that a page offers: how many pages show each. */
+import { RangeSetBuilder, StateEffect, StateField, type Extension, type Text } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
-import { offeredTexts } from './syncedImpact'
 
 type Counts = ReadonlyMap<string, number>
 
 export const setShownCounts = StateEffect.define<Counts>()
-/** Marks a change that takes a shown block away and has been agreed to. */
-export const agreedRemoval = Annotation.define<boolean>()
 
 const OPENING = /^<!-- kw:synced v=1 id=([\w-]+) -->[ \t]*$/
 
@@ -55,31 +48,3 @@ export const shownCountMarks = (initial: () => Counts, label: (count: number) =>
     },
     provide: (field) => EditorView.decorations.from(field, (value) => value.marks),
   })
-
-interface Guard {
-  readonly counts: () => Counts
-  /** Whether a change was made here, and not by somebody else in the session. */
-  readonly isOwn: (transaction: Transaction) => boolean
-  /** The change is held back until this has asked about the blocks that it takes away. */
-  readonly ask: (blocks: string[], transaction: Transaction) => void
-}
-
-export const guardShownBlocks = ({ counts, isOwn, ask }: Guard): Extension => {
-  const read = new WeakMap<Text, ReadonlyMap<string, string>>()
-  const textsIn = (doc: Text): ReadonlyMap<string, string> => {
-    let texts = read.get(doc)
-    if (!texts) read.set(doc, texts = offeredTexts(doc.toString()))
-    return texts
-  }
-  return EditorState.transactionFilter.of((transaction) => {
-    if (!transaction.docChanged || !isOwn(transaction) || transaction.annotation(agreedRemoval)) return transaction
-    const shown = [...counts()].filter(([, count]) => count).map(([id]) => id)
-    if (!shown.length) return transaction
-    const before = textsIn(transaction.startState.doc)
-    const after = textsIn(transaction.newDoc)
-    const gone = shown.filter((id) => before.get(id) && !after.get(id))
-    if (!gone.length) return transaction
-    ask(gone, transaction)
-    return []
-  })
-}

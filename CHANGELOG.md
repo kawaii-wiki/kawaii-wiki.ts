@@ -32,14 +32,16 @@ Versioning; API compatibility details are in `docs/API.md`.
 - In the visual editor, typing and deleting do not carry text into or out of a
   block; moving text there takes a cut and a paste.
 - Blocks cannot be saved showing each other, and at most three stand on each
-  other. A shared editing session, which has saved the text already, names the
-  line whose block is not shown.
+  other.
+- A page that offers a block is not edited together, so that half-typed text
+  never reaches the pages that show it: only Save publishes. A block that is made
+  during shared editing ends it for everybody, who keep their text.
 - HTML export, print and the Markdown download of a page write synced blocks in,
   and the file says so. Backups and the export API keep references unless
   `synced=expand` is asked for.
 - API: `POST /api/synced-blocks/resolve`, `GET /api/synced-blocks`,
   `POST /api/synced-blocks/impact`, `GET /api/synced-blocks/search` (signed in), `synced` and
-  `lang` on the export of a page, `syncedProblem` on a shared save, `borrows` on
+  `lang` on the export of a page, `borrows` on
   `GET /api/page/share`, `publicBefore` and `publicAfter` on
   `POST /api/page/access/preview`, and `syncedBlocks` in the MCP tool `get_page`.
 
@@ -47,6 +49,9 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 - Notices such as "Page saved" appear at the bottom of the window, where they do
   not cover the buttons at the top.
+- Leaving a shared Markdown editor no longer asks to discard text that was saved
+  automatically: with only the text changed it asks nothing, and otherwise says
+  that what was saved stays.
 
 ### Fixed
 

@@ -245,6 +245,14 @@ export const extractPageLinks = (content: string): PageLink[] => extractPageLink
 /** The blocks that a text offers to other places, and the references to such blocks in it. */
 export const extractSyncedContent = (content: string): SyncedContent => readSyncedContent(md, content, fenceBodies)
 
+/**
+ * Whether a text offers a block to other places. What is written in one is shown
+ * on the pages that refer to it, so such a page is published by Save alone and
+ * never by the autosave of shared editing. It does not matter whether any page
+ * refers to it yet: asking that would tell about pages that the writer may not see.
+ */
+export const offersSyncedBlocks = (content: string): boolean => extractSyncedContent(content).blocks.length > 0
+
 /** The text with references to some pages naming others, as when pages are copied. */
 export const remapSyncedReferences = (content: string, newPageOf: (page: string) => string | undefined): string =>
   remapSyncedPages(md, content, fenceBodies, newPageOf)

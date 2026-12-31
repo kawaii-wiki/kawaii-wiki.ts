@@ -2,7 +2,6 @@
 import { ref, onMounted, onBeforeUnmount, nextTick, computed, watch } from 'vue'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
-import { ySyncAnnotation } from 'y-codemirror.next'
 import { collabExtensions } from '@/lib/collabExtensions'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -24,7 +23,15 @@ import { useImageUpload } from '@/composables/useImageUpload'
 import { markdownEditorExtensions, useCodeMirrorCommands, useCodeMirrorRichBlocks } from '@/composables/useCodeMirrorEditor'
 import RichBlockDialogs from '@/components/RichBlockDialogs.vue'
 
-const props = defineProps<{ room: string; modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
+const props = defineProps<{
+  room: string
+  modelValue: string
+  assetFolder?: string
+  mentionPath?: string
+  comments?: EditorCommentMarks
+  /** Sharing stops and the editor stays as it is: what is typed from now on stays here until it is saved. */
+  alone?: boolean
+}>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
   /** The page version that contains everything shared so far. */
@@ -89,6 +96,15 @@ function detach(): void {
   emit('session', null)
   emit('detached')
 }
+
+/** Leaves the others without leaving the editor, so that the cursor stays where it is. */
+watch(() => props.alone, (alone) => {
+  if (!alone) return
+  clearTimeout(joinTimer)
+  provider?.disconnect()
+  synced.value = false
+  emit('session', null)
+})
 
 /** Replace only the part that differs, so that other people's cursors stay in place. */
 function replaceSharedText(ytext: Y.Text, next: string): void {
@@ -175,6 +191,7 @@ onMounted(async () => {
   // A ticket works once, so every new connection needs a fresh one. The session id
   // lets the server refuse us when our document would no longer merge with its own.
   provider.on('connection-close', () => {
+    if (props.alone) return
     void Api.realtimeTicket().then((next) => {
       const session = meta.get('room')
       if (provider) provider.params = { ticket: next.ticket, ...(typeof session === 'string' ? { session } : {}) }
@@ -222,8 +239,7 @@ onMounted(async () => {
         extra: [
           collabExtensions(ytext, provider.awareness),
           commentMarks((threadId) => emit('openThread', threadId)),
-          // What the others change arrives marked as theirs, and is not asked about here.
-          ...rich.syncedExtensions((transaction) => !transaction.annotation(ySyncAnnotation)),
+          ...rich.syncedExtensions(),
         ],
       }),
     }),
@@ -243,7 +259,8 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-      <div class="flex items-center gap-1.5 text-xs" :class="synced ? 'text-green-700 dark:text-green-400' : 'text-[var(--c-text-muted)]'">
+      <!-- Alone, there is no connection to report. -->
+      <div v-if="!alone" class="flex items-center gap-1.5 text-xs" :class="synced ? 'text-green-700 dark:text-green-400' : 'text-[var(--c-text-muted)]'">
         <span class="w-2 h-2 rounded-full" :class="synced ? 'bg-green-500' : 'bg-gray-400'"></span>
         {{ synced ? t('collabLive') : t('collabConnecting') }}
       </div>

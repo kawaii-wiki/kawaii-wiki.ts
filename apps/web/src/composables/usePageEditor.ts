@@ -68,6 +68,8 @@ export const usePageEditor = () => {
   const dirty = computed(() => JSON.stringify(captureDraft()) !== JSON.stringify(savedDraft.value))
   /** The text as it was loaded or last saved. */
   const savedContent = computed(() => savedDraft.value.content)
+  /** Whether something other than the text is not saved. */
+  const dirtyBesideText = computed(() => JSON.stringify({ ...captureDraft(), content: '' }) !== JSON.stringify({ ...savedDraft.value, content: '' }))
 
   const applyDraft = (draft: PageEditorDraft): void => {
     title.value = draft.title
@@ -162,6 +164,7 @@ export const usePageEditor = () => {
     conflictDraft,
     dirty,
     savedContent,
+    dirtyBesideText,
     captureDraft,
     applyDraft,
     applyPage,

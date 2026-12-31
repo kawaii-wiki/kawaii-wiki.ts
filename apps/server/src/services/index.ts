@@ -382,7 +382,6 @@ export const createServiceLayer = (
     syncedBlocks: createSyncedBlockService({
       pages: pageService,
       access: pageAccess,
-      revisions: repositories.pageReads,
       markdown: () => rendererForSettings().markdown,
       policy: authz.policy,
     }),

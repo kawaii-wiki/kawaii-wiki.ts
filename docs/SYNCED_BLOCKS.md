@@ -40,9 +40,8 @@ warning below.
 ## Before something disappears from other pages
 
 When other pages show a block, these say on how many of them, name up to five of
-them, and can be cancelled: removing or emptying the block (on saving, or at once
-in shared Markdown editing), **Stop syncing this block**, trashing or archiving
-the source page, restricting or moving it so that somebody can no longer read it,
+them, and can be cancelled: removing or emptying the block (on saving), **Stop
+syncing this block**, trashing or archiving the source page, restricting or moving it so that somebody can no longer read it,
 making it a draft or scheduling it, and restoring a version of it without the
 block. Opening a page to more readers, as by lifting a restriction, says that its
 blocks show to them on the other pages too. A save says how many pages were
@@ -173,9 +172,7 @@ Saving a page through the editor or the API is refused if a new reference inside
 a block would make a circle or nest too deeply. Only pages that you can read are
 looked at, so the answer says nothing about other pages. Text that arrives in
 another way, such as an import or a restored version, is not refused: the place
-where a circle or the limit is reached says so instead. A shared editing session
-has saved what was typed already, so saving it succeeds and the editor names the
-line whose block will not be shown.
+where a circle or the limit is reached says so instead.
 
 ## Copies, export and import
 
@@ -201,9 +198,22 @@ references to them unavailable.
 
 ## Shared editing
 
-References and regions are text, so two people, also one who was offline, edit a
-block like any other text, and both changes arrive once. There is no presence
-inside a place that shows a block: the source page shows who is editing it.
+A page that offers a block is not edited together. Shared editing saves what is
+typed as it goes, so half a phone number would show on every page that displays
+the block, and discarding could not take it back. On such a page only Save
+publishes, as in the visual editor, and the editor says so. It makes no
+difference whether a page already refers to the block: deciding by that would
+tell the writer about pages they may not open.
+
+A block that is made while people are editing together ends the shared editing
+for all of them, before it is saved. Everybody keeps their text, and the one who
+made it keeps their place in the editor. Whoever saves second is shown the saved
+page beside their own draft, as for any other change. The server does not open a
+shared session for a page that offers a block, and a session never saves one.
+
+A page that only shows blocks holds references, and is edited together like any
+other. There is no presence inside a place that shows a block: the source page
+shows who is editing it.
 
 ## API
 
@@ -215,8 +225,6 @@ inside a place that shows a block: the source page shows who is editing it.
 | `GET /api/synced-blocks/search?q=&except=` | Signed in only. Up to 20 blocks that you may read which hold all the words, in their text or the name of their page, except those of the page `except`. `blocks`: `page`, `block`, `path`, `title`, `excerpt` (from the start of the block), `shownOn`, `limited`. `total` counts the matches and `offered` all blocks |
 | `GET /api/export/page?path=&format=markdown&synced=expand` | Markdown with the blocks written out. `lang` sets the language of the note in an HTML export |
 
-`PUT /api/page` with `collabSession` answers `syncedProblem` (`reason`, `line`)
-beside `page` when it saved a reference that will not be shown.
 `GET /api/page/share` answers `borrows` (`page`, `subpages`): whether a public
 link would show a place whose source it does not open.
 `POST /api/page/access/preview` answers `publicBefore` and `publicAfter`: whether

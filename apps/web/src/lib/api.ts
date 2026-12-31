@@ -807,14 +807,6 @@ export interface SharedPage {
   /** The pages below it that the link opens. */
   pages: SharedTreeEntry[]
 }
-/** A reference in a saved text whose block will not be shown, and its line. */
-export interface SyncedProblem {
-  reason: 'cycle' | 'deep'
-  line: number
-}
-export interface SavedPage extends Page {
-  syncedProblem?: SyncedProblem
-}
 export interface CurrentPageShare {
   /** Whether blocks of pages outside the link are shown on this page, or below it. */
   borrows: { page: boolean; subpages: boolean }
@@ -1359,8 +1351,7 @@ export const Api = {
     expectedUpdatedAt?: number | null
     collabSession?: string
   }) =>
-    call<{ page: RawPage; syncedProblem?: SyncedProblem }>(client().api.page.put(body, { query: { path } }), isPageEnvelope)
-      .then((d): SavedPage => ({ ...pageOf(d.page), syncedProblem: d.syncedProblem })),
+    call<{ page: RawPage }>(client().api.page.put(body, { query: { path } }), isPageEnvelope).then((d) => pageOf(d.page)),
   restoreRevision: (path: string, revisionId: string) =>
     call<{ page: RawPage }>(client().api.page['restore-revision'].post({ path, revisionId }), isPageEnvelope).then((d) => pageOf(d.page)),
   archivePage: (path: string) =>

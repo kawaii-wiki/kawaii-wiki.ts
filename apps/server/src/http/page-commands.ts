@@ -11,7 +11,6 @@ import type { createCollabRuntime } from '../realtime/runtime.ts'
 import type { CommentView, NewCommentInput } from '../services/comments.ts'
 import type { Services } from '../services/index.ts'
 import type { UpdatePagePatch } from '../services/pages.ts'
-import type { SyncedRefusal } from '../services/synced-blocks.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
 import {
   removedPagePayload,
@@ -46,8 +45,6 @@ export interface PageCommands {
 
 export interface SavedPage {
   readonly page: Page
-  /** A reference that was saved as it was typed, although the block that it names will not be shown there. */
-  readonly syncedProblem?: Pick<SyncedRefusal, 'reason' | 'line'>
 }
 
 export interface MovedPages {
@@ -120,14 +117,9 @@ export const createPageCommands = (
 
     async update(path, { expectedUpdatedAt = null, ...patch }, principal, collabSession) {
       const current = patch.content === undefined ? undefined : valueIfOk(await services.pages.getByPath(path))
-      let syncedProblem: SavedPage['syncedProblem']
       if (current && can(principal, 'page:update', { path: current.path }) && await services.pageAccess.canSee(principal, current)) {
-        const problem = await services.syncedBlocks.refusal(principal, {
-          pageId: current.id, content: patch.content!, previous: current.content, shared: collabSession !== undefined,
-        })
-        // A shared session has saved the text already, so to refuse it now would say something untrue.
-        if (problem && collabSession === undefined) return err(problem.error)
-        if (problem) syncedProblem = { reason: problem.reason, line: problem.line }
+        const problem = await services.syncedBlocks.refusal(principal, { pageId: current.id, content: patch.content!, previous: current.content })
+        if (problem) return err(problem.error)
       }
       const attempt = async () => {
         const previous = valueIfOk(await services.pages.getByPath(path))
@@ -153,7 +145,7 @@ export const createPageCommands = (
         automationType: 'page.updated',
         previous,
       })
-      return ok(syncedProblem ? { ...announced, syncedProblem } : announced)
+      return ok(announced)
     },
 
     async move(oldPath, newPath, principal) {
