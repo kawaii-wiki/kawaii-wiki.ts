@@ -15,31 +15,6 @@ Versioning; API compatibility details are in `docs/API.md`.
   language. Where the job holds the release for conflicts, its drafts are not
   published while one is undecided. API: `GET …/{id}/roll-back`, `POST …/{id}/publish` and
   `GET …/{id}/items/{itemId}/compare`.
-- Checks before a cut-over for import jobs: how many pages, files, comments,
-  versions, restrictions, people and groups the source has against what is here,
-  and what should stop a release, such as broken links, missing files and pages
-  that more people can read than in the source. In the admin screen, and in the
-  JSON, CSV and HTML reports. See `docs/MIGRATION_CUTOVER.md` for the runbook.
-- Conflicts of a newer import can be held for a decision, and decided page by
-  page: keep what is here, or take what the source has.
-- Imports from Notion make a Base of each database: its properties, rows with
-  their values, relations, formulas and rollups that can be written here, and,
-  through the API, the saved views that have a counterpart. Values come only to
-  rows whose pages are imported, a later import does not undo changes made here,
-  and a rollback takes back what nobody changed. The report names what has no
-  counterpart and what is not restored, and the JSON report maps every property
-  and view of the source to its ID here. The page of the job lists the
-  databases first: before the import how many rows each has and what kind each
-  column becomes, after it a link to each and the rows it holds. An
-  export does not say what kind a property is: numbers, checkboxes, days,
-  addresses and relations are recognized, and, where everyone may see every
-  page, a few repeating values become a selection. A page that holds the table
-  of a database from one import gets no second one from an import that does not
-  continue it. The checks before a cut-over count databases apart from pages and
-  files, and a decision for the source's version of a row's page takes its cells
-  too. See `docs/NOTION.md`.
-- API: import jobs can have items of kind `base`, and their summaries and
-  inventories count them as `bases`.
 
 ### Changed
 
@@ -61,6 +36,51 @@ Versioning; API compatibility details are in `docs/API.md`.
 - The bulk import of pages says so when a ZIP file brought nothing, and points
   to the import jobs.
 - A table of a database says when there are more columns to the right.
+
+## [1.18.0] - 2026-12-31
+
+### Added
+
+- Imports from Notion make a Base of each database: its properties, rows with
+  their values, relations, formulas and rollups that can be written here, and,
+  through the API, the saved views that have a counterpart. Values come only to
+  rows whose pages are imported, a later import does not undo changes made here,
+  and a rollback takes back what nobody changed. The report names what has no
+  counterpart and what is not restored, and the JSON report maps every property
+  and view of the source to its ID here. The page of the job lists the
+  databases first: before the import how many rows each has and what kind each
+  column becomes, after it a link to each and the rows it holds. An
+  export does not say what kind a property is: numbers, checkboxes, days,
+  addresses and relations are recognized, and, where everyone may see every
+  page, a few repeating values become a selection. A page that holds the table
+  of a database from one import gets no second one from an import that does not
+  continue it. The checks before a cut-over count databases apart from pages and
+  files, and a decision for the source's version of a row's page takes its cells
+  too. A cell changed after that decision, or between two attempts of a job,
+  stays. See `docs/NOTION.md`.
+- API: import jobs can have items of kind `base`, and their summaries and
+  inventories count them as `bases`.
+
+### Changed
+
+- The page that a Notion database becomes no longer holds a table of its rows,
+  and the rows of an imported database hold their values in the cells of the
+  Base in place of a list at the top of the page.
+
+## [1.17.0] - 2026-12-31
+
+### Added
+
+- Checks before a cut-over for import jobs: how many pages, files, comments,
+  versions, restrictions, people and groups the source has against what is here,
+  and what should stop a release, such as broken links, missing files and pages
+  that more people can read than in the source. In the admin screen, and in the
+  JSON, CSV and HTML reports. See `docs/MIGRATION_CUTOVER.md` for the runbook.
+- Conflicts of a newer import can be held for a decision, and decided page by
+  page: keep what is here, or take what the source has.
+
+### Changed
+
 - A newer import never brings back a page or a file that was deleted here,
   also not one that was moved into a personal space, whatever the job does with
   conflicts.
@@ -74,9 +94,6 @@ Versioning; API compatibility details are in `docs/API.md`.
   its siblings moved.
 - A person of an import is connected to an account when you select **Connect**,
   no longer as soon as an account is chosen in the list.
-- The page that a Notion database becomes no longer holds a table of its rows,
-  and the rows of an imported database hold their values in the cells of the
-  Base in place of a list at the top of the page.
 
 ## [1.16.0] - 2026-12-31
 
