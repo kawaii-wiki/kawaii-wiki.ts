@@ -123,7 +123,7 @@ export interface MigrationChecks {
 
 export interface CheckDeps {
   readonly jobs: Pick<MigrationRepository, 'findItem' | 'findItems' | 'findJob' | 'isPathTaken' | 'listItems'>
-  readonly origins: Pick<ContentOriginRepository, 'find' | 'listBySource'>
+  readonly origins: Pick<ContentOriginRepository, 'find' | 'listBySource' | 'listByTargets'>
   readonly content: Pick<ImportedContentRepository, 'findIdentities' | 'findGroups' | 'listByPage'>
   readonly target: MigrationTarget
   readonly adapters: readonly Pick<MigrationAdapter, 'id' | 'capabilities' | 'fields'>[]
