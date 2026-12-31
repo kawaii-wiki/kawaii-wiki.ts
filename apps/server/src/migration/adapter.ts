@@ -115,6 +115,8 @@ export interface SourceSpaceRights {
 /** The space of the source that a page is in. */
 export interface SourceSpaceRef {
   readonly key: string
+  /** What the source calls it, for a space that an import makes. */
+  readonly name?: string
   /** The external id of its home page, when it has one. */
   readonly home?: string
   /** On the home page, when the source says who is let in. */

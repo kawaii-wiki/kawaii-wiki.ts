@@ -280,6 +280,53 @@ describe('AdminMigrationsPanel', () => {
     expect(await create()).toMatchObject({ target: { mapRestrictions: true } })
   })
 
+  test('carries space members over unless somebody unticks it, and not into a folder', async () => {
+    api.adminMigrationSources.mockResolvedValue({ sources: [markdown, { ...markdown, id: 'confluence-xml' }], imported: [] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('confluence-xml')
+    const box = () => panel.get('input[aria-describedby="migration-map-spaces-hint"]')
+    const state = () => box().element as HTMLInputElement
+    expect(state().checked).toBe(true)
+    await chooseFile(panel)
+    const create = async (): Promise<unknown> => {
+      api.adminCreateMigration.mockRejectedValueOnce(new ApiClientError('No', 'validation', 400))
+      await submit(panel)
+      return api.adminCreateMigration.mock.lastCall?.[0]
+    }
+    expect(await create()).toMatchObject({ target: { mapSpacePermissions: true } })
+    await panel.get('#migration-folder').setValue('old')
+    expect([state().checked, state().disabled]).toEqual([false, true])
+    expect(panel.text()).toContain('Not possible with a folder chosen.')
+    expect(await create()).not.toHaveProperty('target.mapSpacePermissions')
+    await panel.get('#migration-folder').setValue('')
+    expect(state().checked).toBe(true)
+    await box().setValue(false)
+    expect(await create()).not.toHaveProperty('target.mapSpacePermissions')
+  })
+
+  test('shows who will open each space, side by side', async () => {
+    const space = { pages: 1, held: 0, readers: 'members' as const, members: [], remarks: [] }
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      spaceAccess: [
+        {
+          ...space, key: 'hr', name: 'People', pages: 3,
+          members: [{ type: 'group', name: 'Staff', role: 'viewer' }, { type: 'everyone', name: null, role: 'viewer' }],
+        },
+        { ...space, key: 'old', name: 'Old' },
+        { ...space, key: 'ops', name: 'ops', pages: 0, held: 4, readers: 'none' },
+      ],
+    }))
+    const panel = await openJob(job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['roll-back', 'delete'], summary }))
+    const table = panel.findAll('table').find((found) => found.text().includes('Who can open each space'))!
+    const [people, old, ops] = table.findAll('tbody tr').map((row) => row.text())
+    expect(people).toContain('People hr')
+    expect(people).toContain('Staff (Viewer), Everyone (Viewer)')
+    expect(old).toContain('Only administrators of this wiki.')
+    expect(ops).toContain('Nothing of it is imported.')
+    expect(ops).toContain('4 held back')
+  })
+
   test('connects a group of an import only when somebody says so', async () => {
     const group = {
       id: 'g1', site: 'https://old.example.com', externalId: 'staff-id', name: 'staff', groupKey: null, groupName: null,

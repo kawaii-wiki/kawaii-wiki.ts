@@ -44,6 +44,10 @@ export interface SpaceDecision {
   /** The key of the space here, and in the source. */
   readonly key: string
   readonly sourceKey: string
+  /** What the source calls it. */
+  readonly name?: string
+  /** Everybody, signed in or not, could view it in the source. */
+  readonly isForEverybody: boolean
   /** Why its pages are held back. Left out: the space takes them. */
   readonly why?: SpaceBlock
   /** What an import has to write before anything goes into the space. */
@@ -70,8 +74,8 @@ const CHUNK = 400
 
 const BLOCKS: Readonly<Record<SpaceBlock, (key: string) => string>> = {
   'not-closable': (key) => `The space “${key}” cannot be for members only here: it holds the home page, or the server uses that name.`,
-  'in-use': (key) => `There are pages in “${key}” already that did not come from this source, so it is not closed around them.`,
-  'other-members': (key) => `The space “${key}” is there already and lets in others than the source does. Make it a space for members only, with nobody whom the source leaves out.`,
+  'in-use': (key) => `There are pages in “${key}” already that did not come from this source, so it is not closed around them. To bring these, make “${key}” a space for members only under Spaces, with nobody whom the source leaves out, and preview again.`,
+  'other-members': (key) => `The space “${key}” is there already and lets in others than the source does. Make it a space for members only, with nobody whom the source leaves out, and preview again.`,
   opened: (key) => `The space “${key}” was closed by an import and has been opened here since, so nothing more goes into it.`,
   outside: (key) => `This would not be in the space “${key}”, whose members are those of its space in the source.`,
   'not-prepared': (key) => `The space “${key}” could not be closed, so nothing goes into it.`,
@@ -83,6 +87,9 @@ const info = (code: string, message: string): MigrationIssue => ({ severity: 'in
 const lossy = (code: string, message: string): MigrationIssue => ({ severity: 'lossy', code, message })
 
 export const blockIssue = (why: SpaceBlock, key: string): MigrationIssue => lossy(`space-${why}`, BLOCKS[why](key))
+
+/** The remarks that say why something is held back for its space. */
+export const SPACE_BLOCK_CODES: ReadonlySet<string> = new Set(Object.keys(BLOCKS).map((why) => `space-${why}`))
 
 /** Every code of a remark about a space. They are said anew at each plan, because connections and spaces change. */
 export const SPACE_CODES: readonly string[] = [
@@ -174,9 +181,9 @@ export const createSpaceMembers = (
       ...(deactivated.length ? [lossy('space-members-deactivated',
         `Deactivated in the source, so they are not given the space “${key}”: ${listed(deactivated)}`)] : []),
       ...(others.includes('anonymous') ? [lossy('space-members-anonymous',
-        `Visitors who are not signed in can view the space “${key}” in the source. Here only its members can.`)] : []),
+        `Visitors who are not signed in can view the space “${key}” in the source. Here only its members can, and visitors never. To let everybody who is signed in view it, add Everyone to it as a viewer.`)] : []),
       ...(others.includes('signed-in') ? [lossy('space-members-signed-in',
-        `Everybody who is signed in can view the space “${key}” in the source. Here only its members can.`)] : []),
+        `Everybody who is signed in can view the space “${key}” in the source. Here only its members can. To let everybody who is signed in view it, add Everyone to it as a viewer.`)] : []),
       ...(others.includes('unnamed') ? [lossy('space-members-unnamed',
         `The source lets others view the space “${key}” whom it gives no name for. They are not given it here.`)] : []),
       ...(narrowed.length ? [lossy('space-members-narrowed',
@@ -185,14 +192,18 @@ export const createSpaceMembers = (
     return { wanted: ordered(wanted), report }
   }
 
-  const decide = async (key: string, sourceKey: string, rights: SourceSpaceRights | undefined, isPrepared: boolean): Promise<SpaceDecision> => {
+  const decide = async (
+    key: string, sourceKey: string, rights: SourceSpaceRights | undefined, isPrepared: boolean, name: string | undefined,
+  ): Promise<SpaceDecision> => {
     const { closable, space } = await target.spaces.look(key)
     const [record] = await origins.find([originIdOf(job.source, externalIdOf(sourceKey))])
     const note = noteOf(record, key)
     const meant = rights ? await wantedBy(rights, key) : undefined
     const unknown = [lossy('space-members-unknown',
       `The source does not say who may view the space “${key}”, so nobody is given access to it from there.`)]
-    const of = (more: Partial<SpaceDecision> = {}): SpaceDecision => ({ key, sourceKey, report: meant?.report ?? unknown, ...more })
+    const isForEverybody = rights?.others?.some((other) => other === 'signed-in' || other === 'anonymous') ?? false
+    const of = (more: Partial<SpaceDecision> = {}): SpaceDecision =>
+      ({ key, sourceKey, ...(name ? { name } : {}), isForEverybody, report: meant?.report ?? unknown, ...more })
     const blocked = (why: SpaceBlock): SpaceDecision => of({ why, report: [blockIssue(why, key)] })
     if (!closable) return blocked('not-closable')
 
@@ -224,13 +235,14 @@ export const createSpaceMembers = (
     }
 
     // A space that somebody set up here is used as it is, when it lets in nobody whom the source does not.
+    if (!space.isClosed) return blocked('other-members')
+    // Where everybody who was signed in could view it, whoever has been let in here is nobody more than that.
     const meantSubjects = bySubject(meant?.wanted ?? [ADMINS])
-    for (const member of space.members) {
-      if (!space.isClosed || (!meantSubjects.has(subjectOf(member)) && subjectOf(member) !== subjectOf(ADMINS) && !await target.isAdministrator(member))) {
+    for (const member of isForEverybody ? [] : space.members) {
+      if (!meantSubjects.has(subjectOf(member)) && subjectOf(member) !== subjectOf(ADMINS) && !await target.isAdministrator(member)) {
         return blocked('other-members')
       }
     }
-    if (!space.isClosed) return blocked('other-members')
     return of({
       report: [
         info('space-members-existing', `The space “${key}” was for members only already, and its members are left as they are.`),
@@ -251,7 +263,7 @@ export const createSpaceMembers = (
       // The home page says where the space is here, also when its path was taken.
       const key = spaceKeyOf(home?.targetPath ?? normalizePath(space.key))
       const rights = home?.data ? parseJson<StagedPage>(home.data).space?.rights : undefined
-      return await decide(key, space.key, rights, isPrepared)
+      return await decide(key, space.key, rights, isPrepared, space.name)
     },
   }
 }
@@ -264,7 +276,7 @@ export const writeSpace = async (
   },
   job: { readonly id: string; readonly source: string },
   actorId: string,
-  { key, sourceKey, write }: SpaceDecision,
+  { key, sourceKey, name, write }: SpaceDecision,
 ): Promise<boolean> => {
   if (!write) return true
   const { existing, members, base, note } = write
@@ -278,7 +290,7 @@ export const writeSpace = async (
     const createdAt = Date.now()
     // Noted first: a space that a stopped job made is then known as its own, and only that one.
     await save({ createdAt, createdByJob: job.id, base, written: members!, previous: [], previousBase: [] }, 1, job.id)
-    if (!await target.spaces.create(key, createdAt, actorId, members!)) {
+    if (!await target.spaces.create(key, createdAt, actorId, members!, name)) {
       await origins.remove(id)
       return false
     }

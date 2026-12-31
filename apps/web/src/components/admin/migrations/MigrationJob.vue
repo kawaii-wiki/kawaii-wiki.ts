@@ -455,6 +455,14 @@ const applyNotes = computed(() => {
     ...(blockers ? [t('migrationApplyBlockers', { count: blockers })] : []),
   ]
 })
+/** What is to be connected before anything is written. */
+const mappingNote = computed(() => {
+  const current = job.value
+  if (!current || current.phase === 'apply' || current.phase === 'rollback') return null
+  const { mapRestrictions, mapSpacePermissions } = current.target
+  if (mapRestrictions && mapSpacePermissions) return 'migrationMapBothNote'
+  return mapRestrictions ? 'migrationMapRestrictionsNote' : mapSpacePermissions ? 'migrationMapSpacePermissionsNote' : null
+})
 const applying = ref(false)
 const hasBackup = ref(false)
 
@@ -518,12 +526,7 @@ onBeforeUnmount(() => {
       <button class="quiet-link mb-3 text-left text-sm" type="button" @click="leave">{{ t('allMigrations') }}</button>
       <h2 v-if="job" ref="heading" class="scroll-mt-28 break-words font-semibold outline-none" tabindex="-1">{{ job.name }}</h2>
       <p v-if="job" class="text-sm text-[var(--c-text-muted)]">{{ migrationSourceLabel(job.adapter) }} · {{ formatLocalDateTime(job.createdAt) }}</p>
-      <p v-if="job?.target.mapRestrictions && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
-        {{ t('migrationMapRestrictionsNote') }}
-      </p>
-      <p v-if="job?.target.mapSpacePermissions && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
-        {{ t('migrationMapSpacePermissionsNote') }}
-      </p>
+      <p v-if="mappingNote" class="max-w-3xl text-sm text-[var(--c-text-muted)]">{{ t(mappingNote) }}</p>
       <p v-if="job?.target.restrictedSpace" class="break-words text-sm text-[var(--c-text-muted)]">
         {{ t('migrationRestrictedSpaceNote', { name: job.target.restrictedSpace }) }}
       </p>

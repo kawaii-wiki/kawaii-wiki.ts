@@ -6,7 +6,9 @@
 import type { CheckSeverity, MigrationCheck, MigrationChecks, MigrationItemView, MigrationJobDetails } from '@/lib/api'
 import { formatBytes } from '@/lib/assets'
 import { activeLocale, formatLocalDateTime, t, type MessageKey } from '@/lib/i18n'
-import { migrationFindingText, migrationRemark, migrationResultLabel, migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
+import {
+  isHeldForSpace, migrationFindingText, migrationRemark, migrationResultLabel, migrationSourceLabel, migrationStateLabel,
+} from '@/lib/migrations'
 
 type Summary = NonNullable<MigrationJobDetails['summary']>
 
@@ -100,6 +102,7 @@ export const verdictText = (checks: MigrationChecks): string => {
   const also: ReadonlyArray<readonly [MessageKey, number]> = [
     ['migrationVerdictDrafts', drafts],
     ['migrationVerdictRestricted', countOf(checks, 'restricted-left-out')],
+    ['migrationVerdictSpaceHeld', countOf(checks, 'space-left-out')],
     ['migrationVerdictLeftOut', countOf(checks, 'left-out')],
     ['migrationVerdictConflicts', countOf(checks, 'conflict')],
     ['migrationVerdictGone', countOf(checks, 'gone-from-source')],
@@ -158,7 +161,8 @@ export interface MigrationJsonReport {
 }
 
 const remarksOfItem = (item: MigrationItemView): string[] => [
-  ...((item.reason || item.message) && item.reason !== 'unchanged' ? [migrationRemark({ code: item.reason, message: item.message })] : []),
+  ...((item.reason || item.message) && item.reason !== 'unchanged' && !(item.reason === 'restricted' && isHeldForSpace(item.issues))
+    ? [migrationRemark({ code: item.reason, message: item.message })] : []),
   ...item.issues.map(migrationRemark),
 ]
 

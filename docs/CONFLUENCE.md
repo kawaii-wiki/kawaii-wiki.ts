@@ -27,8 +27,9 @@ backups there. This wiki does not read CSV backups.
 
 ## Before you start
 
-- Permissions of spaces are not copied unless you ask to
-  [carry space members over](#carry-space-members-over). Without that, who may
+- Permissions of spaces are copied only where
+  [space members are carried over](#carry-space-members-over), which the import
+  screen has ticked for the REST APIs and XML exports. Without that, who may
   read the imported pages is decided by this wiki, for the folder you import
   into. When everyone is too wide, prepare a members-only
   [space](MIGRATION.md#spaces) or page rules for that folder first. The check
@@ -323,16 +324,22 @@ restrict it.
 
 ### Carry space members over
 
-Tick **Carry space members over** (`target.mapSpacePermissions`) to make the
-[space](SPACES.md) with the same key members-only and give it the people and
-groups of the Confluence space. It works with the REST APIs and XML exports; an
-HTML export says nothing about permissions. The pages cannot go into a folder,
-because the space is the first part of their path.
+**Carry space members over** makes the [space](SPACES.md) with the same key
+members-only and gives it the people and groups of the Confluence space. A new
+space takes the name of the Confluence space. It works with the REST APIs and XML
+exports; an HTML export says nothing about permissions. The import screen has it
+ticked, and an API request has to send `target.mapSpacePermissions`. The pages
+cannot go into a folder, because the space is the first part of their path: with
+a folder chosen it cannot be ticked.
 
 As with restrictions, nothing is connected by name or email address: check the
 source and preview the changes, connect the people and groups under **Admin →
 Import jobs**, then preview again and import. Connecting a group lets everyone
 in it in.
+
+The checks of the preview list, for each space, who will be able to open it, how
+many pages go into it and how many are held back. After the import they list who
+can open it. Administrators of the wiki can open every team space, listed or not.
 
 | In the Confluence space | Role here |
 | --- | --- |
@@ -346,7 +353,9 @@ a space can also comment.
 - Who is not connected, or is deactivated in Confluence, is not added. Who may
   view without signing in, any signed-in user, and subjects the source does not
   name (such as roles of Cloud) are not added either. The report names each on
-  the home page of the space.
+  the home page of the space. Registration may be open here, so "signed in here"
+  is not "signed in there": to show such a space to everybody who is signed in,
+  add **Everyone** to it as a viewer.
 - When nobody who was added has full access, the group of administrators gets
   it, so that somebody can manage the space.
 - A space that the source gives no permissions for lets in administrators only.
@@ -358,20 +367,26 @@ in the preview with the reason, when:
 - it holds the home page of the wiki, is a personal space, or has a name that
   the server uses (`api`, `assets`, `ui`),
 - it has pages that did not come from this source,
-- it is there already and is open, or lets in somebody whom Confluence does not,
+- it is there already and is open, or lets in somebody whom Confluence does not
+  (where Confluence let every signed-in user view it, anybody may be in it),
 - an import closed it and somebody opened it here since, or
 - a page was given a path outside its space in the preview.
 
-An administrator can include held items one by one; whoever reads their new path
-may then read them. A space that was members-only before the first import, and
-lets in nobody beyond Confluence, is used as it is: its members are not changed.
+These are listed apart from restricted pages. For a space that is there
+already, make it members-only under **Spaces**, with nobody whom Confluence
+leaves out, and preview again. An administrator can also include held items one
+by one; whoever reads their new path may then read them, and pages that go into
+an open space are not published with the others. A space that was members-only
+before the first import, and lets in nobody beyond Confluence, is used as it is:
+its members are not changed.
 
 Importing the same source again adds and changes members of the spaces that an
 import made, as Confluence has them now. A change made here to a member stays,
 except that somebody whom Confluence no longer lets in is removed. A rollback
 removes a space that the import made when no page and no file is left in it and
-nobody changed it. Otherwise the space stays members-only, and members that the
-import changed go back where nobody changed them since.
+nobody changed it; otherwise that space keeps its members. In a space of an
+earlier import, members that the import changed go back where nobody changed them
+since.
 
 ## People, dates and history
 

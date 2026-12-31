@@ -13,6 +13,7 @@ import { createSqliteDatabaseAdapter } from '../http/database-adapter.ts'
 import type { UserRecord } from '../repositories/users.ts'
 import { migrationAdapters } from './adapters/index.ts'
 import { CLOUD, cloudSite, DATA_CENTER, dataCenterSite, EMAIL, TOKEN } from './confluence/test-space.ts'
+import type { MigrationChecks } from './checks.ts'
 import type { MigrationJobInput } from './service.ts'
 import { mergedMembers, undoneMembers } from './space-members.ts'
 import type { MigrationTarget } from './target.ts'
@@ -169,6 +170,20 @@ const sees = async (server: TestProcess, user: UserRecord | null, path = 'docs/g
 const edits = async (server: TestProcess, user: UserRecord, path = 'docs/guide'): Promise<boolean> =>
   can(await principal(server, user), 'page:update', { path })
 
+const checksOf = async ({ service }: TestProcess, jobId: string): Promise<MigrationChecks> => {
+  let text = ''
+  for await (const part of valueOf(await service.report(jobId, 'json', 'en', { section: 'checks' })).parts) text += part
+  return (JSON.parse(text) as { checks: MigrationChecks }).checks
+}
+/** What the checks say of who opens the one space of the export, as short lines. */
+const opening = async (server: TestProcess, jobId: string) => {
+  const { spaceAccess = [], findings } = await checksOf(server, jobId)
+  return {
+    spaces: spaceAccess.map(({ key, name, pages, held, readers, members: found }) =>
+      `${key} ${name} ${pages}+${held} ${readers} ${found.map((member) => `${member.name ?? member.type}:${member.role}`).sort().join(' ')}`.trim()),
+    findings: findings.filter(({ code }) => code.includes('space')).map(({ code, count }) => `${code} ${count}`),
+  }
+}
 const space = async ({ wiki }: TestProcess) => (await wiki.services.spaces.imports.look('docs')).space
 /** The members of the space, as who has which role. */
 const members = async (server: Setup): Promise<string[]> => {
@@ -307,6 +322,61 @@ describe('an import that carries space permissions over', () => {
       expect(await codes(server, job.id, 'page:100')).toContain(isTaken ? 'space-members-existing' : 'space-other-members')
       expect(await sees(server, server.sam)).toBe(false)
     }
+  }, TIMEOUT_MS)
+
+  test('takes whoever is in a space for members only, where everybody who was signed in could view it', async () => {
+    for (const other of ['signed-in', 'anonymous']) {
+      const server = await setup()
+      valueOf(await server.wiki.services.spaces.create(server.wiki.admin, { key: 'docs', name: 'Ours', access: 'members' }))
+      valueOf(await server.wiki.services.spaces.setMember(server.wiki.admin, 'docs', { subjectType: 'everyone', subjectId: null }, 'viewer'))
+      const job = await imported(server, exportOf({ ...PERMISSIONS, [other]: VIEW }))
+      expect(await codes(server, job.id, 'page:100')).toContain('space-members-existing')
+      expect(await sees(server, server.eve)).toBe(true)
+      expect(await sees(server, null)).toBe(false)
+    }
+    // Where only some could view it, everyone is more than the source lets in.
+    const server = await setup()
+    valueOf(await server.wiki.services.spaces.create(server.wiki.admin, { key: 'docs', name: 'Ours', access: 'members' }))
+    valueOf(await server.wiki.services.spaces.setMember(server.wiki.admin, 'docs', { subjectType: 'everyone', subjectId: null }, 'viewer'))
+    const job = await imported(server)
+    expect(await codes(server, job.id, 'page:101')).toContain('space-other-members')
+    expect(await exists(server, 'docs/guide')).toBe(false)
+  }, TIMEOUT_MS)
+
+  test('tells who will be able to open each space, before anything is written and after', async () => {
+    const server = await setup()
+    const { id: jobId } = await plan(server)
+    expect(await opening(server, jobId)).toEqual({ spaces: ['docs Documentation 3+0 members Admins:full'], findings: [] })
+    await connect(server)
+    await run(server, jobId, 'prepare')
+    const expected = { spaces: ['docs Documentation 3+0 members HR team:viewer ren:editor sam:full'], findings: [] }
+    expect(await opening(server, jobId)).toEqual(expected)
+    await run(server, jobId, 'apply')
+    expect(await opening(server, jobId)).toEqual(expected)
+    expect((await server.wiki.services.spaces.imports.look('docs')).space).toBeDefined()
+    // What somebody changes here afterwards is what is told.
+    await setMember(server, server.eve, 'viewer')
+    expect((await opening(server, jobId)).spaces[0]).toContain('eve:viewer')
+  }, TIMEOUT_MS)
+
+  test('tells apart what is held back for its space from what is restricted', async () => {
+    const server = await setup()
+    valueOf(await server.wiki.services.spaces.create(server.wiki.admin, { key: 'docs', name: 'Ours' }))
+    const { id: jobId } = await plan(server)
+    expect(await opening(server, jobId)).toEqual({ spaces: ['docs Documentation 0+3 none'], findings: ['space-left-out 4'] })
+    // The file says why, as its page does.
+    expect(await codes(server, jobId, 'attachment:101/chart.png')).toContain('space-other-members')
+    // A page that an administrator takes all the same is read by whoever reads where it goes, which is said and not published.
+    valueOf(await server.service.decide(jobId, (await itemOf(server, jobId, 'page:100')).id, { included: true }, server.wiki.admin))
+    valueOf(await server.service.decide(jobId, (await itemOf(server, jobId, 'page:101')).id, { included: true }, server.wiki.admin))
+    const after = await opening(server, jobId)
+    expect(after.spaces).toEqual(['docs Documentation 2+1 open'])
+    expect(after.findings).toContain('space-readers-wider 2')
+    // Once the space is for members only, the file is no longer held, and says so no more.
+    valueOf(await server.wiki.services.spaces.update(server.wiki.admin, 'docs', { access: 'members' }))
+    await run(server, jobId, 'prepare')
+    expect(await codes(server, jobId, 'attachment:101/chart.png')).not.toContain('space-other-members')
+    expect(await opening(server, jobId)).toEqual({ spaces: ['docs Documentation 3+0 members'], findings: [] })
   }, TIMEOUT_MS)
 
   test('does not close a space around pages that are not of this source, or the space of the home page', async () => {

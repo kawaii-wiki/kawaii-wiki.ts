@@ -36,7 +36,9 @@ import {
   type StagedBase,
   type StagedPage,
 } from './staged.ts'
-import { blockIssue, createSpaceMembers, SPACE_CODES, type SpaceBlock, type SpaceDecision } from './space-members.ts'
+import {
+  blockIssue, createSpaceMembers, SPACE_BLOCK_CODES, SPACE_CODES, type SpaceBlock, type SpaceDecision,
+} from './space-members.ts'
 import { createSyncedPlaces, SYNCED_CODES } from './synced-places.ts'
 import type { MigrationTarget } from './target.ts'
 
@@ -887,31 +889,40 @@ export const createPlanner = (
       const holderData = parseJson<StagedPage>(holderItem?.data || '{}')
       const space = await spaceFor(holderData, holder, spacesPrepared)
       const held = heldFor(space, holder, staged.includedByAdmin || holderData.includedByAdmin)
-      if (held && item.reason !== 'excluded') return { ...leave('restricted', blockIssue(held, space!.key).message), included: false }
-      const toSpace = isUndecided(item) && Boolean(space) && !staged.restricted
-      if (mapRestrictions && staged.restricted && item.included && !isMapped && !isBound && !staged.includedByAdmin) {
-        return { ...leave('restricted'), included: false }
+      // What holds a file back is said with it, as it is with a page, and only for as long as it does.
+      const before = parseJson<MigrationIssue[]>(item.issues)
+      const block = held && item.reason !== 'excluded' ? blockIssue(held, space!.key) : null
+      const told = [...before.filter(({ code }) => !SPACE_BLOCK_CODES.has(code)), ...(block ? [block] : [])]
+      const said: MigrationItemChanges = block || told.length !== before.length
+        ? { issues: JSON.stringify(told), issueCount: told.length, fidelity: fidelityOf(told) } : {}
+      const decided = async (): Promise<MigrationItemChanges> => {
+        if (block) return { ...leave('restricted', block.message), included: false }
+        const toSpace = isUndecided(item) && Boolean(space) && !staged.restricted
+        if (mapRestrictions && staged.restricted && item.included && !isMapped && !isBound && !staged.includedByAdmin) {
+          return { ...leave('restricted'), included: false }
+        }
+        if (!item.included && !toStaging && !toMapping && !toSpace) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
+        const included: MigrationItemChanges = toStaging || toMapping || toSpace ? { included: true } : {}
+        const origin = await originOf(item.externalId)
+        // A file that was deleted here stays deleted, also in a newer version, and a deleted page gets no new files.
+        if ((origin?.kind === 'asset' && await isDeletedHere(origin)) || await isHolderDeleted(holderItem)) {
+          return { ...included, ...leave(TARGET_DELETED) }
+        }
+        if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
+        if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
+        // Its page is where an earlier import put it, which more than administrators may read.
+        if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
+        // Or a public link opens its page, and with it the files that the page shows.
+        if (isBound && !await target.isPrivatePlace(holder ?? restrictedSpace!)) return { ...included, ...leave(TARGET_OPEN) }
+        const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
+        if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
+        const copy = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
+        if (copy === TARGET_DELETED) return leave(TARGET_DELETED)
+        if (copy) return { ...leave('duplicate'), targetId: copy.targetId, targetPath: copy.targetPath }
+        const reason = isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null
+        return { ...included, action: 'create', reason, message: null, ...await newAsset(item, origin) }
       }
-      if (!item.included && !toStaging && !toMapping && !toSpace) return leave(item.reason === 'restricted' ? 'restricted' : 'excluded')
-      const included: MigrationItemChanges = toStaging || toMapping || toSpace ? { included: true } : {}
-      const origin = await originOf(item.externalId)
-      // A file that was deleted here stays deleted, also in a newer version, and a deleted page gets no new files.
-      if ((origin?.kind === 'asset' && await isDeletedHere(origin)) || await isHolderDeleted(holderItem)) {
-        return { ...included, ...leave(TARGET_DELETED) }
-      }
-      if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
-      if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
-      // Its page is where an earlier import put it, which more than administrators may read.
-      if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }
-      // Or a public link opens its page, and with it the files that the page shows.
-      if (isBound && !await target.isPrivatePlace(holder ?? restrictedSpace!)) return { ...included, ...leave(TARGET_OPEN) }
-      const place = holder ?? (isBound ? restrictedSpace! : pathPrefix || normalizePath(staged.folder))
-      if (place && !await target.accepts(place)) return { ...included, ...leave(SPACE_CLOSED) }
-      const copy = staged.restricted ? null : await sameFile(item, staged, await folderPathFor(staged))
-      if (copy === TARGET_DELETED) return leave(TARGET_DELETED)
-      if (copy) return { ...leave('duplicate'), targetId: copy.targetId, targetPath: copy.targetPath }
-      const reason = isMapped ? RESTRICTION_MAPPED : isBound ? STAGED_RESTRICTED : null
-      return { ...included, action: 'create', reason, message: null, ...await newAsset(item, origin) }
+      return { ...said, ...await decided() }
     },
   }
 }

@@ -33,7 +33,8 @@ const defaults = () => ({
   defaultStatus: 'draft' as Page['status'],
   restrictedSpace: '',
   mapRestrictions: false,
-  mapSpacePermissions: false,
+  // Where the source says whom it lets in, leaving this out would open to others what only some could read.
+  mapSpacePermissions: true,
 })
 // No source is assumed: an export read as the wrong one brings nothing, and does not say why.
 const form = reactive({ adapter: props.prefill?.adapter ?? '', name: '', ...defaults() })
@@ -97,6 +98,11 @@ watch(file, (chosen) => {
 const hasRestrictions = computed(() => !asksAccess.value && ['confluence-', 'notion-'].some((source) => form.adapter.startsWith(source)))
 /** Only Confluence says whom it lets in. An HTML export does not, so there is nothing to set. */
 const carriesRestrictions = computed(() => form.adapter.startsWith('confluence-') && form.adapter !== 'confluence-html')
+/** Members go into the space of the source, which pages in a folder are not in. */
+const carriesMembers = computed({
+  get: () => !form.pathPrefix && form.mapSpacePermissions,
+  set: (chosen: boolean) => { form.mapSpacePermissions = chosen },
+})
 const hasOwnField = computed(() => [
   'pathPrefix', 'file', ...(asksAccess.value ? ['access', 'restrictedSpace'] : []), ...(hasRestrictions.value ? ['restrictedSpace'] : []),
   ...(earlier.value.length ? ['continues'] : []), ...fields.value.map(({ name }) => name),
@@ -161,7 +167,7 @@ async function create(): Promise<void> {
   }
   saving.value = true
   try {
-    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions, mapSpacePermissions } = form
+    const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions } = form
     const space = asksAccess.value ? (access.value === 'space' ? restrictedSpace : '') : hasRestrictions.value ? restrictedSpace : ''
     const job = await Api.adminCreateMigration({
       adapter,
@@ -170,7 +176,7 @@ async function create(): Promise<void> {
         pathPrefix, conflicts, defaultStatus,
         ...(space ? { restrictedSpace: space } : {}),
         ...(carriesRestrictions.value && mapRestrictions ? { mapRestrictions } : {}),
-        ...(carriesRestrictions.value && mapSpacePermissions ? { mapSpacePermissions } : {}),
+        ...(carriesRestrictions.value && carriesMembers.value ? { mapSpacePermissions: true } : {}),
       },
       ...(continues ? { continues } : {}),
       options: { ...entered(false), ...(asksAccess.value ? { allPagesOpen: access.value === 'open' } : {}) },
@@ -270,10 +276,12 @@ async function create(): Promise<void> {
         </label>
         <p id="migration-map-restrictions-hint" class="text-xs text-[var(--c-text-muted)]">{{ t('migrationMapRestrictionsHint') }}</p>
         <label class="mt-1.5 flex items-start gap-2 text-sm">
-          <input v-model="form.mapSpacePermissions" class="mt-1 shrink-0" type="checkbox" aria-describedby="migration-map-spaces-hint" />
+          <input v-model="carriesMembers" class="mt-1 shrink-0" type="checkbox" :disabled="Boolean(form.pathPrefix)" aria-describedby="migration-map-spaces-hint" />
           <span>{{ t('migrationMapSpacePermissions') }}</span>
         </label>
-        <p id="migration-map-spaces-hint" class="text-xs text-[var(--c-text-muted)]">{{ t('migrationMapSpacePermissionsHint') }}</p>
+        <p id="migration-map-spaces-hint" class="text-xs text-[var(--c-text-muted)]">
+          {{ t(form.pathPrefix ? 'migrationMapSpacePermissionsFolder' : 'migrationMapSpacePermissionsHint') }}
+        </p>
       </div>
       <FormField
         v-if="hasRestrictions"

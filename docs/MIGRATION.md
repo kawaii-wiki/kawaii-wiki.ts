@@ -105,10 +105,10 @@ bring something again, roll back the import that brought it, then import.
 ### Spaces
 
 The first part of a path is the [space](SPACES.md) of the page. An import does not
-set one up or change who can open it, unless it is told to
-[carry space members over](CONFLUENCE.md#carry-space-members-over)
-(`target.mapSpacePermissions`, for Confluence). Without that, prepare the space
-first when the pages are not for everybody.
+set one up or change who can open it, unless it
+[carries space members over](CONFLUENCE.md#carry-space-members-over)
+(`target.mapSpacePermissions`, for Confluence; the import screen has it ticked).
+Without that, prepare the space first when the pages are not for everybody.
 
 - **Members-only spaces:** when the folder of the import is in one, the files of
   the import belong to it from the start, like its pages. Without a folder, a file

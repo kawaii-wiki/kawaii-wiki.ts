@@ -145,8 +145,8 @@ export interface FoundSpace {
 export interface SpaceImports {
   /** What there is at this key, and whether it can be for members only at all. */
   look(key: string): Promise<{ readonly closable: boolean; readonly space?: FoundSpace }>
-  /** A space for members only with exactly these members. False when the key is taken. */
-  create(key: string, createdAt: number, createdBy: string, members: FoundSpace['members']): Promise<boolean>
+  /** A space for members only with exactly these members, called `name` or after its key. False when the key is taken. */
+  create(key: string, createdAt: number, createdBy: string, members: FoundSpace['members'], name?: string): Promise<boolean>
   /** False when the space no longer has this version. */
   setMembers(key: string, version: number, members: FoundSpace['members'], by: string): Promise<boolean>
   /** Forget a space that holds nothing. False when it no longer has this version. */
@@ -480,9 +480,10 @@ export const createSpaceService = ({
       const existing = await found(key)
       return { closable, ...(existing ? { space: existing.view } : {}) }
     },
-    async create(key, createdAt, createdBy, members) {
+    async create(key, createdAt, createdBy, members, name) {
       const space: SpaceRecord = {
         ...unconfigured(key, createdAt),
+        name: name?.trim().slice(0, MAX_NAME_LENGTH) || key,
         access: 'members',
         settings: JSON.stringify({ ...DEFAULT_SPACE_SETTINGS, publicSharing: false }),
         createdBy,

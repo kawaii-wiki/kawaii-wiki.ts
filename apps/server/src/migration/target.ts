@@ -110,6 +110,8 @@ export interface MigrationTarget {
   readonly spaces: SpaceImports
   /** Whether this member is one person who administers the site. */
   isAdministrator(member: Pick<SpaceMember, 'subjectType' | 'subjectId'>): Promise<boolean>
+  /** What the accounts and groups among these are called here, in the same order; null for everyone and for those that are gone. */
+  memberNames(members: ReadonlyArray<Pick<SpaceMember, 'subjectType' | 'subjectId'>>): Promise<Array<string | null>>
   /** The pages of the space of this key, also archived ones and those in the trash. */
   pageIdsIn(key: string): Promise<string[]>
   /** Whether a file is kept in the space of this key. */
@@ -168,6 +170,15 @@ export const createMigrationTarget = ({
     bases: services.bases.imports,
     spaces: services.spaces.imports,
     isAdministrator,
+    async memberNames(members) {
+      const groups = await services.authz.listGroups(await services.authz.systemPrincipal(READER.id))
+      const groupNames = new Map(groups.ok ? groups.value.map(({ key, name }) => [key, name]) : [])
+      return await Promise.all(members.map(async ({ subjectType, subjectId }) => {
+        if (subjectId === null) return null
+        if (subjectType === 'group') return groupNames.get(subjectId) ?? subjectId
+        return (await services.users.findById(subjectId))?.name ?? null
+      }))
+    },
     pageIdsIn: (key) => services.assets.pageIdsIn(key),
     async hasFilesIn(key) {
       const listed = await services.assets.list(await services.authz.systemPrincipal(READER.id))

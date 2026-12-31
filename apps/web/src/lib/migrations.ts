@@ -433,6 +433,7 @@ const found: Texts = {
   'gone-from-source': 'migrationFoundGoneFromSource',
   'left-out': 'migrationFoundLeftOut',
   'restricted-left-out': 'migrationFoundRestrictedLeftOut',
+  'space-left-out': 'migrationFoundSpaceLeftOut',
   'link-anchor': 'migrationFoundLinkAnchor',
   simplified: 'migrationFoundSimplified',
   unsupported: 'migrationFoundUnsupported',
@@ -523,6 +524,12 @@ export const migrationStateLabel = ({ phase, status, outcome, actions }: Pick<Mi
 
 /** Remarks about one link, which the server names by its words where it has some. */
 const LINK_REMARKS: ReadonlySet<string> = new Set(['broken-link', 'link-restricted', 'link-failed', 'link-excluded', 'link-removed', 'link-anchor'])
+
+/** Why an item is held back for its space, which says more than that it is treated as restricted. */
+const SPACE_BLOCKS: ReadonlySet<string> = new Set(
+  ['not-closable', 'in-use', 'other-members', 'opened', 'outside', 'not-prepared'].map((why) => `space-${why}`),
+)
+export const isHeldForSpace = (issues: ReadonlyArray<{ readonly code: string }>): boolean => issues.some(({ code }) => SPACE_BLOCKS.has(code))
 
 /** A remark in the interface language, or as the server wrote it when its code is new. */
 export const migrationRemark = ({ code, message, position }: {

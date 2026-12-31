@@ -7,6 +7,7 @@ import { migrationFindingText } from '@/lib/migrations'
 import { exampleRemarks, severityLabel } from '@/lib/migrationOutcome'
 import MigrationGroups from './MigrationGroups.vue'
 import MigrationIdentities from './MigrationIdentities.vue'
+import MigrationSpaceAccess from './MigrationSpaceAccess.vue'
 
 const props = defineProps<{
   checks: MigrationChecks | null
@@ -81,6 +82,7 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
         {{ t('migrationRestrictedReaders', { name: restrictedSpace }) }}
         <RouterLink class="quiet-link" :to="`/_spaces/${restrictedSpace}`" target="_blank">{{ t('migrationOpenSpace') }}</RouterLink>
       </p>
+      <MigrationSpaceAccess v-if="checks.spaceAccess?.length" :spaces="checks.spaceAccess" />
       <p v-if="!tasks.length" class="text-sm">{{ t('migrationChecksNothing') }}</p>
       <template v-for="{ key, findings } in lists" :key="key">
         <component :is="key === 'notes' ? 'details' : 'div'" v-if="findings.length" class="max-w-3xl text-sm">
@@ -141,6 +143,9 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
               </template>
               <p v-else-if="finding.code === 'restricted-left-out'">
                 <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', written ? 'newer' : 'again')">{{ t('migrationChooseRestricted') }}</button>
+              </p>
+              <p v-else-if="finding.code === 'space-left-out'">
+                <RouterLink class="quiet-link" to="/_spaces" target="_blank">{{ t('spaces') }}</RouterLink>
               </p>
               <p v-else-if="finding.code === 'space-readers-wider'">
                 <RouterLink class="quiet-link" to="/_spaces" target="_blank">{{ t('createSpace') }}</RouterLink>

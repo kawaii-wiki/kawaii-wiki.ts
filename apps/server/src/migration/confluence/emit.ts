@@ -376,11 +376,12 @@ const accessOf = (node: ContentNode, settings: EmitSettings): Pick<SourcePage, '
   const home = settings.tree.home(node.spaceKey)
   const spaceReaders = home?.id === node.id ? settings.spaceReaders?.(node.spaceKey) : undefined
   const rights = home?.id === node.id ? settings.spaceRights?.(node.spaceKey) : undefined
+  const name = settings.tree.spaces.find(({ key }) => key === node.spaceKey)?.name
   return {
     // A page that is restricted and names nothing here is one whose restrictions are not known.
     ...(restrictions?.length ? { restrictions } : {}),
     ...(spaceReaders?.length ? { spaceReaders } : {}),
-    space: { key: node.spaceKey, ...(home ? { home: nodeExternalId(home) } : {}), ...(rights ? { rights } : {}) },
+    space: { key: node.spaceKey, ...(name ? { name } : {}), ...(home ? { home: nodeExternalId(home) } : {}), ...(rights ? { rights } : {}) },
   }
 }
 

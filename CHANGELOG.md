@@ -12,11 +12,13 @@ Versioning; API compatibility details are in `docs/API.md`.
   blocks (API) become synced blocks, so one edit shows everywhere. Readers see
   them with their rights for the page of the original; where a block cannot be
   made, a link stands there and the report says why.
-- Confluence imports (REST and XML export) can carry space permissions over:
-  the space with the same key becomes members-only with the connected people
-  and groups as full, editor or viewer (`target.mapSpacePermissions`, off
-  unless chosen). Pages of a space that cannot be given exactly that are held
-  back. No real Confluence or Notion was available to test either.
+- Confluence imports (REST and XML export) carry space permissions over: the
+  space with the same key becomes members-only with the connected people and
+  groups as full, editor or viewer. The import screen has it ticked; an API
+  request has to send `target.mapSpacePermissions`. The checks show who will be
+  able to open each space before anything is written. Pages of a space that
+  cannot be given exactly that are held back. No real Confluence or Notion was
+  available to test either.
 
 ### Changed
 
