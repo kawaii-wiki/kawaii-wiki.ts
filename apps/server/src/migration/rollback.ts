@@ -3,7 +3,7 @@
  * commented on or linked to since then stays, and the report says so.
  */
 import { isPersonalPath, type AppError, type Principal } from '@kawaii-wiki/core'
-import type { MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
+import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
 import { createImportedWork } from './imported.ts'
@@ -11,7 +11,7 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { parseJson, type Acknowledged, type NotedFile, type PreviousPage, type StagedAsset } from './staged.ts'
+import { parseJson, SHARED_COPY, type Acknowledged, type NotedFile, type PreviousPage, type StagedAsset } from './staged.ts'
 
 const TO_WITHDRAW = ['applied', 'written', 'writing', 'withdrawing', 'staged'] as const
 
@@ -36,11 +36,20 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     return origin.jobId === run.job.id ? null : keep('imported-again')
   }
 
-  /** Puts back what was known of a file before the job, unless the import that noted it has been taken back since. */
+  /** Whether a rollback has taken back what a record of a file says, as far as that can still be told. */
+  const isTakenBack = async ({ jobId, targetId, appliedHash }: ContentOriginRecord): Promise<boolean> => {
+    const noted = jobId ? await jobs.findJob(jobId) : null
+    if (noted?.phase === 'rollback') return true
+    if (await target.assetById(targetId) || (await origins.listByTargets([targetId])).length) return false
+    // The file is gone and no other record names it. A copy was noted by another job than the one that brought
+    // the file, and a job that is not listed any more cannot be asked.
+    return appliedHash === SHARED_COPY || !noted
+  }
+
+  /** Puts back what was known of a file before the job, unless that has been taken back since. */
   const restoreFile = async (item: MigrationItemRecord): Promise<void> => {
     const { origin } = parseJson<Partial<NotedFile>>(item.previous ?? '{}')
-    const isTakenBack = origin?.jobId && (await jobs.findJob(origin.jobId))?.phase === 'rollback'
-    if (origin && !isTakenBack) await origins.save(origin)
+    if (origin && !await isTakenBack(origin)) await origins.save(origin)
     else await work.removeOrigin(item)
   }
 

@@ -244,13 +244,14 @@ describe('what was deleted here', () => {
     expect(valueOf(await services.assets.list(admin))).toEqual([])
   }, TIMEOUT_MS)
 
-  test('leaves no record of a file once both imports of it are rolled back, the older one first', async () => {
+  test.each([false, true])('leaves no record of a file once both imports of it are rolled back, the older one first (and off the list: %p)', async (isRemoved) => {
     const server = await setup()
     const files = { 'a.md': '![x](x.png)', 'x.png': PNG }
     const first = await importArchive(server, files)
     const second = await importNewer(server, { ...files, 'x.png': new Uint8Array([...PNG, 0]) })
     await run(server, first.id, 'rollBack')
     expect(rows(server, "SELECT job_id FROM content_origins WHERE kind = 'asset'")).toEqual([{ job_id: second.id }])
+    if (isRemoved) valueOf(await server.service.remove(first.id, server.wiki.admin))
     await run(server, second.id, 'rollBack')
     expect(rows(server, "SELECT * FROM content_origins WHERE kind = 'asset'")).toEqual([])
   }, TIMEOUT_MS)
@@ -283,6 +284,28 @@ describe('a file that several pages share', () => {
   const pictureOf = async (server: Setup, path: string): Promise<string | undefined> => PICTURE.exec(await contentOf(server, path) ?? '')?.[0]
   const recordsOf = (server: Setup) => rows(server, "SELECT target_id, job_id FROM content_origins WHERE kind = 'asset' AND external_id LIKE '%101/%'")
   const liveFile = async ({ wiki }: Setup): Promise<string> => valueOf(await wiki.services.assets.list(wiki.admin))[0]!.id
+  /** Whether the file that a page shows is there. */
+  const isStored = (server: Setup, picture: string | undefined): boolean => {
+    const name = /\/assets\/([^)]+)/.exec(picture ?? '')?.[1]
+    return rows(server, 'SELECT storage_name FROM assets WHERE deleted_at IS NULL').some((file) => file.storage_name === name)
+  }
+  /** Whether somebody who is signed in, and nothing more, gets the file that a page shows. */
+  const isOpen = async ({ wiki }: Setup, picture: string): Promise<boolean> => {
+    const [viewer] = await wiki.services.authz.principalsForUsers([{ id: 'viewer', role: 'viewer' }], [])
+    return await wiki.services.assets.canOpen(viewer!, /\/assets\/([^)]+)/.exec(picture)![1]!)
+  }
+  /** Connects the one person whom the source lets see the guide, once it is restricted there. */
+  const connectRen = async (server: Setup): Promise<void> => {
+    const { services, admin } = server.wiki
+    const ren = valueOf(await services.users.create({ email: 'ren@example.com', name: 'Ren', password: 'a long enough password', role: 'editor' }))
+    const person = (await server.service.identities({ limit: 50, offset: 0 })).identities.find(({ name }) => name === 'Ren')!
+    valueOf(await server.service.mapIdentity(person.id, ren.id, admin))
+  }
+  const findingsOf = async ({ service }: Setup, id: string): Promise<MigrationChecks['findings']> => {
+    let text = ''
+    for await (const part of valueOf(await service.report(id, 'json', 'en', { section: 'checks' })).parts) text += part
+    return (JSON.parse(text) as { checks: MigrationChecks }).checks.findings
+  }
   /** The guide of the source links to a page that is then deleted here. */
   const linking = entitiesXml().replace('<p>Back ', '<p><ac:link><ri:page ri:content-title="Boxed" /></ac:link></p><p>Back ')
 
@@ -383,11 +406,8 @@ describe('a file that several pages share', () => {
     const { server, first, again } = await start()
     await first(sharing(), { defaultStatus: 'verified' })
     const done = await again(sharing(restrictGuide(entitiesXml())), { defaultStatus: 'verified' })
-    let text = ''
-    for await (const part of valueOf(await server.service.report(done.id, 'json', 'en', { section: 'checks' })).parts) text += part
-    const { checks } = JSON.parse(text) as { checks: MigrationChecks }
     // The page is open here and restricted there. Its file is the one that the home page shows to everyone there.
-    expect(checks.findings.find(({ code }) => code === 'readable-by-more')?.examples.map(({ title }) => title)).toEqual(['Guide'])
+    expect((await findingsOf(server, done.id)).find(({ code }) => code === 'readable-by-more')?.examples.map(({ title }) => title)).toEqual(['Guide'])
   }, TIMEOUT_MS)
 
   test('is not shared any more by a page that the source restricts', async () => {
@@ -397,19 +417,80 @@ describe('a file that several pages share', () => {
     await first(sharing(linking), { defaultStatus: 'verified' })
     const picture = await pictureOf(server, 'docs/guide')
     valueOf(await services.pages.remove('docs/folder/boxed', admin))
-    // Somebody here is the one person whom the source lets see it.
-    const ren = valueOf(await services.users.create({ email: 'ren@example.com', name: 'Ren', password: 'a long enough password', role: 'editor' }))
-    const person = (await server.service.identities({ limit: 50, offset: 0 })).identities.find(({ name }) => name === 'Ren')!
-    valueOf(await server.service.mapIdentity(person.id, ren.id, admin))
+    await connectRen(server)
 
     const restricted = restrictGuide(linking)
     await again(sharing(restricted), { mapRestrictions: true, defaultStatus: 'verified' })
     const own = await pictureOf(server, 'docs/guide')
     expect(own).not.toBe(picture)
-    const [viewer] = await services.authz.principalsForUsers([{ id: 'viewer', role: 'viewer' }], [])
-    const canOpen = async (markdown: string) => await services.assets.canOpen(viewer!, /\/assets\/([^)]+)/.exec(markdown)![1]!)
-    expect(await canOpen(own!)).toBe(false)
-    expect(await canOpen(picture!)).toBe(true)
+    expect(await isOpen(server, own!)).toBe(false)
+    expect(await isOpen(server, picture!)).toBe(true)
+  }, TIMEOUT_MS)
+
+  /** The guide and one more page have the same picture, and the guide's comes first. */
+  const twice = (bytes: Uint8Array = PNG, xml = entitiesXml()): Uint8Array =>
+    xmlExport({ 'entities.xml': withCopy(xml), 'attachments/101/300/2': bytes, 'attachments/130/330/1': bytes })
+
+  const restrictHere = async ({ wiki }: Setup): Promise<void> => {
+    valueOf(await wiki.services.authz.createGroup(wiki.admin, { key: 'hr-team', name: 'HR team' }))
+    valueOf(await wiki.services.restrictions.set(wiki.admin, 'docs/guide', {
+      scope: 'subtree', members: [{ subjectType: 'group', subjectId: 'hr-team', role: 'editor' }],
+    }, true))
+  }
+
+  test('gets a copy of its own on the other page, when the source restricts the page whose file they share', async () => {
+    const { server, first, again } = await start()
+    await first(twice(), { defaultStatus: 'verified' })
+    await connectRen(server)
+    const shared = await pictureOf(server, 'docs/guide')
+    expect(await pictureOf(server, 'docs/copy')).toBe(shared)
+
+    const done = await again(twice(PNG, restrictGuide(entitiesXml())), { mapRestrictions: true, defaultStatus: 'verified' })
+    expect(await pictureOf(server, 'docs/guide')).toBe(shared)
+    const own = await pictureOf(server, 'docs/copy')
+    expect(own).not.toBe(shared)
+    expect(await isOpen(server, shared!)).toBe(false)
+    expect(await isOpen(server, own!)).toBe(true)
+    expect((await findingsOf(server, done.id)).map(({ code }) => code)).not.toContain('readable-by-more')
+  }, TIMEOUT_MS)
+
+  test('is not taken from a page restricted here, whose new file may be held back', async () => {
+    const { server, first, again } = await start()
+    await first(xmlExport())
+    await restrictHere(server)
+    await edit(server, 'docs/guide', `${await contentOf(server, 'docs/guide')}\n\nMine`)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const done = await again(twice(NEWER_PNG))
+      expect((await itemsOf(server, done.id)).filter(({ kind }) => kind === 'asset').map(({ reason }) => reason))
+        .toEqual(['restricted', attempt ? 'unchanged' : null])
+      expect(isStored(server, await pictureOf(server, 'docs/copy'))).toBe(true)
+    }
+  }, TIMEOUT_MS)
+
+  test('is not given the id of the file of a page restricted here after the preview', async () => {
+    const { server, stage, first } = await start()
+    await first(xmlExport(), { defaultStatus: 'verified' })
+    const preview = await stage(twice(NEWER_PNG), { defaultStatus: 'verified' }, await lastImport(server))
+    await restrictHere(server)
+    await run(server, preview.id, 'apply')
+    const [own, other] = [await pictureOf(server, 'docs/guide'), await pictureOf(server, 'docs/copy')]
+    expect(own).not.toBe(other)
+    expect([isStored(server, own), isStored(server, other)]).toEqual([true, true])
+    expect([await isOpen(server, own!), await isOpen(server, other!)]).toEqual([false, true])
+  }, TIMEOUT_MS)
+
+  test('leaves no note that names a file which a rollback took, whatever the order', async () => {
+    const { server, first, again } = await start()
+    const guide = (bytes: Uint8Array) => sharing(entitiesXml(), PNG, { 'attachments/101/300/2': bytes })
+    const a = await first(guide(NEWER_PNG))
+    await again(guide(PNG))
+    const c = await again(guide(new Uint8Array([...PNG, 1, 2])))
+    await run(server, a.id, 'rollBack')
+    await run(server, c.id, 'rollBack')
+    expect(rows(server, "SELECT * FROM content_origins o WHERE kind = 'asset' AND NOT EXISTS (SELECT 1 FROM assets WHERE id = o.target_id AND deleted_at IS NULL)")).toEqual([])
+    const done = await again(guide(PNG))
+    expect((await itemsOf(server, done.id)).filter(({ kind }) => kind === 'asset').map(({ reason }) => reason)).not.toContain('target-deleted')
+    expect(isStored(server, await pictureOf(server, 'docs/guide'))).toBe(true)
   }, TIMEOUT_MS)
 })
 

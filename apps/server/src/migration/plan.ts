@@ -122,7 +122,7 @@ export interface Planner {
 
 export interface PlannerDeps {
   readonly jobs: Pick<MigrationRepository, 'findItem' | 'findItems' | 'isPathTaken' | 'listItems'>
-  readonly origins: Pick<ContentOriginRepository, 'find'>
+  readonly origins: Pick<ContentOriginRepository, 'find' | 'listByTargets'>
   readonly content: Pick<ImportedContentRepository, 'findIdentities' | 'findGroups'>
   readonly target: Pick<
     MigrationTarget,
@@ -211,10 +211,18 @@ export const createPlanner = (
     return { targetPath: await placed(isRestricted) }
   }
 
+  /** Whether the source restricts the file that others have no copy of their own of: the one whose record is not marked as a copy. */
+  const isOwnerRestricted = async (targetId: string): Promise<boolean> => {
+    const owner = (await origins.listByTargets([targetId])).find(({ kind, appliedHash }) => kind === 'asset' && appliedHash !== SHARED_COPY)
+    const held = owner && await jobs.findItem(itemIdOf(job.id, owner.externalId))
+    return Boolean(held && parseJson<StagedAsset>(held.data || '{}').restricted)
+  }
+
   const placeAsset = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
     const origin = await originOf(item.externalId)
-    // A file that has become restricted no longer does with the copy of an open one.
-    const isApart = origin?.appliedHash === SHARED_COPY && parseJson<StagedAsset>(item.data).restricted
+    // A copy does not stay with a file when one of the two has become restricted.
+    const isApart = origin?.appliedHash === SHARED_COPY
+      && (parseJson<StagedAsset>(item.data).restricted || await isOwnerRestricted(origin.targetId))
     const imported = !isApart && origin?.sourceHash === item.sourceHash ? await target.assetById(origin.targetId) : null
     if (imported) return { targetId: imported.id, targetPath: imported.storageName }
     const { filename, mime } = parseJson<StagedAsset>(item.data)
@@ -580,8 +588,9 @@ export const createPlanner = (
   const newPageId = async ({ targetId }: MigrationItemRecord): Promise<string> =>
     await target.isPageId(targetId) ? crypto.randomUUID() : targetId
   const newAsset = async (item: MigrationItemRecord, origin: ContentOriginRecord | undefined): Promise<MigrationItemChanges> => {
-    // A file of a personal space is not found, but the origin still names it.
-    const isTaken = origin?.targetId === item.targetId
+    // A file of a personal space is not found, but the origin still names it. An earlier plan of a copy
+    // gave the item the id of the file that it was to do with, which may not be stored yet.
+    const isTaken = item.reason === 'duplicate' || origin?.targetId === item.targetId
       || await target.assetById(item.targetId) || await target.trashedAssetById(item.targetId)
     if (!isTaken) return {}
     const { filename, mime } = parseJson<StagedAsset>(item.data)
@@ -599,6 +608,15 @@ export const createPlanner = (
     return origin?.kind === 'page' && await isDeletedHere(origin)
   }
 
+  /** The page of a file that the source leaves open, when somebody here has restricted it. */
+  const restrictedHereOf = async (item: MigrationItemRecord): Promise<PageRecord | null> => {
+    const staged = parseJson<StagedAsset>(item.data)
+    if (staged.restricted || !staged.pageExternalId) return null
+    const origin = await originOf(staged.pageExternalId)
+    const page = origin?.kind === 'page' ? await target.pageById(origin.targetId) : null
+    return page?.lifecycle === 'active' && (await target.restrictionsHolding(page.path)).length ? page : null
+  }
+
   /**
    * The first file of this job with the same name and content, when one copy does for both.
    * `TARGET_DELETED` when that copy was deleted here, which this one is not to bring back.
@@ -613,6 +631,8 @@ export const createPlanner = (
     const others = parseJson<StagedAsset>(other.data)
     // Readers of one space must not get a file that is kept in another.
     if (others.restricted || others.folder !== staged.folder || spaceKeyOf(await folderPathFor(others)) !== spaceKeyOf(holder)) return null
+    // A file that waits for its page, restricted here, may be held back: nothing may point at it in advance.
+    if (first.state === 'staged' && first.action === 'create' && await restrictedHereOf(other)) return null
     if (first.reason !== TARGET_DELETED) return first
     // The page of the first copy may have been deleted here and the file not: then other pages still show it.
     const origin = await originOf(first.externalId)
@@ -627,13 +647,7 @@ export const createPlanner = (
     mapsRestrictions: mapRestrictions,
     accessOf,
     restrictedHolderOf: (item) => restrictedHolderOf(item),
-    async restrictedHereOf(item) {
-      const staged = parseJson<StagedAsset>(item.data)
-      if (staged.restricted || !staged.pageExternalId) return null
-      const origin = await originOf(staged.pageExternalId)
-      const page = origin?.kind === 'page' ? await target.pageById(origin.targetId) : null
-      return page?.lifecycle === 'active' && (await target.restrictionsHolding(page.path)).length ? page : null
-    },
+    restrictedHereOf: (item) => restrictedHereOf(item),
     async pageMetBy(item) {
       const origin = await originOf(item.externalId)
       return (origin ? await target.pageById(origin.targetId) : await target.pageByPath(item.targetPath ?? '')) ?? null
