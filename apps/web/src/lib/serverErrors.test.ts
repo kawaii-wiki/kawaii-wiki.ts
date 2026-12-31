@@ -30,6 +30,14 @@ const indirect = [
   'Request body could not be read',
   'The directory could not be reached',
   'The row has no title',
+  'The AI provider took too long to answer',
+  'The AI provider refused this request',
+  'The AI provider is limiting requests; try again later',
+  'The AI provider is not on this network, and only local providers are allowed',
+  'The AI provider could not be reached or gave no usable answer',
+  'Too many AI requests are running; try again in a moment',
+  'The daily limit of AI requests is used up; try again tomorrow',
+  'Too many AI requests; try again in a minute',
 ]
 
 afterEach(() => setLocale('en'))

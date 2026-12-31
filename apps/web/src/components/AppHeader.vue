@@ -7,6 +7,7 @@ import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
 import { localeOptions, setDateFormatSettings, useI18n, type Locale, type MessageKey } from '@/lib/i18n'
 import { useMenuDismiss } from '@/composables/useMenuDismiss'
+import { useAiStatus } from '@/composables/useAiStatus'
 import { useTheme, applySiteDefault } from '@/composables/useTheme'
 import { applyBranding } from '@/lib/branding'
 import { assetSessionChanges } from '@/lib/assetSession'
@@ -20,6 +21,7 @@ const router = useRouter()
 const auth = useAuth()
 const spaces = useSpaces()
 const { t, locale, setLocale } = useI18n()
+const ai = useAiStatus(() => auth.user?.id)
 const theme = useTheme()
 const themeIcon = computed<AppIconName>(() => (theme.mode.value === 'light' ? 'sun' : theme.mode.value === 'dark' ? 'moon' : 'monitor'))
 const themeLabel = computed(() => `${t('theme')}: ${t(theme.mode.value === 'light' ? 'themeLight' : theme.mode.value === 'dark' ? 'themeDark' : 'themeSystem')}`)
@@ -231,6 +233,7 @@ onMounted(async () => {
                 </a>
               </div>
             </template>
+            <RouterLink v-if="ai?.available" to="/_ask" class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]">{{ t('aiAskWiki') }}</RouterLink>
             <RouterLink to="/_spaces" class="rounded px-3 py-2 text-sm hover:bg-[var(--c-surface-muted)]">{{ t('spaces') }}</RouterLink>
             <RouterLink
               v-for="item in builtInNav"

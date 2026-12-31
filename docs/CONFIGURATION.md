@@ -97,6 +97,11 @@ unpacked and packed size of a file, and 20 open jobs. A single file may be as
 large as an ordinary upload. When the secret changes, jobs that still need their
 credentials stop and have to be created again.
 
+## AI
+
+AI writing help, answers and search by meaning are off unless `KAWAII_WIKI_AI_PROVIDER` is set. See
+[AI features](AI.md) for every `KAWAII_WIKI_AI_*` variable and for what is sent where.
+
 ## Authentication and policy
 
 | Variable | Default | Purpose |

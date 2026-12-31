@@ -36,8 +36,9 @@ const INSERT_CHUNK = 500
 // Postgres sequences must be advanced past the copied ids after a migration.
 const SERIAL_ID_TABLES = ['wiki_events', 'audit_log', 'collab_changes', 'migration_log'] as const
 
-// Derived like the search tables: the new installation reads the files again.
-const DERIVED_TABLES: readonly string[] = ['asset_texts']
+// Derived like the search tables: the new installation reads the files again,
+// and embeds the pages again.
+const DERIVED_TABLES: readonly string[] = ['asset_texts', 'ai_index']
 
 export type TargetDriver = 'postgres' | 'mysql'
 export type MigrationMode = 'apply' | 'dry-run'

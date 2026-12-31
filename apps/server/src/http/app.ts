@@ -69,6 +69,8 @@ import { createPageRoutes } from './routes/pages.ts'
 import { createSyncedBlockRoutes } from './routes/synced-blocks.ts'
 import { createPersonalApiKeyRoutes } from './routes/personal-api-keys.ts'
 import { createPreferenceRoutes } from './routes/preferences.ts'
+import { createAiRoutes } from './routes/ai.ts'
+import { scheduleAiWork } from '../ai/schedule.ts'
 import { createNotificationRoutes } from './routes/notifications.ts'
 import { createRealtimeRoutes } from './routes/realtime.ts'
 import { createReviewRoutes } from './routes/reviews.ts'
@@ -121,6 +123,7 @@ const ASSET_UPLOAD_RATE_LIMIT_ATTEMPTS = 20
 const UNFURL_RATE_LIMIT_ATTEMPTS = 30
 const PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS = 120
 const COMMENT_RATE_LIMIT_ATTEMPTS = 10
+const AI_RATE_LIMIT_ATTEMPTS = 10
 /** A shared page asks for itself and then for each of its pictures. */
 const SHARE_RATE_LIMITS = { read: 600, write: 30 } as const
 const SSO_RATE_LIMIT_ATTEMPTS = 100
@@ -200,6 +203,7 @@ export const createApp = ({
       maxErrorBytes: env.webhooks.maxErrorBytes,
     },
     formSecret: env.jwtSecret,
+    ai: env.ai ?? null,
     automationRetry: { maxAttempts: env.webhooks.maxAttempts, backoffMs: env.webhooks.backoffMs },
     // Both are defined further down, and only used once rows are written.
     onAutomationPage: async (page, principal, baseId) => {
@@ -238,6 +242,7 @@ export const createApp = ({
   const unfurlLimiter = createAppRateLimiter(UNFURL_RATE_LIMIT_ATTEMPTS)
   const privateAnonReadLimiter = createAppRateLimiter(PRIVATE_ANON_READ_RATE_LIMIT_ATTEMPTS)
   const commentLimiter = createAppRateLimiter(COMMENT_RATE_LIMIT_ATTEMPTS)
+  const aiLimiter = createAppRateLimiter(env.ai?.requestsPerMinute ?? AI_RATE_LIMIT_ATTEMPTS)
   const shareLimiters = {
     read: createAppRateLimiter(SHARE_RATE_LIMITS.read),
     write: createAppRateLimiter(SHARE_RATE_LIMITS.write),
@@ -603,6 +608,9 @@ export const createApp = ({
   const bus = database.createRealtimeBus(env.realtime)
   services.authz.onAccessChange(() => bus.emit({ type: 'access:changed' }))
   bus.subscribe((event) => { if (event.type === 'access:changed') feedCache.clear() })
+  const aiSchedule = scheduleAiWork({ ai: services.ai, env: env.ai ?? null, logger, stopping })
+  // A page or a space changed: bring the vectors in step without waiting for the next round.
+  bus.subscribe((event) => { if (event.type === 'page:changed' || event.type === 'access:changed') aiSchedule.indexSoon() })
   const presenceRuntime = createPresenceRuntime()
 
   const gitConfig: GitConfig = {
@@ -885,6 +893,14 @@ export const createApp = ({
     }))
     .use(createReviewRoutes({ logger, emitPageChanged, publishAutomation }))
     .use(createPreferenceRoutes())
+    .use(createAiRoutes({
+      env: env.ai ?? null,
+      logger,
+      requireSearchRead,
+      enforceAiLimit: (request, server, principal) =>
+        enforceRateLimit(aiLimiter, request, server, 'ai:request', principal, 'Too many AI requests; try again in a minute'),
+      indexSoon: aiSchedule.indexSoon,
+    }))
     .use(createPersonalApiKeyRoutes({ logger, enforceCredentialLimit }))
     .use(createMcpRoutes({
       env,

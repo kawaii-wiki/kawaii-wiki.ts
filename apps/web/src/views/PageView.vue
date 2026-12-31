@@ -156,6 +156,13 @@ watch([() => route.hash, comments.loadedPath, body], async ([hash, loaded, eleme
   }
 }, { flush: 'post' })
 
+// The heading that the address names is not there yet when the router looks for it.
+watch([() => route.hash, body, () => page.value?.id], async ([hash, element]) => {
+  if (!hash || commentIdFromHash(hash) || !element) return
+  await nextTick()
+  document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' })
+}, { flush: 'post' })
+
 /** A comment on words that were not saved yet, begun in the editor, goes on here after the page was saved. */
 watch([comments.loadedPath, body], async ([loaded, element]) => {
   const place = comments.begunAt()

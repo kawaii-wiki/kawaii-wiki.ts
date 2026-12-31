@@ -13,6 +13,7 @@ import {
 } from './db/config.ts'
 import type { FtsTokenizer } from './db/migrate.ts'
 import type { AssetStorageConfig } from './storage/assets.ts'
+import { loadAiEnv, type AiEnv } from './ai/env.ts'
 import { loadIdentityEnv, type IdentityEnv } from './services/identity/config.ts'
 
 const LEGACY_INSECURE_JWT_SECRET = 'dev-insecure-secret-change-me'
@@ -189,6 +190,8 @@ export interface Env {
   readonly git: GitEnv
   readonly realtime: RealtimeEnv
   readonly migration: MigrationEnv
+  /** Unset or null leaves every AI feature off. */
+  readonly ai?: AiEnv | null
 }
 
 const isProduction = (source: EnvSource): boolean =>
@@ -268,7 +271,7 @@ const parseAccentColor = (value: string | undefined): string | null => {
   return color
 }
 
-const parseBoolean = (value: string | undefined): boolean =>
+export const parseBoolean = (value: string | undefined): boolean =>
   value === 'true' || value === '1' || value === 'yes'
 
 const parseBooleanDefault = (value: string | undefined, fallback: boolean): boolean => {
@@ -279,7 +282,7 @@ const parseBooleanDefault = (value: string | undefined, fallback: boolean): bool
 const DEFAULT_WEBHOOK_BACKOFF_MS = [60_000, 120_000, 240_000, 480_000, 900_000] as const
 const DEFAULT_OIDC_SCOPES = ['openid', 'email', 'profile'] as const
 
-const parsePositiveInteger = (value: string | undefined, fallback: number, name: string): number => {
+export const parsePositiveInteger = (value: string | undefined, fallback: number, name: string): number => {
   if (!value?.trim()) return fallback
   const parsed = Number(value)
   if (!Number.isSafeInteger(parsed) || parsed <= 0) {
@@ -321,7 +324,7 @@ const loadJwtSecret = (source: EnvSource): string => {
   return jwtSecret
 }
 
-const optionalTrimmed = (value: string | undefined): string | null => value?.trim() || null
+export const optionalTrimmed = (value: string | undefined): string | null => value?.trim() || null
 
 const optionalPublicBaseUrl = (value: string | undefined): string | null =>
   optionalTrimmed(value)?.replace(/\/+$/, '') || null
@@ -707,5 +710,6 @@ export const loadEnv = (input: EnvSource = process.env): Env => {
       pollIntervalMs: Number(source.TS_WIKI_EVENT_POLL_MS ?? 250),
     },
     migration: loadMigrationEnv(source),
+    ai: loadAiEnv(source),
   }
 }

@@ -134,6 +134,12 @@ export type {
   SpaceSubjectView,
   SpaceView,
 } from '@kawaii-wiki/server/contracts'
+import type { AiAdminView, AiAnswer, AiAssistResult, AiConversation, AiConversationSummary, AiSearchResult, AiStatus } from '@kawaii-wiki/server/contracts'
+import type { AiAssistAction } from '@kawaii-wiki/core'
+export type {
+  AiAdminView, AiAnswer, AiAssistResult, AiCitation, AiConversation, AiConversationMessage, AiConversationSummary, AiEndpointView,
+  AiProviderDescription, AiSearchHit, AiSearchResult, AiStatus,
+} from '@kawaii-wiki/server/contracts'
 export type { FoundSyncedBlock, FoundSyncedBlocks, PageSyncedBlocks, SyncedBlockAnswer, SyncedImpact, SyncedLimit } from '@kawaii-wiki/server/contracts'
 export type {
   AccessCheck, ActivePageShareView, PageShareView, RestrictionImpact, RestrictionSubjectView, RestrictionView, ShareBlock, SharedTreeEntry,
@@ -1700,6 +1706,22 @@ export const Api = {
       }),
       isSearchResponse,
     ),
+
+  // AI
+  aiStatus: (path?: string) => call<AiStatus>(client().api.ai.status.get({ query: path ? { path } : {} })),
+  aiAssist: (body: { action: AiAssistAction; path: string; text: string; instruction?: string; language?: string }, signal?: AbortSignal) =>
+    call<AiAssistResult>(client().api.ai.assist.post(body, { fetch: { signal } })),
+  aiAsk: (body: { question: string; conversationId?: string; spaceKey?: string; pathPrefix?: string }, signal?: AbortSignal) =>
+    call<AiAnswer>(client().api.ai.ask.post(body, { fetch: { signal } })),
+  aiSearch: (body: { q: string; spaceKey?: string; pathPrefix?: string }, signal?: AbortSignal) =>
+    call<AiSearchResult>(client().api.ai.search.post(body, { fetch: { signal } })),
+  aiConversations: () =>
+    call<{ conversations: AiConversationSummary[] }>(client().api.ai.conversations.get()).then((d) => d.conversations),
+  aiConversation: (id: string) => call<AiConversation>(client().api.ai.conversations({ id }).get()),
+  aiDeleteConversation: (id: string) => call<{ ok: true }>(client().api.ai.conversations({ id }).delete()),
+  adminAi: () => call<AiAdminView>(client().api.admin.ai.get()),
+  adminSetAiEnabled: (enabled: boolean) => call<AiAdminView>(client().api.admin.ai.put({ enabled })),
+  adminRebuildAiIndex: () => call<AiAdminView>(client().api.admin.ai.index.post()),
 
   // Admin
   adminStats: () => call<AdminStats>(client().api.admin.stats.get()),

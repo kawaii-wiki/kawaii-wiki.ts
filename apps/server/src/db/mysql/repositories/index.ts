@@ -16,6 +16,7 @@ import { createMysqlPageRestrictionRepository } from './page-restrictions.ts'
 import { createMysqlPageShareRepository } from './page-shares.ts'
 import { createMysqlAnalyticsRepository } from './analytics.ts'
 import { createMysqlLinkPreviewRepository } from './link-previews.ts'
+import { createMysqlAiRepository } from './ai.ts'
 import { createMysqlNotificationRepository } from './notifications.ts'
 import { createMysqlCommentRepository } from './comments.ts'
 import { createMysqlAdminRepository } from './admin.ts'
@@ -54,6 +55,7 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   pageRestrictions: createMysqlPageRestrictionRepository(db),
   analytics: createMysqlAnalyticsRepository(db),
   linkPreviews: createMysqlLinkPreviewRepository(db),
+  ai: createMysqlAiRepository(db),
   notifications: createMysqlNotificationRepository(db),
   comments: createMysqlCommentRepository(db),
   admin: createMysqlAdminRepository(db),
