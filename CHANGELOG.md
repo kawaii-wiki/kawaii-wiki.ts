@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-31
+
 ### Added
 
 - Checks before a cut-over for import jobs: how many pages, files, comments,
