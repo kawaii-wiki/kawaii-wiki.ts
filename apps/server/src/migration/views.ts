@@ -13,7 +13,7 @@ import type {
   MigrationStatus,
 } from '../repositories/migrations.ts'
 import type { MigrationAdapter, MigrationCapability, MigrationField, MigrationInventory, MigrationIssue } from './adapter.ts'
-import { SOURCE_PART_BYTES } from './files.ts'
+import { sha256Hex, SOURCE_PART_BYTES } from './files.ts'
 import { parseJson, type JobOptions, type TargetOptions } from './staged.ts'
 import { remainingIn, resultOf, summarize, type MigrationResult, type MigrationSummary } from './summary.ts'
 
@@ -36,6 +36,8 @@ export interface MigrationImportedView {
   readonly pathPrefix: string
   /** What else that job was told, so that a job that continues it can start from the same. Absent when the job is gone. */
   readonly settings?: Omit<TargetOptions, 'pathPrefix'>
+  /** That job was told that everyone who can read where the pages go may see them. */
+  readonly allPagesOpen?: boolean
   readonly pages: number
   readonly assets: number
   readonly importedAt: number
@@ -71,6 +73,8 @@ export interface MigrationJobDetails extends MigrationJobView {
   readonly options: Readonly<Record<string, unknown>>
   /** The earlier import that this job has a newer version of. */
   readonly continues: Pick<MigrationImportedView, 'name' | 'importedAt'> | null
+  /** What a newer job passes as `continues` to bring a newer version of what this one brought. */
+  readonly importedId: string | null
   readonly sourceSize: number
   readonly sourceHash: string | null
   /** Send the source in parts of this size. */
@@ -81,6 +85,8 @@ export interface MigrationJobDetails extends MigrationJobView {
   readonly remaining: number
   /** Items that another attempt could write. */
   readonly retryable: number
+  /** The latest job after this one that wrote a newer version of the same source. */
+  readonly newer: { readonly id: string; readonly name: string; readonly createdAt: number } | null
   /** Earlier jobs that applied the same source with the same options. */
   readonly sameAs: ReadonlyArray<{ readonly id: string; readonly name: string; readonly finishedAt: number | null }>
 }
@@ -165,6 +171,7 @@ export const jobView = (job: MigrationJobRecord, isArchive: boolean, retryable =
 
 export const jobDetails = (
   job: MigrationJobRecord, isArchive: boolean, counts: readonly MigrationItemCount[], same: readonly MigrationJobRecord[],
+  newer: MigrationJobRecord | null = null,
 ): MigrationJobDetails => {
   const options = parseJson<JobOptions>(job.options)
   const retryable = retryableIn(counts)
@@ -173,6 +180,7 @@ export const jobDetails = (
     target: options.target,
     options: options.source,
     continues: options.continues ? { name: options.continues.name, importedAt: options.continues.importedAt } : null,
+    importedId: job.phase === 'apply' && job.source ? sha256Hex(job.source) : null,
     sourceSize: job.sourceSize,
     sourceHash: job.sourceHash,
     partSize: SOURCE_PART_BYTES,
@@ -180,6 +188,7 @@ export const jobDetails = (
     summary: counts.length ? summarize(counts) : null,
     remaining: job.phase === 'apply' || job.phase === 'rollback' ? remainingIn(job.phase, counts) : 0,
     retryable,
+    newer: newer && { id: newer.id, name: newer.name, createdAt: newer.createdAt },
     sameAs: same.filter(({ id, phase, status }) => id !== job.id && phase === 'apply' && status === 'done')
       .map(({ id, name, finishedAt }) => ({ id, name, finishedAt })),
   }

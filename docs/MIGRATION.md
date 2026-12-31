@@ -31,23 +31,36 @@ instead.
 
 ## Import
 
-1. **Choose the source.** Set the folder for the pages, the status of new pages,
-   and what happens when a page exists already. When the archive is a newer
-   version of one that was [imported before](#import-the-same-source-again), say
-   so. Then upload it. A connection that breaks does not matter: the upload goes
-   on where it stopped.
-2. **Check source.** The wiki counts pages and files, checks the archive, and
-   says what it cannot import. It only reads.
-3. **Preview changes.** The wiki reads everything into a space of its own and
-   lists each page and file with what would happen to it. Nothing of this is
-   visible outside the job: not in the navigation, the search, the feeds or the
-   file list. You can leave single items out, or give a page another path.
-4. **Import into the wiki.** You have to confirm that you have a backup. Pages
-   are written the same way as by people, so links, search, webhooks, automation
-   rules and the Git mirror work for them.
-   Nobody is notified because an imported text mentions them.
-5. **Read the report.** Download it as a web page, as CSV or as JSON, and run
-   the [checks](#checks-before-a-cut-over).
+1. **Create an import job.** Choose the source and, for an archive, its file. What
+   the source brings is listed as what comes, what comes in part and what does not.
+   For a source that cannot say who read its pages (Notion, and the HTML export of
+   Confluence), choose **Who may read the imported pages**. Name, folder, what
+   happens to a page that exists already and the status of new pages are only
+   there to open when you want them otherwise: the job takes the name of the file,
+   and when an export was [imported before](#import-the-same-source-again), that
+   import is chosen as **Newer version of**. Where there are several, you choose
+   one of them or none. The preview says so when not one page of the file is in
+   the chosen import.
+2. **The check and the preview run on their own.** The wiki checks the source,
+   reads everything into a space of its own and shows what would happen, counted
+   and item by item. A connection that breaks during the upload does not matter:
+   it goes on where it stopped. Nothing is written to the wiki yet, and nothing of
+   what was read is visible outside the job: not in the navigation, the search,
+   the feeds or the file list. You can leave single items out, or give a page
+   another path.
+3. **Import into the wiki.** Read what will be written, and what will be replaced
+   if anything, and confirm that you have a backup. Pages are written the same way
+   as by people, so links, search, webhooks, automation rules and the Git mirror
+   work for them. Nobody is notified because an imported text mentions them.
+4. **Work through what is left.** The [checks](#checks-before-a-cut-over) on the
+   job list what to put right and what to look at. Pages that arrived as drafts
+   can be published together from there, from the newest import of a source. A
+   draft that was changed here since the import may be one on purpose, such as a
+   page taken back to draft: it is published only when you choose it, after its
+   path is shown to you.
+5. **Hand on the report.** **Report for the team (HTML)** is one file, in your
+   language, with whether to switch over and what is still open. There are also a
+   table (CSV) and a report for programs (JSON).
 
 ### Pages that exist already
 
@@ -68,11 +81,14 @@ since the preview.
 
 A third choice, **Keep it, and hold the release until each conflict is decided**
 (`review`), writes what "Keep" writes. The [checks](#checks-before-a-cut-over) then
-stop the release until every conflict has been decided.
+stop the release until every conflict has been decided; until then the drafts are not published either.
 
-**Deciding a conflict.** In the preview, **Change** on a page that was changed
-here, or whose path is taken, asks what it should be: **Keep what is here** or
-**Take what the source has**. This works with all three choices above. The
+**Deciding a conflict.** For a page that was changed here, or whose path is
+taken, **Compare and decide** in the list of pages shows how this wiki and the
+source differ and asks what it should be: **Keep what is here** or **Take what the
+source has**. **Take the source for all conflicts** decides those that are still
+open in one go, and replaces cells of databases that were changed here as well.
+This works with all three choices above. The
 decision is about the page as it is then; when somebody changes it again before
 the job writes, it is a conflict again. A page that was kept by decision is not
 asked about again until the source changes it once more. The one exception: a
@@ -146,7 +162,7 @@ imported before with the same settings, the job says so.
 | --- | --- |
 | Everything that was read is imported | Every page and file that the job read is in the wiki. What the account cannot see, or the source does not give, is not counted |
 | Imported, some content simplified | Every page and file came, but some details did not, such as an unknown value at the top of a file, or the wiki has no place for something in the source |
-| Imported in part | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
+| Imported, with some left out | Some pages or files did not come: they failed, were left out, or a page of the wiki was in the way |
 
 The report names each item with its result and the reason. An item that failed for
 a passing reason can be tried again with **Continue**. Pages that should link to
@@ -170,7 +186,7 @@ source cannot see is not counted, and a source that does not tell a number gets
 | Severity | What it says |
 | --- | --- |
 | Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `restriction-pending` (the same, until the job is applied, which restricts them), `space-readers-wider` (only some could view the space, and here it is open), `reading-incomplete` (the source was not read to the end), `details-removed` (the content of the job was deleted, so the other checks cannot tell), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `database-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
-| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, and warnings of the check of the source, as `source-…` |
+| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `restricted-left-out` (not imported because only some people could read it in the source), `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, and warnings of the check of the source, as `source-…` |
 | Note | `kept-by-decision`, `changed-after-import`, `people-unconnected`, `groups-unconnected` |
 
 The checks look at the wiki as it is when they run: a restriction that
@@ -180,9 +196,10 @@ target in the source became text, so it counts until somebody edits the page.
 Only pages are decided: an archived database, and a cell of a database that
 was changed here, show as `conflict`. A conflict is decided in a preview: once
 a job is applied, decide it in the preview of a newer import that continues
-that job. With **Also read every imported file back and compare it**, each
+that job. Once a job is applied and its files are at most 1 GiB together, each
 file is read from the storage and compared with the SHA-256 of what came from
-the source; without it, only its size is.
+the source. Above that only the sizes are compared, and **Compare the contents of
+the files too** reads them back.
 
 The reports hold the same. JSON has `checks` after `items`, and each item its
 `severity`, the codes in `checks`, the `links` of a page and the `sha256` of a
@@ -200,7 +217,8 @@ When the source is busy, the job waits and tries again by itself.
 
 ### Roll back
 
-A rollback takes back what the job brought, and nothing else.
+A rollback takes back what the job brought, and nothing else. Before it starts,
+the job says how many pages go, how many are put back, and what stays and why.
 
 | What the job did | What the rollback does |
 | --- | --- |
@@ -305,7 +323,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues` |
+| `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues`; `guestsRead`: pages can be read without signing in |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
 | `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep`, `replace` or `review`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
@@ -316,7 +334,10 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | `POST /api/admin/migrations/{id}/apply` | Write to the wiki; `{"backupConfirmed": true}` |
 | `POST /api/admin/migrations/{id}/cancel` | Stop at the next item |
 | `POST /api/admin/migrations/{id}/resume` | Go on after a stop, or try failed items again |
+| `GET /api/admin/migrations/{id}/roll-back` | What a rollback would remove, put back (and which pages become drafts again) and keep, and why |
 | `POST /api/admin/migrations/{id}/roll-back` | Take back what the job brought |
+| `POST /api/admin/migrations/{id}/publish` | Publish the pages that the job brought as drafts and that nobody has changed since. With `changedUntil` (the `generatedAt` of the checks), also the changed drafts as that list had them. Start with `{"after": -1}` and send the returned `next` as `after` until it is `null`. Refused while a conflict of a `review` job is undecided, and for a job that a newer one has followed |
+| `GET /api/admin/migrations/{id}/items/{itemId}/compare` | One page as it is here and as the source has it |
 | `GET /api/admin/migrations/{id}/items` | Items; `limit`, `offset`, `kind`, `state`, `action`, `reason`, `withIssues`, `conflicts` (those that can be decided) |
 | `PATCH /api/admin/migrations/{id}/items/{itemId}` | `included`, `path` of a page, or `resolution` of a conflict (`source`, `target` or `null`); only before the job is applied |
 | `GET /api/admin/migrations/{id}/log` | Log; `after`, `limit`, `format` (`json` or `text`) |

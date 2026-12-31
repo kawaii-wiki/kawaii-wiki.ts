@@ -111,6 +111,8 @@ export interface MigrationTarget {
   accessPaths(storageName: string): Promise<string[]>
   /** Whether somebody who is signed in, and nothing more, can read the page at this path. For the checks. */
   isReadableByViewers(path: string): Promise<boolean>
+  /** Whether somebody who is not signed in can read the page at this path, which is worth saying before pages go there. */
+  isReadableByGuests(path: string): Promise<boolean>
   /** Whether nobody has said who may read a space: it is not for members only, and no restriction holds all of it. */
   isOpenSpace(key: string): Promise<boolean>
   /** The SHA-256 of a file as the storage has it now, or null when it is not there. */
@@ -230,6 +232,9 @@ export const createMigrationTarget = ({
     async isReadableByViewers(path) {
       const [viewer] = await services.authz.principalsForUsers([{ id: READER.id, role: 'viewer' }], [])
       return can(viewer!, 'page:read', { path })
+    },
+    async isReadableByGuests(path) {
+      return !services.settings.public().privateWiki && await services.authz.canAnonymous('page:read', path)
     },
     async isOpenSpace(key) {
       if ((await services.authz.policy()).spaces?.get(key)?.access === 'members') return false

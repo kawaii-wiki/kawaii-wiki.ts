@@ -3,7 +3,7 @@
  * The rows as a table. The arrow keys move between the cells; Enter opens the editor of a cell.
  * Only one cell is a tab stop, so the keyboard gets past a long table in one step.
  */
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue'
 import { type Aggregate, type AggregateFunction, type BaseProperty, type Json, aggregatesFor, isEditableType, queryable } from '@kawaii-wiki/core'
 import type { BaseReferences, BaseRowGroup, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
@@ -62,6 +62,23 @@ const isShown = (section: Section): boolean => !section.path.slice(0, -1).some((
 
 // ── Keyboard ─────────────────────────────────────────────────────────────────
 const table = ref<HTMLTableElement | null>(null)
+// A table that goes on past the right edge says so: nothing else shows that there are more columns.
+const scroller = ref<HTMLElement | null>(null)
+const hasMoreRight = ref(false)
+const measure = (): void => {
+  const box = scroller.value
+  hasMoreRight.value = Boolean(box && box.scrollWidth - box.clientWidth - box.scrollLeft > 1)
+}
+let resizing: ResizeObserver | undefined
+onMounted(() => {
+  if (typeof ResizeObserver !== 'undefined' && scroller.value) {
+    resizing = new ResizeObserver(measure)
+    resizing.observe(scroller.value)
+  }
+  measure()
+})
+onUpdated(measure)
+onBeforeUnmount(() => resizing?.disconnect())
 const active = ref<{ row: string; column: number } | null>(null)
 /** Sub-items stand below their parents, within each group. */
 const parent = computed(() => storingRole(properties.value, 'subitems')?.id)
@@ -200,7 +217,9 @@ const setTotal = (id: string, name: string): void => {
 </script>
 
 <template>
-  <div class="relative overflow-x-auto rounded-md border border-[var(--c-border)]" tabindex="-1">
+  <!-- Above the rows, where it is seen before the end of a long table. -->
+  <p v-if="hasMoreRight" class="mb-1 text-right text-sm text-[var(--c-text-muted)]" aria-hidden="true">{{ t('baseMoreColumns') }}</p>
+  <div ref="scroller" class="relative overflow-x-auto rounded-md border border-[var(--c-border)]" tabindex="-1" @scroll.passive="measure">
     <table ref="table" class="base-table" :style="{ width: tableWidth }" :role="canEdit ? 'grid' : undefined" :aria-label="state.view.value?.name" :aria-busy="state.loading.value" @keydown="onKeydown">
       <colgroup>
         <col v-if="canEdit" style="width: 40px" />

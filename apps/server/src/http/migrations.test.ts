@@ -83,6 +83,9 @@ const act = async (fixture: Fixture, id: string, action: string, body?: unknown)
   return settle(fixture, id)
 }
 
+const guestsRead = async ({ app, admin }: Fixture): Promise<boolean> =>
+  (await send<{ guestsRead: boolean }>(app, 'GET', '/api/admin/migration-sources', admin)).guestsRead
+
 const importedInto = async ({ app, admin }: Fixture): Promise<MigrationImportedView[]> =>
   (await send<{ imported: MigrationImportedView[] }>(app, 'GET', '/api/admin/migration-sources', admin)).imported
 
@@ -132,6 +135,12 @@ describe('import jobs', () => {
       /^# Home\n\nSee \[the guide\]\(\/notes\/guide\/start#setup\) and \[\[\/notes\/guide\/start\|guide\/start\]\]\.\n\n!\[Logo\]\(\/assets\/[\w-]+\.png\)\n$/,
     )
 
+    const base = `/api/admin/migrations/${uploaded.id}`
+    expect(await send(fixture.app, 'GET', `${base}/roll-back`, fixture.admin))
+      .toEqual({ forecast: { pages: { removed: 2, restored: 0 }, unpublished: { count: 0, examples: [] }, kept: [], files: 1, databases: { removed: 0, kept: 0 } } })
+    expect(await send(fixture.app, 'POST', `${base}/publish`, fixture.admin, { after: -1 })).toEqual({ published: 2, failed: 0, next: null })
+    expect((await request(fixture.app, 'POST', `${base}/publish`, fixture.admin, { after: -2 })).status).toBeGreaterThanOrEqual(400)
+
     const withdrawn = await act(fixture, uploaded.id, 'roll-back')
     expect(withdrawn).toMatchObject({ phase: 'rollback', status: 'done', outcome: 'complete' })
     expect(paths(fixture)).toEqual([])
@@ -141,7 +150,8 @@ describe('import jobs', () => {
     // Every step has one entry, and the pages are in the report instead.
     const events = fixture.logs.filter(({ type, action }) => type === 'audit' && String(action).startsWith('migration.'))
     expect(events.map(({ action, phase }) => (phase ? `${action} ${phase}` : action))).toEqual([
-      'migration.create', 'migration.check', 'migration.prepare', 'migration.apply', 'migration.finish apply', 'migration.roll_back', 'migration.finish rollback',
+      'migration.create', 'migration.check', 'migration.prepare', 'migration.apply', 'migration.finish apply', 'migration.publish', 'migration.roll_back',
+      'migration.finish rollback',
     ])
     expect(events[4]).toMatchObject({ outcome: 'complete', pages: { created: 2 }, assets: { created: 1 } })
   }, TIMEOUT_MS)
@@ -245,6 +255,13 @@ describe('import jobs', () => {
     expect(paths(fixture)).toEqual(['guide/start', 'home'])
   }, TIMEOUT_MS)
 
+  test('says whether pages can be read without signing in', async () => {
+    const fixture = await createFixture()
+    expect(await guestsRead(fixture)).toBe(true)
+    await send(fixture.app, 'PUT', '/api/admin/settings', fixture.admin, { privateWiki: true })
+    expect(await guestsRead(fixture)).toBe(false)
+  })
+
   test('are for administrators only, also what they have read so far', async () => {
     const fixture = await createFixture()
     const { app, dir, admin } = fixture
@@ -256,6 +273,7 @@ describe('import jobs', () => {
       ['GET', '/api/admin/migration-sources'], ['GET', '/api/admin/migrations'], ['POST', '/api/admin/migrations', { adapter: 'markdown-zip' }],
       ['GET', base], ['DELETE', base], ['PUT', `${base}/source?offset=0`, new Uint8Array([1])], ['POST', `${base}/check`], ['POST', `${base}/prepare`],
       ['POST', `${base}/apply`, { backupConfirmed: true }], ['POST', `${base}/cancel`], ['POST', `${base}/resume`], ['POST', `${base}/roll-back`],
+      ['GET', `${base}/roll-back`], ['POST', `${base}/publish`, { after: -1 }], ['GET', `${base}/items/${item!.id}/compare`],
       ['GET', `${base}/items`], ['PATCH', `${base}/items/${item!.id}`, { included: false }], ['GET', `${base}/log`], ['GET', `${base}/log?format=text`],
       ['GET', `${base}/report`], ['GET', `${base}/report?format=html`],
       ['GET', '/api/admin/migration-identities'], ['PUT', '/api/admin/migration-identities/anyone', { userId: null }],

@@ -1,26 +1,29 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { MigrationCapability } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { migrationFeatureLabel, migrationSupportLabel } from '@/lib/migrations'
 
-defineProps<{ capabilities: readonly MigrationCapability[] }>()
+const props = defineProps<{ capabilities: readonly MigrationCapability[] }>()
 const { t } = useI18n()
+
+/** What comes, what comes in part and what does not, each in one line. */
+const groups = computed(() => (['full', 'partial', 'none'] as const)
+  .map((support) => ({
+    support,
+    names: props.capabilities.filter((capability) => capability.support === support).map(({ feature }) => migrationFeatureLabel(feature)),
+  }))
+  .filter(({ names }) => names.length))
 </script>
 
 <template>
-  <table class="compact-table text-sm">
-    <caption class="pb-2 text-left font-medium">{{ t('migrationCapabilities') }}</caption>
-    <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
-      <tr>
-        <th class="py-1.5 pr-3 font-medium" scope="col">{{ t('migrationFeature') }}</th>
-        <th class="whitespace-nowrap py-1.5 font-medium" scope="col">{{ t('migrationSupport') }}</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr v-for="{ feature, support } in capabilities" :key="feature" class="border-b border-[var(--c-border)] last:border-0">
-        <td class="py-1.5 pr-3">{{ migrationFeatureLabel(feature) }}</td>
-        <td class="whitespace-nowrap py-1.5">{{ migrationSupportLabel(support) }}</td>
-      </tr>
-    </tbody>
-  </table>
+  <div class="grid max-w-3xl gap-1.5 text-sm">
+    <p class="font-medium">{{ t('migrationCapabilities') }}</p>
+    <dl class="grid gap-1.5">
+      <div v-for="{ support, names } in groups" :key="support" class="grid gap-x-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+        <dt class="text-[var(--c-text-muted)]">{{ migrationSupportLabel(support) }}</dt>
+        <dd>{{ names.join(t('listSeparator')) }}</dd>
+      </div>
+    </dl>
+  </div>
 </template>
