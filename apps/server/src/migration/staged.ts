@@ -37,6 +37,11 @@ export interface TargetOptions {
    * held back, or goes into the restricted space.
    */
   readonly mapRestrictions?: boolean
+  /**
+   * Give the space of this wiki the members that the space of the source has, as far as they are
+   * connected, and make it for members only. Where that cannot be done exactly, its pages are held back.
+   */
+  readonly mapSpacePermissions?: boolean
 }
 
 /** An earlier import whose pages and files a job updates. */

@@ -6,7 +6,7 @@
  */
 import { err, ok, validationError } from '@kawaii-wiki/core'
 import type {
-  ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory, MigrationItem, SourcePrincipal,
+  ConnectionAdapter, ConnectionContext, MigrationBatch, MigrationFinding, MigrationInventory, MigrationItem, SourcePrincipal, SourceSpaceRights,
 } from '../adapter.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
 import {
@@ -23,7 +23,7 @@ import {
 } from '../confluence/rest.ts'
 import {
   capabilities, countFinding, countNodes, inventory, MAX_HISTORY_CHARS, MAX_VERSIONS, parseJiraUrl, parseSpaceKeys, readersFinding,
-  type SpaceReaders,
+  spaceRightsOf, type SpaceAllowance, type SpaceReaders,
 } from '../confluence/shared.ts'
 import { createContentTree, type ContentTree } from '../confluence/tree.ts'
 
@@ -444,22 +444,54 @@ const readAccess = async (
   return found
 }
 
-/** Who may view each space, by account and group. An account that may not ask leaves a space out. */
+/** What each space lets people, groups and others do. An account that may not ask leaves a space out. */
 const readPermissions = async (client: RestClient, spaces: readonly SiteSpace[]) => {
-  const found: Array<{ space: SiteSpace; principals: Array<{ type: unknown; id: unknown }> }> = []
+  const found: Array<{ space: SiteSpace; permissions: SitePermission[] }> = []
   for (const space of spaces) {
     const path = `${API}/spaces/${encodeURIComponent(space.id)}/permissions`
     if (!await client.get(path, { limit: '1' }, [400, 401, 403, 404])) continue
-    const views = (await allResults(client, path, { limit: NAMES })).filter((permission) => {
-      const operation = jsonOf(permission.operation)
-      return operation.key === 'read' && operation.targetType === 'space'
+    const permissions = (await allResults(client, path, { limit: NAMES })).map((permission): SitePermission => {
+      const { key, targetType } = jsonOf(permission.operation)
+      const { type, id } = jsonOf(permission.principal)
+      return { operation: `${String(key)}/${String(targetType)}`, type, id }
     })
-    found.push({
-      space,
-      principals: views.map((permission) => jsonOf(permission.principal)).map(({ type, id }) => ({ type, id })),
-    })
+    found.push({ space, permissions })
   }
   return found
+}
+
+interface SitePermission {
+  /** Such as `read/space`. */
+  readonly operation: string
+  readonly type: unknown
+  readonly id: unknown
+}
+
+const viewersIn = ({ permissions }: { readonly permissions: readonly SitePermission[] }): SitePermission[] =>
+  permissions.filter(({ operation }) => operation === 'read/space')
+
+/** The permissions that decide what a role here lets somebody do. */
+const SPACE_OPERATIONS: Readonly<Record<string, SpaceAllowance['operation']>> = {
+  'read/space': 'view', 'administer/space': 'admin', 'create/page': 'create', 'delete/page': 'delete', 'create/attachment': 'attach',
+}
+
+/** Classes of people that stand in the place of an account or a group. */
+const ACCESS_CLASSES: Readonly<Record<string, NonNullable<SpaceAllowance['other']>>> = {
+  'anonymous-users': 'anonymous', 'authenticated-users': 'signed-in', 'all-licensed-users': 'signed-in',
+  'all-product-admins': 'unnamed', 'jsm-project-admins': 'unnamed',
+}
+
+const rightsIn = async (permissions: readonly SitePermission[], people: People, groups: Groups): Promise<SourceSpaceRights> => {
+  const relevant = permissions.filter(({ operation }) => lookup(SPACE_OPERATIONS, operation))
+  const isNamed = ({ type, id }: SitePermission): boolean =>
+    (type === 'user' || type === 'group') && Boolean(textOr(id)) && !lookup(ACCESS_CLASSES, textOr(id)!)
+  const named = new Map((await principalsNamed(relevant.filter(isNamed), people, groups))
+    .map((principal) => [`${principal.kind}:${principal.key}`, principal]))
+  return spaceRightsOf(relevant.map((permission): SpaceAllowance => {
+    const operation = lookup(SPACE_OPERATIONS, permission.operation)!
+    const principal = isNamed(permission) ? named.get(`${String(permission.type)}:${textOr(permission.id)}`) : undefined
+    return principal ? { operation, principal } : { operation, other: lookup(ACCESS_CLASSES, textOr(permission.id) ?? '') ?? 'unnamed' }
+  }))
 }
 
 const listsOf = (site: Site): Array<{ space: SiteSpace; list: 'pages' | 'blogposts' }> =>
@@ -473,13 +505,16 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   const groups = createGroups(client)
   const access = await readAccess(client, context, site, people, groups)
   const readers = new Map<string, readonly SourcePrincipal[]>()
-  for (const { space, principals } of await readPermissions(client, site.spaces)) {
-    readers.set(space.key, await principalsNamed(principals, people, groups))
+  const rights = new Map<string, SourceSpaceRights>()
+  for (const found of await readPermissions(client, site.spaces)) {
+    readers.set(found.space.key, await principalsNamed(viewersIn(found), people, groups))
+    rights.set(found.space.key, await rightsIn(found.permissions, people, groups))
   }
   const settings: EmitSettings = {
     tree: site.tree, limits, base: options.site, jiraUrl: options.jiraUrl, userName: people.nameOf,
     restrictionsOf: (node) => access.get(node.id),
     spaceReaders: (key) => readers.get(key),
+    spaceRights: (key) => rights.get(key),
   }
   /** Whom the view restrictions of a page name, for the report. */
   const viewersOf = (id: string): Restriction | undefined => {
@@ -566,13 +601,16 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
 
 /** Who may view each space, as the report counts them. */
 const readersOf = async (client: RestClient, spaces: readonly SiteSpace[]): Promise<SpaceReaders[]> =>
-  (await readPermissions(client, spaces)).map(({ space, principals }) => ({
-    spaceKey: space.key,
-    groups: [],
-    unnamedGroups: principals.filter(({ type }) => type === 'group' || type === 'role').length,
-    users: principals.filter(({ type }) => type === 'user').length,
-    anonymous: false,
-  }))
+  (await readPermissions(client, spaces)).map((found) => {
+    const principals = viewersIn(found)
+    return {
+      spaceKey: found.space.key,
+      groups: [],
+      unnamedGroups: principals.filter(({ type }) => type === 'group' || type === 'role').length,
+      users: principals.filter(({ type }) => type === 'user').length,
+      anonymous: false,
+    }
+  })
 
 const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { options, limits, signal } = context

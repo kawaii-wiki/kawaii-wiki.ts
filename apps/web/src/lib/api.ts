@@ -214,7 +214,7 @@ export const forgetToken = (refused: string): void => {
 export interface MigrationJobInput {
   adapter: string
   name?: string
-  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace' | 'review'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean }
+  target?: { pathPrefix?: string; conflicts?: 'keep' | 'replace' | 'review'; defaultStatus?: Page['status']; restrictedSpace?: string; mapRestrictions?: boolean; mapSpacePermissions?: boolean }
   /** Id of the earlier import that the source is a newer version of. */
   continues?: string
   options?: Record<string, string | boolean>

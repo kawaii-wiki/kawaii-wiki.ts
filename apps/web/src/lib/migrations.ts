@@ -172,6 +172,24 @@ const remarks: Texts = {
   'restriction-nobody': 'migrationWhyRestrictionNobody',
   'restriction-too-many': 'migrationWhyRestrictionTooMany',
   'space-readers-unmapped': 'migrationWhySpaceReadersUnmapped',
+  // What becomes of spaces whose permissions are carried over
+  'space-members': 'migrationWhySpaceMembers',
+  'space-members-none': 'migrationWhySpaceMembersNone',
+  'space-members-left-out': 'migrationWhySpaceMembersLeftOut',
+  'space-members-deactivated': 'migrationWhySpaceMembersDeactivated',
+  'space-members-anonymous': 'migrationWhySpaceMembersAnonymous',
+  'space-members-signed-in': 'migrationWhySpaceMembersSignedIn',
+  'space-members-unnamed': 'migrationWhySpaceMembersUnnamed',
+  'space-members-narrowed': 'migrationWhySpaceMembersNarrowed',
+  'space-members-unknown': 'migrationWhySpaceMembersUnknown',
+  'space-members-existing': 'migrationWhySpaceMembersExisting',
+  'space-members-kept-changes': 'migrationWhySpaceMembersKeptChanges',
+  'space-not-closable': 'migrationWhySpaceNotClosable',
+  'space-in-use': 'migrationWhySpaceInUse',
+  'space-other-members': 'migrationWhySpaceOtherMembers',
+  'space-opened': 'migrationWhySpaceOpened',
+  'space-outside': 'migrationWhySpaceOutside',
+  'space-not-prepared': 'migrationWhySpaceNotPrepared',
   // What the log says about restrictions
   'restriction-set': 'migrationLogRestrictionSet',
   'restriction-changed': 'migrationLogRestrictionChanged',
@@ -278,6 +296,9 @@ const remarks: Texts = {
   'placeholder-dropped': 'migrationWhyPlaceholder',
   'decisions-listed': 'migrationWhyDecisions',
   'synced-copied': 'migrationWhySynced',
+  'synced-linked': 'migrationWhySyncedLinked',
+  'synced-cycle': 'migrationWhySyncedCycle',
+  'synced-too-deep': 'migrationWhySyncedTooDeep',
   'table-cells-merged': 'migrationWhyCellsMerged',
   'table-header-cells': 'migrationWhyHeaderCells',
   'table-cell-flattened': 'migrationWhyCellFlattened',
@@ -479,6 +500,7 @@ export interface MigrationPrefill {
   readonly defaultStatus?: MigrationJobDetails['target']['defaultStatus']
   readonly restrictedSpace?: string
   readonly mapRestrictions?: boolean
+  readonly mapSpacePermissions?: boolean
   /** What the adapter was told, without credentials. */
   readonly options?: Readonly<Record<string, unknown>>
 }

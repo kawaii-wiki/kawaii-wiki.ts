@@ -12,6 +12,7 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
+import { rollBackSpaces } from './space-members.ts'
 import { originIdOf, parseJson, SHARED_COPY, type Acknowledged, type NotedFile, type PreviousPage, type StagedAsset } from './staged.ts'
 
 const TO_WITHDRAW = ['applied', 'written', 'writing', 'withdrawing', 'staged'] as const
@@ -311,4 +312,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     { kind: 'page' }, async (item) => { if (item.data) await restrictions.revert(item) },
     () => ({ message: 'The restriction that it set may be left.' }),
   )
+  // And spaces: one stays closed while anything is in it.
+  const stay = await rollBackSpaces(deps, { id: run.job.id, source: run.job.source ?? '' }, principal.id)
+  if (stay.length) await run.log('info', 'space-stays-closed', `These spaces stay for members only, because something is in them: ${stay.join(', ')}`)
 }

@@ -17,6 +17,7 @@ import { createPlanner, KEPT_BY_REVIEW, REPLACED_BY_REVIEW, RESTRICTION_MAPPED, 
 import {
   identityIdOf, itemIdOf, originIdOf, parseJson, peopleInCells, SHARED_COPY, stableId, type JobOptions, type StagedAsset, type StagedPage,
 } from './staged.ts'
+import { SPACE_CODES } from './space-members.ts'
 import { resultOf, type MigrationResult } from './summary.ts'
 import type { MigrationTarget } from './target.ts'
 import type { AssetView } from '../services/assets.ts'
@@ -213,7 +214,7 @@ const LINK_CODES: ReadonlySet<string> = new Set([...PLANNED_LINK_CODES, 'link-br
 /** Remarks that say something else than that content was simplified. */
 const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
   ...LINK_CODES, 'link-anchor', 'restricted-since-import', 'view-restriction-mapped', 'edit-restriction-mapped', 'space-readers-unmapped',
-  'cell-changed-here',
+  ...SPACE_CODES, 'cell-changed-here',
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
 /** What makes publishing a page open it to people whom the source did not let see it, or may. */
@@ -276,11 +277,11 @@ export const createInspection = (
     else if (reason === 'target-deleted') delta[kind].deletedHere += 1
   }
 
-  const collectPrincipals = ({ restrictions = [], spaceReaders = [], provenance, comments = [], row }: StagedPage): void => {
+  const collectPrincipals = ({ restrictions = [], spaceReaders = [], space, provenance, comments = [], row }: StagedPage): void => {
     for (const person of [provenance?.author, provenance?.editor, provenance?.owner, ...comments.map(({ author }) => author), ...peopleInCells(row?.values)]) {
       if (person?.key) people.add(identityIdOf(source, person.key))
     }
-    const named = [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders]
+    const named = [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders, ...space?.rights?.grants ?? []]
     for (const { kind, key } of named) if (key) (kind === 'user' ? people : groups).add(identityIdOf(source, key))
   }
 
@@ -442,7 +443,9 @@ export const createInspection = (
       const key = spaceKeyOf(item.targetPath)
       let isOpen = openSpaces.get(key)
       if (!isOpen) openSpaces.set(key, isOpen = target.isOpenSpace(key))
-      add(await isOpen ? 'space-readers-wider' : 'space-readers-check')
+      // Where the members were carried over, there is nothing left to compare by hand.
+      const code = await isOpen ? 'space-readers-wider' : chosen.mapSpacePermissions ? null : 'space-readers-check'
+      if (code) add(code)
     }
     return page?.status === 'draft' && data.status !== 'draft' && origin?.targetId === page.id ? { page, isEdited } : undefined
   }

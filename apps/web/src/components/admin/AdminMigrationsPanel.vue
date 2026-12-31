@@ -72,6 +72,7 @@ async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-
     defaultStatus: target.defaultStatus,
     restrictedSpace: target.restrictedSpace,
     mapRestrictions: target.mapRestrictions,
+    mapSpacePermissions: target.mapSpacePermissions,
     continues: mode === 'unrelated' ? '' : (mode === 'newer' ? importedId : imported.value.find((item) => item.importedAt === continues?.importedAt)?.id) ?? '',
   }
   creating.value = true

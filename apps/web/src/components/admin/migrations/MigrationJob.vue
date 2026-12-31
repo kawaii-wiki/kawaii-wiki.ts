@@ -285,6 +285,7 @@ const rollBackText = ({ pages, files, databases, kept, unpublished }: RollBackFo
   ] : []),
   // Taking back restrictions lets people read what they could not, so the question says so.
   ...(job.value?.target.mapRestrictions ? ['', t('migrationRollBackRestricted')] : []),
+  ...(job.value?.target.mapSpacePermissions ? ['', t('migrationRollBackSpaces')] : []),
 ].join('\n')
 
 async function rollBack(): Promise<void> {
@@ -520,6 +521,9 @@ onBeforeUnmount(() => {
       <p v-if="job?.target.mapRestrictions && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
         {{ t('migrationMapRestrictionsNote') }}
       </p>
+      <p v-if="job?.target.mapSpacePermissions && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
+        {{ t('migrationMapSpacePermissionsNote') }}
+      </p>
       <p v-if="job?.target.restrictedSpace" class="break-words text-sm text-[var(--c-text-muted)]">
         {{ t('migrationRestrictedSpaceNote', { name: job.target.restrictedSpace }) }}
       </p>
@@ -590,7 +594,7 @@ onBeforeUnmount(() => {
       <!-- What was rolled back is not going to be released. -->
       <MigrationChecks
         v-if="hasChecks && !job.newer"
-        :nothing="isEmptyPlan" :mapping="job.target.mapRestrictions" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
+        :nothing="isEmptyPlan" :mapping="job.target.mapRestrictions || job.target.mapSpacePermissions" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
         :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall" :restricted-space="job.target.restrictedSpace"
         :publishing="publishing" :stopped="job.status === 'cancelled'" :holds-conflicts="job.target.conflicts === 'review'"
         @publish="askPublish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="(mode) => emit('renew', job!, mode)"

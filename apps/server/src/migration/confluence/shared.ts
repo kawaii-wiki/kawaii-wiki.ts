@@ -1,6 +1,8 @@
 /** What the four Confluence adapters do in the same way. */
 import { err, ok, validationError, type AppError, type Result } from '@kawaii-wiki/core'
-import type { MigrationCapability, MigrationFinding, MigrationInventory, MigrationLimits } from '../adapter.ts'
+import type {
+  MigrationCapability, MigrationFinding, MigrationInventory, MigrationLimits, SourceGrant, SourcePrincipal, SourceSpaceRights,
+} from '../adapter.ts'
 import type { ContentNode } from './model.ts'
 import { isUnsupported } from './emit.ts'
 import type { ContentTree } from './tree.ts'
@@ -73,7 +75,7 @@ export const inventory = (
   }
   all.push({
     severity: 'warning', code: 'space-permissions',
-    message: 'Permissions of spaces are not copied: who may read the imported pages is decided by where in this wiki they go.',
+    message: 'Unless a job is told to carry space permissions over, who may read the imported pages is decided by where in this wiki they go.',
   })
   return { ...source, pages: counted.pages, assets: counted.assets, unsupported: 0, bytes: counted.bytes, findings: all }
 }
@@ -94,6 +96,43 @@ export const countFinding = (
 /** The newest earlier versions of one page that are read, and the most text that they may have together. */
 export const MAX_VERSIONS = 200
 export const MAX_HISTORY_CHARS = 20 * 1024 * 1024
+
+/** One thing that a space of the source lets somebody do: view it, administer it, or change what is in it. */
+export interface SpaceAllowance {
+  readonly operation: 'view' | 'admin' | 'create' | 'delete' | 'attach'
+  /** Left out for those whom a space here cannot name. */
+  readonly principal?: SourcePrincipal
+  readonly other?: NonNullable<SourceSpaceRights['others']>[number]
+}
+
+/**
+ * Whom a space lets in, and with which role here. An editor here can add, change and delete pages and
+ * files, so only those who can do all of that in the source are editors; the others only view.
+ */
+export const spaceRightsOf = (allowances: readonly SpaceAllowance[]): SourceSpaceRights => {
+  const found = new Map<string, { principal: SourcePrincipal; operations: Set<SpaceAllowance['operation']> }>()
+  const others = new Set<NonNullable<SourceSpaceRights['others']>[number]>()
+  for (const { operation, principal, other } of allowances) {
+    if (!principal) {
+      if (operation === 'view') others.add(other ?? 'unnamed')
+      continue
+    }
+    const id = `${principal.kind}:${principal.key}`
+    const known = found.get(id) ?? { principal, operations: new Set<SpaceAllowance['operation']>() }
+    known.operations.add(operation)
+    found.set(id, known)
+  }
+  const grants = [...found.values()].flatMap(({ principal, operations }): SourceGrant[] => {
+    if (!operations.has('view')) return []
+    if (operations.has('admin')) return [{ ...principal, role: 'full' }]
+    if (operations.has('create') && operations.has('delete') && operations.has('attach')) return [{ ...principal, role: 'editor' }]
+    return [{ ...principal, role: 'viewer', ...(operations.size > 1 ? { partial: true } : {}) }]
+  })
+  return {
+    grants: grants.sort((left, right) => `${left.kind}:${left.key}`.localeCompare(`${right.kind}:${right.key}`)),
+    ...(others.size ? { others: [...others].sort() } : {}),
+  }
+}
 
 /** Who could view a space in the source, as far as it says. */
 export interface SpaceReaders {

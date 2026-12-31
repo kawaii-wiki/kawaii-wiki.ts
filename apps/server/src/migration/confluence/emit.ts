@@ -6,7 +6,7 @@
 import { readInlineCommentMarkers, type CommentAnchor } from '@kawaii-wiki/core'
 import type {
   MigrationIssue, MigrationItem, MigrationLimits, SourceAsset, SourceComment, SourcePage, SourcePerson, SourcePrincipal,
-  SourceRestriction, SourceRevision, SourceUnreadable,
+  SourceRestriction, SourceRevision, SourceSpaceRights, SourceUnreadable,
 } from '../adapter.ts'
 import { MigrationSourceError } from '../errors.ts'
 import { migrationReference, referencesIn } from '../references.ts'
@@ -37,6 +37,8 @@ export interface EmitSettings {
   restrictionsOf?(node: ContentNode): OwnRestriction | null | undefined
   /** Whom the source lets view a space, where it says so by account or group. */
   spaceReaders?(spaceKey: string): readonly SourcePrincipal[] | undefined
+  /** Whom a space lets in, when the source says. */
+  spaceRights?(spaceKey: string): SourceSpaceRights | undefined
   /** A file of another page by the id that the source uses for it. */
   file?(fileId: string): Attachment | undefined
 }
@@ -369,13 +371,16 @@ const restrictionsFor = (node: ContentNode, settings: EmitSettings): SourceRestr
 }
 
 /** What a page item says about who may see and edit it. */
-const accessOf = (node: ContentNode, settings: EmitSettings): Pick<SourcePage, 'restrictions' | 'spaceReaders'> => {
+const accessOf = (node: ContentNode, settings: EmitSettings): Pick<SourcePage, 'restrictions' | 'spaceReaders' | 'space'> => {
   const restrictions = restrictionsFor(node, settings)
-  const spaceReaders = settings.tree.home(node.spaceKey)?.id === node.id ? settings.spaceReaders?.(node.spaceKey) : undefined
+  const home = settings.tree.home(node.spaceKey)
+  const spaceReaders = home?.id === node.id ? settings.spaceReaders?.(node.spaceKey) : undefined
+  const rights = home?.id === node.id ? settings.spaceRights?.(node.spaceKey) : undefined
   return {
     // A page that is restricted and names nothing here is one whose restrictions are not known.
     ...(restrictions?.length ? { restrictions } : {}),
     ...(spaceReaders?.length ? { spaceReaders } : {}),
+    space: { key: node.spaceKey, ...(home ? { home: nodeExternalId(home) } : {}), ...(rights ? { rights } : {}) },
   }
 }
 

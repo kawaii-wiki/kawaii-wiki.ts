@@ -17,6 +17,7 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type PageContent, type PageDecision, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
+import { writeSpace } from './space-members.ts'
 import { findSyncedPlaces } from './synced.ts'
 import {
   fidelityOf, historyFileOf, parseJson, SHARED_COPY, type Acknowledged, type JobOptions, type NotedFile, type PreviousPage, type StagedAsset,
@@ -90,6 +91,8 @@ export const writtenVersion = (item: MigrationItemRecord, page: PageRecord, cont
   // A new page has the dates of the source, so the version it began with is not the time it was made.
   return parseJson<StagedPage>(item.data).times?.updatedAt ?? page.createdAt
 }
+
+const SPACE_BATCH = 200
 
 export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
   const { target } = deps
@@ -351,6 +354,32 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     })
   }
 
+  /**
+   * The spaces that the job makes members-only, or whose members it changes, before anything goes into
+   * them: a page or a file never stands in a space that is still open. Not counted as work on items,
+   * which would start the count of attempts of the item that stopped the job anew.
+   */
+  const writeSpaces = async (): Promise<void> => {
+    const written = new Set<string>()
+    for (let after = -1; planner.mapsSpaces;) {
+      const items = await deps.jobs.listItems(run.job.id, { kind: 'page' }, { after, limit: SPACE_BATCH })
+      for (const { id, position, included } of items) {
+        after = position
+        if (!included) continue
+        await run.pause()
+        const item = await deps.jobs.findItem(id)
+        const space = item?.data ? await planner.spaceOf(item) : null
+        if (!space?.write || written.has(space.sourceKey)) continue
+        written.add(space.sourceKey)
+        if (!await writeSpace(deps, { id: run.job.id, source: run.job.source ?? '' }, principal.id, space)) {
+          await run.log('warning', 'space-changed', `The space “${space.key}” was changed while the job was at it, so it was left as it is.`)
+        }
+      }
+      if (!items.length) return
+    }
+  }
+
+  await writeSpaces()
   await work.each({ kind: 'asset', states: UNFINISHED }, applyOpenAsset, giveUp)
   await work.each({ kind: 'page', states: UNFINISHED }, applyPage, giveUp)
   // What waited for its page.

@@ -13,6 +13,7 @@ import type { PageRecord } from '../repositories/pages.ts'
 import { normalizeAssetFolder, thumbnailStorageName, type AssetView } from '../services/assets.ts'
 import type { BaseImports } from '../services/base-imports.ts'
 import type { Services } from '../services/index.ts'
+import type { SpaceImports } from '../services/spaces.ts'
 import type { ImportedAuthorship, UpdatePagePatch } from '../services/pages.ts'
 import type { AutomationEvent } from '../services/webhooks.ts'
 import type { AssetStorage } from '../storage/assets.ts'
@@ -105,6 +106,16 @@ export interface MigrationTarget {
   /** Moves the file to the trash. */
   trashAsset(id: string, principal: Principal): Promise<Result<AssetView | null, AppError>>
   announceAsset(action: 'uploaded' | 'deleted', asset: AssetView, jobId: string, eventId: string, principal: Principal): Promise<void>
+  /** Spaces, for a job that carries the space permissions of its source over. */
+  readonly spaces: SpaceImports
+  /** Whether this member is one person who administers the site. */
+  isAdministrator(member: Pick<SpaceMember, 'subjectType' | 'subjectId'>): Promise<boolean>
+  /** The pages of the space of this key, also archived ones and those in the trash. */
+  pageIdsIn(key: string): Promise<string[]>
+  /** Whether a file is kept in the space of this key. */
+  hasFilesIn(key: string): Promise<boolean>
+  /** Puts the files of a space that is for members only where only they reach them. */
+  settleSpace(key: string): Promise<void>
   /** Bases are written quietly, as pages are. */
   readonly bases: BaseImports
   /** The pages that show a file, and so decide who may open it. */
@@ -140,7 +151,7 @@ export const createMigrationTarget = ({
   const unlessPersonal = (page: PageRecord | undefined): PageRecord | undefined => (page && isPersonalPath(page.path) ? undefined : page)
 
   /** Somebody who is in a space as a person, and can open every team space anyway. */
-  const isAdministrator = async ({ subjectType, subjectId }: SpaceMember): Promise<boolean> => {
+  const isAdministrator = async ({ subjectType, subjectId }: Pick<SpaceMember, 'subjectType' | 'subjectId'>): Promise<boolean> => {
     if (subjectType !== 'user' || subjectId === null) return false
     const user = await services.users.findById(subjectId)
     return Boolean(user) && can(await services.authz.principalForUser(user!), 'admin:access')
@@ -155,6 +166,15 @@ export const createMigrationTarget = ({
 
   return {
     bases: services.bases.imports,
+    spaces: services.spaces.imports,
+    isAdministrator,
+    pageIdsIn: (key) => services.assets.pageIdsIn(key),
+    async hasFilesIn(key) {
+      const listed = await services.assets.list(await services.authz.systemPrincipal(READER.id))
+      // Not knowing counts as holding some.
+      return !listed.ok || listed.value.some(({ folder }) => spaceKeyOf(folder) === key)
+    },
+    settleSpace: (key) => services.assets.settleSpace(key),
     async principalFor(actorId) {
       const principal = actorId ? await principalForActor(actorId) : null
       return principal && can(principal, 'admin:access') ? principal : null

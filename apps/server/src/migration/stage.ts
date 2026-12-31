@@ -68,8 +68,9 @@ const peopleOf = ({ provenance, history = [], comments = [], row }: SourcePage):
   ].flatMap((person) => (person?.key ? [person] : []))
 
 /** Whom the permissions of a page name, so that an administrator can connect them. */
-const principalsOf = ({ restrictions = [], spaceReaders = [] }: SourcePage): SourcePrincipal[] =>
-  [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders].filter(({ key }) => key)
+const principalsOf = ({ restrictions = [], spaceReaders = [], space }: SourcePage): SourcePrincipal[] =>
+  [...restrictions.flatMap(({ view = [], edit = [] }) => [...view, ...edit]), ...spaceReaders, ...space?.rights?.grants ?? []]
+    .filter(({ key }) => key)
 
 const groupsOf = (principals: readonly SourcePrincipal[], source: string, now: number): ExternalGroupRecord[] => {
   const found = new Map<string, ExternalGroupRecord>()
@@ -191,7 +192,7 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
     // cells of its row, which are compared one by one.
     const {
       path: _path, metadata: _metadata, restricted: _restricted, parent: _parent, provenance: _provenance, comments: _comments,
-      restrictions: _restrictions, spaceReaders: _spaceReaders, row, ...hashed
+      restrictions: _restrictions, spaceReaders: _spaceReaders, space: _space, row, ...hashed
     } = staged
     const size = Buffer.byteLength(staged.content) + (row ? Buffer.byteLength(JSON.stringify(row)) : 0)
     const shortened: MigrationIssue[] = title.trim().length > MAX_TITLE

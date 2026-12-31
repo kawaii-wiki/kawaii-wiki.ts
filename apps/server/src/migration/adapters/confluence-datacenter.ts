@@ -9,7 +9,8 @@ import { MigrationSourceError } from '../errors.ts'
 import { type Entry, inBatches } from '../confluence/batch.ts'
 import { contentItems, namedAttachments, textSize, type EmitSettings } from '../confluence/emit.ts'
 import {
-  MAX_COMMENTS, type Attachment, type Comment, type ContentNode, type OwnRestriction, type PageData, type PageVersion, type Restriction, type Space,
+  lookup, MAX_COMMENTS, type Attachment, type Comment, type ContentNode, type OwnRestriction, type PageData, type PageVersion, type Restriction,
+  type Space,
 } from '../confluence/model.ts'
 import {
   after, createRestClient, cursorPages, decodeCursor, encodeCursor, jsonOf, listOf, numberOr, offsetPages, parseSiteUrl,
@@ -17,7 +18,7 @@ import {
 } from '../confluence/rest.ts'
 import {
   capabilities, countFinding, countNodes, inventory, MAX_HISTORY_CHARS, MAX_VERSIONS, parseJiraUrl, parseSpaceKeys, readersFinding,
-  type SpaceReaders,
+  spaceRightsOf, type SpaceAllowance, type SpaceReaders,
 } from '../confluence/shared.ts'
 import { createContentTree, type ContentTree } from '../confluence/tree.ts'
 import { dataCenterSupport, versionFindings } from '../confluence/versions.ts'
@@ -341,16 +342,20 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   await refuseUnknownVersion(client, options)
   const site = await readSite(client, context)
   const people = createPeople(client)
-  const readers = new Map<string, SourcePrincipal[]>()
-  for (const { spaceKey, groups } of await readersOf(client, options.spaces)) {
-    // The answer gives no keys for people here, so only groups can be connected.
-    const key = site.tree.spaces.find((space) => space.key.toLowerCase() === spaceKey.toLowerCase())?.key ?? spaceKey
-    readers.set(key, groups.map((name) => ({ kind: 'group', key: name, name })))
-  }
+  const permissions = await readPermissions(client, options.spaces)
+  /** The key as the pages have it, which may be written otherwise than the one that was typed. */
+  const spaceKeyHere = (spaceKey: string): string =>
+    site.tree.spaces.find((space) => space.key.toLowerCase() === spaceKey.toLowerCase())?.key ?? spaceKey
+  // The report's list of readers has names only, so only groups can be connected from it.
+  const readers = new Map(readersIn(permissions).map(({ spaceKey, groups }) =>
+    [spaceKeyHere(spaceKey), groups.map((name): SourcePrincipal => ({ kind: 'group', key: name, name }))]))
+  const rights = new Map(permissions.map(({ spaceKey, permissions: found }) =>
+    [spaceKeyHere(spaceKey), spaceRightsOf(found.flatMap((permission) => allowanceOf(permission) ?? []))]))
   const settings: EmitSettings = {
     tree: site.tree, limits, base: options.base, jiraUrl: options.jiraUrl, userName: people.nameOf,
     restrictionsOf: (node) => site.access.get(node.id),
     spaceReaders: (key) => readers.get(key),
+    spaceRights: (key) => rights.get(key),
   }
   const start = decodeCursor(cursor)
 
@@ -403,25 +408,53 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
   yield* inBatches(entries(context, cursor), context.signal)
 }
 
-/** Who the server lets view each space. A server or an account that does not say leaves it out. */
-const readersOf = async (client: RestClient, keys: readonly string[]): Promise<SpaceReaders[]> => {
-  const found: SpaceReaders[] = []
-  for (const key of keys) {
-    const permissions = await client.list(`${API}/space/${encodeURIComponent(key)}/permissions`, [400, 401, 403, 404, 405])
-    const views = (permissions ?? []).filter((permission) => {
+/** The permissions that decide what a role here lets somebody do. */
+const SPACE_OPERATIONS: Readonly<Record<string, SpaceAllowance['operation']>> = {
+  'read/space': 'view', 'administer/space': 'admin', 'create/page': 'create', 'delete/page': 'delete', 'create/attachment': 'attach',
+}
+
+const allowanceOf = (permission: Json): SpaceAllowance | undefined => {
+  const { operationKey, targetType } = jsonOf(permission.operation)
+  const operation = lookup(SPACE_OPERATIONS, `${String(operationKey)}/${String(targetType)}`)
+  if (!operation) return undefined
+  const subject = jsonOf(permission.subject)
+  if (subject.type === 'group') {
+    const name = textOr(subject.name) ?? textOr(subject.displayName)
+    return name ? { operation, principal: { kind: 'group', key: name, name } } : { operation, other: 'unnamed' }
+  }
+  if (subject.type === 'known' || subject.type === 'user') {
+    const key = personId(subject)
+    const name = textOr(subject.displayName)
+    return key ? { operation, principal: { kind: 'user', key, ...(name ? { name } : {}) } } : { operation, other: 'unnamed' }
+  }
+  return { operation, other: subject.type === 'anonymous' ? 'anonymous' : 'unnamed' }
+}
+
+/** The permissions of each space. A server or an account that does not say leaves it out. */
+const readPermissions = async (client: RestClient, keys: readonly string[]) => {
+  const found: Array<{ spaceKey: string; permissions: Json[] }> = []
+  for (const spaceKey of keys) {
+    const permissions = await client.list(`${API}/space/${encodeURIComponent(spaceKey)}/permissions`, [400, 401, 403, 404, 405])
+    if (permissions) found.push({ spaceKey, permissions })
+  }
+  return found
+}
+
+/** Who the server lets view each space, as the report counts them. */
+const readersIn = (spaces: Awaited<ReturnType<typeof readPermissions>>): SpaceReaders[] =>
+  spaces.map(({ spaceKey, permissions }) => {
+    const views = permissions.filter((permission) => {
       const operation = jsonOf(permission.operation)
       return operation.operationKey === 'read' && operation.targetType === 'space'
     })
     const subjects = views.map((permission) => jsonOf(permission.subject))
-    found.push({
-      spaceKey: key,
+    return {
+      spaceKey,
       groups: subjects.flatMap((subject) => (subject.type === 'group' ? textOr(subject.displayName) ?? [] : [])),
       users: subjects.filter((subject) => subject.type === 'known' || subject.type === 'user').length,
       anonymous: subjects.some((subject) => subject.type === 'anonymous'),
-    })
-  }
-  return found
-}
+    }
+  })
 
 const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { options, limits, signal } = context
@@ -439,7 +472,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
     assets += namedAttachments(files).length
     bytes += files.reduce((sum, file) => sum + (file.size ?? 0), 0)
   }
-  const readers = await readersOf(client, options.spaces)
+  const readers = readersIn(await readPermissions(client, options.spaces))
   const findings: MigrationFinding[] = [
     ...versionFindings(version, options.allowUntested),
     ...(site.missing.length ? [{ severity: 'blocker' as const, code: 'space-missing', message: `The account finds no space with this key: ${site.missing.join(', ')}` }] : []),

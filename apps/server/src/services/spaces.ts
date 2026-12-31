@@ -129,7 +129,32 @@ export interface SpaceBackup {
   readonly members: ReadonlyArray<Pick<SpaceMemberRecord, 'subjectType' | 'subjectId' | 'role'>>
 }
 
+/** A space as an import that sets its members finds it. */
+export interface FoundSpace {
+  readonly version: number
+  readonly createdAt: number
+  /** Only its members read it, and no public link opens it. */
+  readonly isClosed: boolean
+  readonly members: ReadonlyArray<Pick<SpaceMemberRecord, 'subjectType' | 'subjectId' | 'role'>>
+}
+
+/**
+ * For imports, which say whom a space lets in. Nothing here asks for permission: an import is
+ * started by an administrator, and it only ever closes a space or changes one that it closed.
+ */
+export interface SpaceImports {
+  /** What there is at this key, and whether it can be for members only at all. */
+  look(key: string): Promise<{ readonly closable: boolean; readonly space?: FoundSpace }>
+  /** A space for members only with exactly these members. False when the key is taken. */
+  create(key: string, createdAt: number, createdBy: string, members: FoundSpace['members']): Promise<boolean>
+  /** False when the space no longer has this version. */
+  setMembers(key: string, version: number, members: FoundSpace['members'], by: string): Promise<boolean>
+  /** Forget a space that holds nothing. False when it no longer has this version. */
+  remove(key: string, version: number): Promise<boolean>
+}
+
 export interface SpaceService {
+  readonly imports: SpaceImports
   /** The spaces that the reader may know about. Deleted ones only for those who can restore them. */
   list(principal: Principal | null, states?: readonly SpaceState[]): Promise<SpaceView[]>
   get(principal: Principal | null, key: string): Promise<Result<SpaceView, AppError>>
@@ -441,7 +466,49 @@ export const createSpaceService = ({
     return { ...principal, policy: { ...principal.policy, spaces: rules } }
   }
 
+  const found = async (key: string): Promise<{ space: SpaceRecord; view: FoundSpace } | undefined> => {
+    const space = (await stored()).get(key)
+    if (!space) return undefined
+    const members = (await membersOf(key)).map(({ subjectType, subjectId, role }) => ({ subjectType, subjectId, role }))
+    const isClosed = space.type === 'team' && space.access === 'members' && space.state === 'active' && !settingsOf(space).publicSharing
+    return { space, view: { version: space.version, createdAt: space.createdAt, isClosed, members } }
+  }
+
+  const imports: SpaceImports = {
+    async look(key) {
+      const closable = key !== '' && !RESERVED_KEYS.includes(key) && !isPersonalSpaceKey(key) && !isDefault(key)
+      const existing = await found(key)
+      return { closable, ...(existing ? { space: existing.view } : {}) }
+    },
+    async create(key, createdAt, createdBy, members) {
+      const space: SpaceRecord = {
+        ...unconfigured(key, createdAt),
+        access: 'members',
+        settings: JSON.stringify({ ...DEFAULT_SPACE_SETTINGS, publicSharing: false }),
+        createdBy,
+      }
+      const records = members.map(({ subjectType, subjectId, role }) => memberRecord(key, subjectType, subjectId, role, createdBy))
+      if (!await repository.insert(space, records)) return false
+      await authz.accessChanged()
+      return true
+    },
+    async setMembers(key, version, members, by) {
+      const records = members.map(({ subjectType, subjectId, role }) => memberRecord(key, subjectType, subjectId, role, by))
+      if (!await repository.update(key, version, { updatedAt: Date.now() }, records)) return false
+      await authz.accessChanged()
+      return true
+    },
+    async remove(key, version) {
+      if ((await stored()).get(key)?.version !== version) return false
+      await repository.remove(key)
+      await authz.accessChanged()
+      return true
+    },
+  }
+
   return {
+    imports,
+
     async list(principal, states = ['active', 'archived']) {
       return viewsOf(principal, (space, role, pages) =>
         states.includes(space.state) && (role !== null || pages > 0) && (space.state !== 'deleted' || role === 'full'))

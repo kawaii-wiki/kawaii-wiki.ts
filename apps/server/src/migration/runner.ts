@@ -120,7 +120,8 @@ export const createMigrationRunner = (deps: MigrationRunnerDeps): MigrationRunne
     ({ status: 'done', outcome: outcomeOf(summarize(await jobs.countItems(run.job.id))), finishedAt: Date.now(), credentials: null })
 
   const apply = async (run: JobRun): Promise<MigrationJobChanges> => {
-    await applyJob(run, deps, createPlanner({ jobs, origins, content, target }, run.job), await requireActor(run.job))
+    const planner = createPlanner({ jobs, origins, content, target }, run.job, { spacesPrepared: true })
+    await applyJob(run, deps, planner, await requireActor(run.job))
     return await finish(run)
   }
 

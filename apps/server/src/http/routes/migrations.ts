@@ -92,6 +92,7 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
           defaultStatus: t.Optional(pageStatusSchema),
           restrictedSpace: t.Optional(t.String({ maxLength: 200 })),
           mapRestrictions: t.Optional(t.Boolean()),
+          mapSpacePermissions: t.Optional(t.Boolean()),
         })),
         continues: t.Optional(t.String({ maxLength: 100 })),
         options: t.Optional(t.Record(t.String(), t.Union([t.String(), t.Boolean()]))),
