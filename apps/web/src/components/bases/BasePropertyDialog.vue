@@ -5,6 +5,7 @@ import {
   type BaseProperty,
   type FormulaProperty,
   type OptionColor,
+  type PropertyAccess,
   type PropertyConfig,
   type SelectOption,
   type StatusGroup,
@@ -14,6 +15,7 @@ import {
   STATUS_GROUPS,
   TITLE_PROPERTY,
   VALUE_LIMITS,
+  canLimit,
   formulaTypeOf,
   isEditableType,
   isPropertyType,
@@ -26,6 +28,7 @@ import { useI18n, type MessageKey } from '@/lib/i18n'
 import FormField from '@/components/FormField.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
 import BaseButtonSettings from './BaseButtonSettings.vue'
+import BaseColumnAccess from './BaseColumnAccess.vue'
 import BaseFormulaEditor from './BaseFormulaEditor.vue'
 import BaseLinkSettings from './BaseLinkSettings.vue'
 
@@ -65,6 +68,8 @@ const expression = ref('')
 /** The settings of a relation or a rollup, as their own fields have them. */
 const link = ref<Record<string, unknown>>({})
 const button = shallowRef<Record<string, unknown>>({})
+/** Who may see the column; `null` is everyone who may see the row. */
+const access = ref<PropertyAccess | null>(null)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const preview = ref<PropertyChange | null>(null)
@@ -101,6 +106,7 @@ watch(() => [props.open, props.property] as const, ([open]) => {
   name.value = props.property?.name ?? ''
   type.value = props.property?.type ?? 'text'
   useConfig(props.property?.config ?? {})
+  access.value = props.property?.config.access ?? null
   error.value = null
   preview.value = null
 }, { immediate: true })
@@ -112,6 +118,14 @@ watch(type, (next, before) => {
   if (next === 'status' && ['select', 'multi_select'].includes(before)) options.value = options.value.map((option) => ({ ...option, group: option.group ?? 'todo' }))
 })
 watch([options, name], () => { preview.value = null }, { deep: true })
+
+const limitable = computed(() => canLimit({ type: type.value }))
+/** Sent only when it is to change. A type that cannot be limited takes the limit off, which the dialog says. */
+const accessChange = (): { access?: PropertyAccess | null } => {
+  const before = props.property?.config.access ?? null
+  const next = limitable.value ? access.value : null
+  return JSON.stringify(next) === JSON.stringify(before) ? {} : { access: next }
+}
 
 const config = computed<PropertyConfig | Record<string, unknown>>(() => {
   if (isLinked.value) return link.value
@@ -140,7 +154,7 @@ const save = async (): Promise<void> => {
   error.value = null
   try {
     if (!props.property) {
-      const added = await Api.bases.addProperty(props.base.id, { name: name.value, type: type.value, ...(isPropertyType(type.value) ? { config: config.value } : {}), expectedVersion: props.base.schemaVersion })
+      const added = await Api.bases.addProperty(props.base.id, { name: name.value, type: type.value, ...(isPropertyType(type.value) ? { config: config.value } : {}), ...accessChange(), expectedVersion: props.base.schemaVersion })
       emit('changed', added.base, added.property)
       return
     }
@@ -149,6 +163,7 @@ const save = async (): Promise<void> => {
     const patch = {
       name: name.value,
       ...(fixedType.value ? hasOwnSettings.value ? { config: config.value } : {} : { type: type.value, ...(madeOfTexts ? {} : { config: config.value }) }),
+      ...accessChange(),
       expectedVersion: openedVersion,
     }
     if (!preview.value) {
@@ -231,6 +246,10 @@ const save = async (): Promise<void> => {
         v-if="open && type === 'button'" :base="base" :property="property" :references="references ?? { users: {}, pages: {}, files: {} }" @update:model-value="button = $event"
       />
       <BaseLinkSettings v-if="isLinked" :key="type" :base="base" :property="property" :type="type === 'relation' ? 'relation' : 'rollup'" @update:model-value="link = $event" />
+
+      <BaseColumnAccess v-if="open && limitable" v-model="access" :base-id="base.id" />
+      <p v-else-if="property?.config.access" class="text-sm text-amber-800 dark:text-amber-200" role="alert">{{ t('baseAccessDropped') }}</p>
+      <p v-else-if="type === 'file'" class="text-sm text-[var(--c-text-muted)]">{{ t('baseAccessFiles') }}</p>
 
       <section v-if="preview" class="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100" role="alert">
         <h3 class="font-semibold">{{ t('baseLossTitle', { count: preview.lost }) }}</h3>

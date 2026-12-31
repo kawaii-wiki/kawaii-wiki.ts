@@ -91,6 +91,7 @@ import type {
   SettingsPatch,
   SiteSettings,
   SyncedRef,
+  PropertyAccess,
 } from '@kawaii-wiki/core'
 import { API_BASE_URL } from './url'
 import { dropAssetSession, syncAssetSession } from './assetSession'
@@ -557,10 +558,20 @@ export interface PageBases {
   bases: BaseOfPage[]
   row: (BaseRowAnswer & { base: BaseDetail }) | null
 }
+/** A person or group that a column can be limited to. */
+export interface AccessCandidate {
+  type: 'user' | 'group'
+  /** The id of a user, or the key of a group. */
+  id: string
+  name: string
+  disabled?: boolean
+}
 export interface PropertyBody {
   name: string
   type: string
   config?: unknown
+  /** Who may see the column. Left out, or `null` in a change, everyone who may see the row. */
+  access?: PropertyAccess | null
 }
 export interface PropertyPatchBody extends Partial<PropertyBody> {
   after?: string | null
@@ -1605,6 +1616,7 @@ export const Api = {
       call<{ base: BaseDetail }>(client().api.bases({ id }).patch(body)).then((d) => d.base),
     remove: (id: string) => call<{ id: string }>(client().api.bases({ id }).delete()),
 
+    accessCandidates: (id: string) => call<{ candidates: AccessCandidate[] }>(client().api.bases({ id })['access-candidates'].get()).then((d) => d.candidates),
     addProperty: (id: string, body: PropertyBody & { after?: string | null; expectedVersion: number }) =>
       call<PropertyChange>(client().api.bases({ id }).properties.post(body)),
     updateProperty: (id: string, propertyId: string, body: PropertyPatchBody) =>

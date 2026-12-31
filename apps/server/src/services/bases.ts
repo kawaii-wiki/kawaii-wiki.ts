@@ -945,15 +945,15 @@ export const createBaseService = ({
     const wanted = input ?? before
     // A change of type does not take a limit off by the way: that is asked for.
     if (wanted !== undefined && !canLimit(property)) {
-      refuse(validationError(property.type === 'file'
-        ? `"${property.name}" holds files, which whoever can see the page finds among its attachments, so it cannot be limited`
-        : `"${property.name}" shows what every page says anyway, so it cannot be limited`, property.name))
+      refuse(property.type === 'file'
+        ? validationError(`"${property.name}" holds files, which whoever can see the page finds among its attachments, so it cannot be limited`, property.name)
+        : validationError(`"${property.name}" shows what every page says anyway, so it cannot be limited`, property.name))
     }
     if (input === undefined) return before
     const { users: people, groups: keys } = (typeof input === 'object' ? input : {}) as { readonly users?: unknown; readonly groups?: unknown }
     const isList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((id) => typeof id === 'string')
     if (!isList(people) || !isList(keys)) return refuse(validationError('Who may see a column is a list of people and a list of groups', 'access'))
-    if (people.length + keys.length > ACCESS_LIMITS.subjects) refuse(validationError(`A column can name ${ACCESS_LIMITS.subjects} people and groups at most`, 'access'))
+    if (people.length + keys.length > ACCESS_LIMITS.subjects) refuse(validationError('A column can name 100 people and groups at most', 'access'))
     const limit = readAccess(input)
     // Whoever is named already stays, also an account or group that is gone since.
     const knownPeople = new Set([...(await users()).map(({ id }) => id), ...before?.users ?? []])

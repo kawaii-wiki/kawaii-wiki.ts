@@ -238,6 +238,10 @@ const setTotal = (id: string, name: string): void => {
               @click="menu = menu?.property.id === column.property.id ? null : { property: column.property, index, anchor: $event.currentTarget as HTMLElement }"
             >
               <span class="min-w-0 truncate">{{ column.property.name }}</span>
+              <span v-if="column.property.config.access" class="shrink-0 text-[var(--c-text-muted)]" :title="t('baseColumnLimited')">
+                <AppIcon name="lock" :size="13" />
+                <span class="sr-only">{{ t('baseColumnLimited') }}</span>
+              </span>
               <span v-if="sortOf(column.property.id)" aria-hidden="true">{{ sortOf(column.property.id) === 'ascending' ? '↑' : '↓' }}</span>
             </button>
             <span class="base-resizer" aria-hidden="true" @pointerdown.prevent="startResize($event, column.property.id, widthOf(column.width, index === 0))" @pointermove="resize" @pointerup="endResize" @pointercancel="drag = null"></span>
@@ -332,6 +336,7 @@ const setTotal = (id: string, name: string): void => {
 
   <AnchoredPanel v-if="menu" :key="menu.property.id" :anchor="menu.anchor" :label="menu.property.name" panel-class="w-64" @close="menu = null">
     <p class="px-3 py-1 text-[var(--c-text-muted)]">{{ menu.index === 0 ? t('baseTitleExplain') : typeLabel(menu.property.type) }}</p>
+    <p v-if="menu.property.config.access" class="px-3 pb-1 text-[var(--c-text-muted)]">{{ t('baseColumnLimited') }}</p>
     <button v-if="canEditSchema && menu.index > 0" class="menu-item" type="button" @click="emit('editProperty', menu.property); menu = null">{{ t('baseEditProperty') }}</button>
     <template v-if="menu.property.type !== 'button'">
       <button class="menu-item" type="button" @click="sortBy(menu.property.id, 'asc')">{{ t('baseSortAscending') }}</button>
