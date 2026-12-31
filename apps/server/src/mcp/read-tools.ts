@@ -1,5 +1,5 @@
 import { t } from 'elysia'
-import { can, err, normalizePath, ok, parseJsonStringArray, type Result } from '@kawaii-wiki/core'
+import { can, err, extractSyncedContent, normalizePath, ok, parseJsonStringArray, type Result } from '@kawaii-wiki/core'
 import type { AssetUsageView, AssetView } from '../services/assets.ts'
 import type { CommentView } from '../services/comments.ts'
 import type { PageSummary } from '../services/pages.ts'
@@ -26,6 +26,32 @@ const summaryOf = (page: PageSummary) => ({
   authorId: page.authorId,
   updatedAt: page.updatedAt,
 })
+
+/** What the references in a text show to this key, with the blocks in blocks written out. */
+const syncedBlocksOf = async (content: string, { services, principal }: ToolContext) => {
+  const uses = extractSyncedContent(content).uses
+  if (!uses.length) return {}
+  let room = MAX_PAGE_CHARACTERS
+  const blocks = []
+  // One for all of them: what they write is bounded together, however many there are.
+  const writeOut = services.syncedBlocks.writer(principal)
+  for (const answer of await services.syncedBlocks.resolve(principal, uses)) {
+    const { page, block, state } = answer
+    if (answer.state !== 'shown') {
+      blocks.push({ page, block, state })
+      continue
+    }
+    // A block that does not fit as it is written is not written out first.
+    const markdown = answer.markdown.length > room ? null : await writeOut(answer.markdown)
+    if (markdown === null || markdown.length > room) {
+      blocks.push({ page, block, state: 'limit' as const })
+      continue
+    }
+    room -= markdown.length
+    blocks.push({ page, block, state, path: answer.source.path, title: answer.source.title, markdown })
+  }
+  return { syncedBlocks: blocks }
+}
 
 /** Search marks its matches with HTML, which says nothing to a model. */
 const plainSnippet = (snippet: string): string => snippet
@@ -110,13 +136,14 @@ export const readTools: readonly Tool[] = [
   readTool({
     name: 'get_page',
     title: 'Read a page',
-    description: 'The Markdown text and the properties of a page. `updatedAt` is the version that changes are based on. Long pages come in parts: pass `nextOffset` as `offset`.',
+    description: 'The Markdown text and the properties of a page. `updatedAt` is the version that changes are based on. Long pages come in parts: pass `nextOffset` as `offset`. A ```synced fence shows a block of another page; `syncedBlocks` has what each one shows, where you can read it.',
     scope: 'page:read',
     fields: {
       path: t.String({ minLength: 1, description: 'Path of the page, for example "docs/setup".' }),
       offset: t.Optional(t.Number({ multipleOf: 1, minimum: 0, description: 'First character of the text to return.' })),
     },
-  }, async ({ path, offset = 0 }, { services, principal }) => {
+  }, async ({ path, offset = 0 }, context) => {
+    const { services, principal } = context
     const found = await services.pageAccess.read(principal, normalizePath(path))
     if (!found.ok) return err(missingPage(normalizePath(path)))
     const { page, redirectedFrom } = found.value
@@ -127,6 +154,7 @@ export const readTools: readonly Tool[] = [
       createdAt: page.createdAt,
       content: page.content.slice(offset, end),
       nextOffset: end < page.content.length ? end : null,
+      ...await syncedBlocksOf(page.content, context),
     } })
   }),
 

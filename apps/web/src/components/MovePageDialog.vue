@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { normalizePath, spaceKeyOf } from '@kawaii-wiki/core'
 import { Api, type CopyPreview, type MovePreview } from '@/lib/api'
 import { friendlyError, isConflict } from '@/lib/friendlyErrors'
+import { syncedImpactLine } from '@/lib/syncedImpact'
 import { useI18n } from '@/lib/i18n'
 import {
   isInsideItself,
+  losesReaders,
   moveEffects,
   parentFolder,
   pathInFolder,
@@ -40,7 +42,8 @@ const target = ref('')
 const withSubpages = ref(true)
 const busy = ref(false)
 const error = ref<string | null>(null)
-const preview = ref<{ request: string; result: MovePreview | CopyPreview } | null>(null)
+/** `unseen` says which other pages would lose blocks to some of their readers. */
+const preview = ref<{ request: string; result: MovePreview | CopyPreview; unseen: string } | null>(null)
 let timer: ReturnType<typeof setTimeout> | null = null
 
 const destination = computed(() => {
@@ -72,7 +75,7 @@ const obstacles = computed(() => current.value ? [
 const effects = computed<MoveEffect[]>(() => {
   const result = current.value
   if (!result) return []
-  if ('links' in result) return moveEffects(result, spaces.nameOf)
+  if ('links' in result) return moveEffects(result, spaces.nameOf, preview.value!.unseen)
   return result.publicAfter && spaceKeyOf(result.from) !== spaceKeyOf(result.to) ? [{ text: t('copyIsPublic') }] : []
 })
 const canSubmit = computed(() => Boolean(current.value) && !obstacles.value.length && !isUnchanged.value && !busy.value)
@@ -110,9 +113,12 @@ async function loadPreview(): Promise<void> {
     const result = isCopy.value
       ? await Api.previewCopy(from, destination.value, withSubpages.value)
       : await Api.previewMove(from, destination.value, withSubpages.value)
+    const unseen = 'access' in result && losesReaders(result)
+      ? await syncedImpactLine([from], 'syncedImpactRestrict', { subtree: withSubpages.value && result.subpages > 0 })
+      : ''
     if (request.value !== wanted) return
     subpages.value = result.subpages
-    preview.value = { request: wanted, result }
+    preview.value = { request: wanted, result, unseen }
   } catch (e) {
     if (request.value === wanted) error.value = friendlyError(e)
   }

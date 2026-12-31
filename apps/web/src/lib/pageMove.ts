@@ -30,8 +30,12 @@ export const restrictionObstacle = (problem: NonNullable<MovePreview['restrictio
 
 const when = (condition: unknown, effect: () => MoveEffect): MoveEffect[] => condition ? [effect()] : []
 
-/** What a move does apart from the new address, first what somebody loses by it. */
-export const moveEffects = (preview: MovePreview, nameOf: (spaceKey: string) => string): MoveEffect[] => {
+/** Whether somebody, signed in or not, can no longer read what moves. */
+export const losesReaders = ({ access }: MovePreview): boolean =>
+  Boolean(access.loseReading) || (access.publicBefore && !access.publicAfter)
+
+/** What a move does apart from the new address, first what somebody loses by it. `unseen` is about synced blocks. */
+export const moveEffects = (preview: MovePreview, nameOf: (spaceKey: string) => string, unseen = ''): MoveEffect[] => {
   const { access, endedRows, leavingShares, links, shares } = preview
   return [
     ...when(preview.crossesSpaces, () => ({ text: t('moveChangesSpace', { from: nameOf(preview.fromSpace), to: nameOf(preview.toSpace) }) })),
@@ -41,6 +45,8 @@ export const moveEffects = (preview: MovePreview, nameOf: (spaceKey: string) => 
     ...when(access.gainReading, () => ({ text: t('moveGainsReading', { count: access.gainReading }) })),
     ...when(!access.publicBefore && access.publicAfter, () => ({ text: t('moveGainsPublic') })),
     ...when(access.gainEditing, () => ({ text: t('moveGainsEditing', { count: access.gainEditing }) })),
+    // Who can no longer read what moves no longer sees its blocks in other pages either.
+    ...when(unseen, () => ({ text: unseen })),
     ...when(shares.length, () => ({ text: t('moveEndsShares', { count: shares.length }), pages: shares })),
     ...when(leavingShares.length, () => ({ text: t('moveLeavesShares', { count: leavingShares.length }), pages: leavingShares })),
     ...when(endedRows.length, () => ({ text: t('moveEndsRows', { count: endedRows.length }), pages: endedRows })),

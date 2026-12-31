@@ -9,9 +9,10 @@ export const unsupportedVisualMarkdownFeatures = (markdown: string): string[] =>
   const normalized = markdown.replace(/\r\n?/g, '\n')
   const fences = [...normalized.matchAll(/^```([^\s`]*)/gm)]
     .map((match) => (match[1] ?? '').toLowerCase())
-    .filter((name) => name && name !== 'callout' && name !== 'embed')
+    .filter((name) => name && name !== 'callout' && name !== 'embed' && name !== 'synced')
   if (fences.length) add(features, t('rawFencedBlocks', { names: [...new Set(fences)].join(', ') }))
-  if (/^\s+(?:[-*+] |\d+[.)] )/m.test(normalized)) add(features, t('rawNestedLists'))
+  // Indented by spaces or tabs. An empty line before a list is not an indent.
+  if (/^[ \t]+(?:[-*+] |\d+[.)] )/m.test(normalized)) add(features, t('rawNestedLists'))
   if (/^>\s?/m.test(normalized)) add(features, t('rawBlockQuotes'))
   if (/^(?: {4}|\t)\S/m.test(normalized)) add(features, t('rawIndentedCode'))
   if (/^(?:---+|\*\*\*+|___+)\s*$/m.test(normalized)) add(features, t('rawHorizontalRules'))

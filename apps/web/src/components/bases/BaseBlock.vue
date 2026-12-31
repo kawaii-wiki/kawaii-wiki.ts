@@ -30,6 +30,7 @@ import BaseTemplatesDialog from './BaseTemplatesDialog.vue'
 import BaseTimeline from './BaseTimeline.vue'
 import BaseToolbar from './BaseToolbar.vue'
 import BaseValueInput from './BaseValueInput.vue'
+import { syncedImpactLine, withImpact } from '@/lib/syncedImpact'
 
 const props = defineProps<{
   base?: string
@@ -249,8 +250,9 @@ const release = async (row: BaseRowView): Promise<void> => {
 }
 const trash = async (rows: readonly BaseRowView[]): Promise<void> => {
   closeMenu()
-  const message = rows.length === 1 ? t('deletePageConfirm', { title: rows[0]!.title, path: rows[0]!.path }) : t('baseTrashRowsConfirm', { count: rows.length })
-  if (!await dialogs.confirm({ message, danger: true, confirmLabel: t('moveToTrash') })) return
+  const question = rows.length === 1 ? t('deletePageConfirm', { title: rows[0]!.title, path: rows[0]!.path }) : t('baseTrashRowsConfirm', { count: rows.length })
+  const message = withImpact(question, await syncedImpactLine(rows.map(({ path }) => path), 'syncedImpactGone'))
+  if (!await dialogs.confirm({ title: t('moveToTrash'), message, danger: true, confirmLabel: t('moveToTrash') })) return
   for (const row of rows) if (!await state.trashRow(row)) return
   selected.value = new Set()
 }

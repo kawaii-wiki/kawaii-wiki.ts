@@ -43,6 +43,8 @@ const blocked = computed(() => {
   if (!reason) return null
   return t(reason === 'site' ? 'shareBlockedSite' : reason === 'space' ? 'shareBlockedSpace' : 'shareBlockedRestricted')
 })
+/** Whether what the link would open shows blocks of pages that it does not open. */
+const borrowed = computed(() => props.current?.borrows[includeSubpages.value ? 'subpages' : 'page'] ?? false)
 const url = computed(() => share.value ? `${window.location.origin}/_share/${encodeURIComponent(share.value.token)}` : '')
 
 /** The day in the reader's own time zone, as a date field holds it. */
@@ -176,6 +178,7 @@ watch(share, reset)
         <FormField :label="t('shareExpires')" for-id="page-share-expires">
           <input id="page-share-expires" v-model="expires" class="input w-48 max-w-full" type="date" :min="today" />
         </FormField>
+        <p v-if="borrowed" class="text-sm">{{ t('syncedShareNote') }}</p>
       </template>
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
 

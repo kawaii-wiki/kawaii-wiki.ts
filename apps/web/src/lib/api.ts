@@ -9,7 +9,7 @@
  * type. Rather than narrow that union at every call site, we state the expected
  * success shape once per method via `call<T>()` and unwrap Eden's envelope here.
  */
-import { t, type Locale } from './i18n'
+import { activeLocale, t, type Locale } from './i18n'
 import { treaty } from '@elysia/eden'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/browser'
 import type { App } from '@kawaii-wiki/server/app'
@@ -65,6 +65,10 @@ import type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
+  FoundSyncedBlocks,
+  PageSyncedBlocks,
+  SyncedBlockAnswer,
+  SyncedImpact,
   IdentityLinkRequestView,
   IdentityOverview,
   LdapSyncReport,
@@ -83,6 +87,7 @@ import type {
   ReviewerRef,
   SettingsPatch,
   SiteSettings,
+  SyncedRef,
 } from '@kawaii-wiki/core'
 import { API_BASE_URL } from './url'
 import { dropAssetSession, syncAssetSession } from './assetSession'
@@ -123,6 +128,7 @@ export type {
   SpaceSubjectView,
   SpaceView,
 } from '@kawaii-wiki/server/contracts'
+export type { FoundSyncedBlock, FoundSyncedBlocks, PageSyncedBlocks, SyncedBlockAnswer, SyncedImpact, SyncedLimit } from '@kawaii-wiki/server/contracts'
 export type {
   AccessCheck, ActivePageShareView, PageShareView, RestrictionImpact, RestrictionSubjectView, RestrictionView, ShareBlock, SharedTreeEntry,
 } from '@kawaii-wiki/server/contracts'
@@ -167,19 +173,30 @@ const replaceAssetSession = (): void => {
 }
 
 export const getToken = (): string | null => authToken
+const tokenListeners = new Set<() => void>()
+/** Told when somebody signs in or out, so that what was read with other rights is read again. */
+export const onTokenChange = (listener: () => void): (() => void) => {
+  tokenListeners.add(listener)
+  return () => tokenListeners.delete(listener)
+}
 export const setToken = (token: string | null): void => {
-  const changed = token !== storedToken()
+  const changed = authToken !== token
+  const replaced = token !== storedToken()
   authToken = token
   if (token) tokenStorage.setItem('token', token)
   else tokenStorage.removeItem('token')
-  if (changed) replaceAssetSession()
+  if (replaced) replaceAssetSession()
+  if (changed) for (const listener of tokenListeners) listener()
 }
 /** Forgets a token that the server refused. One that another tab has stored since then stays. */
 export const forgetToken = (refused: string): void => {
-  if (authToken === refused) authToken = null
-  if (storedToken() !== refused) return
-  tokenStorage.removeItem('token')
-  replaceAssetSession()
+  const changed = authToken === refused
+  if (changed) authToken = null
+  if (storedToken() === refused) {
+    tokenStorage.removeItem('token')
+    replaceAssetSession()
+  }
+  if (changed) for (const listener of tokenListeners) listener()
 }
 
 export interface MigrationJobInput {
@@ -797,6 +814,8 @@ export interface SharedPage {
   pages: SharedTreeEntry[]
 }
 export interface CurrentPageShare {
+  /** Whether blocks of pages outside the link are shown on this page, or below it. */
+  borrows: { page: boolean; subpages: boolean }
   share: ActivePageShareView | null
   /** The pages above whose link opens this one too. */
   openedBy: Array<{ path: string; title: string }>
@@ -1253,9 +1272,10 @@ export const Api = {
   // Pages
   listPages: allPages,
   /** The browser opens this address itself and cannot send our sign-in, so a one-time ticket goes along. */
-  pageExportUrl: async (path: string, format: PageExportFormat): Promise<string> => {
+  pageExportUrl: async (path: string, format: PageExportFormat, options: { expandSynced?: boolean } = {}): Promise<string> => {
     const url = new URL('/api/export/page', API_BASE_URL)
-    url.search = new URLSearchParams({ path, format }).toString()
+    // The words that the wiki adds to a file are written in the language of the person who asks for it.
+    url.search = new URLSearchParams({ path, format, lang: activeLocale(), ...(options.expandSynced ? { synced: 'expand' } : {}) }).toString()
     if (getToken()) url.searchParams.set('ticket', (await Api.realtimeTicket()).ticket)
     return url.href
   },
@@ -1546,6 +1566,21 @@ export const Api = {
   renameAsset: (id: string, filename: string) =>
     Api.updateAsset(id, { filename }),
 
+  syncedBlocks: {
+    /** What these references show to who is signed in. */
+    resolve: (blocks: SyncedRef[]) =>
+      call<{ blocks: SyncedBlockAnswer[] }>(client().api['synced-blocks'].resolve.post({ blocks })).then((d) => d.blocks),
+    /** The blocks that a page offers, and where each is shown. */
+    ofPage: (path: string) => call<PageSyncedBlocks>(client().api['synced-blocks'].get({ query: { path } })),
+    /** The pages that this person can open that show blocks of these pages: how many, and some names. */
+    impact: (paths: readonly string[], options: { subtree?: boolean; blocks?: readonly string[] } = {}) =>
+      call<SyncedImpact>(client().api['synced-blocks'].impact.post({
+        paths: [...paths], subtree: options.subtree, ...(options.blocks ? { blocks: [...options.blocks] } : {}),
+      })),
+    /** Blocks to show in the page `except`, which is the one being written. */
+    search: (words: string, except?: string) =>
+      call<FoundSyncedBlocks>(client().api['synced-blocks'].search.get({ query: { q: words, ...(except ? { except } : {}) } })),
+  },
   // Bases
   bases: {
     list: () => call<{ bases: BaseSummary[] }>(client().api.bases.get()).then((d) => d.bases),

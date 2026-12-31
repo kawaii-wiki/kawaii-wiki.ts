@@ -103,7 +103,12 @@ const addHiddenPage = async (
   admin: { token: string },
   path: string,
   status: string,
-  { author = admin, oldPath = `old/${path}` }: { author?: { token: string }; oldPath?: string } = {},
+  { author = admin, oldPath = `old/${path}`, shownInOpenPage = true }: {
+    author?: { token: string }
+    oldPath?: string
+    /** Off where the test compares what the open page answered before. */
+    shownInOpenPage?: boolean
+  } = {},
 ): Promise<string[]> => {
   const asset = await upload(app, author.token, 'hidden-file.png', 'hidden-file-folder', undefined, undefined, oldPath)
   const attachment = await upload(app, author.token, 'hidden-file.pdf', 'hidden-file-folder', pdfFile({ pages: ['x'] }), PDF_MIME, oldPath)
@@ -113,7 +118,12 @@ const addHiddenPage = async (
     path: oldPath, title: 'HIDDEN-TITLE', content: `HIDDEN-BODY ${files} [[docs/open]]`, status,
   }, author.token)
   await send(app, 'POST', '/api/page/move', { oldPath, newPath: path }, author.token)
-  await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]` }, author.token)
+  const block = '<!-- kw:synced v=1 id=hidden-block -->\n\nHIDDEN-BODY block [[docs/open]]\n\n<!-- /kw:synced -->'
+  const { page: written } = await send(app, 'PUT', `/api/page?path=${path}`, { content: `HIDDEN-BODY 2 ${files} [[docs/open]]\n\n${block}` }, author.token)
+  // An open page shows a block of the hidden one.
+  if (shownInOpenPage) await request(app, 'PUT', '/api/page?path=docs/open', {
+    token: admin.token, body: { content: `open\n\n\`\`\`synced\npage: ${written.id}\nblock: hidden-block\n\`\`\`` },
+  })
   await send(app, 'POST', '/api/page/comments', {
     path, body: 'HIDDEN-BODY comment', anchor: { blockId: '', exact: 'HIDDEN-BODY' },
   }, author.token)
@@ -255,7 +265,7 @@ describe('page access', () => {
     }
     const before = [await answers(), await answers(editor.token)]
 
-    const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'verified', { oldPath: 'docs/old-hidden-path' })
+    const hidden = await addHiddenPage(app, admin, 'docs/hidden-path', 'verified', { oldPath: 'docs/old-hidden-path', shownInOpenPage: false })
     await send(app, 'PUT', '/api/page/access', {
       path: 'docs/hidden-path', scope: 'subtree', members: [{ subjectType: 'user', subjectId: member.user.id, role: 'viewer' }],
     }, admin.token)
@@ -302,7 +312,7 @@ describe('page access', () => {
 
     const { space } = await send(app, 'POST', '/api/spaces/personal', { name: 'HIDDEN-SPACE' }, owner.token)
     expect(space.key).toMatch(/^~[0-9a-f]{16}$/)
-    const hidden = await addHiddenPage(app, admin, `${space.key}/hidden-path`, 'verified', { author: owner, oldPath: `${space.key}/old` })
+    const hidden = await addHiddenPage(app, admin, `${space.key}/hidden-path`, 'verified', { author: owner, oldPath: `${space.key}/old`, shownInOpenPage: false })
     await send(app, 'POST', '/api/pages', { path: `${space.key}/trash`, title: 'HIDDEN-TITLE', content: 'HIDDEN-BODY' }, owner.token)
     await send(app, 'DELETE', `/api/page?path=${space.key}/trash`, undefined, owner.token)
 

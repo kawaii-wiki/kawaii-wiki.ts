@@ -5,6 +5,7 @@ import { Api, type RestrictionImpact, type RestrictionInput, type RestrictionSub
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { spaceRoleLabel } from '@/lib/labels'
+import { syncedImpactLine } from '@/lib/syncedImpact'
 import { useAuth } from '@/stores/auth'
 import { useSpaces } from '@/stores/spaces'
 import { useToast } from '@/composables/useToast'
@@ -37,6 +38,8 @@ const members = ref<Member[]>([])
 const added = ref('')
 const addedRole = ref<SpaceRole>('viewer')
 const impact = ref<RestrictionImpact | null>(null)
+/** What the change does to the pages that show blocks of this one. */
+const elsewhere = ref<string[]>([])
 const checking = ref(false)
 const lockoutAccepted = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -94,7 +97,10 @@ const impactLines = computed(() => {
     ...(found.gainReading ? [t('moveGainsReading', { count: found.gainReading })] : []),
     ...(found.loseEditing ? [t('moveLosesEditing', { count: found.loseEditing })] : []),
     ...(found.gainEditing ? [t('moveGainsEditing', { count: found.gainEditing })] : []),
+    ...(found.publicBefore && !found.publicAfter ? [t('moveLosesPublic')] : []),
+    ...(!found.publicBefore && found.publicAfter ? [t('moveGainsPublic')] : []),
     ...(found.endsLinks ? [t('accessEndsLinks', { count: found.endsLinks })] : []),
+    ...elsewhere.value,
   ]
 })
 /** Whether there is a change to say something about. */
@@ -112,17 +118,32 @@ const pending = computed(() => !hasPending.value ? '' : removing.value ? 'remove
 watch(pending, (wanted) => {
   clearTimer()
   impact.value = null
+  elsewhere.value = []
   lockoutAccepted.value = false
   checking.value = Boolean(wanted)
   if (!wanted) return
   timer = setTimeout(() => void loadImpact(wanted), removing.value ? 0 : PREVIEW_DELAY_MS)
 })
 
+/** Blocks of this page are shown elsewhere to whoever can open this one, so they follow who can. */
+async function shownElsewhere(found: RestrictionImpact): Promise<string[]> {
+  const subtree = scope.value === 'subtree'
+  const loses = found.loseReading > 0 || (found.publicBefore && !found.publicAfter)
+  const gains = found.gainReading > 0 || (!found.publicBefore && found.publicAfter)
+  const lines = await Promise.all([
+    loses ? syncedImpactLine([props.path], 'syncedImpactRestrict', { subtree }) : '',
+    gains ? syncedImpactLine([props.path], 'syncedImpactOpen', { subtree }) : '',
+  ])
+  return lines.filter(Boolean)
+}
+
 async function loadImpact(wanted: string): Promise<void> {
   try {
     const found = await Api.previewPageAccess(props.path, removing.value ? null : inputOf())
+    const lines = await shownElsewhere(found)
     if (pending.value !== wanted) return
     impact.value = found
+    elsewhere.value = lines
     error.value = null
   } catch (e) {
     if (pending.value === wanted) error.value = friendlyError(e)

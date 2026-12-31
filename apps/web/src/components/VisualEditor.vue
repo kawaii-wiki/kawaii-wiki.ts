@@ -12,7 +12,15 @@ import { baseActions, blockActions, matchesEditorAction, mediaActions, type Edit
 import EditorToolbar from '@/components/EditorToolbar.vue'
 import { editableDomToMarkdown, escapeAttr, escapeHtml, inlineEditableHtml, markdownToEditableHtml, sourceFallbacks } from '@/lib/visualMarkdown'
 import { caretPathOf, createEditHistory, restoreCaret, type Snapshot } from '@/lib/editHistory'
+import { localizeBlocks } from '@/lib/blockText'
+import { enhanceSyncedBlocks } from '@/lib/syncedBlocks'
+import { isReferenceText } from '@/lib/syncedEdit'
 import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
+import { clearForBlocks, endWithItsLine, keepAtBlockEdges, keepLinesApart, reachesOverBlockEdge, takeSelected } from '@/lib/visualBlockEdges'
+import { CARD, cardBeside, FRAME, offerSelected, releaseFrame } from '@/lib/visualSynced'
+import { useSyncedEditing } from '@/composables/useSyncedEditing'
+import { useToast } from '@/composables/useToast'
+import { withImpact } from '@/lib/syncedImpact'
 import {
   cellBelow,
   changeColumns,
@@ -36,7 +44,17 @@ import { columnsSnippet, dateRequest, statusRequest, useRichBlocks, cardRequest 
 import { NO_MARKS, type CommentableEditor, type EditorCommentMarks } from '@/lib/editorComments'
 import { mentionQueryAt } from '@/lib/mentionDraft'
 import { markRanges, placeInEditor } from '@/lib/visualComments'
-import { DIAGRAM_KINDS, isRichColor, RICH_COLORS, userMention, type DiagramKind, type RichColor } from '@kawaii-wiki/core'
+import {
+  DIAGRAM_KINDS,
+  extractSyncedContent,
+  isRichColor,
+  newSyncedBlockId,
+  RICH_COLORS,
+  syncedReferenceMarkdown,
+  userMention,
+  type DiagramKind,
+  type RichColor,
+} from '@kawaii-wiki/core'
 
 const props = defineProps<{ modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -60,7 +78,12 @@ let savedImageInsertRange: Range | null = null
 let edited = false
 const { t } = useI18n()
 const dialogs = useDialogs()
+const toast = useToast()
 const history = createEditHistory()
+/** Present where a saved page is written, which knows how many pages show its blocks. */
+const synced = useSyncedEditing()
+/** Counts the cards that have been drawn, which changes what their tools offer. */
+const drawnCards = ref(0)
 const {
   uploading,
   uploadError,
@@ -119,7 +142,31 @@ function renderFromMarkdown(markdown: string): void {
   notice.value = ''
   history.reset(snapshot())
   edited = false
+  showSyncedBlocks()
 }
+
+/** References show what they refer to. It is only shown: what is saved is the reference. */
+const showSyncedBlocks = (): void => {
+  if (!editor.value) return
+  labelFrames()
+  enhanceSyncedBlocks(editor.value, (content) => {
+    localizeBlocks(content)
+    drawnCards.value += 1
+  })
+}
+
+/** Each block that the page offers says how many pages show it. */
+function labelFrames(): void {
+  for (const frame of editor.value?.querySelectorAll<HTMLElement>(FRAME) ?? []) {
+    const count = synced?.counts.value.get(frame.dataset.mdSynced ?? '')
+    const label = count ? t('syncedSourceShown', { count }) : t('syncedSourceLabel')
+    if (frame.dataset.kwLabel !== label) frame.dataset.kwLabel = label
+  }
+}
+watch(() => synced?.counts.value, () => {
+  labelFrames()
+  updateContext()
+})
 
 function publish(): void {
   if (!ready.value) return
@@ -128,6 +175,7 @@ function publish(): void {
   lastEmitted = markdown
   emit('update:modelValue', markdown)
   sourceParts.value = editor.value ? sourceFallbacks(editor.value) : 0
+  showSyncedBlocks()
 }
 
 function syncFromDom(typing = false): void {
@@ -163,8 +211,9 @@ function insertHtml(html: string): void {
   ensureSelection()
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
+  keepBlocksApart('insertText')
+  takeSelected(editor.value!, selection)
   const range = selection.getRangeAt(0)
-  range.deleteContents()
   const fragment = range.createContextualFragment(html)
   const last = fragment.lastChild
   range.insertNode(fragment)
@@ -188,7 +237,7 @@ function insertInline(markdown: string, range: Range | null = null): void {
 const wrapSelection = (tag: 'strong' | 'em' | 'a', attributes: Record<string, string> = {}): void => {
   ensureSelection()
   const selection = window.getSelection()
-  if (!selection?.rangeCount) return
+  if (!selection?.rangeCount || refusesAtBlockEdge()) return
   const range = selection.getRangeAt(0)
   const element = document.createElement(tag)
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value)
@@ -208,12 +257,12 @@ function currentLine(selector: string): HTMLElement | null | 'refused' {
   const root = editor.value
   const origin = elementOf(window.getSelection()?.anchorNode)
   if (!root || !origin) return null
-  if (closestIn(root, origin, 'td, th, pre, [data-md-block="embed"], [data-callout-title]')) {
+  if (closestIn(root, origin, 'td, th, pre, [data-md-block="embed"], [data-md-block="synced"], [data-callout-title]')) {
     notice.value = t('tableCannotChange')
     return 'refused'
   }
   const current = origin.closest<HTMLElement>(selector)
-  return current && current !== root && root.contains(current) && !current.matches('.kw-columns, .kw-column') ? current : null
+  return current && current !== root && root.contains(current) && !current.matches('.kw-columns, .kw-column, .kw-synced-source') ? current : null
 }
 
 const replaceCurrentBlock = (tag: 'p' | 'h1' | 'h2' | 'h3'): void => {
@@ -279,6 +328,8 @@ async function createLink(): Promise<void> {
     insertHtml(`<a href="https://">${escapeHtml(t('snippetLink'))}</a>`)
     return
   }
+  // Said before the address is asked for.
+  if (refusesAtBlockEdge()) return
   const href = await dialogs.prompt({ message: t('linkDestinationPrompt'), inputLabel: t('linkUrl'), defaultValue: 'https://', confirmLabel: t('insertLink') })
   if (!href) return
   wrapSelection('a', { href })
@@ -286,6 +337,7 @@ async function createLink(): Promise<void> {
 
 function inlineCode(): void {
   ensureSelection()
+  if (refusesAtBlockEdge()) return
   const selection = window.getSelection()
   const selected = selection?.toString() || t('snippetCode')
   insertHtml(`<code>${escapeHtml(selected)}</code>`)
@@ -298,10 +350,20 @@ function insertMarkdownSnippet(markdown: string, range: Range | null = null): vo
   restoreSelectionRange(range)
   const block = insertBlocks(root, selectionRangeInEditor(), markdownToEditableHtml(markdown, features()))
   if (!block) return
-  root.focus()
+  root.focus({ preventScroll: true })
   enterBlock(block)
   syncFromDom()
   updateContext()
+  reveal(block)
+}
+
+/**
+ * Far down a long page, what was put in may be out of view. It is brought to the middle,
+ * so that a card also has room to fill when its content arrives.
+ */
+function reveal(block: Element): void {
+  const { top, bottom } = block.getBoundingClientRect()
+  if (top < 80 || bottom > window.innerHeight * 0.75) block.scrollIntoView?.({ block: 'center' })
 }
 
 function insertColumns(): void {
@@ -342,9 +404,116 @@ const visualActions = computed<readonly EditorAction[]>(() => [
   { id: 'numbers', group: 'text', label: 'toolbarOrderedList', icon: '1.', detail: 'toolbarOrderedListDetail', keywords: ['numbered', '番号'], run: () => replaceCurrentBlockWithList(true) },
   ...blockActions((markdown) => insertMarkdownSnippet(markdown)),
   ...rich.actions.value,
+  ...syncedActions(),
   ...baseEditorActions,
   ...mediaActions({ image: chooseImage, assets: () => { showAssets.value = true } }),
 ])
+
+/** Ending a synced block means two things; only the one that applies to where one is, under its own name. */
+function syncedActions(): EditorAction[] {
+  const { frame, reference } = context.value
+  const action = (id: string, label: MessageKey, detail: MessageKey, keywords: string[], run: () => void): EditorAction =>
+    ({ id, group: 'insert', label, detail, keywords: ['synced', 'sync', '同期', ...keywords], icon: '', run })
+  // What a selected block offers changes when it has been drawn.
+  void drawnCards.value
+  const writable = reference?.dataset.kwSyncedState === 'shown' ? reference : null
+  return [
+    action('synced', 'toolbarSynced', 'toolbarSyncedDetail', ['reuse', '再利用', '共有'], makeSynced),
+    action('synced-insert', 'toolbarSyncedInsert', 'toolbarSyncedInsertDetail', ['insert', '挿入'], chooseSynced),
+    ...(writable ? [action('synced-write-out', 'toolbarSyncedWriteOut', 'toolbarSyncedWriteOutDetail', ['unsync', '解除'], () => void writeOutCard(writable))] : []),
+    // What is done to the block with the cursor stands with the other actions: a bar below the text would cover it.
+    ...(!reference && frame && synced?.pageId() ? [action('synced-copy', 'syncedCopyReference', 'toolbarSyncedCopyDetail', ['copy', 'コピー'], () => void copyReference(frame))] : []),
+    ...(!reference && frame ? [action('synced-stop', 'toolbarSyncedStop', 'toolbarSyncedStopDetail', ['unsync', '解除', '共有'], () => void stopSharing(frame))] : []),
+  ]
+}
+
+// ----- synced blocks -----
+
+function makeSynced(): void {
+  const root = editor.value
+  if (!root) return
+  ensureSelection()
+  const fallback = t('syncedFallbackText')
+  const frame = offerSelected(root, selectionRangeInEditor(), { id: newSyncedBlockId(), label: t('syncedSourceLabel'), fallback })
+  if (!frame) {
+    const selection = window.getSelection()
+    const inside = closestIn(root, selection?.anchorNode, '[data-md-synced]')
+    notice.value = t(inside && inside.contains(selection!.focusNode) ? 'syncedAlready' : 'syncedCannotOffer')
+    return
+  }
+  root.focus()
+  const line = frame.lastElementChild!
+  placeCaret(line, true)
+  // The words that stand in for the block are selected, so that typing replaces them.
+  if (frame.textContent === fallback) window.getSelection()?.selectAllChildren(line)
+  syncFromDom()
+  updateContext()
+}
+
+/** Shows a block of another page where the cursor is, in place of what is selected. */
+function chooseSynced(): void {
+  const range = selectionRangeInEditor()
+  rich.open({
+    kind: 'synced',
+    apply: (markdown) => {
+      editor.value?.focus({ preventScroll: true })
+      restoreSelectionRange(range)
+      pasteBlocks(markdown)
+    },
+  })
+}
+
+async function stopSharing(frame: HTMLElement): Promise<void> {
+  const id = frame.dataset.mdSynced ?? ''
+  const shown = await synced?.warning([id], 'syncedImpactStop') ?? ''
+  // When no other page shows it, there is nothing to ask about.
+  if (shown && !await dialogs.confirm({ title: t('toolbarSyncedStop'), message: withImpact(shown, t('syncedWithdrawConfirm')), confirmLabel: t('toolbarSyncedStop'), danger: true })) return
+  if (!editor.value?.contains(frame)) return
+  releaseFrame(frame)
+  synced?.accept(id)
+  context.value = NO_CONTEXT
+  editor.value.focus()
+  syncFromDom()
+  updateContext()
+}
+
+async function writeOutCard(card: HTMLElement): Promise<void> {
+  const ref = { page: card.dataset.kwSyncedPage ?? '', block: card.dataset.kwSyncedBlock ?? '' }
+  const answer = (await Api.syncedBlocks.resolve([ref]).catch(() => []))[0]
+  if (answer?.state !== 'shown') {
+    notice.value = t('syncedCannotWriteOut')
+    return
+  }
+  if (!await dialogs.confirm({ title: t('toolbarSyncedWriteOut'), message: t('syncedWriteOutConfirm', { title: answer.source.title }), confirmLabel: t('toolbarSyncedWriteOut') })) return
+  if (!editor.value?.contains(card)) return
+  const template = document.createElement('template')
+  template.innerHTML = markdownToEditableHtml(answer.markdown, features())
+  const added = [...template.content.children]
+  context.value = NO_CONTEXT
+  editor.value.focus()
+  if (added.length) {
+    card.replaceWith(...added)
+    placeCaret(added.at(-1)!, true)
+  } else removeBlock(card)
+  syncFromDom()
+  updateContext()
+}
+
+async function copyReference(frame: HTMLElement): Promise<void> {
+  const block = frame.dataset.mdSynced ?? ''
+  try {
+    await navigator.clipboard.writeText(syncedReferenceMarkdown({ page: synced!.pageId(), block }))
+    // A block that is not saved yet has nothing to show where it is pasted.
+    toast.success(t(synced!.counts.value.has(block) ? 'syncedCopied' : 'syncedCopiedUnsaved'))
+  } catch {
+    toast.error(t('syncedCopyFailed'))
+  }
+}
+
+/** A page is opened beside the editor, so that what is being written stays. */
+const openAside = (link: Element): void => {
+  window.open(link.getAttribute('href') ?? '', '_blank', 'noopener')
+}
 
 // ----- the "/" menu -----
 
@@ -377,6 +546,8 @@ function updateSlashMenu(): void {
   const before = (node.textContent ?? '').slice(0, selection.anchorOffset)
   const match = before.match(/(?:^|\n)\s*\/([\p{L}\p{N}_-]*)$/u)
   if ((match?.[1] ?? '') !== slashQuery.value || !slashMenuOpen.value) slashActive.value = 0
+  // Which actions are offered depends on where the cursor is.
+  if (match) updateContext()
   slashMenuOpen.value = Boolean(match)
   slashQuery.value = match?.[1] ?? ''
 }
@@ -401,20 +572,78 @@ function onSlashKey(event: KeyboardEvent): boolean {
   return true
 }
 
+/** What puts something else, or nothing, where a selection was. */
+const REPLACES = /^(?:delete|insert(?:Text|CompositionText|FromPaste|Paragraph|LineBreak))/
+
+/** Before a selection is replaced: no text may move into an offered block, or out of one. */
+function keepBlocksApart(inputType: string): boolean {
+  const selection = window.getSelection()
+  if (!REPLACES.test(inputType) || !selection?.rangeCount || selection.isCollapsed || !editor.value!.contains(selection.anchorNode)) return false
+  return keepAtBlockEdges(editor.value!, selection, inputType.startsWith('delete'))
+}
+
+/** Backspace or Delete with only a cursor must not join a line to one across the edge of a block. */
+function joinsOverBlockEdge(inputType: string): boolean {
+  const selection = window.getSelection()
+  const direction = /^delete\w*(Backward|Forward)$/.exec(inputType)?.[1]
+  if (!direction || !selection?.rangeCount || !selection.isCollapsed || !editor.value!.contains(selection.anchorNode)) return false
+  const answer = keepLinesApart(editor.value!, selection, direction === 'Forward')
+  if (answer === 'joins') notice.value = t('syncedCannotJoin')
+  else if (answer === 'removed') {
+    syncFromDom()
+    updateMenus()
+  }
+  return answer !== null
+}
+
+/** For what moves the selected text into something new, which must not take it over the edge of a block. */
+function refusesAtBlockEdge(): boolean {
+  const selection = window.getSelection()
+  if (!selection?.rangeCount || selection.isCollapsed || !reachesOverBlockEdge(editor.value!, selection)) return false
+  notice.value = t('syncedCannotFormat')
+  return true
+}
+
+/** The frames that were there before something dragged is dropped. */
+let framesBeforeDrop: HTMLElement[] = []
+const offeredFrames = (): HTMLElement[] => [...editor.value!.querySelectorAll<HTMLElement>('[data-md-synced]')]
+
+/**
+ * A browser drops a dragged part of a block with a frame of its own around it. The
+ * block stays where it was: the part is ordinary text wherever it lands, also in
+ * front of the block, where its frame would otherwise count as the block.
+ */
+function unwrapDroppedParts(): void {
+  const held = new Set(framesBeforeDrop.filter((frame) => frame.isConnected).map((frame) => frame.dataset.mdSynced))
+  for (const frame of offeredFrames()) {
+    if (!framesBeforeDrop.includes(frame) && held.has(frame.dataset.mdSynced)) frame.replaceWith(...frame.childNodes)
+  }
+}
+
 function onEditorInput(event: Event): void {
   notice.value = ''
+  if ((event as InputEvent).inputType === 'insertFromDrop') unwrapDroppedParts()
   syncFromDom(/^(?:insertText|insertCompositionText|delete)/.test((event as InputEvent).inputType ?? ''))
   updateMenus()
 }
 
 function onBeforeInput(event: Event): void {
   const { inputType } = event as InputEvent
+  if (!(event as InputEvent).isComposing) holdToItsLine()
+  if (inputType === 'insertFromDrop') framesBeforeDrop = offeredFrames()
   if (inputType === 'historyUndo' || inputType === 'historyRedo') {
     event.preventDefault()
     step(inputType === 'historyUndo')
   } else if ((inputType === 'insertParagraph' || inputType === 'insertLineBreak') && closestIn(editor.value!, window.getSelection()?.anchorNode, 'td, th')) {
     // A cell of a Markdown table is one line.
     event.preventDefault()
+  } else if (!(event as InputEvent).isComposing && joinsOverBlockEdge(inputType)) {
+    event.preventDefault()
+  } else if (!(event as InputEvent).isComposing && keepBlocksApart(inputType) && inputType.startsWith('delete')) {
+    // It is done with already.
+    event.preventDefault()
+    syncFromDom()
+    updateMenus()
   }
 }
 
@@ -461,6 +690,7 @@ function insertMentionTrigger(): void {
   ensureSelection()
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
+  keepBlocksApart('insertText')
   const range = selection.getRangeAt(0)
   range.deleteContents()
   const before = range.startContainer instanceof Text ? range.startContainer.data.slice(0, range.startOffset) : ''
@@ -559,8 +789,9 @@ function newDiagram(kind: DiagramKind): void {
 /** A label, card or diagram that has the focus: Enter changes it, Delete takes it away. */
 function onObjectKey(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement
-  if (target === editor.value || !target.matches('[data-md-inline], [data-md-block="embed"], img[data-kw-diagram]')) return false
-  if (event.key === 'Enter' || event.key === ' ') {
+  if (target === editor.value || !target.matches('[data-md-inline], [data-md-block="embed"], [data-md-block="synced"], img[data-kw-diagram]')) return false
+  // What a synced block says is changed in its own page, so there is nothing to open here.
+  if ((event.key === 'Enter' || event.key === ' ') && target.dataset.mdBlock !== 'synced') {
     event.preventDefault()
     if (target instanceof HTMLImageElement) editDiagram(target)
     else if (target.dataset.mdInline) editChip(target)
@@ -581,6 +812,18 @@ function onObjectKey(event: KeyboardEvent): boolean {
   return true
 }
 
+/** The first Backspace or Delete next to a shown block selects it, so that the next one is seen to take it. */
+function selectsCard(event: KeyboardEvent): boolean {
+  const selection = window.getSelection()
+  if ((event.key !== 'Backspace' && event.key !== 'Delete') || event.target !== editor.value || event.isComposing || !selection) return false
+  const card = cardBeside(editor.value!, selection, event.key === 'Delete')
+  if (!card) return false
+  event.preventDefault()
+  card.focus()
+  updateContext()
+  return true
+}
+
 function onClick(event: MouseEvent): void {
   const root = editor.value!
   const target = event.target as Element
@@ -588,6 +831,17 @@ function onClick(event: MouseEvent): void {
   // A link in the page being written is text to change, not a way out of the editor.
   if (target.closest('a')) event.preventDefault()
   if (!ready.value) return
+  const reference = closestIn(root, target, CARD)
+  if (reference) {
+    // Its links lead to the source; anywhere else on it selects it.
+    const link = target.closest('a')
+    if (link) openAside(link)
+    else if (!target.closest('button')) {
+      reference.focus()
+      updateContext()
+    }
+    return
+  }
   const chip = closestIn(root, target, '[data-md-inline]')
   const card = closestIn(root, target, '[data-md-block="embed"]')
   if (chip) editChip(chip)
@@ -611,14 +865,19 @@ interface BlockContext {
   readonly cells: readonly HTMLTableCellElement[]
   readonly column: HTMLElement | null
   readonly image: HTMLImageElement | null
+  /** The synced block that the page offers and the cursor is in. */
+  readonly frame: HTMLElement | null
+  /** The shown block of another page that is selected. */
+  readonly reference: HTMLElement | null
 }
 
-const NO_CONTEXT: BlockContext = { table: null, cells: [], column: null, image: null }
+const NO_CONTEXT: BlockContext = { table: null, cells: [], column: null, image: null, frame: null, reference: null }
 const context = ref<BlockContext>(NO_CONTEXT)
 const tools = ref<HTMLElement | null>(null)
 const tableBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
 const columnBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
 const diagramBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
+const syncedBar = ref<InstanceType<typeof BlockToolbar> | null>(null)
 let leavingCells = false
 
 /** The cells of the rectangle between the two ends of a selection. */
@@ -634,22 +893,29 @@ function selectedCells(table: HTMLTableElement, first: HTMLTableCellElement, las
 function updateContext(): void {
   if (!ready.value) return
   const root = editor.value
+  if (!root) return
+  const focused = document.activeElement
+  // The tools of a selected block keep it while they have the focus.
+  if (context.value.reference && tools.value?.contains(focused)) return
+  if (focused instanceof HTMLElement && root.contains(focused) && focused.matches(CARD)) {
+    context.value = { ...NO_CONTEXT, reference: focused }
+    return
+  }
   const selection = window.getSelection()
   const node = selection?.anchorNode
-  if (!root || !node || !root.contains(node)) return
+  if (!node || !root.contains(node)) return
   const cell = closestIn<HTMLTableCellElement>(root, node, 'td, th')
   const table = cell?.closest('table') ?? null
   const end = closestIn<HTMLTableCellElement>(root, selection.focusNode, 'td, th')
   const cells = table && cell ? selectedCells(table, cell, end && end.closest('table') === table ? end : cell) : []
   const column = closestIn(root, node, '.kw-column')
-  const focused = document.activeElement
   const image = focused instanceof HTMLImageElement && root.contains(focused) && focused.dataset.kwDiagram ? focused : null
-  context.value = { table, cells, column, image }
+  context.value = { table, cells, column, image, frame: closestIn(root, node, FRAME), reference: null }
 }
 
 /** The tools stay at the bottom of the window: what they act on is kept above them. */
 watch(
-  () => context.value.cells[0] ?? context.value.column ?? context.value.image,
+  () => context.value.cells[0] ?? context.value.column ?? context.value.image ?? context.value.reference,
   async (target) => {
     if (!target) return
     await nextTick()
@@ -677,10 +943,11 @@ function markCells(marked: boolean): void {
 }
 
 function leaveTools(): void {
-  const { cells, column, image } = context.value
+  const { cells, column, image, reference } = context.value
   markCells(false)
   editor.value?.focus()
-  if (image) image.focus()
+  if (reference) reference.focus()
+  else if (image) image.focus()
   else if (cells[0]) placeCaret(cells[0], true)
   else if (column?.firstElementChild) placeCaret(column.firstElementChild, true)
 }
@@ -727,6 +994,37 @@ const columnLabel = computed(() => {
 })
 
 const diagramTools = computed<BlockTool[]>(() => (context.value.image ? [tool('edit', 'diagramEdit'), tool('remove', 'diagramRemove')] : []))
+
+/** The tools of a selected block of another page. */
+const syncedTools = computed<BlockTool[]>(() => {
+  const { reference } = context.value
+  if (!reference) return []
+  void drawnCards.value
+  const shown = reference.dataset.kwSyncedState === 'shown'
+  return [
+    ...(shown ? [
+      tool('open', reference.querySelector('.kw-synced-edit') ? 'syncedBlockEdit' : 'syncedOpenSource'),
+      tool('write-out', 'toolbarSyncedWriteOut'),
+    ] : []),
+    tool('remove', 'syncedRemoveReference'),
+  ]
+})
+
+function runSyncedTool(id: string): void {
+  const { reference } = context.value
+  if (!reference) return
+  if (id === 'write-out') void writeOutCard(reference)
+  else if (id === 'open') {
+    const link = reference.querySelector('.kw-synced-edit') ?? reference.querySelector('.kw-synced-header a')
+    if (link) openAside(link)
+  } else if (id === 'remove') {
+    context.value = NO_CONTEXT
+    editor.value?.focus()
+    removeBlock(reference)
+    syncFromDom()
+    announcement.value = t('syncedRemoveReference')
+  }
+}
 
 const COLOR_NAMES: Readonly<Record<RichColor, MessageKey>> = {
   gray: 'colorGray', blue: 'colorBlue', green: 'colorGreen', yellow: 'colorYellow', red: 'colorRed', purple: 'colorPurple',
@@ -833,7 +1131,7 @@ function onCellKey(event: KeyboardEvent): boolean {
 
 function onKeydown(event: KeyboardEvent): void {
   if (!ready.value) return
-  if (onMentionKey(event) || onSlashKey(event) || onObjectKey(event)) return
+  if (onMentionKey(event) || onSlashKey(event) || onObjectKey(event) || selectsCard(event)) return
   const key = event.key.toLowerCase()
   if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
     event.preventDefault()
@@ -841,7 +1139,7 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
   if (event.altKey && event.key === 'F10') {
-    const bar = tableBar.value ?? columnBar.value ?? diagramBar.value
+    const bar = tableBar.value ?? columnBar.value ?? diagramBar.value ?? syncedBar.value
     if (!bar) return
     event.preventDefault()
     bar.focus()
@@ -915,26 +1213,64 @@ function insertPasted(markdown: string, lost: readonly PasteLoss[]): void {
   const losses = new Set(lost)
   if (inCell && BLOCK_MARKDOWN.test(markdown)) losses.add('cell-blocks')
   if (inCell) insertInline(markdown.replace(/\n+/g, ' '))
-  else if (BLOCK_MARKDOWN.test(markdown)) insertMarkdownSnippet(markdown)
+  else if (BLOCK_MARKDOWN.test(markdown)) pasteBlocks(markdown)
   else insertInline(markdown)
   notice.value = losses.size ? t('pastedWithout', { what: [...losses].map((loss) => t(PASTE_LOSSES[loss])).join(', ') }) : ''
 }
 
-/** Source and titles take text only. */
-const takesTextOnly = (): boolean => Boolean(closestIn(editor.value!, window.getSelection()?.anchorNode, 'pre, [data-callout-title]'))
+/** Pasted blocks take the place of what is selected, as pasted words do. */
+function pasteBlocks(markdown: string): void {
+  const selection = window.getSelection()
+  if (editor.value && selection && editor.value.contains(selection.anchorNode)) clearForBlocks(editor.value, selection)
+  insertMarkdownSnippet(markdown)
+}
+
+/** Source and callout titles take text only. */
+const TEXT_ONLY = 'pre, [data-callout-title]'
+
+/** A line of those that is selected whole is replaced by itself, without what follows. */
+function holdToItsLine(): void {
+  const selection = window.getSelection()
+  if (selection && editor.value?.contains(selection.anchorNode)) endWithItsLine(editor.value, selection, TEXT_ONLY)
+}
+
+/** Where text that replaces the selection begins, if that is in a line of those. */
+const textOnlyStart = (): Element | null => {
+  const selection = window.getSelection()
+  return selection?.rangeCount ? closestIn(editor.value!, selection.getRangeAt(0).startContainer, TEXT_ONLY) : null
+}
+
+/** A selection that reaches out of source or of a title is replaced as any other is. */
+const takesTextOnly = (): boolean => {
+  const held = textOnlyStart()
+  return Boolean(held) && held!.contains(window.getSelection()!.getRangeAt(0).endContainer)
+}
 
 function insertPlainText(text: string): void {
   const selection = window.getSelection()
+  const held = textOnlyStart()
+  const lines = text.replace(/\r\n?/g, '\n')
+  // A title is one line.
+  const words = held?.matches('[data-callout-title]') ? lines.replace(/\s*\n\s*/g, ' ') : lines
   if (!takesTextOnly()) {
-    if (text) insertHtml(escapeHtml(text).replace(/\r?\n/g, '<br>'))
+    // In source a line break is a character of the text. An element for it would not be saved.
+    if (words) insertHtml(held ? escapeHtml(words) : escapeHtml(words).replace(/\n/g, '<br>'))
     return
   }
   if (!selection?.rangeCount) return
   const range = selection.getRangeAt(0)
   range.deleteContents()
-  range.insertNode(document.createTextNode(text))
+  range.insertNode(document.createTextNode(words))
   range.collapse(false)
   syncFromDom()
+}
+
+/** A text offers a block once. One that it has already is pasted as what it holds. */
+const withoutHeldBlocks = (markdown: string): string => {
+  const held = extractSyncedContent(markdown).blocks.filter(({ id }) => editor.value!.querySelector(`[data-md-synced="${id}"]`))
+  const marks = new Set(held.flatMap(({ lines: [first, after] }) => [first, after - 1]))
+  // Without the empty lines that stood around the marks, a line of words stays a line of words.
+  return markdown.split('\n').filter((_, line) => !marks.has(line)).join('\n').trim()
 }
 
 /**
@@ -948,7 +1284,7 @@ function insertForeignHtml(html: string, text: string): void {
   }
   const { markdown, lost } = htmlToMarkdown(html)
   if (markdown) {
-    insertPasted(markdown, lost)
+    insertPasted(withoutHeldBlocks(markdown), lost)
     return
   }
   insertPlainText(text)
@@ -962,9 +1298,17 @@ function onPaste(event: ClipboardEvent): void {
   }
   if (handleImagePaste(event)) return
   const data = event.clipboardData
+  holdToItsLine()
   if (takesTextOnly()) {
     event.preventDefault()
     insertPlainText(data?.getData('text/plain') ?? '')
+    return
+  }
+  // A copied reference becomes the block it names, not the lines that name it.
+  const text = data?.getData('text/plain').replace(/\r\n?/g, '\n').trim() ?? ''
+  if (isReferenceText(text)) {
+    event.preventDefault()
+    pasteBlocks(text)
     return
   }
   const url = clipboardHttpUrl(data)
@@ -974,9 +1318,14 @@ function onPaste(event: ClipboardEvent): void {
     return
   }
   const html = data?.getData('text/html')
-  if (!html) return
-  event.preventDefault()
-  insertForeignHtml(html, data!.getData('text/plain'))
+  if (html) {
+    event.preventDefault()
+    insertForeignHtml(html, data!.getData('text/plain'))
+  } else if (textOnlyStart()?.matches('[data-callout-title]')) {
+    // Left to the browser, words pasted over a selection that begins in a title would split it.
+    event.preventDefault()
+    insertPlainText(data?.getData('text/plain') ?? '')
+  }
 }
 
 /** Set while something of the editor itself is dragged, which the browser may move as it is. */
@@ -1059,7 +1408,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
     <p v-if="sourceParts" class="text-sm text-[var(--c-text-muted)]" role="status">{{ t('visualSourceParts', { count: sourceParts }) }}</p>
     <p v-if="notice" class="text-sm text-[var(--c-text)]" role="alert">{{ notice }}</p>
     <p class="sr-only" role="status">{{ announcement }}</p>
-    <div v-if="slashMenuOpen" :id="menuId" class="slash-menu max-h-80 overflow-auto" role="listbox" :aria-label="t('slashMenuLabel')">
+    <div v-if="slashMenuOpen && slashActions.length" :id="menuId" class="slash-menu max-h-80 overflow-auto" role="listbox" :aria-label="t('slashMenuLabel')">
       <div
         v-for="(action, index) in slashActions"
         :id="`${menuId}-${index}`"
@@ -1071,7 +1420,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         @click="runSlashAction(action)"
       >
         <span>
-          <span class="mr-2 font-semibold" aria-hidden="true">{{ action.icon }}</span>
+          <span v-if="action.icon" class="mr-2 font-semibold" aria-hidden="true">{{ action.icon }}</span>
           {{ t(action.label) }}
         </span>
         <span class="text-xs text-[var(--c-text-muted)]">{{ t(action.detail) }}</span>
@@ -1087,15 +1436,17 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         :aria-readonly="!ready"
         :contenteditable="ready"
         spellcheck="true"
-        :aria-controls="mentions.length ? mentionList : slashMenuOpen ? menuId : undefined"
+        :aria-controls="mentions.length ? mentionList : slashMenuOpen && slashActions.length ? menuId : undefined"
         :aria-activedescendant="mentions.length ? `${mentionList}-${activeMention}` : slashMenuOpen && slashActions.length ? `${menuId}-${slashActive}` : undefined"
         @input="onEditorInput"
         @beforeinput="onBeforeInput"
+        @focusin="updateContext"
         @keydown="onKeydown"
         @keyup="onKeyup"
         @click="onClick"
         @dblclick="onDoubleClick"
         @blur="closeMentions"
+        @compositionstart="keepBlocksApart('insertCompositionText')"
         @paste="onPaste"
         @drop="onDrop"
         @dragstart="draggingOwn = true"
@@ -1110,7 +1461,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         :active="activeMention"
         @choose="chooseMention"
       />
-      <div v-if="context.table || context.column || context.image" ref="tools" class="block-tools" @focusout="markCells(false)" @focusin="markCells(true)">
+      <div v-if="context.table || context.column || context.image || context.reference" ref="tools" class="block-tools" @focusout="markCells(false)" @focusin="markCells(true)">
         <BlockToolbar v-if="context.table" ref="tableBar" :label="t('tableTools')" :tools="tableTools" @run="runTableTool" @leave="leaveTools">
           <label class="flex items-center gap-1">
             <span>{{ t('tableCellColor') }}</span>
@@ -1127,6 +1478,7 @@ watch(() => JSON.stringify(rich.markdownFeatures.value), () => {
         </BlockToolbar>
         <BlockToolbar v-if="context.column" ref="columnBar" :label="columnLabel" :tools="columnTools" @run="runColumnTool" @leave="leaveTools" />
         <BlockToolbar v-if="context.image" ref="diagramBar" :label="t('diagramTools')" :tools="diagramTools" @run="runDiagramTool" @leave="leaveTools" />
+        <BlockToolbar v-if="context.reference" ref="syncedBar" :label="t('syncedReferenceTools')" :tools="syncedTools" @run="runSyncedTool" @leave="leaveTools" />
       </div>
     </div>
     <RichBlockDialogs :request="rich.request.value" :folder="props.assetFolder" :drawio-url="rich.markdownFeatures.value.drawioUrl" @close="rich.request.value = null" />

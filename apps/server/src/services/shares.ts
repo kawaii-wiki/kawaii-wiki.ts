@@ -83,6 +83,8 @@ export interface PageShareService {
   blockedBy(path: string, principal: Principal | null): Promise<Result<ShareBlock | null, AppError>>
   /** The pages above whose link with subpages opens this one too. */
   openedBy(path: string, principal: Principal | null): Promise<Result<Array<{ path: string; title: string }>, AppError>>
+  /** The pages below that a link with subpages opens, or would open if this person made it one now. */
+  opensBelow(path: string, principal: Principal | null): Promise<Result<ReadonlySet<string>, AppError>>
   /** Returns the link that there is, as it is, when there is one already. */
   create(input: CreatePageShareInput, principal: Principal | null): Promise<Result<PageShareView, AppError>>
   update(token: string, input: UpdatePageShareInput, principal: Principal | null): Promise<Result<PageShareView, AppError>>
@@ -183,11 +185,17 @@ export const createPageShareService = (
    */
   const openAmong = async (share: PageShareRecord, below: readonly PageShareTreePage[]): Promise<PageShareTreePage[]> => {
     if (!below.length) return []
-    const [excluded, rules, creator] = await Promise.all([
+    const [excluded, creator] = await Promise.all([
       repository.listExcludedPageIds(share.token).then((ids) => new Set(ids)),
-      policy(),
       principalOf(share.createdBy),
     ])
+    return openFor(creator, excluded, below)
+  }
+
+  const openFor = async (
+    creator: Principal | null, excluded: ReadonlySet<string>, below: readonly PageShareTreePage[],
+  ): Promise<PageShareTreePage[]> => {
+    const rules = await policy()
     return creator
       ? below.filter((page) =>
           isPublished(page)
@@ -256,6 +264,17 @@ export const createPageShareService = (
       const opened = new Set(open.map(({ id }) => id))
       const shown = known.filter(({ id }) => opened.has(id)).length
       return ok({ ...toView(share), subpages: share.includeSubpages ? { open: shown, closed: known.length - shown } : null })
+    },
+
+    async opensBelow(path, principal) {
+      const normalized = normalizePath(path)
+      const allowed = ensureManageShare(normalized, principal)
+      if (!allowed.ok) return allowed
+      const share = await activeShare(normalized)
+      const below = await repository.listActivePagesBelow(normalized)
+      // Turning subpages on starts over: the pages are then those that this person can open.
+      const open = share?.includeSubpages ? await openAmong(share, below) : await openFor(allowed.value, new Set(), below)
+      return ok(new Set(open.map(({ id }) => id)))
     },
 
     async blockedBy(path, principal) {

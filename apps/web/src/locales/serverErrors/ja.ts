@@ -56,6 +56,8 @@ export const ja: LocaleServerErrors = {
     '「{path}」には削除したページが残っています。ゴミ箱から復元するか、完全に削除してください。',
   'A page already exists at "{path}"': '「{path}」にはすでにページがあります。',
   'A redirect already exists at "{path}"': '「{path}」にはすでにリダイレクトがあります。',
+  'These synced blocks would show each other': '同期ブロックが互いを表示し合うことになります。',
+  'Synced blocks can be nested at most {max} deep': '同期ブロックの入れ子は{max}段までです。',
   'Path is required': 'パスを入力してください。',
   'Path must be ≤ {max} characters': 'パスは{max}文字以内にしてください。',
   'Redirect chain is too long for "{path}"': '「{path}」からのリダイレクトが多すぎます。',
