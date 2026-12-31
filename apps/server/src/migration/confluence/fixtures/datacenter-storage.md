@@ -29,7 +29,10 @@ int a = 1;
 
 [Guide](ref:page:page:101) and [Elsewhere](https://example.atlassian.net/wiki/display/OTHER/Elsewhere)
 
+```synced
+kwref:WyJzeW5jZWQiLCJwYWdlOjEwMSIsImV4Y2VycHQiLCIiXQ~
 → [Guide](ref:page:page:101)
+```
 
 <!-- kw:table v=1 header=none -->
 | Status | Live |

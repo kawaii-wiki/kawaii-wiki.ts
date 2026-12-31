@@ -200,20 +200,31 @@ const resolverFor = (node: ContentNode, data: PageData, settings: EmitSettings, 
   }
   let linked: readonly FileLink[] | undefined
 
+  const pageFor = (target: PageTarget, noted: LinkNotes): Link => {
+    const found = find(target)
+    // A title that the page wrote itself tells its readers nothing new.
+    const isWritten = target.id === undefined && target.title !== undefined && !target.title.startsWith('@')
+    if (found) {
+      if (isWritten && tree.isAmbiguous(target.spaceKey ?? node.spaceKey, target.title!, target.day)) noted.ambiguous.add(target.title!)
+      return pageLink(found, settings, node, isWritten, noted)
+    }
+    const title = target.title ?? target.id ?? 'page'
+    // A page of another space stays a link to Confluence, when its address is known.
+    const href = base && target.title && target.spaceKey
+      ? inLink(`${base}/display/${encodeURIComponent(target.spaceKey)}/${encodeURIComponent(target.title)}`) : null
+    return { href, title }
+  }
+
   return {
-    page(target) {
+    page: (target) => pageFor(target, notes),
+    included(target) {
       const found = find(target)
-      // A title that the page wrote itself tells its readers nothing new.
-      const isWritten = target.id === undefined && target.title !== undefined && !target.title.startsWith('@')
-      if (found) {
-        if (isWritten && tree.isAmbiguous(target.spaceKey ?? node.spaceKey, target.title!, target.day)) notes.ambiguous.add(target.title!)
-        return pageLink(found, settings, node, isWritten, notes)
-      }
-      const title = target.title ?? target.id ?? 'page'
-      // A page of another space stays a link to Confluence, when its address is known.
-      const href = base && target.title && target.spaceKey
-        ? inLink(`${base}/display/${encodeURIComponent(target.spaceKey)}/${encodeURIComponent(target.title)}`) : null
-      return { href, title }
+      if (!found || !PAGE_TYPES.has(found.type)) return pageFor(target, notes)
+      // That the link to it is withheld is said only if the link is what stands there in the end.
+      const spare = createLinkNotes()
+      const link = pageFor(target, spare)
+      for (const title of spare.ambiguous) notes.ambiguous.add(title)
+      return { ...link, page: pageExternalId(found.id) }
     },
     attachment(filename, owner) {
       const page = owner ? find(owner) : node

@@ -95,7 +95,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
 
 export const notionApiAdapter: ConnectionAdapter<Options> = {
   id: 'notion-api',
-  version: 1,
+  version: 2,
   input: 'connection',
   // https://developers.notion.com/reference/request-limits
   requestsPerSecond: 3,

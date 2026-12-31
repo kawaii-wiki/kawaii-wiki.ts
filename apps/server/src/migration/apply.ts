@@ -17,6 +17,7 @@ import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type PageContent, type PageDecision, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
+import { findSyncedPlaces } from './synced.ts'
 import {
   fidelityOf, historyFileOf, parseJson, SHARED_COPY, type Acknowledged, type JobOptions, type NotedFile, type PreviousPage, type StagedAsset,
   type StagedPage,
@@ -313,10 +314,15 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     await deps.origins.save({ ...origin, sourceHash: item.sourceHash })
   }
 
-  /** Another attempt may have brought what a page could not link to when it was written. */
+  /**
+   * Another attempt may have brought what a page could not link to when it was written. A page that shows
+   * content of another one is also looked at again once all pages are written: that page may not be as planned.
+   */
   const mendLinks = async (start: MigrationItemRecord): Promise<void> => {
+    const showsOthers = Boolean(start.data) && findSyncedPlaces(parseJson<StagedPage>(start.data).content).length > 0
+    if (!showsOthers && !start.issueCount) return
     const content = await planner.contentOf(start)
-    if (content.issues.length >= start.issueCount) return
+    if (!showsOthers && content.issues.length >= start.issueCount) return
     const origin = await work.originOf(start)
     const page = await target.pageById(start.targetId)
     if (!page || page.lifecycle !== 'active' || origin?.jobId !== run.job.id || origin.targetId !== page.id) return
@@ -325,6 +331,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
     const isMended = isPending && page.content === text && page.coverUrl === coverUrl
     // Whoever has changed the page since then decides about its links, too.
     if (!isMended && page.updatedAt !== origin.targetVersion) return
+    if (showsOthers && !isPending && page.content === text && page.coverUrl === coverUrl) return
 
     const item = await work.change(start, LINKS_PENDING)
     let mended = page
@@ -352,7 +359,7 @@ export const applyJob = async (run: JobRun, deps: ItemDeps, planner: Planner, pr
   await work.each({ kind: 'asset', states: ['skipped'] }, noteCopy, () => ({
     message: 'It was not noted as a copy: if the file is deleted here, a later run can bring it back.',
   }))
-  await work.each({ kind: 'page', states: ['applied'], withIssues: true }, mendLinks, () => LINKS_PENDING)
+  await work.each({ kind: 'page', states: ['applied'] }, mendLinks, () => LINKS_PENDING)
   await work.each({ kind: 'page', states: ['skipped'] }, async (item) => {
     await acknowledge(item)
     await addToUnchanged(item)

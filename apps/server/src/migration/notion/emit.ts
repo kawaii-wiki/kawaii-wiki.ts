@@ -19,6 +19,7 @@ const SIMPLIFIED: Readonly<Record<Simplification, string>> = {
   'layout-flattened': 'Columns follow one another.',
   'too-deep': 'Content that is nested very deeply was flattened.',
   'tabs-flattened': 'Tabs follow one another.',
+  'include-linked': 'Synced content in a table became a link to the page of the original.',
 }
 
 /** One part of a path. */

@@ -2,13 +2,16 @@
  * Writes the Markdown of a page. Text of the source can never become Markdown,
  * a link or HTML here, and the same input always gives the same output.
  */
-import { columnsMarkdown, dateMarkdown, MAX_COLUMNS, MAX_TABLE_COLUMNS, statusMarkdown, tableMarkdown } from '@kawaii-wiki/core'
+import {
+  columnsMarkdown, dateMarkdown, MAX_COLUMNS, MAX_TABLE_COLUMNS, statusMarkdown, SYNCED_FENCE, syncedSourceMarkdown, tableMarkdown,
+} from '@kawaii-wiki/core'
 import { MigrationSourceError } from '../errors.ts'
-import type { Block, Cell, Inline, ListItem } from './ir.ts'
+import { syncedMarker } from '../synced.ts'
+import { type Block, type Cell, type Inline, type ListItem, paragraph } from './ir.ts'
 
 /** What could only be written more simply than it was. */
 export type Simplification =
-  'table-cells-merged' | 'table-header-cells' | 'table-cell-flattened' | 'layout-flattened' | 'too-deep' | 'tabs-flattened'
+  'table-cells-merged' | 'table-header-cells' | 'table-cell-flattened' | 'layout-flattened' | 'too-deep' | 'tabs-flattened' | 'include-linked'
 
 type Note = (simplification: Simplification) => void
 
@@ -18,6 +21,10 @@ interface Writing {
   readonly limit: number
   /** In how many lists, quotes and boxes the writer is. */
   depth: number
+  /** The writer is inside a block that other places show, or in what stands for one: no block can stand there. */
+  isInBlock: boolean
+  /** The ids of the blocks that the page offers so far: of two with one id, only the first can be named. */
+  readonly blocks: Set<string>
 }
 
 /** Each level indents or prefixes every line inside it, so deeper content stays at the level it reached. */
@@ -210,11 +217,18 @@ const nested = (blocks: readonly Block[], writing: Writing, separator?: string):
   return written
 }
 
+/** Behind the box of a task, the first line is text: nothing that needs a line of its own can begin there. */
+const asTaskText = (blocks: readonly Block[]): readonly Block[] => {
+  const [first, ...rest] = blocks
+  if (first?.t === 'synced') return [paragraph(first.fallback), ...rest]
+  return first?.t === 'synced-source' ? [...first.c, ...rest] : blocks
+}
+
 const listOf = (items: readonly ListItem[], ordered: boolean, start: number, bullet: string, writing: Writing): string =>
   items.map(({ done, blocks }, index) => {
     const marker = ordered ? `${start + index}. ` : `${bullet} `
     const task = done === undefined ? '' : `[${done ? 'x' : ' '}] `
-    const body = nested(blocks, writing, '\n')
+    const body = nested(done === undefined ? blocks : asTaskText(blocks), writing, '\n')
     return `${marker}${task}${indent(body, marker.length).slice(marker.length)}`.trimEnd()
   }).join('\n')
 
@@ -247,7 +261,11 @@ const gridOf = (rows: ReadonlyArray<readonly Cell[]>): { grid: Array<Array<Cell 
 
 const cellOf = (cell: Cell | null | undefined, note: Note): string => {
   if (!cell) return ''
-  const { blocks } = cell
+  // A cell holds one line: what another page shows becomes the link there.
+  const blocks = cell.blocks.flatMap((block): readonly Block[] => {
+    if (block.t === 'synced') note('include-linked')
+    return block.t === 'synced' ? [paragraph(block.fallback)] : block.t === 'synced-source' ? block.c : [block]
+  })
   if (blocks.length > 1 || blocks.some((block) => block.t !== 'paragraph') || blocks.some((block) => block.t === 'paragraph' && block.c.some(({ t }) => t === 'break'))) {
     note('table-cell-flattened')
   }
@@ -369,6 +387,16 @@ const blockOf = (block: Block, bullet: string, writing: Writing): string => {
     case 'tabs': return tabsOf(block.tabs, writing)
     case 'recent': return fenced('recent', `limit: ${block.limit}`)
     case 'rule': return '***'
+    case 'synced-source': {
+      // A block cannot stand inside another one, and of two with one id the second is never shown.
+      if (writing.isInBlock || writing.blocks.has(block.id)) return blocksOf(block.c, writing)
+      writing.blocks.add(block.id)
+      writing.isInBlock = true
+      const body = blocksOf(block.c, writing)
+      writing.isInBlock = false
+      return body.trim() ? syncedSourceMarkdown(block.id, body) : ''
+    }
+    case 'synced': return fenced(SYNCED_FENCE, `${own(syncedMarker(block.page, block.block))}\n${paragraphOf(block.fallback)}`)
   }
 }
 
@@ -392,6 +420,6 @@ const blocksOf = (blocks: readonly Block[], writing: Writing, separator = '\n\n'
 
 /** Throws `MigrationSourceError` when the text would become longer than `limit`. */
 export const writeMarkdown = (blocks: readonly Block[], note: Note = () => {}, limit = Number.POSITIVE_INFINITY): string =>
-  blocksOf(blocks, { note, limit, depth: 0 })
+  blocksOf(blocks, { note, limit, depth: 0, isInBlock: false, blocks: new Set() })
     // Words of the source that look like a placeholder only once their pieces stand together never become one.
     .replace(/(\u0000?)kwref:/g, (_match, mine: string) => (mine ? 'kwref:' : 'kwref\u2060:'))

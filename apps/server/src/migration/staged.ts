@@ -70,6 +70,8 @@ export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url
   readonly brought?: boolean
   /** An administrator said in the preview that it is to be imported. */
   readonly includedByAdmin?: boolean
+  /** A page of the job shows all of this one, which offers all of its text for that. */
+  readonly includedWhole?: boolean
   /** What the job put at the path of the page. */
   readonly restrictionChange?: RestrictionChange
   /** The job has dealt with the values of its row. */

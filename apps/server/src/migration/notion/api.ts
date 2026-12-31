@@ -170,9 +170,8 @@ export const createNotionReader = (
       const source = await client.get(`/blocks/${original}`, isMissing)
       const pageId = source ? await pageOfBlock(source) : null
       if (!source || !pageId) return node([], { state: 'unavailable' })
-      // Who may see the other page is not known, so its text does not move to this one.
-      if (pageId !== reading.pageId && !allPagesOpen) return node([], { state: 'linked', pageId })
-      return node(await readBlocks(original, reading, depth + 1, false), { state: 'copied' })
+      // Its text stays on the page of the original: whoever reads this one reads it with their rights for that one.
+      return node([], { state: 'reference', pageId, block: original })
     }
     if (type === 'meeting_notes') {
       const sections = jsonOf(data.children)
@@ -185,7 +184,11 @@ export const createNotionReader = (
       }
       return node(parts)
     }
-    return node(block.has_children === true ? await readBlocks(id, reading, depth + 1, below) : [])
+    return node(
+      block.has_children === true ? await readBlocks(id, reading, depth + 1, below) : [],
+      // An original of synced content: other blocks name it by its id.
+      type === 'synced_block' && !data.synced_from ? { state: 'source' } : undefined,
+    )
   }
 
   // --- files ----------------------------------------------------------------

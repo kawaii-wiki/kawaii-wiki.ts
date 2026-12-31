@@ -36,6 +36,7 @@ import {
   type StagedBase,
   type StagedPage,
 } from './staged.ts'
+import { createSyncedPlaces, SYNCED_CODES } from './synced-places.ts'
 import type { MigrationTarget } from './target.ts'
 
 const MAX_PATH = 500
@@ -421,6 +422,13 @@ export const createPlanner = (
       ? (item.included && (item.action !== 'none' || PAGE_EXISTS.has(item.reason ?? ''))) || isAboutToBeStaged(item)
       : item.state !== 'failed'
 
+  const synced = createSyncedPlaces({ jobs, origins, target }, {
+    jobId: job.id, source, conflicts,
+    // A page that waits for its restriction to be set comes too, although the plan has not got to it.
+    comes: async (item) => comesFromThisJob(item)
+      || (mapRestrictions && isUndecided(item) && item.targetPath !== null && (await accessOf(item)).kind === 'restrict'),
+  })
+
   const unresolvedBecause = (item: MigrationItemSummary | undefined, origin: ContentOriginRecord | undefined): Unresolved => {
     if (item?.state === 'failed') return 'link-failed'
     if (item?.reason === TARGET_DELETED) return 'link-removed'
@@ -526,11 +534,14 @@ export const createPlanner = (
       provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
       chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders,
       includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, row: _row, rowDone: _rowDone,
-      rowChange: _rowChange, rowCells: _rowCells, ...page
+      rowChange: _rowChange, rowCells: _rowCells, includedWhole: _includedWhole, ...page
     } = staged
-    const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
+    // What other pages of the source show becomes a reference first; the links that are left are resolved after.
+    const placed = await synced.write(await synced.textOf(item, staged), item.externalId)
+    const references = referencesIn(`${placed.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
-    const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
+    const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code) && !SYNCED_CODES.has(code))
+    issues.push(...placed.issues)
     // Read once, when the first link needs a remark: a page can have thousands of them.
     let linkWords: ReadonlyMap<string, string> | undefined
     const remark = (code: string, message: string, reference: MigrationReference): void => {
@@ -552,7 +563,7 @@ export const createPlanner = (
     const input = {
       ...page,
       title: item.title,
-      content: resolve(page.content),
+      content: resolve(placed.content),
       ...(page.coverUrl === undefined ? {} : { coverUrl: resolve(page.coverUrl) }),
     }
     return { input: { ...input, path: item.targetPath ?? '' }, hash: sha256Hex(stableJson(defined(input))), issues }
@@ -743,7 +754,8 @@ export const createPlanner = (
       return (origin ? await target.pageById(origin.targetId) : await target.pageByPath(item.targetPath ?? '')) ?? null
     },
     folderPathOf: async (item) => await folderPathFor(parseJson<StagedAsset>(item.data)),
-    async resolve(texts, page) {
+    async resolve(written, page) {
+      const texts = await Promise.all(written.map(async (text) => (await synced.write(text, null)).content))
       const references = texts.flatMap(referencesIn)
       // A file that waits for this page is stored after these texts are written, and only if the page shows it.
       const ids = references.flatMap(({ kind, externalId }) => (kind === 'asset' ? [itemIdOf(job.id, externalId)] : []))

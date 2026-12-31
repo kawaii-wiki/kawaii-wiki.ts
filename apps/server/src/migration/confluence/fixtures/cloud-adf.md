@@ -53,7 +53,10 @@ url: https://example.com/card
 
 Inside details
 
+```synced
+kwref:WyJzeW5jZWQiLCJwYWdlOjEwMCIsInBhZ2UiLCIiXQ~
 → [Home](ref:page:page:100)
+```
 
 ````callout
 type: confluence-macro

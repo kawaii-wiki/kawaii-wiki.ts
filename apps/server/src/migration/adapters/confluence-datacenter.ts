@@ -464,7 +464,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
 
 export const confluenceDataCenterAdapter: ConnectionAdapter<Options> = {
   id: 'confluence-datacenter',
-  version: 2,
+  version: 3,
   input: 'connection',
   fields: [
     { name: 'baseUrl', kind: 'url', required: true },

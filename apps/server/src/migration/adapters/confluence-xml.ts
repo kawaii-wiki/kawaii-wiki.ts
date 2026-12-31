@@ -278,7 +278,7 @@ async function* read(context: Context, cursor: string | null): AsyncGenerator<Mi
 
 export const confluenceXmlAdapter: ArchiveAdapter<Options> = {
   id: 'confluence-xml',
-  version: 2,
+  version: 3,
   input: 'archive',
   fields: [
     { name: 'spaces', kind: 'text' },
