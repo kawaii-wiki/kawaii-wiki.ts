@@ -5,6 +5,31 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-31
+
+### Added
+
+- Import jobs for Word (`.docx`) and PDF files: choose or drop several of them,
+  see before anything is written which pages they become and what of each file
+  does not come, then import and check the report. Pictures, tables, links,
+  footnotes, comments and, where nothing in it is left out on purpose, the file
+  itself come along; the same files again add nothing. Scanned pages stay
+  pictures: there is no text recognition. See `docs/DOCUMENTS.md`.
+
+### Changed
+
+- The preview of an import shows a new page as it will be read, not as its
+  Markdown.
+
+### Fixed
+
+- A ZIP that marks its file names as UTF-8 and writes them in Shift_JIS is read
+  with the right names.
+- A reading of an import source that somebody stopped no longer says that the
+  file cannot be imported.
+- A comment imported from Confluence or Notion can no longer open a code, video
+  or embed block, which would load content from another site for its readers.
+
 ## [1.21.0] - 2026-12-31
 
 ### Added

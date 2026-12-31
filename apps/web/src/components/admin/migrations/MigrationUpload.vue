@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Api, type MigrationJobDetails } from '@/lib/api'
 import { formatBytes } from '@/lib/assets'
+import { DOCUMENT_TYPES, documentsArchive } from '@/lib/documentFiles'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import FileInput from '@/components/FileInput.vue'
@@ -17,6 +18,23 @@ const { t } = useI18n()
 const file = ref<File | null>(props.given ?? null)
 const upload = ref<AbortController | null>(null)
 const error = ref<string | null>(null)
+const isDocuments = computed(() => props.job.adapter === 'documents')
+/** Several documents become one file before it is sent. */
+let choices = 0
+async function choose(files: FileList | null): Promise<void> {
+  const choice = ++choices
+  const chosen = Array.from(files ?? [])
+  file.value = isDocuments.value ? null : chosen[0] ?? null
+  error.value = null
+  if (!isDocuments.value || !chosen.length) return
+  try {
+    const packed = await documentsArchive(chosen)
+    if (choice === choices) file.value = packed
+  } catch (e) {
+    if (choice === choices) error.value = (e as Error).message
+  }
+}
+
 const progress = computed(() => t('migrationUploading', { done: formatBytes(props.job.sourceSize), total: formatBytes(file.value?.size ?? 0) }))
 
 /** Whatever has arrived stays there, so an upload that was cut off goes on from that point. */
@@ -27,7 +45,7 @@ async function start(): Promise<void> {
   let arrived = props.job.sourceSize
   error.value = null
   if (arrived > chosen.size || (arrived < chosen.size && arrived % partSize !== 0)) {
-    error.value = t('migrationUploadOtherFile')
+    error.value = t(isDocuments.value ? 'migrationUploadOtherFiles' : 'migrationUploadOtherFile')
     return
   }
   const control = new AbortController()
@@ -60,15 +78,23 @@ onBeforeUnmount(() => {
 <template>
   <form class="grid gap-3" @submit.prevent="start">
     <div class="grid gap-1.5">
-      <span class="text-sm font-medium">{{ t('migrationArchive') }}</span>
+      <span class="text-sm font-medium">{{ t(isDocuments ? 'migrationDocuments' : 'migrationArchive') }}</span>
       <!-- Also in the moment after the last part, before the job takes the next step. -->
       <p v-if="file && file === given && !error && (upload || job.sourceSize >= file.size)" class="break-all text-sm">{{ file.name }}</p>
-      <FileInput v-else accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="upload !== null" @change="file = $event?.[0] ?? null" />
+      <FileInput
+        v-else
+        :droppable="isDocuments"
+        :multiple="isDocuments"
+        :accept="isDocuments ? DOCUMENT_TYPES : 'application/zip,.zip'"
+        :aria-label="t(isDocuments ? 'migrationDocuments' : 'migrationArchive')"
+        :disabled="upload !== null"
+        @change="choose"
+      />
       <!-- With the file at hand, the button goes on by itself: there is nothing to choose. -->
-      <p v-if="job.sourceSize && !upload && !file" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
+      <p v-if="job.sourceSize && !upload && !file" class="text-sm text-[var(--c-text-muted)]">{{ t(isDocuments ? 'migrationUploadContinueFiles' : 'migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
     </div>
     <div v-if="upload" class="grid max-w-lg gap-1.5">
-      <progress class="w-full accent-[var(--c-accent)]" :value="job.sourceSize" :max="file?.size ?? 1" :aria-label="t('migrationArchive')"></progress>
+      <progress class="w-full accent-[var(--c-accent)]" :value="job.sourceSize" :max="file?.size ?? 1" :aria-label="t(isDocuments ? 'migrationDocuments' : 'migrationArchive')"></progress>
       <p class="text-sm">{{ progress }}</p>
     </div>
     <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>

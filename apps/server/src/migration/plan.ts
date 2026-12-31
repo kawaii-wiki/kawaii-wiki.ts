@@ -43,7 +43,7 @@ const NUMBERED_PATHS = 20
 /** For pages and files of a space in which an import cannot write. */
 const SPACE_CLOSED = 'space-closed'
 /** The plan leaves an item alone for one of these reasons, although a page or file for it is in the wiki. */
-const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken', 'duplicate', 'kept-by-review'])
+const PAGE_EXISTS = new Set(['unchanged', 'changed-here', 'path-taken', 'duplicate', 'kept-by-review', 'already-here'])
 
 /** What only some people may see, and is imported because the same restriction is set here. */
 export const RESTRICTION_MAPPED = 'restriction-mapped'
@@ -55,6 +55,9 @@ const SPACE_OPEN = 'restricted-space-open'
 const TARGET_OPEN = 'restricted-target-open'
 /** An earlier import brought it, and somebody here has deleted it or taken it away since. It is not brought again. */
 const TARGET_DELETED = 'target-deleted'
+/** A file of a page that the job leaves as it is. */
+const PAGE_LEFT = 'page-left'
+const ALREADY_HERE = 'already-here'
 /** An administrator has chosen to keep what is in the wiki. */
 export const KEPT_BY_REVIEW = 'kept-by-review'
 /** The conflicts that an administrator can decide either way. */
@@ -625,7 +628,19 @@ export const createPlanner = (
     const existing = await target.pageByPath(item.targetPath ?? '')
     if (!existing) return null
     if (existing.lifecycle !== 'active') return leave('path-in-trash')
+    // The very file the page came from, chosen again among other files: there is nothing to decide.
+    if (conflicts !== 'replace' && await cameFromSameFile(item, existing)) {
+      return { ...leave(ALREADY_HERE), targetId: existing.id, targetPath: existing.path }
+    }
     return contested(item, existing, 'path-taken')
+  }
+
+  /** Whether an earlier import, of another set of files, made the page from a file of the same bytes. */
+  const cameFromSameFile = async (item: MigrationItemRecord, page: PageRecord): Promise<boolean> => {
+    const { fileSha256 } = parseJson<StagedPage>(item.data).metadata ?? {}
+    if (typeof fileSha256 !== 'string') return false
+    return (await origins.listByTargets([page.id]))
+      .some((origin) => origin.kind === 'page' && parseJson<{ fileSha256?: unknown }>(origin.metadata || '{}').fileSha256 === fileSha256)
   }
 
   const isPage = (place: PageRecord | null | MigrationItemChanges): place is PageRecord | null => place === null || 'path' in place
@@ -844,6 +859,12 @@ export const createPlanner = (
         return { ...included, ...leave(TARGET_DELETED) }
       }
       if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
+      // A file that is part of its page does not come alone: nothing would show it.
+      if (staged.withPage && holderItem?.action === 'none' && holderItem.reason !== 'unchanged') {
+        // Where the page was left out by hand, or is here already, the file says the same of itself.
+        const same = holderItem.reason === 'excluded' || holderItem.reason === ALREADY_HERE ? holderItem.reason : PAGE_LEFT
+        return { ...included, ...leave(same) }
+      }
       if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
       // Its page is where an earlier import put it, which more than administrators may read.
       if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }

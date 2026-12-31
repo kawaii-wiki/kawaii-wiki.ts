@@ -48,7 +48,8 @@ const title = computed(() => t(isPlan.value ? 'migrationPlan' : 'migrationResult
       </tbody>
     </table>
     <p v-if="job.summary?.unsupported" class="text-sm">{{ t('migrationUnsupportedCount', { count: job.summary.unsupported }) }}</p>
-    <p v-if="checks" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
+    <!-- Files that somebody chose are all there is, so there is nothing to say about where their count comes from. -->
+    <p v-if="checks && job.adapter !== 'documents'" class="max-w-3xl text-sm text-[var(--c-text-muted)]">
       {{ t(connected ? 'migrationChecksVisible' : 'migrationChecksFromExport') }}
     </p>
     <slot />
