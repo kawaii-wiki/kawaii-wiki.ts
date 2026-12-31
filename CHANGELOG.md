@@ -20,8 +20,7 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Before blocks disappear from other pages (removing or emptying one, ending its
   sharing, trashing, archiving, restricting or scheduling its page, making it a
   draft, restoring an older version), the wiki says on how many pages and asks.
-  After saving a shown block
-  it says how many pages were updated.
+  After saving a shown block it says how many pages were updated.
 - The share dialog says when a public link would leave out blocks of other pages.
 - In the visual editor, typing and deleting do not carry text into or out of a
   block; moving text there takes a cut and a paste.
@@ -42,6 +41,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   nested lists.
 - The "/" menu of the visual editor stays in view far down a long page, and the
   descriptions of its toolbar buttons are not cut off.
+- Changing the type of a Base column to a date no longer fails with an error
+  while the rows are being read again.
 
 ## [1.15.0] - 2026-12-30
 
