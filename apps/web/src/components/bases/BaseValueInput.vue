@@ -4,9 +4,9 @@
  * person entered or chose is saved, and what cannot be saved stays in the panel with the reason.
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { type BaseProperty, type DateValue, type Json, optionsOf, parseValue } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, optionsOf, parseValue } from '@kawaii-wiki/core'
 import { Api, type BaseReferences } from '@/lib/api'
-import { type SaveValue, itemsIn } from '@/lib/bases'
+import { type SaveValue, dateOf, itemsIn } from '@/lib/bases'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { localizeServerError } from '@/lib/serverErrors'
@@ -46,7 +46,7 @@ const parsedText = (): { value: Json } | null => {
 }
 
 // ── Days and times ───────────────────────────────────────────────────────────
-const date = props.property.type === 'date' ? props.value as unknown as DateValue | null : null
+const date = props.property.type === 'date' ? dateOf(props.value) : null
 const withTime = ref(date ? date.start.length > 10 : props.property.config.withTime === true)
 const withEnd = ref(Boolean(date?.end))
 const start = ref(date?.start ?? '')

@@ -30,6 +30,11 @@ Versioning; API compatibility details are in `docs/API.md`.
   and the rows of an imported database hold their values in the cells of the
   Base in place of a list at the top of the page.
 
+### Fixed
+
+- Changing the type of a Base column to a date no longer fails with an error
+  while the rows are being read again.
+
 ## [1.15.0] - 2026-12-30
 
 ### Added
