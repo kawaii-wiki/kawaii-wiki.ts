@@ -22,6 +22,54 @@ Versioning; API compatibility details are in `docs/API.md`.
   `docs/BASES.md`.
 - API: search hits can have `kind: "property"`.
 
+## [1.20.0] - 2026-12-31
+
+### Added
+
+- AI writing help in the editor, "Ask the wiki" with follow-up questions and
+  cited pages and versions, and search by meaning, with OpenAI-compatible,
+  Gemini and Ollama providers. Off until a provider is configured, an
+  administrator turns AI on and a space allows it. Pages are used only for
+  people who may read them. The adapters have been tested against stand-in
+  servers only; no real provider was called. See `docs/AI.md`.
+- Schema: tables for the search index, the chats and the usage of AI. They are
+  added at start.
+
+## [1.19.0] - 2026-12-31
+
+### Added
+
+- On the page of an import job: what comes and what does not, what is left to do
+  before the switch, publishing the draft pages of the job at once (drafts that
+  were changed here since only when chosen by their names), comparing
+  a conflict line by line, deciding all open conflicts in one go, reading the
+  text of a page before it is written, what a rollback would remove, keep and
+  turn back into drafts before it starts, and a report for the team in your
+  language. Where the job holds the release for conflicts, its drafts are not
+  published while one is undecided. API: `GET …/{id}/roll-back`, `POST …/{id}/publish` and
+  `GET …/{id}/items/{itemId}/compare`.
+
+### Changed
+
+- The page of an import job names pages left out because only some people could
+  read them apart from other things left out, says so beside the verdict, and
+  counts draft pages that are not published yet. Where a source was imported
+  from more than one place, which of them a new file continues is chosen, not
+  guessed, and the preview says when the chosen one holds nothing of the file.
+  Before pages are written or published, it says when people who are not signed
+  in can read them. The verdict counts what is not imported and what stays
+  different from the source.
+- A new import job asks who may read pages of a source that cannot say so,
+  instead of holding every page back when nothing is ticked. It takes the file
+  in the same step, chooses the earlier import of an export, and checks
+  and previews without being asked.
+- Cancelling an import job asks first.
+- The import question says where the pages go and who reads them there.
+- The administration panel “Import” is named “Backup and import”.
+- The bulk import of pages says so when a ZIP file brought nothing, and points
+  to the import jobs.
+- A table of a database says when there are more columns to the right.
+
 ## [1.18.0] - 2026-12-31
 
 ### Added

@@ -17,6 +17,7 @@ import { createSqlitePageRestrictionRepository } from './page-restrictions.ts'
 import { createSqlitePageShareRepository } from './page-shares.ts'
 import { createSqliteAnalyticsRepository } from './analytics.ts'
 import { createSqliteLinkPreviewRepository } from './link-previews.ts'
+import { createSqliteAiRepository } from './ai.ts'
 import { createSqliteNotificationRepository } from './notifications.ts'
 import { createSqliteCommentRepository } from './comments.ts'
 import { createSqliteAdminRepository } from './admin.ts'
@@ -60,6 +61,7 @@ export const createDatabaseRepositories = (db: DB): ServiceRepositories => ({
   pageRestrictions: createSqlitePageRestrictionRepository(db),
   analytics: createSqliteAnalyticsRepository(db),
   linkPreviews: createSqliteLinkPreviewRepository(db),
+  ai: createSqliteAiRepository(db),
   notifications: createSqliteNotificationRepository(db),
   comments: createSqliteCommentRepository(db),
   admin: createSqliteAdminRepository(db),

@@ -3,16 +3,16 @@
  * commented on or linked to since then stays, and the report says so.
  */
 import { isPersonalPath, type AppError, type Principal } from '@kawaii-wiki/core'
-import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord } from '../repositories/migrations.ts'
+import type { ContentOriginRecord, MigrationItemChanges, MigrationItemRecord, MigrationJobRecord } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
 import { findWrittenPage, writtenVersion } from './apply.ts'
-import { createBaseWork } from './bases.ts'
-import { createImportedWork } from './imported.ts'
+import { createBaseWork, foreseeBaseRollBack } from './bases.ts'
+import { commentsAddedBy, createImportedWork } from './imported.ts'
 import { createItemWork, type ItemDeps } from './items.ts'
 import { KEPT_BY_REVIEW, type Planner } from './plan.ts'
 import { createRestrictionWork } from './restrict.ts'
 import type { JobRun } from './run.ts'
-import { parseJson, SHARED_COPY, type Acknowledged, type NotedFile, type PreviousPage, type StagedAsset } from './staged.ts'
+import { originIdOf, parseJson, SHARED_COPY, type Acknowledged, type NotedFile, type PreviousPage, type StagedAsset } from './staged.ts'
 
 const TO_WITHDRAW = ['applied', 'written', 'writing', 'withdrawing', 'staged'] as const
 
@@ -23,19 +23,117 @@ const giveUp = (): MigrationItemChanges => keep('write-failed', 'The wiki could 
 const WITHDRAWN: MigrationItemChanges = { state: 'withdrawn', reason: null, message: null }
 const NEVER_WRITTEN: MigrationItemChanges = { ...WITHDRAWN, reason: 'not-written' }
 
+/** Null when the page is as the job left it, otherwise why it stays. A later job puts the version right when it is rolled back. */
+const whyPageKept = (jobId: string, page: PageRecord, origin: ContentOriginRecord | null): MigrationItemChanges | null => {
+  if (page.lifecycle !== 'active') return keep('in-trash')
+  if (origin?.targetId !== page.id || origin.targetVersion !== page.updatedAt) return keep('changed-here')
+  return origin.jobId === jobId ? null : keep('imported-again')
+}
+
+/** What of a new page is used by somebody, and keeps it. */
+const usesKeeping = async (
+  { jobs, content, target }: Pick<ItemDeps, 'jobs' | 'content' | 'target'>, jobId: string, page: PageRecord,
+): Promise<string[]> => {
+  const found = await jobs.usesOfPage(page.id, page.path)
+  // Comments that came with the import go with their page. One that somebody wrote or changed keeps it.
+  const areImported = found.includes('comment') && (await commentsAddedBy({ content, target }, jobId, page.id)).isAll
+  return found.filter((use) => use !== 'comment' || !areImported)
+}
+
+export type RollBackKeepReason = 'changed-here' | 'in-use' | 'in-trash' | 'imported-again'
+
+/** What taking a job back would do, as far as it can be told without doing it. */
+export interface RollBackForecast {
+  readonly pages: { readonly removed: number; readonly restored: number }
+  /** Restored pages that are drafts again after that, so that fewer people can read them. */
+  readonly unpublished: { readonly count: number; readonly examples: ReadonlyArray<{ readonly title: string; readonly path: string }> }
+  /** Pages that stay as they are now, and why, with some of them. */
+  readonly kept: ReadonlyArray<{
+    readonly reason: RollBackKeepReason
+    readonly count: number
+    readonly examples: ReadonlyArray<{ readonly title: string; readonly path: string }>
+  }>
+  /** Files that go to the trash unless a page that stays still shows them. */
+  readonly files: number
+  readonly databases: { readonly removed: number; readonly kept: number }
+}
+
+const EXAMPLES = 5
+const BATCH = 200
+
+export const forecastRollBack = async (
+  deps: Pick<ItemDeps, 'jobs' | 'origins' | 'content' | 'target'>, job: MigrationJobRecord,
+): Promise<RollBackForecast> => {
+  const { jobs, origins, target } = deps
+  const source = job.source ?? ''
+  const bases = await foreseeBaseRollBack(deps, job)
+  const pages = { removed: 0, restored: 0 }
+  const unpublished = { count: 0, examples: [] as Array<{ title: string; path: string }> }
+  let files = 0
+  const kept = new Map<RollBackKeepReason, { count: number; examples: Array<{ title: string; path: string }> }>()
+  const note = (reason: string, page: PageRecord): void => {
+    const entry = kept.get(reason as RollBackKeepReason) ?? { count: 0, examples: [] }
+    entry.count += 1
+    if (entry.examples.length < EXAMPLES) entry.examples.push({ title: page.title, path: page.path })
+    kept.set(reason as RollBackKeepReason, entry)
+  }
+
+  const forecastPage = async (item: MigrationItemRecord): Promise<void> => {
+    const page = await target.pageById(item.targetId)
+    if (!page) return
+    const [origin = null] = await origins.find([originIdOf(source, item.externalId)])
+    if (item.action !== 'create') {
+      const why = item.previous ? whyPageKept(job.id, page, origin) : keep('changed-here')
+      if (why) return note(why.reason!, page)
+      pages.restored += 1
+      if (page.status !== 'draft' && parseJson<PreviousPage>(item.previous!).page.status === 'draft') {
+        unpublished.count += 1
+        if (unpublished.examples.length < EXAMPLES) unpublished.examples.push({ title: page.title, path: page.path })
+      }
+      return
+    }
+    let uses = await usesKeeping(deps, job.id, page)
+    if (uses.includes('base')) {
+      // Its own row and Base go first, and then do not keep it.
+      const isRow = (await target.bases.rows([page.id])).has(page.id)
+      const stays = bases.stayingPages.has(page.id) || (isRow ? !bases.goingRows.has(page.id) : !bases.goingPages.has(page.id))
+      if (!stays) uses = uses.filter((use) => use !== 'base')
+    }
+    const why = whyPageKept(job.id, page, origin) ?? (uses.length ? keep('in-use') : null)
+    if (why) note(why.reason!, page)
+    else pages.removed += 1
+  }
+
+  for (let after = -1; ;) {
+    const items = await jobs.listItems(job.id, { states: ['applied', 'written', 'writing', 'withdrawing'] }, { after, limit: BATCH })
+    for (const { id, kind, position } of items) {
+      after = position
+      if (kind === 'asset') files += 1
+      if (kind !== 'page') continue
+      const item = await jobs.findItem(id)
+      if (item) await forecastPage(item)
+    }
+    if (!items.length) break
+    // A large job takes seconds, and the server answers others meanwhile.
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  return {
+    pages,
+    unpublished,
+    kept: [...kept].map(([reason, entry]) => ({ reason, ...entry })),
+    files,
+    databases: { removed: bases.removed, kept: bases.kept },
+  }
+}
+
 export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner, principal: Principal): Promise<void> => {
   const { target, jobs, origins } = deps
   const work = createItemWork(run, deps)
   const imported = createImportedWork(run, deps, planner)
   const restrictions = createRestrictionWork(run, deps)
 
-  /** Null when the page is as this job left it, otherwise why it stays. A later job puts the version right when it is rolled back. */
-  const whyKept = async (item: MigrationItemRecord, page: PageRecord): Promise<MigrationItemChanges | null> => {
-    if (page.lifecycle !== 'active') return keep('in-trash')
-    const origin = await work.originOf(item)
-    if (origin?.targetId !== page.id || origin.targetVersion !== page.updatedAt) return keep('changed-here')
-    return origin.jobId === run.job.id ? null : keep('imported-again')
-  }
+  const whyKept = async (item: MigrationItemRecord, page: PageRecord): Promise<MigrationItemChanges | null> =>
+    whyPageKept(run.job.id, page, page.lifecycle === 'active' ? await work.originOf(item) : null)
 
   /** Whether a rollback has taken back what a record of a file says, as far as that can still be told. */
   const isTakenBack = async ({ jobId, targetId, appliedHash }: ContentOriginRecord): Promise<boolean> => {
@@ -85,10 +183,7 @@ export const rollBackJob = async (run: JobRun, deps: ItemDeps, planner: Planner,
     // Someone else has deleted it for good, unless this job was just about to.
     if (!page && !repeated) return await withdrawGone(start)
     if (page) {
-      const found = await jobs.usesOfPage(page.id, page.path)
-      // Comments that came with the import go with their page. One that somebody wrote or changed keeps it.
-      const areImported = found.includes('comment') && await imported.hasOnlyImportedComments(page.id)
-      const uses = found.filter((use) => use !== 'comment' || !areImported)
+      const uses = await usesKeeping(deps, run.job.id, page)
       const kept = await whyKept(start, page) ?? (uses.length ? keep('in-use', uses.join(', ')) : null)
       if (kept) return void await work.change(start, kept)
     }

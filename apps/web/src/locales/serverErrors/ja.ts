@@ -1,6 +1,7 @@
 import type { LocaleServerErrors } from './en'
 
 export const ja: LocaleServerErrors = {
+  'Conflicts wait to be decided. Nothing is published until they are.': '競合の判断が残っているため、公開しません。',
   'Invalid username or password': 'ユーザー名かパスワードが正しくありません。',
   'Single sign-on failed': 'シングルサインオンに失敗しました。最初からやり直してください。',
   'Your email domain is not allowed for this sign-in method': 'このサインイン方法は、そのメールアドレスのドメインでは使えません。',
@@ -351,6 +352,7 @@ export const ja: LocaleServerErrors = {
   'There are too many open import jobs. Finish or delete some first.': '終わっていないインポートジョブが多すぎます。先にどれかを終えるか、削除してください。',
   'This value contains a credential. Enter it in the field for credentials.': '認証情報が含まれています。認証情報の欄に入力してください。',
   'This item has no conflict to decide': 'この項目には判断が必要な競合がありません。',
+  'This source was imported again after this job. Publish from the newest import.': 'このジョブのあとに、同じ移行元を取り込み直しています。最新のインポートから公開してください。',
   'This wiki does not know that earlier import any more': '選んだインポートの記録がこのWikiにありません。再読み込みしてから、選び直してください。',
   'Unknown kind of source': 'インポート元の種類が正しくありません。',
   'Enter the address of Confluence, such as https://example.atlassian.net': 'Confluence のアドレスを入力してください（例: https://example.atlassian.net）',
@@ -415,4 +417,31 @@ export const ja: LocaleServerErrors = {
   'This answer is still being taken': 'この回答はまだ処理中です。',
 
   'Request body could not be read': '送信した内容を読み取れませんでした。もう一度試してください。',
+
+  // AI
+  'AI features are not turned on for this site': 'このサイトではAI機能が有効になっていません。',
+  'AI features need a signed-in session, not an API key': 'AI機能はAPIキーでは使えません。サインインして利用してください。',
+  'The instruction is too long': '指示が長すぎます。',
+  'Say what to do': 'どうしてほしいかを入力してください。',
+  'The language is too long': '言語の指定が長すぎます。',
+  'There is no text to work on': '対象の本文がありません。',
+  'The text is longer than {count} characters; select a part of it': '本文が{count}文字を超えています。一部を選択してください。',
+  'This space does not let its text go to this AI provider': 'このスペースは、本文をこのAIプロバイダーに送ることを許可していません。',
+  'Access to the page changed while the text was written, so it was discarded': '生成中にページの権限が変わったため、結果を破棄しました。',
+  'Ask a question of at most {count} characters': '質問は{count}文字以内で入力してください。',
+  'Access to a page changed while the answer was written, so it was discarded. Ask again.': '回答の生成中にページの権限が変わったため、回答を破棄しました。もう一度質問してください。',
+  'Search for at most {count} characters': '検索語は{count}文字以内で入力してください。',
+  'No AI provider is configured': 'AIプロバイダーが設定されていません。',
+  'There is no index to rebuild': '作り直す索引がありません。',
+  'The AI provider took too long to answer': 'AIの応答が時間内に返りませんでした。',
+  'The AI provider refused this request': 'AIがこの依頼を受け付けませんでした。',
+  'The AI provider is limiting requests; try again later': 'AI側の利用制限にかかりました。しばらくしてから試してください。',
+  'The AI provider is not on this network, and only local providers are allowed': 'ローカルのプロバイダーだけを許可する設定ですが、AIプロバイダーがこのネットワークの中にありません。',
+  'The AI provider could not be reached or gave no usable answer': 'AIに接続できないか、使える回答が返りませんでした。',
+  'Too many AI requests are running; try again in a moment': '実行中のAIリクエストが多すぎます。少し待ってから試してください。',
+  'The daily limit of AI requests is used up; try again tomorrow': '1日に使えるAIリクエストの上限に達しました。明日もう一度試してください。',
+  'Too many AI requests; try again in a minute': 'AIリクエストが多すぎます。1分ほど待ってからもう一度試してください。',
+  'A page path is required': 'ページのパスが必要です。',
+  'Say which language to translate into': '翻訳先の言語を入力してください。',
+  'You cannot edit this page': 'このページは編集できません。',
 }

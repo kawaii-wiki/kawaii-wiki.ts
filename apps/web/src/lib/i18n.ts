@@ -96,6 +96,17 @@ export const formatDateTime = (value: number | Date): string =>
     timeZone: dateSettings.value.timezone,
   }).format(new Date(value))
 
+/**
+ * A time as the person at this screen reads a clock, for what they have just done or are about to decide.
+ * A site that names no time zone says UTC, which is not where its administrator sits.
+ */
+export const formatLocalDateTime = (value: number | Date): string =>
+  new Intl.DateTimeFormat(dateLocale(), {
+    dateStyle: dateSettings.value.dateFormat,
+    timeStyle: 'short',
+    ...(dateSettings.value.timezone === 'UTC' ? {} : { timeZone: dateSettings.value.timezone }),
+  }).format(new Date(value))
+
 export const formatTime = (value: number | Date): string =>
   new Intl.DateTimeFormat(dateLocale(), {
     timeStyle: 'short',
@@ -109,5 +120,6 @@ export const useI18n = () => ({
   t,
   formatDate,
   formatDateTime,
+  formatLocalDateTime,
   formatTime,
 })

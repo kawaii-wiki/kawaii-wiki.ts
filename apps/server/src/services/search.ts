@@ -67,6 +67,8 @@ export interface SearchOptions extends SearchRequest {
   readonly type?: SearchResultType
   /** Only attachments of this type. */
   readonly fileType?: SearchFileType
+  /** Pages are also found by the values they have as rows of Bases, unless this is false. */
+  readonly values?: boolean
 }
 
 /**
@@ -230,7 +232,8 @@ export const createSearchService = (indexer: SearchIndexer, attachments?: Attach
         }, (path) => canReadSearchPath(access, path))
       : []
     // Without an access to hold them to, no values are searched.
-    const rows = bases && access && !onlyAttachments && (request.scope === 'all' || request.scope === 'page')
+    const searchesValues = !onlyAttachments && options.values !== false && (request.scope === 'all' || request.scope === 'page')
+    const rows = bases && access && searchesValues
       ? await bases.find(query, request.filters, (path) => canReadSearchPath(access, path))
       : { hits: [], ruledOut: new Set<string>() }
     if (!onlyAttachments && files.length === 0 && rows.hits.length === 0 && rows.ruledOut.size === 0) return await searchPages(query, request, access)

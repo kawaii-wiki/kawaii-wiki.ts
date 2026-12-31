@@ -59,6 +59,9 @@ import {
   ATTRIBUTION_KINDS,
   CONTENT_ORIGIN_KINDS,
   BLOCK_KINDS,
+  AI_MESSAGE_ROLES,
+  AI_USAGE_KINDS,
+  AI_USAGE_STATUSES,
 } from '../schema-enums'
 
 /** SQLite epoch-millis / counter integers map to bigint read as a JS number. */
@@ -1294,3 +1297,56 @@ export const identityLinkRequests = pgTable('identity_link_requests', {
   createdAt: millis('created_at').notNull(),
   updatedAt: millis('updated_at').notNull(),
 })
+
+/** Vectors of the parts of a page, for search by meaning. No text of the page. */
+export const aiIndex = pgTable('ai_index', {
+  pageId: text('page_id').primaryKey(),
+  version: bigint('version', { mode: 'number' }).notNull(),
+  model: text('model').notNull(),
+  attempts: bigint('attempts', { mode: 'number' }).notNull(),
+  nextAttemptAt: bigint('next_attempt_at', { mode: 'number' }).notNull(),
+  chunks: text('chunks').notNull(),
+})
+
+export const aiUsage = pgTable(
+  'ai_usage',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id'),
+    kind: text('kind', { enum: AI_USAGE_KINDS }).notNull(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    durationMs: bigint('duration_ms', { mode: 'number' }),
+    inputTokens: bigint('input_tokens', { mode: 'number' }),
+    outputTokens: bigint('output_tokens', { mode: 'number' }),
+    status: text('status', { enum: AI_USAGE_STATUSES }).notNull(),
+  },
+  (t) => [index('ai_usage_created_idx').on(t.createdAt), index('ai_usage_user_idx').on(t.userId, t.createdAt)],
+)
+
+export const aiConversations = pgTable(
+  'ai_conversations',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    title: text('title').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('ai_conversations_user_idx').on(t.userId, t.updatedAt)],
+)
+
+export const aiMessages = pgTable(
+  'ai_messages',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id').notNull(),
+    position: bigint('position', { mode: 'number' }).notNull(),
+    role: text('role', { enum: AI_MESSAGE_ROLES }).notNull(),
+    content: text('content').notNull(),
+    sources: text('sources').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('ai_messages_conversation_idx').on(t.conversationId, t.position)],
+)

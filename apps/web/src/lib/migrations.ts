@@ -2,7 +2,7 @@
  * Texts for import jobs. A new kind of source adds its name, its fields and the
  * codes of its remarks here. Whatever is missing appears as the server wrote it.
  */
-import type { MigrationItemView, MigrationJobView } from '@/lib/api'
+import type { MigrationItemView, MigrationJobDetails, MigrationJobView } from '@/lib/api'
 import { typeLabel } from '@/lib/bases'
 import { t, type MessageKey } from '@/lib/i18n'
 import { localizeServerError } from '@/lib/serverErrors'
@@ -411,6 +411,7 @@ const found: Texts = {
   'deleted-after-import': 'migrationFoundDeletedAfterImport',
   'gone-from-source': 'migrationFoundGoneFromSource',
   'left-out': 'migrationFoundLeftOut',
+  'restricted-left-out': 'migrationFoundRestrictedLeftOut',
   'link-anchor': 'migrationFoundLinkAnchor',
   simplified: 'migrationFoundSimplified',
   unsupported: 'migrationFoundUnsupported',
@@ -468,6 +469,20 @@ const results = {
 
 const supports: Texts = { full: 'migrationSupportFull', partial: 'migrationSupportPartial', none: 'migrationSupportNone' }
 
+/** What a form for a new job starts from: what an earlier job of the same source was told. */
+export interface MigrationPrefill {
+  readonly adapter: string
+  readonly continues?: string
+  readonly name?: string
+  readonly pathPrefix?: string
+  readonly conflicts?: 'keep' | 'replace' | 'review'
+  readonly defaultStatus?: MigrationJobDetails['target']['defaultStatus']
+  readonly restrictedSpace?: string
+  readonly mapRestrictions?: boolean
+  /** What the adapter was told, without credentials. */
+  readonly options?: Readonly<Record<string, unknown>>
+}
+
 export const migrationSourceLabel = (adapter: string): string => textFrom(sources, adapter) ?? adapter
 export const migrationSourceHint = (adapter: string): string => textFrom(sourceHints, adapter) ?? ''
 export const migrationFieldLabel = (adapter: string, field: string, choice?: string): string =>
@@ -478,9 +493,14 @@ export const migrationResultLabel = (result: MigrationItemView['result']): strin
 
 export const migrationStateLabel = ({ phase, status, outcome, actions }: Pick<MigrationJobView, 'phase' | 'status' | 'outcome' | 'actions'>): string => {
   if (phase === 'source' && !actions.includes('check')) return t('migrationWaitingForFile')
+  // Read, and nothing in it can be imported.
+  if (phase === 'preflight' && status === 'waiting' && !actions.includes('prepare')) return t('migrationStateUnusable')
   const state = `${phase}-${status}`
   return textFrom(states, `${state}-${outcome}`) ?? textFrom(states, state) ?? state
 }
+
+/** Remarks about one link, which the server names by its words where it has some. */
+const LINK_REMARKS: ReadonlySet<string> = new Set(['broken-link', 'link-restricted', 'link-failed', 'link-excluded', 'link-removed', 'link-anchor'])
 
 /** A remark in the interface language, or as the server wrote it when its code is new. */
 export const migrationRemark = ({ code, message, position }: {
@@ -495,9 +515,18 @@ export const migrationRemark = ({ code, message, position }: {
       : code === 'base-rows-held' ? BASE_ROWS_HELD.exec(message ?? '')?.groups : undefined
   const named = { name: namedIn(message ?? ''), detail, ...parts, ...(parts?.listed === undefined ? {} : { columns: columnsIn(parts.listed) }) }
   const text = textFrom(remarks, code ?? '', named) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
+  // The words are what somebody looks for in the page. An address of the source may be that of the page itself.
+  const words = LINK_REMARKS.has(code ?? '') ? /“(.*)”$/s.exec(message ?? '')?.[1] : undefined
+  if (words) return text.includes(words) ? text : `${text} (${t('migrationQuoted', { text: words })})`
   return position && !text.includes(position) ? `${text} (${position})` : text
 }
 
+/** Those that read differently before anything is written, or after it. */
+const foundAt: Readonly<Record<'plan' | 'result', Texts>> = {
+  plan: { 'file-missing': 'migrationFoundFileMissingPlan', 'broken-link': 'migrationFoundBrokenLinkPlan' },
+  result: { 'needs-review': 'migrationFoundNeedsReviewResult' },
+}
+
 /** A finding of the checks. Those of the check of the source are named after its remarks. */
-export const migrationFindingText = ({ code, message }: { readonly code: string; readonly message: string }): string =>
-  textFrom(found, code) ?? migrationRemark({ code: code.replace(/^source-/, ''), message })
+export const migrationFindingText = ({ code, message }: { readonly code: string; readonly message: string }, stage?: 'plan' | 'result'): string =>
+  (stage ? textFrom(foundAt[stage], code) : null) ?? textFrom(found, code) ?? migrationRemark({ code: code.replace(/^source-/, ''), message })

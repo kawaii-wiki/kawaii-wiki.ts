@@ -9,6 +9,7 @@
  */
 import { getTableConfig } from 'drizzle-orm/sqlite-core'
 import * as drizzleSchema from './schema.ts'
+import { createAiTables } from './migrate-ai.ts'
 interface MigratableStatement {
   all(...params: unknown[]): unknown[]
 }
@@ -1207,6 +1208,7 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
   if (addedEmailVerifiedAt) {
     sqlite.exec('UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL;')
   }
+  createAiTables(sqlite)
   sqlite.exec(`INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ${Date.now()});`)
   if (options.verifySchema !== false) assertSchemaMatchesDatabase(sqlite)
 }

@@ -7,6 +7,7 @@ import { pageStatuses, statusLabel } from '@/lib/labels'
 import { useListNavigation, useSearch, type SearchFilters } from '@/composables/useSearch'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import AiSearchPanel from '@/components/ai/AiSearchPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -139,6 +140,10 @@ function chooseRecent(query: string): void {
   runNow()
 }
 
+// A search by meaning can be narrowed to a space and a path, and follows none of the other filters.
+const meaningOffered = computed(() => type.value !== 'attachment' && search.scope.value !== 'title' && search.sort.value !== 'recent'
+  && ![label.value, status.value, locale.value, author.value, updatedAfter.value, updatedBefore.value].some(Boolean))
+
 const selectedHit = computed<SearchHit | null>(() => search.hits.value[navigation.selected.value] ?? null)
 
 function coverStyle(hit: SearchHit): Record<string, string> {
@@ -161,7 +166,8 @@ const navigation = useListNavigation(computed(() => search.hits.value.length), o
 watch(() => search.hits.value.length, () => navigation.reset())
 
 const resultSummary = computed(() => {
-  if (!search.q.value.trim() || search.loading.value) return ''
+  // Nothing found is said once, above; a count of zero under other results reads as a contradiction.
+  if (!search.q.value.trim() || search.loading.value || !search.hits.value.length) return ''
   return t('searchResultCount', { count: search.total.value })
 })
 
@@ -289,7 +295,14 @@ onMounted(async () => {
 
     <p v-if="search.error.value" class="mb-4 text-sm text-red-700 dark:text-red-400">{{ search.error.value }}</p>
     <Skeleton v-if="search.loading.value && !search.hits.value.length" :label="t('searching')" :lines="4" />
-    <p v-else-if="search.q.value && !search.hits.value.length" class="text-[var(--c-text-muted)]">{{ t('noResults', { query: search.q.value }) }}</p>
+    <p v-else-if="search.q.value && !search.hits.value.length" class="mb-3 text-[var(--c-text-muted)]">{{ t('noResults', { query: search.q.value }) }}</p>
+    <AiSearchPanel
+      :query="search.q.value"
+      :space-key="spaceKey"
+      :path-prefix="pathPrefix"
+      :meaning-offered="meaningOffered"
+      :prominent="Boolean(search.q.value) && !search.loading.value && !search.hits.value.length"
+    />
     <p v-if="resultSummary" class="mb-3 text-sm text-[var(--c-text-muted)]">{{ resultSummary }}</p>
 
     <ul id="search-results" class="space-y-3" role="listbox">

@@ -4,6 +4,7 @@
  */
 export const en = [
   // Accounts and signing in
+  'Conflicts wait to be decided. Nothing is published until they are.',
   'Invalid username or password',
   'Single sign-on failed',
   'Your email domain is not allowed for this sign-in method',
@@ -357,6 +358,7 @@ export const en = [
   'There are too many open import jobs. Finish or delete some first.',
   'This value contains a credential. Enter it in the field for credentials.',
   'This item has no conflict to decide',
+  'This source was imported again after this job. Publish from the newest import.',
   'This wiki does not know that earlier import any more',
   'Unknown kind of source',
   'Enter the address of Confluence, such as https://example.atlassian.net',
@@ -421,6 +423,33 @@ export const en = [
   'This answer is still being taken',
 
   'Request body could not be read',
+
+  // AI
+  'AI features are not turned on for this site',
+  'AI features need a signed-in session, not an API key',
+  'The instruction is too long',
+  'Say what to do',
+  'The language is too long',
+  'There is no text to work on',
+  'The text is longer than {count} characters; select a part of it',
+  'This space does not let its text go to this AI provider',
+  'Access to the page changed while the text was written, so it was discarded',
+  'Ask a question of at most {count} characters',
+  'Access to a page changed while the answer was written, so it was discarded. Ask again.',
+  'Search for at most {count} characters',
+  'No AI provider is configured',
+  'There is no index to rebuild',
+  'The AI provider took too long to answer',
+  'The AI provider refused this request',
+  'The AI provider is limiting requests; try again later',
+  'The AI provider is not on this network, and only local providers are allowed',
+  'The AI provider could not be reached or gave no usable answer',
+  'Too many AI requests are running; try again in a moment',
+  'The daily limit of AI requests is used up; try again tomorrow',
+  'Too many AI requests; try again in a minute',
+  'A page path is required',
+  'Say which language to translate into',
+  'You cannot edit this page',
 ] as const
 
 export type ServerError = (typeof en)[number]

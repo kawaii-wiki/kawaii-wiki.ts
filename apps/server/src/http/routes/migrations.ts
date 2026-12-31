@@ -58,7 +58,9 @@ const download = ({ filename, parts }: MigrationReport, type: keyof typeof REPOR
 
 export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) => (app: BaseApp) =>
   app
-    .get('/api/admin/migration-sources', async () => ({ sources: migrations.adapters(), imported: await migrations.imported() }))
+    .get('/api/admin/migration-sources', async () => ({
+      sources: migrations.adapters(), imported: await migrations.imported(), guestsRead: await migrations.guestsRead(),
+    }))
     .get('/api/admin/migration-identities', ({ query }) =>
       migrations.identities({ limit: query.limit ?? 50, offset: query.offset ?? 0 }), {
       query: t.Object({ limit: limitSchema, offset: offsetSchema }),
@@ -118,6 +120,13 @@ export const createMigrationRoutes = ({ migrations }: MigrationRoutesContext) =>
       ({ job: unwrap(await migrations.resume(params.id, administrator(principal))) }))
     .post('/api/admin/migrations/:id/roll-back', async ({ params, principal }) =>
       ({ job: unwrap(await migrations.rollBack(params.id, administrator(principal))) }))
+    .get('/api/admin/migrations/:id/roll-back', async ({ params }) => ({ forecast: unwrap(await migrations.forecastRollBack(params.id)) }))
+    .post('/api/admin/migrations/:id/publish', async ({ params, body, principal }) =>
+      unwrap(await migrations.publish(params.id, body.after, administrator(principal), body.changedUntil)), {
+      body: t.Object({ after: t.Number({ minimum: -1 }), changedUntil: t.Optional(t.Number({ minimum: 0 })) }),
+    })
+    .get('/api/admin/migrations/:id/items/:itemId/compare', async ({ params }) =>
+      unwrap(await migrations.compare(params.id, params.itemId)))
     .get('/api/admin/migrations/:id/items', async ({ params, query }) => {
       const { limit = 50, offset = 0, state, conflicts, ...filter } = query
       return { items: unwrap(await migrations.items(params.id, {

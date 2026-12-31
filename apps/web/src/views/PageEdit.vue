@@ -29,9 +29,11 @@ import { usePageEditor } from '@/composables/usePageEditor'
 import EditorComments from '@/components/EditorComments.vue'
 import { useDraftComments } from '@/composables/useDraftComments'
 import { usePageComments } from '@/composables/usePageComments'
+import { useAiStatus } from '@/composables/useAiStatus'
+import { aimAt, applySuggestion, type AiSuggestionMode, type AiTarget } from '@/lib/aiSuggestion'
 import type { CommentPlace } from '@/lib/api'
 import type { Thread } from '@/lib/commentThreads'
-import type { CommentableEditor } from '@/lib/editorComments'
+import type { AssistableEditor, CommentableEditor } from '@/lib/editorComments'
 import { rendererForMarkdownFeatures } from '@/lib/markdownEnhance'
 import { onWikiEvent } from '@/lib/realtime'
 import {
@@ -45,6 +47,7 @@ import {
 const MarkdownEditor = defineAsyncComponent(() => import('@/components/MarkdownEditor.vue'))
 const CollabEditor = defineAsyncComponent(() => import('@/components/CollabEditor.vue'))
 const VisualEditor = defineAsyncComponent(() => import('@/components/VisualEditor.vue'))
+const AiAssistDialog = defineAsyncComponent(() => import('@/components/ai/AiAssistDialog.vue'))
 const BaseInsertDialog = defineAsyncComponent(() => import('@/components/bases/BaseInsertDialog.vue'))
 const PageAttachments = defineAsyncComponent(() => import('@/components/PageAttachments.vue'))
 
@@ -264,7 +267,7 @@ const {
 )
 const openThreadCount = computed(() => draftThreads.value.filter(({ root }) => !root.resolvedAt).length)
 const commentsShown = ref(false)
-const editorElement = ref<CommentableEditor | null>(null)
+const editorElement = ref<(CommentableEditor & Partial<AssistableEditor>) | null>(null)
 const editorComments = ref<InstanceType<typeof EditorComments> | null>(null)
 // The comments go below the editor when the text would get too narrow, also because it is enlarged.
 // The source has its preview beside it, and needs more.
@@ -329,6 +332,60 @@ const pagePath = computed(() => path.value || originalPath.value)
 const assetFolder = computed(() => assetFolderFromPagePath(pagePath.value))
 const existingPaths = computed(() => new Set(pagesStore.list.map((page) => page.path)))
 const createPathPreview = computed(() => path.value || nextAvailablePath(suggestedCreatePath()))
+
+// Writing help is offered where the space of the page allows it; the server checks again.
+const assistPath = computed(() => (isEdit.value ? originalPath.value : createPathPreview.value))
+const ai = useAiStatus(() => (editorView.value === 'content' && !initializing.value ? assistPath.value : null), () => assistPath.value)
+/** What the dialog was last opened for. It stays, so that closing the dialog loses nothing. */
+const assistTarget = ref<AiTarget | null>(null)
+const assistOpen = ref(false)
+const assistSelectionUnused = ref(false)
+const assistProblem = ref<string | null>(null)
+const assistDialog = ref<{ readonly holding: boolean } | null>(null)
+// Another page in the same editor starts afresh.
+watch(() => originalPath.value, () => {
+  assistOpen.value = false
+  assistTarget.value = null
+})
+
+/** Points the writing help at the text as it is now, never at what it was when last opened. */
+function aim(selected: { readonly from: number; readonly text: string } | null): void {
+  const aimed = aimAt(content.value, selected, assistDialog.value?.holding ? assistTarget.value : null)
+  if (!aimed) return
+  assistTarget.value = aimed.target
+  assistSelectionUnused.value = aimed.selectionUnused
+}
+// Somebody else may write while the dialog is open.
+watch(() => content.value, () => {
+  if (assistOpen.value) aim(null)
+})
+
+function openAssist(): void {
+  aim(editorElement.value?.selectedText?.() ?? null)
+  assistProblem.value = null
+  assistOpen.value = true
+}
+
+/** `made` is the text that the suggestion was written for. */
+async function useSuggestion(suggestion: string, mode: AiSuggestionMode, made: AiTarget): Promise<void> {
+  const next = applySuggestion(content.value, made, suggestion, mode)
+  if (next === null) {
+    assistProblem.value = t('aiTargetChanged')
+    return
+  }
+  // The dialog gives the focus back first, so that the editor can then take it.
+  assistOpen.value = false
+  await nextTick()
+  if (editorElement.value?.apply) {
+    editorElement.value.apply(next)
+  } else {
+    content.value = next
+    await nextTick()
+    // Where it was before the dialog, so that undo works right away.
+    editorElement.value?.focus?.()
+  }
+  assistTarget.value = null
+}
 const titlePathSegment = (): string => normalizePath(title.value || 'new-page') || 'new-page'
 
 function applyPage(page: Page): void {
@@ -1001,6 +1058,8 @@ async function archive(): Promise<void> {
       </RouterLink>
       <Skeleton v-if="templatesLoading" class="w-40" :label="t('loadingTemplates')" :lines="1" />
       <SegmentedControl :model-value="editorMode" :options="editorModeOptions" :label="t('editorMode')" @update:model-value="onEditorModeInput" />
+      <!-- Pressing it keeps what is selected in the editor. -->
+      <button v-if="ai?.available" class="btn-ghost" type="button" @mousedown.prevent @click="openAssist">{{ t('aiAssist') }}</button>
       <button v-if="isEdit && comments.policy.value.visible" class="btn-ghost" type="button" :aria-expanded="commentsShown" @click="toggleComments">
         <AppIcon name="comment" :size="16" />{{ t('editorComments', { count: openThreadCount }) }}
       </button>
@@ -1059,7 +1118,7 @@ async function archive(): Promise<void> {
           />
           <Skeleton v-else :label="t('loadingEditor')" title :lines="5" />
         </template>
-        <MarkdownEditor v-else v-model="content" :asset-folder="assetFolder" :mention-path="mentionPath" />
+        <MarkdownEditor v-else ref="editorElement" v-model="content" :asset-folder="assetFolder" :mention-path="mentionPath" />
       </div>
       <EditorComments
         v-if="commentsShown"
@@ -1073,6 +1132,19 @@ async function archive(): Promise<void> {
         @show="showThread"
       />
     </div>
+    <AiAssistDialog
+      v-if="assistTarget && ai"
+      ref="assistDialog"
+      :open="assistOpen"
+      :status="ai"
+      :path="assistPath"
+      :target="assistTarget"
+      :content="content"
+      :selection-unused="assistSelectionUnused"
+      :problem="assistProblem"
+      @close="assistOpen = false"
+      @apply="useSuggestion"
+    />
     <BaseInsertDialog v-if="originalPath" :open="Boolean(insertBase)" :page="originalPath" @close="insertBase = null" @insert="onBaseChosen" />
     <section class="mt-6 rounded-md border border-[var(--c-border)] bg-[var(--c-surface)] p-4">
       <h2 class="font-semibold">{{ t('attachments') }}</h2>

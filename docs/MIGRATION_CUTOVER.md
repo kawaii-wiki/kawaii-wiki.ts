@@ -33,8 +33,9 @@ it.
    drafts shows readers nothing. A newer import keeps the status that a page has
    here.
 2. Connect [people and groups](MIGRATION.md#people-and-their-names).
-3. Run the [checks](MIGRATION.md#checks-before-a-cut-over), with the files read
-   back. See to everything that stops a release, and decide what to do with each
+3. Read the [checks](MIGRATION.md#checks-before-a-cut-over) on the job; when its
+   files are more than 1 GiB together, also **Compare the contents of the files
+   too**. See to everything that stops a release, and decide what to do with each
    warning. Compare a few pages with Confluence, and the restricted ones with
    accounts that may and may not read them. Open their pictures and files too;
    behind a proxy, or with the web app on an origin of its own, read
@@ -67,7 +68,8 @@ Check with an ordinary account that nothing can be edited.
    until each conflict is decided**, and see that restrictions and the space for
    restricted content are as in the rehearsal. (An import over a connection has
    no such choice: it is known by its address, so set these again.)
-2. **Check source**, then **Preview changes**, and run the checks on the preview.
+2. The check and the preview run on their own. Read the checks before anything
+   is written.
 3. Decide the conflicts now: after the import they can only be decided in the
    preview of another one. Import into the wiki, and run the checks again.
 

@@ -44,6 +44,9 @@ import type {
   WaitingReview,
   MigrationAdapterView,
   MigrationChecks,
+  MigrationComparison,
+  MigrationPublished,
+  RollBackForecast,
   MigrationGroupList,
   MigrationIdentityList,
   MigrationImportedView,
@@ -108,9 +111,12 @@ export type {
   ReviewSummary,
   WaitingReview,
   MigrationAdapterView,
+  CheckSeverity,
   MigrationCheck,
   MigrationChecks,
+  MigrationComparison,
   MigrationExpectation,
+  RollBackForecast,
   MigrationCapability,
   MigrationField,
   MigrationGroupList,
@@ -127,6 +133,12 @@ export type {
   SpaceMemberView,
   SpaceSubjectView,
   SpaceView,
+} from '@kawaii-wiki/server/contracts'
+import type { AiAdminView, AiAnswer, AiAssistResult, AiConversation, AiConversationSummary, AiSearchResult, AiStatus } from '@kawaii-wiki/server/contracts'
+import type { AiAssistAction } from '@kawaii-wiki/core'
+export type {
+  AiAdminView, AiAnswer, AiAssistResult, AiCitation, AiConversation, AiConversationMessage, AiConversationSummary, AiEndpointView,
+  AiProviderDescription, AiSearchHit, AiSearchResult, AiStatus,
 } from '@kawaii-wiki/server/contracts'
 export type { FoundSyncedBlock, FoundSyncedBlocks, PageSyncedBlocks, SyncedBlockAnswer, SyncedImpact, SyncedLimit } from '@kawaii-wiki/server/contracts'
 export type {
@@ -1696,6 +1708,22 @@ export const Api = {
       isSearchResponse,
     ),
 
+  // AI
+  aiStatus: (path?: string) => call<AiStatus>(client().api.ai.status.get({ query: path ? { path } : {} })),
+  aiAssist: (body: { action: AiAssistAction; path: string; text: string; instruction?: string; language?: string }, signal?: AbortSignal) =>
+    call<AiAssistResult>(client().api.ai.assist.post(body, { fetch: { signal } })),
+  aiAsk: (body: { question: string; conversationId?: string; spaceKey?: string; pathPrefix?: string }, signal?: AbortSignal) =>
+    call<AiAnswer>(client().api.ai.ask.post(body, { fetch: { signal } })),
+  aiSearch: (body: { q: string; spaceKey?: string; pathPrefix?: string }, signal?: AbortSignal) =>
+    call<AiSearchResult>(client().api.ai.search.post(body, { fetch: { signal } })),
+  aiConversations: () =>
+    call<{ conversations: AiConversationSummary[] }>(client().api.ai.conversations.get()).then((d) => d.conversations),
+  aiConversation: (id: string) => call<AiConversation>(client().api.ai.conversations({ id }).get()),
+  aiDeleteConversation: (id: string) => call<{ ok: true }>(client().api.ai.conversations({ id }).delete()),
+  adminAi: () => call<AiAdminView>(client().api.admin.ai.get()),
+  adminSetAiEnabled: (enabled: boolean) => call<AiAdminView>(client().api.admin.ai.put({ enabled })),
+  adminRebuildAiIndex: () => call<AiAdminView>(client().api.admin.ai.index.post()),
+
   // Admin
   adminStats: () => call<AdminStats>(client().api.admin.stats.get()),
   adminBackends: () => call<SystemBackendsStatus>(client().api.admin.system.backends.get()),
@@ -1889,7 +1917,7 @@ export const Api = {
   adminMapMigrationGroup: (id: string, groupKey: string | null) =>
     call<{ id: string; groupKey: string | null }>(client().api.admin['migration-groups']({ id }).put({ groupKey })),
   adminMigrationSources: () =>
-    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[] }>(client().api.admin['migration-sources'].get()),
+    call<{ sources: MigrationAdapterView[]; imported: MigrationImportedView[]; guestsRead: boolean }>(client().api.admin['migration-sources'].get()),
   adminMigrations: (query: { limit?: number; offset?: number } = {}) =>
     call<{ total: number; jobs: MigrationJobView[] }>(client().api.admin.migrations.get({ query })),
   adminMigration: (id: string) =>
@@ -1912,9 +1940,16 @@ export const Api = {
     call<{ items: MigrationItemView[] }>(client().api.admin.migrations({ id }).items.get({ query })).then((d) => d.items),
   adminDecideMigrationItem: (id: string, itemId: string, body: { included?: boolean; path?: string; resolution?: 'source' | 'target' | null }) =>
     call<{ item: MigrationItemView }>(client().api.admin.migrations({ id }).items({ itemId }).patch(body)).then((d) => d.item),
+  adminMigrationRollBackForecast: (id: string) =>
+    call<{ forecast: RollBackForecast }>(client().api.admin.migrations({ id })['roll-back'].get()).then((d) => d.forecast),
+  /** `changedUntil`: also the drafts changed here, as they were when the checks that name them were made. */
+  adminPublishMigration: (id: string, after: number, changedUntil?: number) =>
+    call<MigrationPublished>(client().api.admin.migrations({ id }).publish.post({ after, ...(changedUntil === undefined ? {} : { changedUntil }) })),
+  adminCompareMigrationItem: (id: string, itemId: string) =>
+    call<MigrationComparison>(client().api.admin.migrations({ id }).items({ itemId }).compare.get()),
   adminMigrationLog: (id: string, query: { after?: number; limit?: number } = {}) =>
     call<{ entries: MigrationLogView[] }>(client().api.admin.migrations({ id }).log.get({ query })).then((d) => d.entries),
-  adminMigrationReport: async (id: string, format: 'html' | 'csv' | 'json' | 'log', lang: Locale, section?: 'checks'): Promise<Blob> =>
+  adminMigrationReport: async (id: string, format: 'csv' | 'json' | 'log', lang: Locale, section?: 'checks'): Promise<Blob> =>
     await (await send(`/api/admin/migrations/${id}/${format === 'log' ? 'log?format=text' : `report?format=${format}&lang=${lang}${section ? `&section=${section}` : ''}`}`)).blob(),
   /** With `files`, the server reads every imported file back, which takes as long as there is to read. */
   adminMigrationChecks: async (id: string, files = false): Promise<MigrationChecks> =>

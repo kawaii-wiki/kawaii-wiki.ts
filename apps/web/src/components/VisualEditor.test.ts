@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, test, vi } from 'vitest'
 import { Api } from '@/lib/api'
-import type { CommentableEditor } from '@/lib/editorComments'
+import type { AssistableEditor, CommentableEditor } from '@/lib/editorComments'
 import { anchorOn, blocksOf } from '@/test/comments'
 
 describe('VisualEditor', () => {
@@ -67,6 +67,26 @@ describe('VisualEditor', () => {
     document.getSelection()!.removeAllRanges()
     document.getSelection()!.addRange(range)
   }
+
+  test('gives writing help the selected words, and takes its change as a step that can be undone', async () => {
+    const VisualEditor = (await import('./VisualEditor.vue')).default
+    const wrapper = mount(VisualEditor, { props: { modelValue: 'First part.\n\nSecond part.\n' }, attachTo: document.body })
+    await flushPromises()
+    const editor = wrapper.vm as unknown as AssistableEditor
+    const editable = wrapper.get('[contenteditable="true"]')
+    document.getSelection()!.removeAllRanges()
+    expect(editor.selectedText()).toBeNull()
+    caretAt(editable.element.querySelectorAll('p')[1]!.firstChild!, 0, 'Second'.length)
+    expect(editor.selectedText()).toEqual({ from: -1, text: 'Second' })
+
+    editor.apply!('First part.\n\nOther part.\n')
+    expect(editable.text()).toContain('Other part.')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toBe('First part.\n\nOther part.\n')
+    await editable.trigger('keydown', { key: 'z', ctrlKey: true })
+    expect(editable.text()).toContain('Second part.')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toBe('First part.\n\nSecond part.\n')
+    wrapper.unmount()
+  })
 
   test('puts a mention where the @ was typed', async () => {
     const id = '11111111-1111-4111-8111-111111111111'

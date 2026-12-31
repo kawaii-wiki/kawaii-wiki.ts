@@ -16,6 +16,7 @@ import { createPostgresPageRestrictionRepository } from './page-restrictions.ts'
 import { createPostgresPageShareRepository } from './page-shares.ts'
 import { createPostgresAnalyticsRepository } from './analytics.ts'
 import { createPostgresLinkPreviewRepository } from './link-previews.ts'
+import { createPostgresAiRepository } from './ai.ts'
 import { createPostgresNotificationRepository } from './notifications.ts'
 import { createPostgresCommentRepository } from './comments.ts'
 import { createPostgresAdminRepository } from './admin.ts'
@@ -55,6 +56,7 @@ export const createPostgresDatabaseRepositories = (db: PostgresDb): ServiceRepos
   pageRestrictions: createPostgresPageRestrictionRepository(db),
   analytics: createPostgresAnalyticsRepository(db),
   linkPreviews: createPostgresLinkPreviewRepository(db),
+  ai: createPostgresAiRepository(db),
   notifications: createPostgresNotificationRepository(db),
   comments: createPostgresCommentRepository(db),
   admin: createPostgresAdminRepository(db),

@@ -5,6 +5,8 @@ import { normalizePath } from '@kawaii-wiki/core'
 import { usePages } from '@/stores/pages'
 import { useSpaces } from '@/stores/spaces'
 import { useListNavigation, useSearch } from '@/composables/useSearch'
+import { useAiStatus } from '@/composables/useAiStatus'
+import { useAuth } from '@/stores/auth'
 import { Api } from '@/lib/api'
 import ModalDialog from '@/components/ModalDialog.vue'
 import { useI18n } from '@/lib/i18n'
@@ -20,6 +22,8 @@ interface CommandItem {
 const router = useRouter()
 const pages = usePages()
 const spaces = useSpaces()
+const auth = useAuth()
+const ai = useAiStatus(() => auth.user?.id)
 const open = ref(false)
 const input = ref<HTMLInputElement | null>(null)
 const search = useSearch({ limit: 8, debounceMs: 120, scope: 'title' })
@@ -100,6 +104,18 @@ const items = computed<CommandItem[]>(() => {
       label: t('searchAllText', { query: text }),
       detail: t('searchAllTextDetail'),
       run: () => router.push({ name: 'search', query: { q: text } }),
+    })
+  }
+
+  // Whatever was typed can be asked as it is. With nothing typed it comes high up, where it is seen,
+  // and not first, so that Enter still opens a page.
+  const typed = search.q.value.trim()
+  if (ai.value?.available) {
+    out.splice(typed ? out.length : 1, 0, {
+      key: 'ask',
+      label: typed ? t('aiAskQuery', { query: typed }) : t('aiAskWiki'),
+      detail: t('aiOpensAsk'),
+      run: () => router.push({ path: '/_ask', ...(typed ? { query: { q: typed } } : {}) }),
     })
   }
 

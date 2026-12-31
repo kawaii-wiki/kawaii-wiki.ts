@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Api, type MigrationJobDetails } from '@/lib/api'
 import { formatBytes } from '@/lib/assets'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import FileInput from '@/components/FileInput.vue'
 
-const props = defineProps<{ job: MigrationJobDetails }>()
-const emit = defineEmits<{ uploaded: []; changed: [job: MigrationJobDetails] }>()
+const props = defineProps<{
+  job: MigrationJobDetails
+  /** Chosen when the job was made, and sent right away. */
+  given?: File | null
+}>()
+const emit = defineEmits<{ uploaded: []; changed: [job: MigrationJobDetails]; sending: [isSending: boolean] }>()
 const { t } = useI18n()
 
-const file = ref<File | null>(null)
+const file = ref<File | null>(props.given ?? null)
 const upload = ref<AbortController | null>(null)
 const error = ref<string | null>(null)
 const progress = computed(() => t('migrationUploading', { done: formatBytes(props.job.sourceSize), total: formatBytes(file.value?.size ?? 0) }))
@@ -36,21 +40,32 @@ async function start(): Promise<void> {
     }
     emit('uploaded')
   } catch (e) {
-    if (!control.signal.aborted) error.value = friendlyError(e)
+    // The browser says of a lost connection only that the request failed, in its own language.
+    if (!control.signal.aborted) error.value = e instanceof TypeError ? t('migrationUploadLost') : friendlyError(e)
   } finally {
     upload.value = null
   }
 }
 
-onBeforeUnmount(() => upload.value?.abort())
+watch(() => upload.value !== null, (isSending) => emit('sending', isSending))
+onMounted(() => {
+  if (props.given) void start()
+})
+onBeforeUnmount(() => {
+  upload.value?.abort()
+  emit('sending', false)
+})
 </script>
 
 <template>
   <form class="grid gap-3" @submit.prevent="start">
     <div class="grid gap-1.5">
       <span class="text-sm font-medium">{{ t('migrationArchive') }}</span>
-      <FileInput accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="upload !== null" @change="file = $event?.[0] ?? null" />
-      <p v-if="job.sourceSize && !upload" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
+      <!-- Also in the moment after the last part, before the job takes the next step. -->
+      <p v-if="file && file === given && !error && (upload || job.sourceSize >= file.size)" class="break-all text-sm">{{ file.name }}</p>
+      <FileInput v-else accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="upload !== null" @change="file = $event?.[0] ?? null" />
+      <!-- With the file at hand, the button goes on by itself: there is nothing to choose. -->
+      <p v-if="job.sourceSize && !upload && !file" class="text-sm text-[var(--c-text-muted)]">{{ t('migrationUploadContinue', { done: formatBytes(job.sourceSize) }) }}</p>
     </div>
     <div v-if="upload" class="grid max-w-lg gap-1.5">
       <progress class="w-full accent-[var(--c-accent)]" :value="job.sourceSize" :max="file?.size ?? 1" :aria-label="t('migrationArchive')"></progress>

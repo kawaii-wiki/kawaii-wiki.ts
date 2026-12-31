@@ -121,3 +121,12 @@ export const CONTENT_ORIGIN_KINDS = ['page', 'asset', 'base', 'row'] as const
 
 /** page_comment_anchors.kind */
 export { BLOCK_KINDS } from '@kawaii-wiki/core'
+
+/** ai_usage.kind */
+export const AI_USAGE_KINDS = ['assist', 'ask', 'search', 'index'] as const
+
+/** ai_usage.status */
+export const AI_USAGE_STATUSES = ['pending', 'ok', 'error', 'cancelled', 'refused'] as const
+
+/** ai_messages.role */
+export const AI_MESSAGE_ROLES = ['user', 'assistant'] as const

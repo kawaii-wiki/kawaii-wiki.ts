@@ -120,8 +120,10 @@ ZIP file as it is.
   spaces, or name the ones you want.
 - **HTML**: `index.html`, one file per page, and `attachments/`. Exports of Cloud
   leave out blog posts and comments. An HTML export does not say who may see a
-  page, so **every page counts as restricted**. Tick **Everyone who can read
-  where the pages go may see every page of this export** only when that is so.
+  page, so **every page counts as restricted**. Under **Who may read the
+  imported pages**, choose **Everyone who can read where the pages go** only when
+  that is so, and otherwise **Put them in a space that only administrators are
+  in**.
 
 `entities.xml` is read object by object, and attachments one file at a time, so a
 large export is never in memory as a whole. An export from another version than
