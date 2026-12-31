@@ -829,6 +829,15 @@ export const baseSettings = sqliteTable(
   },
 )
 
+/** Which properties the pages of rows show, and in what order. A table of its own, which a start makes where it is missing. */
+export const baseRowLayouts = sqliteTable(
+  'base_row_layouts',
+  {
+    baseId: text('base_id').primaryKey(),
+    layout: text('layout').notNull(),
+  },
+)
+
 export const baseTemplates = sqliteTable(
   'base_templates',
   {

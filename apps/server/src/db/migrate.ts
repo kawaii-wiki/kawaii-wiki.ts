@@ -774,6 +774,11 @@ export const runMigrations = (sqlite: MigratableDatabase, options: MigrationOpti
       default_template TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS base_row_layouts (
+      base_id TEXT PRIMARY KEY,
+      layout  TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS base_templates (
       id         TEXT PRIMARY KEY,
       base_id    TEXT NOT NULL,

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { PostgresDb } from '../client.ts'
-import { baseAutomationRuns, baseAutomations, baseCells, baseForms, baseLinks, baseProperties, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
+import { baseAutomationRuns, baseAutomations, baseCells, baseForms, baseLinks, baseProperties, baseRowLayouts, baseRows, baseSettings, baseTemplates, baseViews, bases, pages } from '../schema.ts'
 import {
   type BaseCell, type BaseExtras, type BaseLink, type BaseLinkClear, type BasePropertyRecord, type BaseRecord, type BaseRepository, type BaseRowWrite, type BaseViewRecord, BaseChangedError,
 } from '../../../repositories/bases.ts'
@@ -71,6 +71,7 @@ const removeBase = async (tx: PostgresTx, baseId: string, keepIncoming = false):
   await tx.delete(baseRows).where(eq(baseRows.baseId, baseId))
   await tx.delete(baseViews).where(eq(baseViews.baseId, baseId))
   await tx.delete(baseSettings).where(eq(baseSettings.baseId, baseId))
+  await tx.delete(baseRowLayouts).where(eq(baseRowLayouts.baseId, baseId))
   await tx.delete(baseTemplates).where(eq(baseTemplates.baseId, baseId))
   // Which forms are open is no part of a backup: a Base that is written again has its forms closed.
   await tx.delete(baseForms).where(eq(baseForms.baseId, baseId))
@@ -89,8 +90,9 @@ const insertBase = async (tx: PostgresTx, base: BaseRecord, properties: readonly
   for (const chunk of chunksOf(views)) await tx.insert(baseViews).values(chunk)
 }
 
-const insertExtras = async (tx: PostgresTx, { settings, templates = [] }: BaseExtras): Promise<void> => {
+const insertExtras = async (tx: PostgresTx, baseId: string, { settings, templates = [], rowLayout }: BaseExtras): Promise<void> => {
   if (settings) await tx.insert(baseSettings).values(settings)
+  if (rowLayout) await tx.insert(baseRowLayouts).values({ baseId, layout: rowLayout })
   for (const chunk of chunksOf(templates)) await tx.insert(baseTemplates).values(chunk)
 }
 
@@ -157,7 +159,7 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
     await db.transaction(async (tx) => {
       await removeBase(tx, base.id, true)
       await insertBase(tx, base, properties, views)
-      await insertExtras(tx, extras)
+      await insertExtras(tx, base.id, extras)
       await insertRows(tx, rows)
     })
   },
@@ -210,6 +212,14 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
   },
   async saveSettings(settings) {
     await db.insert(baseSettings).values(settings).onConflictDoUpdate({ target: baseSettings.baseId, set: settings })
+  },
+  async findRowLayout(baseId) {
+    const [found] = await db.select().from(baseRowLayouts).where(eq(baseRowLayouts.baseId, baseId)).limit(1)
+    return found?.layout
+  },
+  async saveRowLayout(baseId, layout) {
+    if (layout === null) await db.delete(baseRowLayouts).where(eq(baseRowLayouts.baseId, baseId))
+    else await db.insert(baseRowLayouts).values({ baseId, layout }).onConflictDoUpdate({ target: baseRowLayouts.baseId, set: { layout } })
   },
   async listTemplates(baseId) {
     return db.select().from(baseTemplates).where(eq(baseTemplates.baseId, baseId)).orderBy(asc(baseTemplates.position), asc(baseTemplates.id))

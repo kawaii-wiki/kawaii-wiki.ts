@@ -23,6 +23,7 @@ import {
   type ValueFinder,
   type ValueNames,
   type ViewConfig,
+  type RowLayoutEntry,
   DATE_INTERVALS,
   RELATION_ROLES,
   VALUE_LIMITS,
@@ -47,6 +48,10 @@ import {
   ok,
   keepUnseen,
   optionsOf,
+  orderRowProperties,
+  parseRowLayout,
+  readRowLayout,
+  savedRowLayout,
   parseAggregates,
   parseConfig,
   parseFilter,
@@ -140,6 +145,8 @@ export interface BaseDetail extends BaseSummary {
   readonly schemaVersion: number
   readonly properties: readonly BaseProperty[]
   readonly views: readonly BaseView[]
+  /** The properties in the order of the page of a row, and which of them it does not show at first. */
+  readonly rowLayout: readonly RowLayoutEntry[]
 }
 
 export interface BaseRowView {
@@ -348,7 +355,11 @@ export interface BaseService {
   /** What a page has to do with Bases: those that belong to it, and the one it is a row of. */
   ofPage(principal: Principal | null, path: string): Promise<Result<{ bases: BaseOfPage[]; row: { base: BaseDetail; row: BaseRowView; references: BaseReferences } | null }, AppError>>
   create(principal: Principal | null, input: { page: string; name?: string; description?: string; kind?: BaseKind; viewName?: string; properties?: readonly PropertyInput[] }): Promise<Result<BaseDetail, AppError>>
-  update(principal: Principal | null, id: string, patch: { name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle; locked?: boolean; defaultTemplate?: string | null }): Promise<Result<BaseDetail, AppError>>
+  /** `expectedRowLayout` is the arrangement that `rowLayout` was made from. Another one in its place is not written over. */
+  update(principal: Principal | null, id: string, patch: {
+    name?: string; description?: string; kind?: BaseKind; lifecycle?: BaseLifecycle; locked?: boolean; defaultTemplate?: string | null
+    rowLayout?: unknown; expectedRowLayout?: unknown
+  }): Promise<Result<BaseDetail, AppError>>
   remove(principal: Principal | null, id: string): Promise<Result<{ id: string }, AppError>>
 
   addProperty(principal: Principal | null, id: string, input: PropertyInput & { after?: string | null; expectedVersion: number }): Promise<Result<PropertyChange, AppError>>
@@ -558,6 +569,14 @@ export const createBaseService = ({
     updatedAt: base.updatedAt,
   })
 
+  const storedRowLayout = async (baseId: string): Promise<RowLayoutEntry[]> => {
+    const stored = await repository.findRowLayout(baseId)
+    return stored ? readRowLayout(JSON.parse(stored)) : []
+  }
+  /** The layout as somebody is shown it, who is shown these properties. */
+  const rowLayoutOf = (properties: readonly BaseProperty[], stored: readonly RowLayoutEntry[]): RowLayoutEntry[] =>
+    orderRowProperties(properties, stored).map(({ property, hidden }) => ({ property: property.id, hidden }))
+
   const detailOf = async (principal: Principal | null, { base, home, properties, settings, canEdit }: OpenBase): Promise<BaseDetail> => ({
     ...summaryOf(principal, base, home),
     locked: settings.locked,
@@ -565,6 +584,7 @@ export const createBaseService = ({
     schemaVersion: base.schemaVersion,
     properties,
     views: (await repository.listViews(base.id)).filter(({ pageId }) => pageId === null).map((view) => toView(view, properties)),
+    rowLayout: rowLayoutOf(properties, await storedRowLayout(base.id)),
   })
 
   const detail = async (principal: Principal | null, id: string): Promise<BaseDetail> => await detailOf(principal, await open(principal, id))
@@ -1442,7 +1462,7 @@ export const createBaseService = ({
       if (!can(principal, 'page:update', { path: opened.home.path })) refuse(forbidden())
       if (opened.base.lifecycle !== 'active' && patch.lifecycle !== 'active') refuse(conflict('This Base is archived; restore it before you change it'))
       const renames = patch.name !== undefined || patch.description !== undefined || patch.kind !== undefined
-      if (opened.settings.locked && patch.locked !== false && renames) refuse(locked())
+      if (opened.settings.locked && patch.locked !== false && (renames || patch.rowLayout !== undefined)) refuse(locked())
       const settings = {
         baseId: id,
         locked: patch.locked ?? opened.settings.locked,
@@ -1458,13 +1478,27 @@ export const createBaseService = ({
         ...(patch.lifecycle === undefined ? {} : { lifecycle: patch.lifecycle }),
       }
       // Nothing is written before all of it is checked: a refused change must not unlock the Base.
+      const rowLayout = patch.rowLayout === undefined ? undefined : need(parseRowLayout(patch.rowLayout, opened.properties))
+      if (rowLayout) {
+        // One at a time, so that of two arrangements made from the same one the later is told.
+        await inTurn(id, async () => {
+          const stored = await storedRowLayout(id)
+          if (patch.expectedRowLayout !== undefined && JSON.stringify(rowLayoutOf(opened.properties, stored)) !== JSON.stringify(readRowLayout(patch.expectedRowLayout))) {
+            refuse(conflict('The arrangement of the properties was changed in the meantime; look at it and save again'))
+          }
+          const unseen = new Set(opened.all.map((property) => property.id))
+          for (const property of opened.properties) unseen.delete(property.id)
+          const saved = savedRowLayout(stored, rowLayout, opened.all, unseen)
+          await repository.saveRowLayout(id, saved.length ? JSON.stringify(saved) : null)
+        })
+      }
       if (patch.locked !== undefined || patch.defaultTemplate !== undefined) await repository.saveSettings(settings)
       await repository.update(id, { ...changes, updatedAt: Date.now() })
       const before = Object.fromEntries(Object.keys(changes).map((key) => [key, opened.base[key as keyof typeof changes]]))
       const changed = (['locked', 'defaultTemplate'] as const).filter((key) => patch[key] !== undefined)
       await report(principal, opened, 'base.update', {
         before: { ...before, ...Object.fromEntries(changed.map((key) => [key, opened.settings[key]])) },
-        after: { ...changes, ...Object.fromEntries(changed.map((key) => [key, settings[key]])) },
+        after: { ...changes, ...Object.fromEntries(changed.map((key) => [key, settings[key]])), ...(rowLayout ? { rowLayout: rowLayout.map(({ property, hidden }) => ({ property, hidden })) } : {}) },
       })
       return await detail(principal, id)
     }),

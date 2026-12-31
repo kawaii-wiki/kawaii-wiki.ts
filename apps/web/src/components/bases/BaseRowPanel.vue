@@ -60,8 +60,9 @@ const titleSeen = ref<string>()
       />
       <h2 v-else class="text-xl font-semibold">{{ row.title }}</h2>
       <BaseRowProperties
-        :base-id="state.base.value!.id" :properties="state.base.value!.properties" :row="row" :references="state.references.value"
-        :save="saverFor(row.id)" :press="(property) => state.pressButton(row!.id, property)"
+        :key="row.id" :base-id="state.base.value!.id" :properties="state.base.value!.properties" :row="row" :references="state.references.value"
+        :save="saverFor(row.id)" :press="(property) => state.pressButton(row!.id, property)" :layout="state.base.value!.rowLayout"
+        :arrange="state.base.value!.canEdit && !state.base.value!.locked ? state.arrangeRows : undefined"
       />
       <p v-if="error" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <Skeleton v-else-if="!page" :label="t('loading')" :lines="3" />

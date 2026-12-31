@@ -11,10 +11,9 @@ import type { BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { useDayDrag } from '@/composables/useDayDrag'
 import { useMovableDates } from '@/composables/useMovableDates'
-import { orderedColumns } from '@/lib/bases'
 import { type DateEdge, type DateValues, movedDates, resizedDates } from '@/lib/baseDates'
 import {
-  type TimelineSpan, browserTimeZone, daysBetween, daysText, glanceProperties, keyDays, layoutDate, layoutEndDate, nestRows, rowDays, storingRole, timelineRange,
+  type TimelineSpan, browserTimeZone, daysBetween, daysText, forwardProperties, glanceProperties, keyDays, layoutDate, layoutEndDate, nestRows, rowDays, storingRole, timelineRange,
   timelineStep, today,
 } from '@/lib/baseLayouts'
 import { activeLocale, useI18n } from '@/lib/i18n'
@@ -53,8 +52,7 @@ const marks = computed(() => {
 
 /** The middle of today, where the period holds it. */
 const todayAt = computed(() => now >= range.value.from && now <= range.value.to ? (daysBetween(range.value.from, now) + 0.5) / total.value * 100 : null)
-const glance = computed(() => glanceProperties(orderedColumns(properties.value, props.state.config.value)
-  .filter(({ hidden }) => !hidden).map(({ property }) => property)))
+const glance = computed(() => glanceProperties(forwardProperties(properties.value, props.state.config.value, props.state.base.value?.rowLayout)))
 
 const waits = computed(() => storingRole(properties.value, 'dependencies')?.id)
 const parent = computed(() => storingRole(properties.value, 'subitems')?.id)

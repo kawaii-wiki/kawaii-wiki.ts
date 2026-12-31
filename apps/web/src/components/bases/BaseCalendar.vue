@@ -12,9 +12,8 @@ import type { BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { useDayDrag } from '@/composables/useDayDrag'
 import { useMovableDates } from '@/composables/useMovableDates'
-import { orderedColumns } from '@/lib/bases'
 import { movedDates } from '@/lib/baseDates'
-import { type DayRange, type WeekBar, browserTimeZone, daysBetween, daysText, glanceProperties, keyDays, layoutDate, monthWeeks, rowDays, today, weekBars } from '@/lib/baseLayouts'
+import { type DayRange, type WeekBar, browserTimeZone, daysBetween, daysText, forwardProperties, glanceProperties, keyDays, layoutDate, monthWeeks, rowDays, today, weekBars } from '@/lib/baseLayouts'
 import { activeLocale, useI18n } from '@/lib/i18n'
 import BaseDateDialog from './BaseDateDialog.vue'
 import BaseGlance from './BaseGlance.vue'
@@ -38,8 +37,7 @@ const format = (day: string, options: Intl.DateTimeFormatOptions): string =>
 const monthName = computed(() => format(focus.value, { year: 'numeric', month: 'long' }))
 const weekdays = computed(() => weeks.value[0]!.map((day) => format(day, { weekday: 'short' })))
 
-const glance = computed(() => glanceProperties(orderedColumns(properties.value, props.state.config.value)
-  .filter(({ hidden }) => !hidden).map(({ property }) => property)))
+const glance = computed(() => glanceProperties(forwardProperties(properties.value, props.state.config.value, props.state.base.value?.rowLayout)))
 
 /** The rows that have a date, with their days. */
 const placed = computed(() => {

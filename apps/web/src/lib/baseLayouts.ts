@@ -3,8 +3,10 @@ import {
   type BaseProperty,
   type DateInterval,
   type Json,
+  type RowLayoutEntry,
   type ViewConfig,
   type ViewType,
+  orderRowProperties,
   addDays,
   addMonths,
   dayOf,
@@ -14,7 +16,7 @@ import {
 } from '@kawaii-wiki/core'
 import type { BaseRowView } from './api'
 import { type MessageKey, activeLocale } from './i18n'
-import { dateOf, valueIn } from './bases'
+import { dateOf, orderedColumns, valueIn } from './bases'
 
 export const viewTypeLabels: Readonly<Record<ViewType, MessageKey>> = {
   table: 'baseTable', board: 'baseBoard', list: 'baseList', gallery: 'baseGallery', calendar: 'baseCalendar', timeline: 'baseTimeline', chart: 'baseChart',
@@ -142,10 +144,14 @@ export const weekBars = <T>(items: readonly { readonly item: T; readonly days: D
   })
 }
 
+/** The properties that a view puts first, in its order of them: its columns, or else as the page of a row shows them. */
+export const forwardProperties = (properties: readonly BaseProperty[], config: ViewConfig, layout: readonly RowLayoutEntry[] = []): BaseProperty[] =>
+  (config.columns?.length ? orderedColumns(properties, config) : orderRowProperties(properties, layout)).filter(({ hidden }) => !hidden).map(({ property }) => property)
+
 /**
  * What a calendar and a timeline tell of a row besides its title: its state, and who has it. These are
- * the first status and the first person of the properties that the view shows, in their order. A Base
- * without a status property may keep it in a choice that says so by its name.
+ * the first status and the first person of the properties that the view puts first. A Base without a
+ * status property may keep it in a choice that says so by its name.
  */
 export const glanceProperties = (shown: readonly BaseProperty[]): { status?: BaseProperty; person?: BaseProperty } => ({
   status: shown.find(({ type }) => type === 'status')

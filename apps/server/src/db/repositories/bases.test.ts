@@ -20,13 +20,13 @@ test('libSQL keeps Bases', () => check(createLibsqlDb({ driver: 'libsql', url: '
 
 test('an update that stopped half-way is completed at the next start', () => {
   const db = createDb(':memory:')
-  db.$client.exec('DROP TABLE base_cells; DROP TABLE base_links; DROP TABLE base_rows; DROP TABLE base_settings; DROP TABLE base_templates; DROP INDEX base_views_base_idx')
+  db.$client.exec('DROP TABLE base_cells; DROP TABLE base_links; DROP TABLE base_rows; DROP TABLE base_settings; DROP TABLE base_row_layouts; DROP TABLE base_templates; DROP INDEX base_views_base_idx')
   db.$client.exec('DROP TABLE base_forms; DROP TABLE base_automations; DROP TABLE base_automation_runs')
   runMigrations(db.$client)
   const names = db.$client.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'base%' ORDER BY name").all() as { name: string }[]
   expect(names.map(({ name }) => name)).toEqual([
     'base_automation_runs', 'base_automation_runs_base_idx', 'base_automation_runs_due_idx', 'base_automation_runs_origin_idx',
-    'base_automations', 'base_automations_base_idx', 'base_cells', 'base_cells_property_idx', 'base_forms', 'base_forms_base_idx', 'base_links', 'base_links_row_idx', 'base_links_target_idx', 'base_properties', 'base_properties_base_idx', 'base_rows', 'base_rows_order_idx',
+    'base_automations', 'base_automations_base_idx', 'base_cells', 'base_cells_property_idx', 'base_forms', 'base_forms_base_idx', 'base_links', 'base_links_row_idx', 'base_links_target_idx', 'base_properties', 'base_properties_base_idx', 'base_row_layouts', 'base_rows', 'base_rows_order_idx',
     'base_settings', 'base_templates', 'base_templates_base_idx', 'base_views', 'base_views_base_idx', 'bases', 'bases_page_idx',
   ])
   db.$client.close()

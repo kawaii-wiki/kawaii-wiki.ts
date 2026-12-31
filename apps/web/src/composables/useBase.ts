@@ -6,7 +6,7 @@
  * rows: they are read again, so nothing can be applied twice.
  */
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { type BaseProperty, type Json, type ViewConfig, readViewConfig } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, type RowLayoutEntry, type ViewConfig, readViewConfig } from '@kawaii-wiki/core'
 import {
   Api,
   ApiClientError,
@@ -526,12 +526,28 @@ export const useBase = (source: () => BaseSource) => {
     await reload()
   }
 
+  /**
+   * Arranges the properties on the pages of rows, over the arrangement that `expected` is. Answers why it
+   * could not, with the Base read again. Unsaved settings of the view are left as they are.
+   */
+  const arrangeRows = async (rowLayout: RowLayoutEntry[], expected: readonly RowLayoutEntry[]): Promise<string | null> => {
+    const id = base.value!.id
+    try {
+      const next = await Api.bases.update(id, { rowLayout, expectedRowLayout: expected })
+      if (base.value?.id === id) base.value = next
+      return null
+    } catch (cause) {
+      await reload()
+      return friendlyError(cause)
+    }
+  }
+
   return {
     base, view, config, dirty, draft, search, answer, rows, references, loading, error, missing, canEditView,
     focus, span, showDates, pressButton, dateMoves,
     findRow, reload, loadMore, attempt, accept, keepReferences,
     setValues, saveValue, showValues, writeValues, setTitle, addRow, moveRow, releaseRow, trashRow,
-    changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase,
+    changeConfig, discardConfig: () => { draft.value = null; void loadRows() }, showView, saveView, renameView, addView, removeView, acceptBase, arrangeRows,
   }
 }
 

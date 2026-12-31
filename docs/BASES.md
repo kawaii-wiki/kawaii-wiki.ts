@@ -136,8 +136,8 @@ settings (`config`):
 | `board` | Cards in one column for each value of `groupBy` | |
 | `list` | One row below the other, with sub-items indented | |
 | `gallery` | Cards | `cover`: a file property whose first picture is shown |
-| `calendar` | A month. A narrow window lists the days that have rows | `date`: a date, created or edited property |
-| `timeline` | Bars over a month, a quarter or a year, with what each row waits for | `date`, and `endDate` if a row lasts to another property |
+| `calendar` | A month, with one bar over the days that a row lasts. A narrow window lists the days that have rows | `date`: a date, created or edited property |
+| `timeline` | Bars over a month, a quarter or a year, with today marked and what each row waits for | `date`, and `endDate` if a row lasts to another property |
 | `chart` | One number for each group, as bars or a line, and written out | `chart` (`bar`, `column` or `line`), `groupBy`, and the first of `aggregates`; without one, the rows are counted |
 | `form` | Questions whose answers become rows; see [Forms](#forms) | `form` |
 
@@ -146,6 +146,13 @@ that begins on Monday, a `month` or a `year`. A calendar and a timeline ask for
 the rows that touch their days (`range` in the query), 200 at a time.
 
 The month, the quarter or the year that is shown is not part of the view.
+
+A calendar and a timeline read their rows by date, the earliest first, unless the
+view sorts by something else. Each row tells its status and its person: the first
+property of the type status (or a select called status) and the first of the type
+person, in the order of [the page of a row](#the-page-of-a-row). Where seven days
+do not fit side by side, the calendar names each row once, under its first day in
+the month, or under today while it is under way.
 
 ### Moving dates in a calendar and a timeline
 
@@ -175,6 +182,26 @@ back. A save
 names the dates it replaces: when somebody else changed them in the meantime,
 nothing is written over, the row is shown as it is now, and the move can no
 longer be undone.
+
+## The page of a row
+
+The properties of a row are shown beside a table (open a row) and above the text
+of its page. Whoever may edit the Base chooses there, with **Arrange
+properties**, which of them show and in what order. It is one arrangement for the
+whole Base and for everyone. The ones that are unchecked stay one click away
+behind **Show more**: this keeps the page short and is not a permission. A
+property added later shows after the arranged ones. A locked Base cannot be
+arranged, and when somebody else arranged it in the meantime, nothing is written
+over.
+
+In the API, `GET /api/bases/:id` answers `rowLayout`: each property that you are
+shown, in order, with `hidden`. `PATCH /api/bases/:id` with `rowLayout` saves
+one (`[{"property": ID, "hidden"?: true}]`; what it leaves out follows, shown).
+Send the `rowLayout` that you read as `expectedRowLayout` to be refused (409)
+instead of writing over another change. An arrangement that shows everything in
+the order of the Base, such as `[]`, is not stored, so the pages of rows go on
+following the order of the properties. Properties that you are not shown keep
+their places.
 
 ## Sub-items and dependencies
 
@@ -370,8 +397,8 @@ and nothing else about them can be changed.
 
 Whoever may edit the page of a Base can lock it (`PATCH /api/bases/:id` with
 `{"locked": true}`), and unlock it again. While it is locked, the server refuses
-to add, change or delete properties, shared views and automations, to rename or
-delete the Base, and to make a two-way relation into it or take one apart from the other
+to add, change or delete properties, shared views and automations, to arrange the
+pages of rows, to rename or delete the Base, and to make a two-way relation into it or take one apart from the other
 side, over the API as much as in the web interface. Rows, their values, templates
 and views on other pages stay open. A restore of one space leaves a locked Base
 as it is, also the relations of other Bases with it; the restore of the whole
@@ -625,7 +652,7 @@ views, options and rows never change; the id of a row is the id of its page.
 | --- | --- |
 | `GET /api/bases` | The Bases that you may see |
 | `POST /api/bases` | Make a Base on a page: `{page, name?, properties?}` |
-| `GET`, `PATCH`, `DELETE /api/bases/:id` | Read, rename, archive, lock (`locked`), choose the default template (`defaultTemplate`) or delete one |
+| `GET`, `PATCH`, `DELETE /api/bases/:id` | Read, rename, archive, lock (`locked`), choose the default template (`defaultTemplate`), arrange [the pages of rows](#the-page-of-a-row) (`rowLayout`) or delete one |
 | `GET /api/page/bases?path=` | The Bases of a page, and its values if it is a row |
 | `POST /api/bases/:id/properties` | Add a property |
 | `PATCH`, `DELETE /api/bases/:id/properties/:propertyId` | Change or delete one. `dryRun` reports what a new type would lose; `acceptLoss` goes through with it |
@@ -706,7 +733,8 @@ each person.
 ## Backup
 
 The site export (`GET /api/export/site`) contains every Base with its
-properties, views, rows and values, whether it is locked, and its templates. The
+properties, views, rows and values, whether it is locked, how the pages of its
+rows are arranged, and its templates. The
 export of one space takes the templates only where whoever exports may edit the
 page of the Base; where it leaves them out, a restore keeps the default template
 that is there. The site import takes the JSON file; from a
