@@ -115,6 +115,20 @@ describe('confineAiMarkdown', () => {
     expect(markdown).toContain('secret')
   })
 
+  test.each([
+    '詳しくは https://wiki.example/a。',
+    '「https://wiki.example/a」',
+    '（https://wiki.example/a）を参照',
+    'https://wiki.example/a、次に',
+  ])('keeps an address of the source that Japanese punctuation follows: %j', (output) => {
+    for (const source of ['See https://wiki.example/a.', '詳しくはhttps://wiki.example/a。次に']) {
+      const { markdown, removed } = confineAiMarkdown(output, source)
+      expect(removed).toEqual([])
+      const hrefs = [...renderer.renderMarkdown(markdown).html.matchAll(/href="([^"]*)"/g)].map(([, href]) => href)
+      expect(hrefs).toEqual(['https://wiki.example/a'])
+    }
+  })
+
   test('leaves addresses as the source has them, signs and all', () => {
     const source = 'https://en.wiki.example/O\'Brien |https://a.example/x| "https://b.example" `https://c.example`を参照 https://d.example/?q=1|2'
     expect(confineAiMarkdown(source, source)).toEqual({ markdown: source, removed: [] })

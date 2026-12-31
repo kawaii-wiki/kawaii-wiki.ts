@@ -67,7 +67,14 @@ const calmBlocks = (output: string, source: string): string => {
 // A "scheme://" counts whatever stands before it: the page renderer also links one that
 // follows "_" or an escaped character, as in "\4https://". What ends an address is what ends
 // it for the renderer, to which the invisible U+FEFF is not a space, although it is to "\s".
-const ADDRESS = /(?:\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|mailto|tel|sms|blob):(?=[^\p{Z}\p{Cc}<>"'`|])|[a-z][a-z0-9+.-]{0,40}:(?=\/\/)|(?<![:\w/])(?=\/\/+[^\p{Z}\p{Cc}/])|\bwww\.(?=[a-z0-9-]))(?:(?!\]\()[^\p{Z}\p{Cc}<>"'`|])*/giu
+/** Japanese punctuation, at which the page renderer ends an address. */
+const JAPANESE = '。、！？：；，．「」『』（）【】《》〈〉…'
+/** What an address is not read on into: spaces, signs that quote it and such punctuation. */
+const STOPS = `\\p{Z}\\p{Cc}<>"'\`|${JAPANESE}`
+const ADDRESS = new RegExp(
+  `(?:\\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|mailto|tel|sms|blob):(?=[^${STOPS}])`
+  + '|[a-z][a-z0-9+.-]{0,40}:(?=\\/\\/)|(?<![:\\w/])(?=\\/\\/+[^\\p{Z}\\p{Cc}/])|\\bwww\\.(?=[a-z0-9-]))'
+  + `(?:(?!\\]\\()[^${STOPS}])*`, 'giu')
 // The page renderer reads on through quotes, "|" and backticks, so an address can be given
 // a tail that way. This reads that tail; a longer one than this is judged by its beginning.
 const TAIL = /(?:(?!\]\()[^\p{Z}\p{Cc}<>｜]){0,4096}/uy
@@ -85,7 +92,7 @@ const LEADING = new Set('*_~|`\'"')
 // A version, as in "vue@3.4.1", is all numbers, which no domain is. An IPv4 address is kept in view.
 const VERSION = /@(?!(?:\d+\.){3}\d+$)v?\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|next|canary|dev)(?:\.\d+)?)?$/i
 /** Punctuation that closes a sentence or a bracket, not the address. */
-const TRAILING = new Set(').,;:!?]}*_~"\'`|')
+const TRAILING = new Set(`).,;:!?]}*_~"'\`|${JAPANESE}`)
 /** A target longer than this is judged by its beginning, which holds what makes it lead away. */
 const MAX_TARGET = 4_096
 const ELSEWHERE = /^[\u0000-\u0020]*(?:[a-z][a-z0-9+.-]*:|\/\/)/i
