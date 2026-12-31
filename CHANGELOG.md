@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-31
+
 ### Fixed
 
 - The wiki no longer stops loading for a while after several pages have been
