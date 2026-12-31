@@ -26,7 +26,8 @@ import { MigrationSourceError } from '../errors.ts'
 
 const VERSION = 1
 const IMPORTER = `documents ${VERSION}`
-const CONVERTER = join(import.meta.dir, '../documents/convert-process.ts')
+/** Said when it is needed: the browser tests load this file with Node, which has no `import.meta.dir`. */
+const converter = (): string => join(import.meta.dir, '../documents/convert-process.ts')
 /** Larger files are refused: reading them would take more memory than one page is worth. */
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 /** Things that are not imported are handed over in groups of this size. */
@@ -111,7 +112,7 @@ const readDocument = async (context: Context, name: string, copyOf: string | und
     const refusal = refusalOf(kind, bytes)
     if (refusal) return [unreadable(name, ...refusal)]
     const request = { kind, path: name, pageBytes: limits.pageBytes, assetBytes: limits.assetBytes }
-    conversion = resultOf(await isolated(CONVERTER, bytes, convertArguments.write(request)))
+    conversion = resultOf(await isolated(converter(), bytes, convertArguments.write(request)))
   } catch (error) {
     signal.throwIfAborted()
     if (!(error instanceof MigrationSourceError) || error.retryable) throw error
