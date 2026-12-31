@@ -41,6 +41,7 @@ const inline = (part: Inline, keep: Keep | null): string => {
     case 'math': return plain(part.v)
     case 'mark': return part.c.map((inner) => inline(inner, keep)).join('')
     case 'break': return '\n'
+    case 'note': return ''
     case 'image': return `[image: ${label(plain(part.alt)) || 'without a description'}]`
     case 'link': {
       const words = part.c.map((inner) => inline(inner, null)).join('')

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Api, ApiClientError, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type Page, type SpaceView } from '@/lib/api'
+import { formatBytes } from '@/lib/assets'
+import { DOCUMENT_TYPES, documentsArchive, documentsName } from '@/lib/documentFiles'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
@@ -58,6 +60,8 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('focus', onReturn))
 const values = ref<Record<string, string | boolean>>({})
 const file = ref<File | null>(null)
+/** Of an import of Word and PDF files, which takes several of them. */
+const documents = ref<File[]>([])
 const saving = ref(false)
 const failure = ref<{ message: string; field?: string } | null>(null)
 // Started from a job further down the screen, the form is brought into view.
@@ -68,7 +72,9 @@ onMounted(() => {
 
 const source = computed(() => props.sources.find(({ id }) => id === form.adapter))
 /** What the job is called where nobody names it. */
-const fileName = computed(() => file.value?.name.replace(/\.zip$/i, '') ?? '')
+const fileName = computed(() => (isDocuments.value ? documentsName(documents.value) : file.value?.name.replace(/\.zip$/i, '') ?? ''))
+const isDocuments = computed(() => form.adapter === 'documents')
+const documentsSize = computed(() => formatBytes(documents.value.reduce((sum, { size }) => sum + size, 0)))
 const isArchive = computed(() => source.value?.input === 'archive')
 /** Only for an archive. What is behind a connection is known by its address. */
 const earlier = computed(() => (isArchive.value ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
@@ -89,8 +95,8 @@ async function showFailure(): Promise<void> {
 }
 const errorFor = (field: string): string | null => (failure.value?.field === field ? failure.value.message : null)
 // What was missing is there now.
-watch(file, (chosen) => {
-  if (chosen && failure.value?.field === 'file') failure.value = null
+watch([file, documents], () => {
+  if ((file.value || documents.value.length) && failure.value?.field === 'file') failure.value = null
 })
 /** Where what only some people could see in the source can go: Confluence says which pages that is, Notion says nothing. */
 const hasRestrictions = computed(() => !asksAccess.value && ['confluence-', 'notion-'].some((source) => form.adapter.startsWith(source)))
@@ -118,6 +124,7 @@ watch(source, (next, previous) => {
   Object.assign(form, defaults())
   access.value = ''
   file.value = null
+  documents.value = []
   failure.value = null
   const given = previous === undefined ? props.prefill : null
   if (!given) {
@@ -141,8 +148,8 @@ const entered = (isSecret: boolean): Record<string, string | boolean> => Object.
 
 async function create(): Promise<void> {
   failure.value = null
-  if (isArchive.value && !file.value) {
-    failure.value = { message: t('migrationFileRequired'), field: 'file' }
+  if (isArchive.value && !(isDocuments.value ? documents.value.length : file.value)) {
+    failure.value = { message: t(isDocuments.value ? 'migrationDocumentsRequired' : 'migrationFileRequired'), field: 'file' }
     return await showFailure()
   }
   if (asksAccess.value && (!access.value || (access.value === 'space' && !form.restrictedSpace))) {
@@ -154,6 +161,16 @@ async function create(): Promise<void> {
     return await showFailure()
   }
   saving.value = true
+  let sent = file.value
+  if (isDocuments.value) {
+    try {
+      sent = await documentsArchive(documents.value)
+    } catch (e) {
+      failure.value = { message: (e as Error).message, field: 'file' }
+      saving.value = false
+      return await showFailure()
+    }
+  }
   try {
     const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions } = form
     const space = asksAccess.value ? (access.value === 'space' ? restrictedSpace : '') : hasRestrictions.value ? restrictedSpace : ''
@@ -170,7 +187,7 @@ async function create(): Promise<void> {
       secrets: entered(true) as Record<string, string>,
     })
     values.value = {}
-    emit('created', job, isArchive.value ? file.value : null)
+    emit('created', job, isArchive.value ? sent : null)
   } catch (e) {
     failure.value = { message: friendlyError(e), field: e instanceof ApiClientError ? e.field : undefined }
     void showFailure()
@@ -193,7 +210,11 @@ async function create(): Promise<void> {
         </select>
       </FormField>
       <MigrationCapabilities v-if="source" :capabilities="source.capabilities" />
-      <FormField v-if="isArchive" :key="form.adapter" :label="t('migrationArchive')" :error="errorFor('file')">
+      <FormField v-if="isDocuments" :label="t('migrationDocuments')" :hint="t('migrationDocumentsHint')" :error="errorFor('file')">
+        <FileInput droppable multiple :accept="DOCUMENT_TYPES" :aria-label="t('migrationDocuments')" :disabled="saving" @change="documents = Array.from($event ?? [])" />
+        <p v-if="documents.length > 1" class="mt-1 text-sm text-[var(--c-text-muted)]">{{ t('migrationDocumentsChosen', { count: documents.length, size: documentsSize }) }}</p>
+      </FormField>
+      <FormField v-else-if="isArchive" :key="form.adapter" :label="t('migrationArchive')" :error="errorFor('file')">
         <FileInput accept="application/zip,.zip" :aria-label="t('migrationArchive')" :disabled="saving" @change="file = $event?.[0] ?? null" />
       </FormField>
       <template v-for="field in fields" :key="`${form.adapter}:${field.name}`">

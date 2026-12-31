@@ -1,0 +1,264 @@
+/** What Word and PDF files become, and which files are refused. */
+import { describe, expect, test } from 'bun:test'
+import { storedZip } from '@kawaii-wiki/core'
+import { pdfFile } from '../../attachments/test-support.ts'
+import { checkMigrationAdapter } from '../adapter-contract.ts'
+import type { MigrationItem, SourcePage } from '../adapter.ts'
+import { documentsAdapter } from '../adapters/documents.ts'
+import { openArchive } from '../archive.ts'
+import { replaceReferences } from '../references.ts'
+import { runScript } from '../source.ts'
+import { PNG, zipOf } from '../test-support.ts'
+import {
+  encryptedDocx, line, overExpandingPdf, paragraph, pdfDocument, run, samplePdfFile, sampleWordFile, wordFile, type PdfText,
+} from './test-files.ts'
+
+const TIMEOUT_MS = 60_000
+
+/** With the references written so that a person can read them. */
+const readable = (content: string): string => replaceReferences(content, ({ kind, externalId }) => `<${kind} ${externalId}>`)
+
+const convert = async (files: Readonly<Record<string, Uint8Array | string>>, limits = {}) => await convertArchive(zipOf(files), limits)
+
+const convertArchive = async (bytes: Uint8Array, limits = {}) => {
+  const archive = await openArchive(
+    { size: bytes.byteLength, read: async (offset, length) => bytes.subarray(offset, offset + length) },
+    { files: 10_000, expandedBytes: 2 ** 30, expansionRatio: 1_000 },
+  )
+  const signal = new AbortController().signal
+  const context = { options: null, limits: { items: 10_000, pageBytes: 5 << 20, assetBytes: 25 << 20, ...limits }, signal, isolated: runScript(signal), archive }
+  const items: MigrationItem[] = []
+  for await (const batch of documentsAdapter.read(context, null)) items.push(...batch.items)
+  return { items, inventory: await documentsAdapter.preflight(context) }
+}
+
+const pagesOf = (items: readonly MigrationItem[]): SourcePage[] => items.filter((item) => item.kind === 'page')
+const onlyPage = async (name: string, bytes: Uint8Array): Promise<SourcePage> => pagesOf((await convert({ [name]: bytes })).items)[0]!
+const codesOf = (page: SourcePage): string[] => (page.issues ?? []).map(({ code }) => code)
+
+describe('the documents adapter', () => {
+  test('keeps to the contract of adapters', async () => {
+    const reading = await checkMigrationAdapter({
+      adapter: documentsAdapter,
+      archive: zipOf({
+        'team/handbook.docx': sampleWordFile(),
+        'team/office.pdf': samplePdfFile(),
+        'team/~$handbook.docx': 'lock',
+        'team/photo.png': PNG,
+        'old.doc': 'x',
+        'broken.pdf': 'not a PDF',
+      }),
+    })
+    expect(reading.inventory).toMatchObject({ pages: 3, assets: 4, unsupported: 2 })
+    expect(reading.items.map(({ kind, externalId }) => `${kind} ${externalId}`)).toEqual([
+      'page doc:team/handbook.docx',
+      'asset doc:team/handbook.docx!media/flow.png',
+      'asset doc:team/handbook.docx!original',
+      'page doc:team/office.pdf',
+      'asset doc:team/office.pdf!page1-1.png',
+      'asset doc:team/office.pdf!original',
+      'unsupported doc:team/photo.png',
+      'unsupported doc:old.doc',
+      'unreadable doc:broken.pdf',
+    ])
+  }, TIMEOUT_MS)
+
+  test('makes a page of a Word document', async () => {
+    const page = await onlyPage('team/handbook.docx', sampleWordFile())
+    expect(page).toMatchObject({ title: 'Release handbook', path: 'team/handbook', metadata: { importer: 'documents 1', file: 'team/handbook.docx' } })
+    expect(page.metadata?.fileSha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(readable(page.content)).toBe([
+      'How we ship. **Read this first.**[^1]',
+      '# Checklist',
+      '- Write the notes\n  - Ask a second reader',
+      '1. Tag the commit\n2. Watch the build',
+      '- [x] Backups checked\n- [ ] Announcement sent',
+      '## Who does what',
+      '| Role | Name |\n| --- | --- |\n| Author | Aoi |\n| Reviewer | Ren |',
+      'The [status page](https://status.example.com/) is public.',
+      'Never release on Friday. It is a rule.',
+      '![The release flow](<asset doc:team/handbook.docx!media/flow.png>)',
+      'A chart:',
+      'Red warning',
+      '[^1]: Or ask the team.',
+      '***',
+      '[handbook.docx](<asset doc:team/handbook.docx!original>)',
+    ].join('\n\n'))
+    expect(page.issues).toEqual([
+      { severity: 'unsupported', code: 'chart', message: expect.any(String) as string, position: 'Who does what › “A chart:”' },
+      { severity: 'lossy', code: 'colour-dropped', message: expect.any(String) as string, position: 'Who does what › “Red warning”' },
+      { severity: 'lossy', code: 'header-footer', message: expect.any(String) as string, position: '“Example Ltd — internal”' },
+    ])
+    expect(page.comments).toEqual([
+      expect.objectContaining({ key: '0', author: { key: '', name: 'Ren' }, body: 'Also not before a holiday.', marked: true }),
+      expect.objectContaining({ key: '1', parentKey: '0', body: 'Agreed.', resolved: true }),
+    ])
+    expect(page.comments?.[0]?.anchor?.quote).toBe('Never release on Friday.')
+  }, TIMEOUT_MS)
+
+  test('makes a page of a PDF', async () => {
+    const page = await onlyPage('office.pdf', samplePdfFile())
+    expect(page).toMatchObject({ title: 'Office guide', path: 'office' })
+    expect(readable(page.content)).toBe([
+      '# Getting in',
+      'The front door opens with your card from eight in the morning until the last person leaves. Visitors wait at the desk.',
+      '- Carry your card\n- Close the door behind you even when it is warm',
+      '1. Sign in\n2. Sign out',
+      '# Rooms',
+      '| Room | Seats |\n| --- | --- |\n| Sakura | 4 |\n| Momiji | 12 |',
+      'The floor [plan is on the intranet.](https://intranet.example.com/plan)',
+      '日本語の段落は、行の終わりで空白を入れずに次の行へとつながるように組みます。長い文はここで折り返されます。',
+      '![](<asset doc:office.pdf!page1-1.png>)',
+      '# Kitchen',
+      `${[1, 2, 3, 4, 5, 6].map((number) => `left column line ${number} of the kitchen rules`).join(' ')} ${[1, 2, 3, 4, 5, 6].map((number) => `right column line ${number} about the dishwasher`).join(' ')}`,
+      '***',
+      '[office.pdf](<asset doc:office.pdf!original>)',
+    ].join('\n\n'))
+    expect(codesOf(page)).toEqual(['repeated-lines-dropped', 'pdf-layout'])
+    expect(page.comments).toEqual([expect.objectContaining({ author: { key: '', name: 'Ren' }, body: 'Is Sakura still four?' })])
+    expect(page.comments?.[0]?.anchor?.quote).toBe('Sakura')
+  }, TIMEOUT_MS)
+
+  test('reads what the browser makes of the chosen files, which is the same bytes in any order', async () => {
+    const files = [
+      { name: '議事録.docx', content: new Blob([wordFile({ body: line('会議') })]) },
+      { name: 'office.pdf', content: new Blob([samplePdfFile()]) },
+      // Two files of one name, from two folders.
+      { name: 'Office.pdf', content: new Blob([pdfDocument({ pages: [{ texts: [{ at: [72, 700], text: 'other words' }] }] })]) },
+    ]
+    const packed = await (await storedZip(files))!.bytes()
+    expect(await (await storedZip(files.toReversed()))!.bytes()).toEqual(packed)
+    const { items } = await convertArchive(packed)
+    expect(pagesOf(items).map(({ path }) => path)).toEqual(['Office', 'office (2)', '議事録'])
+    expect(pagesOf(items).at(-1)!.content).toStartWith('会議')
+  }, TIMEOUT_MS)
+
+  test('never lets the words of a document become Markdown, HTML or a reference', async () => {
+    const hostile = ['<script>alert(1)</script>', '![x](javascript:alert(1))', '```callout', 'kwref:WyJwYWdlIiwiYSIsImIiLCIiXQ~', '[^1]: not a note']
+    const page = await onlyPage('x.docx', wordFile({ body: hostile.map((text) => line(text)).join(''), links: { rBad: 'javascript:alert(1)' } }))
+    expect(page.content).toContain('\\<script\\>alert(1)\\</script\\>')
+    expect(page.content).toContain('!\\[x\\](javascript:alert(1))')
+    expect(page.content).toContain('\\`\\`\\`callout')
+    expect(page.content).toContain('\\[^1\\]: not a note')
+    expect(page.content).not.toMatch(/kwref:WyJwYWdl/)
+  }, TIMEOUT_MS)
+
+  test('attaches no file that holds what the page leaves out, and says why', async () => {
+    const tracked = wordFile({
+      body: paragraph(`${run('kept ')}<w:del w:id="1" w:author="a"><w:r><w:delText>secret</w:delText></w:r></w:del><w:ins w:id="2" w:author="a">${run('added')}</w:ins>`)
+        + paragraph(run('hidden words', '<w:vanish/>')),
+      extra: [{ name: 'word/vbaProject.bin', data: 'macro' }],
+    })
+    const { items } = await convert({ 'x.docm': tracked })
+    const [page] = pagesOf(items)
+    expect(page!.content).toBe('kept added')
+    expect(codesOf(page!)).toEqual(['hidden-text', 'tracked-changes', 'macros-dropped', 'original-withheld'])
+    expect(items.filter(({ kind }) => kind === 'asset')).toEqual([])
+
+    const scripted = await convert({ 'x.pdf': pdfDocument({ script: 'app.alert(1)', pages: [{ texts: [{ at: [72, 700], text: 'words' }] }] }) })
+    expect(codesOf(pagesOf(scripted.items)[0]!)).toContain('scripts-dropped')
+    expect(pagesOf(scripted.items)[0]!.content).toBe('words')
+    expect(scripted.items.filter(({ kind }) => kind === 'asset')).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('gives a scan as a picture and says that its words are not there', async () => {
+    const { items, inventory } = await convert({ 'scan.pdf': pdfDocument({ pages: [{ pictures: [[0, 0, 612, 792]] }] }) })
+    const [page] = pagesOf(items)
+    expect(codesOf(page!)).toEqual(['scanned-page', 'pdf-layout'])
+    expect(readable(page!.content)).toBe('![](<asset doc:scan.pdf!page1-1.png>)\n\n***\n\n[scan.pdf](<asset doc:scan.pdf!original>)')
+    expect(inventory.findings).toEqual([expect.objectContaining({ code: 'documents-scanned', count: 1 })])
+  }, TIMEOUT_MS)
+
+  test('keeps a scan of black and white, also one in strips, and says when a drawing does not come', async () => {
+    const strips = Array.from({ length: 12 }, (_, at) => [0, at * 66, 612, 66] as const)
+    const { items } = await convert({ 'scan.pdf': pdfDocument({ pages: [{ stencils: [[0, 0, 612, 792]] }, { stencils: strips }] }) })
+    const [page] = pagesOf(items)
+    expect(page!.issues).toContainEqual(expect.objectContaining({ code: 'scanned-page', position: 'p. 1; p. 2' }))
+    // All thirteen pictures look alike here, so they are one file.
+    expect(page!.content.match(/!\[\]\(/g)).toHaveLength(13)
+    expect(items.filter(({ kind }) => kind === 'asset').map((item) => item.externalId)).toEqual(['doc:scan.pdf!page1-1.png', 'doc:scan.pdf!original'])
+  }, TIMEOUT_MS)
+
+  test('refuses what it cannot read, each with its reason', async () => {
+    const nested = `${'<w:sdt><w:sdtContent>'.repeat(5_000)}${line('deep')}${'</w:sdtContent></w:sdt>'.repeat(5_000)}`
+    const many = Array.from({ length: 2_001 }, () => ({}))
+    const { items, inventory } = await convert({
+      'password.docx': encryptedDocx(),
+      'password.pdf': pdfFile({ pages: ['secret'], password: 'open sesame' }),
+      'old.docx': new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]),
+      'garbage.docx': 'PK nothing that unpacks',
+      'garbage.pdf': '%PDF-1.7 and nothing else',
+      'cut.docx': sampleWordFile().subarray(0, 900),
+      'other.docx': zipOf({ 'readme.txt': 'a ZIP, not a Word document' }),
+      'bomb.docx': zipOf({ 'word/document.xml': new Uint8Array(20 << 20) }),
+      'long.pdf': pdfDocument({ pages: many }),
+      'slow.pdf': overExpandingPdf(64 << 20),
+    })
+    const results = Object.fromEntries(items.flatMap((item) => (item.kind === 'unreadable' ? [[item.externalId.slice(4), item.code]] : [])))
+    expect(results).toEqual({
+      'password.docx': 'encrypted',
+      'password.pdf': 'encrypted',
+      'old.docx': 'legacy-word',
+      'garbage.docx': 'corrupt',
+      'garbage.pdf': 'corrupt',
+      'cut.docx': 'corrupt',
+      'other.docx': 'not-a-document',
+      'bomb.docx': 'document-too-large',
+      'long.pdf': 'document-too-large',
+    })
+    // A page that unpacks to a great deal is read within the limits or refused; either way the job goes on.
+    expect(items.filter(({ externalId }) => externalId.startsWith('doc:slow.pdf')).length).toBeGreaterThan(0)
+    expect(inventory.findings).toContainEqual(expect.objectContaining({ code: 'documents-unreadable' }))
+
+    // Very deep nesting keeps its words and costs no more than its size.
+    expect((await onlyPage('deep.docx', wordFile({ body: nested }))).content).toContain('deep')
+  }, TIMEOUT_MS * 2)
+
+  test('takes empty files and says when there is nothing to import', async () => {
+    const empty = await convert({})
+    expect(empty.items).toEqual([])
+    expect(empty.inventory.findings).toEqual([expect.objectContaining({ severity: 'blocker', code: 'no-documents' })])
+
+    const blank = await onlyPage('Blank page.docx', wordFile({ body: '' }))
+    expect(blank).toMatchObject({ title: 'Blank page' })
+    expect(readable(blank.content)).toBe('***\n\n[Blank page.docx](<asset doc:Blank page.docx!original>)')
+    const nothing = await onlyPage('nothing.pdf', pdfDocument({ pages: [{}] }))
+    expect(nothing.title).toBe('nothing')
+  }, TIMEOUT_MS)
+
+  test('makes pages of the chapters of a very long document, each with its own notes and pictures', async () => {
+    const chapter = (title: string, id: number): string =>
+      line(title, { style: 'Heading1' }) + Array.from({ length: 300 }, (_, index) => line(`${title} sentence ${index} ${'word '.repeat(40)}`)).join('')
+      + paragraph(`${run('noted')}<w:r><w:footnoteReference w:id="${id}"/></w:r>`)
+    const { items, inventory } = await convert({
+      'long.docx': wordFile({ body: line('Manual', { style: 'Title' }) + line('Before all.') + chapter('Start', 1) + chapter('Start', 2), footnotes: { 1: 'first', 2: 'second' } }),
+    })
+    const pages = pagesOf(items)
+    expect(pages.map(({ title, path, parent }) => ({ title, path, parent }))).toEqual([
+      { title: 'Manual', path: 'long', parent: undefined },
+      { title: 'Start', path: 'long/start', parent: { externalId: 'doc:long.docx', rest: 'start' } },
+      { title: 'Start', path: 'long/start-2', parent: { externalId: 'doc:long.docx', rest: 'start-2' } },
+    ])
+    expect(readable(pages[0]!.content)).toBe('Before all.\n\n- [Start](<page doc:long.docx#start>)\n- [Start](<page doc:long.docx#start-2>)\n\n***\n\n[long.docx](<asset doc:long.docx!original>)')
+    expect(pages[1]!.content).toEndWith('[^1]\n\n[^1]: first')
+    expect(pages[2]!.content).toEndWith('[^2]\n\n[^2]: second')
+    expect(inventory.pages).toBe(3)
+  }, TIMEOUT_MS)
+
+  test('links documents of one import to each other', async () => {
+    const page = await onlyPage('a/b.docx', wordFile({
+      body: paragraph('<w:hyperlink r:id="r1"><w:r><w:t>next</w:t></w:r></w:hyperlink> <w:hyperlink r:id="r2"><w:r><w:t>disk</w:t></w:r></w:hyperlink>'),
+      links: { r1: '../c%20d.pdf', r2: 'file:///C:/secret.txt' },
+    }))
+    expect(readable(page.content)).toStartWith('[next](<page doc:c d.pdf>)disk')
+    expect(codesOf(page)).toEqual(['local-link'])
+  }, TIMEOUT_MS)
+
+  test('leaves what is larger than the wiki takes, and says so', async () => {
+    const page = await onlyPage('x.pdf', pdfDocument({ pages: [{ texts: [{ at: [72, 700], text: 'words' } satisfies PdfText] }] }))
+    expect(page.content).toContain('x.pdf')
+    const small = pagesOf((await convert({ 'x.pdf': pdfDocument({ pages: [{ texts: [{ at: [72, 700], text: 'words' }] }] }) }, { assetBytes: 10 })).items)[0]!
+    expect(small.content).toBe('words')
+    expect(codesOf(small)).toContain('original-too-large')
+  }, TIMEOUT_MS)
+})

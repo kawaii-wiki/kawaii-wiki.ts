@@ -7,6 +7,12 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Added
 
+- Import jobs for Word (`.docx`) and PDF files: choose or drop several of them,
+  see before anything is written which pages they become and what of each file
+  does not come, then import and check the report. Pictures, tables, links,
+  footnotes, comments and, where nothing in it is left out on purpose, the file
+  itself come along; the same files again add nothing. Scanned pages stay
+  pictures: there is no text recognition. See `docs/DOCUMENTS.md`.
 - On the page of an import job: what comes and what does not, what is left to do
   before the switch, publishing all the draft pages of the job at once, comparing
   a conflict line by line, deciding all open conflicts in one go, reading the

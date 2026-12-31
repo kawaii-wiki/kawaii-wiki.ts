@@ -10,6 +10,7 @@
 | インポート元 | アップロードするもの |
 | --- | --- |
 | MarkdownファイルのZIP | このWikiから書き出したMarkdown ZIP、またはほかのツールのノートをまとめたフォルダ |
+| [Word・PDF ファイル](DOCUMENTS.ja.md) | `.docx` と `.pdf` のファイル、またはそれをまとめた ZIP |
 | [Confluence Cloud（REST API）](CONFLUENCE.ja.md#confluence-cloud) | なし。サイトのアドレス、スペース、トークンを入力します |
 | [Confluence Data Center / Server（REST API）](CONFLUENCE.ja.md#confluence-data-center--server) | なし。サーバーのアドレス、スペース、トークンを入力します |
 | [ConfluenceのXMLエクスポート](CONFLUENCE.ja.md#エクスポートファイル) | スペースエクスポートまたはサイトバックアップのZIP |

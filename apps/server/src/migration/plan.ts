@@ -55,6 +55,8 @@ const SPACE_OPEN = 'restricted-space-open'
 const TARGET_OPEN = 'restricted-target-open'
 /** An earlier import brought it, and somebody here has deleted it or taken it away since. It is not brought again. */
 const TARGET_DELETED = 'target-deleted'
+/** A file of a page that the job leaves as it is. */
+const PAGE_LEFT = 'page-left'
 /** An administrator has chosen to keep what is in the wiki. */
 export const KEPT_BY_REVIEW = 'kept-by-review'
 /** The conflicts that an administrator can decide either way. */
@@ -841,6 +843,8 @@ export const createPlanner = (
         return { ...included, ...leave(TARGET_DELETED) }
       }
       if (origin?.targetId === item.targetId && await target.assetById(item.targetId)) return { ...included, ...leave('unchanged') }
+      // A file that is part of its page does not come alone: nothing would show it.
+      if (staged.withPage && holderItem?.action === 'none' && holderItem.reason !== 'unchanged') return { ...included, ...leave(PAGE_LEFT) }
       if (isBound && !await target.isPrivateSpace(restrictedSpace!)) return { ...included, ...leave(SPACE_OPEN) }
       // Its page is where an earlier import put it, which more than administrators may read.
       if (isBound && holder && !isStaging(holder)) return { ...included, ...leave(TARGET_OPEN) }

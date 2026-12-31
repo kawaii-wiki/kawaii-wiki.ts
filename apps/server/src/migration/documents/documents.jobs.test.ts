@@ -1,0 +1,231 @@
+/** Import jobs of Word and PDF files, from the upload to the report and back. */
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDb, type DB } from '../../db/client.ts'
+import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
+import { createTestProcess, createTestWiki, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess } from '../test-support.ts'
+import { line, pdfDocument, samplePdfFile, sampleWordFile, wordFile } from './test-files.ts'
+
+const TIMEOUT_MS = 180_000
+const open: Array<{ db: DB; dir: string }> = []
+
+const createWiki = async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'migration-documents-'))
+  const db = createDb(':memory:')
+  open.push({ db, dir })
+  return { ...await createTestWiki(createSqliteDatabaseAdapter(db), dir), db }
+}
+type Wiki = Awaited<ReturnType<typeof createWiki>>
+
+afterEach(() => {
+  for (const { db, dir } of open.splice(0)) {
+    db.$client.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+const DOCUMENTS = zipOf({ 'team/handbook.docx': sampleWordFile(), 'team/office.pdf': samplePdfFile() })
+
+const importing = async (process: TestProcess, archive: Uint8Array, input = {}) => {
+  const staged = await stageArchive(process, archive, { adapter: 'documents', ...input })
+  return await run(process, staged.id, 'apply')
+}
+
+const rows = ({ db }: Wiki, sql: string): unknown[] => db.$client.prepare(sql).all()
+/** The pages with the addresses of their files made alike. */
+const pagesOf = (wiki: Wiki): string[] =>
+  rows(wiki, 'SELECT path, title, content FROM pages ORDER BY path').map((page) => JSON.stringify(page).replaceAll(/\/assets\/[\w.-]+/g, '/assets/x'))
+const countOf = (wiki: Wiki, table: 'pages' | 'assets' | 'page_comments'): number =>
+  (rows(wiki, `SELECT count(*) AS n FROM ${table}`)[0] as { n: number }).n
+
+describe('an import of Word and PDF files', () => {
+  test('brings the pages, their files and comments, and counts them before and after', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const staged = await stageArchive(process, DOCUMENTS, { adapter: 'documents' })
+    expect(staged).toMatchObject({ status: 'waiting', inventory: { pages: 2, assets: 4 }, summary: { pages: { created: 2 }, assets: { created: 4 } } })
+    expect(countOf(wiki, 'pages')).toBe(0)
+
+    const done = await run(process, staged.id, 'apply')
+    // A PDF is never said to be complete: its layout is a guess.
+    expect(done).toMatchObject({ status: 'done', outcome: 'lossy', summary: { pages: { created: 2, lossy: 2 }, assets: { created: 4 } } })
+    expect(rows(wiki, 'SELECT path, title FROM pages ORDER BY path')).toEqual([
+      { path: 'team/handbook', title: 'Release handbook' },
+      { path: 'team/office', title: 'Office guide' },
+    ])
+    expect(countOf(wiki, 'assets')).toBe(4)
+    expect(countOf(wiki, 'page_comments')).toBe(3)
+    // The page names the files that came with it.
+    const [handbook] = rows(wiki, "SELECT content FROM pages WHERE path = 'team/handbook'") as Array<{ content: string }>
+    for (const asset of rows(wiki, "SELECT storage_name FROM assets WHERE filename IN ('flow.png', 'handbook.docx')") as Array<{ storage_name: string }>) {
+      expect(handbook!.content).toContain(asset.storage_name)
+    }
+    // Which file it was, and what read it, stays with the page.
+    const [origin] = rows(wiki, "SELECT metadata, source_hash FROM content_origins WHERE external_id = 'doc:team/handbook.docx'") as Array<{ metadata: string; source_hash: string }>
+    expect(JSON.parse(origin!.metadata)).toMatchObject({ importer: 'documents 1', file: 'team/handbook.docx', fileSha256: expect.stringMatching(/^[0-9a-f]{64}$/) as string })
+    expect(origin!.source_hash).toMatch(/^[0-9a-f]{64}$/)
+
+    let report = ''
+    for await (const part of valueOf(await process.service.report(done.id, 'json', 'en')).parts) report += part
+    expect(report).toContain('pdf-layout')
+    expect(report).toContain('header-footer')
+    expect(report).toContain('Who does what › ')
+  }, TIMEOUT_MS)
+
+  test('of the same files again adds no page and no file', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    await importing(process, DOCUMENTS)
+    const before = pagesOf(wiki)
+    // Packed another way, as another tool would.
+    const again = await importing(process, zipOf({ 'team/office.pdf': samplePdfFile(), 'team/handbook.docx': sampleWordFile() }))
+    expect(again).toMatchObject({ status: 'done', summary: { pages: { unchanged: 2 }, assets: { unchanged: 4 } } })
+    expect(pagesOf(wiki)).toEqual(before)
+    expect([countOf(wiki, 'pages'), countOf(wiki, 'assets'), countOf(wiki, 'page_comments')]).toEqual([2, 4, 3])
+  }, TIMEOUT_MS)
+
+  test('leaves the files of a page that it does not write', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    await importing(process, DOCUMENTS)
+    // Some of the same files among others: a different set, so the wiki asks before it touches a page.
+    const other = await importing(process, zipOf({ 'team/handbook.docx': sampleWordFile(), 'team/new.docx': wordFile({ body: line('New') }) }))
+    expect(other).toMatchObject({ summary: { pages: { conflicts: 1, created: 1 } } })
+    expect(countOf(wiki, 'pages')).toBe(3)
+    // Only the new document brought its file.
+    expect(rows(wiki, 'SELECT filename FROM assets ORDER BY filename')).toEqual(
+      ['flow.png', 'handbook.docx', 'new.docx', 'office.pdf', 'page1-1.png'].map((filename) => ({ filename })),
+    )
+    const items = valueOf(await process.service.items(other.id, { kind: 'asset' }, { limit: 50, offset: 0 }))
+    expect(items.filter(({ reason }) => reason === 'page-left').map(({ title }) => title).sort()).toEqual(['flow.png', 'handbook.docx'])
+  }, TIMEOUT_MS)
+
+  test('of a newer version updates the pages that changed', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const first = await importing(process, zipOf({ 'a.docx': wordFile({ body: line('one') }), 'b.docx': wordFile({ body: line('two') }) }))
+    const newer = await importing(process, zipOf({ 'a.docx': wordFile({ body: line('one, changed') }), 'b.docx': wordFile({ body: line('two') }) }), {
+      continues: first.importedId,
+    })
+    expect(newer).toMatchObject({ summary: { pages: { updated: 1, unchanged: 1 } } })
+    expect(rows(wiki, "SELECT content FROM pages WHERE path = 'a'")).toEqual([{ content: expect.stringContaining('one, changed') as string }])
+    expect(countOf(wiki, 'pages')).toBe(2)
+  }, TIMEOUT_MS)
+
+  test('can be taken back', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const done = await importing(process, DOCUMENTS)
+    const back = await run(process, done.id, 'rollBack')
+    expect(back).toMatchObject({ phase: 'rollback', status: 'done', outcome: 'complete' })
+    expect(rows(wiki, "SELECT count(*) AS n FROM pages WHERE lifecycle = 'active'")).toEqual([{ n: 0 }])
+    expect(rows(wiki, 'SELECT count(*) AS n FROM assets WHERE deleted_at IS NULL')).toEqual([{ n: 0 }])
+  }, TIMEOUT_MS)
+
+  test('can be cancelled while it is read, and goes on afterwards', async () => {
+    const wiki = await createWiki()
+    let cancel: (() => Promise<unknown>) | null = null
+    // Cancelled by somebody else just after the first document was read.
+    const process = createTestProcess(wiki, {
+      wrap: (part, name) => name !== 'jobs' ? part : new Proxy(part, {
+        get(object, key) {
+          const value: unknown = Reflect.get(object, key)
+          if (key !== 'addItems' || typeof value !== 'function') return typeof value === 'function' ? value.bind(object) as unknown : value
+          return async (...args: unknown[]) => {
+            const result = await (value.apply(object, args) as Promise<unknown>)
+            const now = (args[2] as unknown[]).length ? cancel : null
+            if (now) {
+              cancel = null
+              await now()
+            }
+            return result
+          }
+        },
+      }),
+    })
+    const { id } = valueOf(await process.service.create({ adapter: 'documents' }, wiki.admin))
+    valueOf(await process.service.upload(id, 0, DOCUMENTS))
+    await run(process, id, 'check')
+    cancel = async () => valueOf(await process.service.cancel(id, wiki.admin))
+    expect(await run(process, id, 'prepare')).toMatchObject({ status: 'cancelled' })
+    expect(countOf(wiki, 'pages')).toBe(0)
+
+    expect(await run(process, id, 'resume')).toMatchObject({ status: 'waiting', summary: { pages: { created: 2 } } })
+    const done = await run(process, id, 'apply')
+    expect(done).toMatchObject({ status: 'done', summary: { pages: { created: 2 }, assets: { created: 4 } } })
+    expect([countOf(wiki, 'pages'), countOf(wiki, 'assets'), countOf(wiki, 'page_comments')]).toEqual([2, 4, 3])
+  }, TIMEOUT_MS)
+})
+
+class Killed extends Error {}
+
+/** Ends the process at one of its calls to the database or the wiki. */
+const killAt = (call: number): { wrap: NonNullable<ProcessOptions['wrap']>; isDead: () => boolean } => {
+  let calls = 0
+  let isDead = false
+  const wrap = <T extends object>(part: T): T => new Proxy(part, {
+    get(object, name) {
+      const value: unknown = Reflect.get(object, name)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        calls += 1
+        if (isDead || calls >= call) {
+          isDead = true
+          throw new Killed()
+        }
+        return value.apply(object, args) as unknown
+      }
+    },
+  })
+  return { wrap, isDead: () => isDead }
+}
+
+/** A generator of numbers that gives the same ones for the same seed. */
+const random = (seed: number) => () => {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+  return seed / 2_147_483_648
+}
+
+describe('an import that stops and goes on, in any order of its files', () => {
+  const FILES: ReadonlyArray<readonly [string, Uint8Array]> = [
+    ['handbook.docx', sampleWordFile()],
+    ['office.pdf', samplePdfFile()],
+    ['guides/new.docx', wordFile({ body: line('Fresh', { style: 'Title' }) + line('text') })],
+    ['guides/scan.pdf', pdfDocument({ pages: [{ pictures: [[0, 0, 612, 792]] }] })],
+    ['broken.pdf', new TextEncoder().encode('broken')],
+    ['notes.txt', new TextEncoder().encode('not imported')],
+  ]
+
+  test('writes each page and file once', async () => {
+    let expected: string[] | null = null
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const next = random(seed)
+      const order = FILES.map((file) => [next(), file] as const).sort(([a], [b]) => a - b).map(([, file]) => file)
+      const wiki = await createWiki()
+      const process = createTestProcess(wiki)
+      const { id } = valueOf(await process.service.create({ adapter: 'documents' }, wiki.admin))
+      valueOf(await process.service.upload(id, 0, zipOf(Object.fromEntries(order))))
+      await run(process, id, 'check')
+
+      for (const action of ['prepare', 'apply'] as const) {
+        valueOf(action === 'apply' ? await process.service.apply(id, true, wiki.admin) : await process.service.prepare(id, wiki.admin))
+        // Killed again and again, each time a little later, until it gets through.
+        for (let call = 3 + Math.floor(next() * 20); ; call += 5 + Math.floor(next() * 40)) {
+          const { wrap, isDead } = killAt(call)
+          await workOff(createTestProcess(wiki, { wrap })).catch((error: unknown) => { if (!(error instanceof Killed)) throw error })
+          if (!isDead()) break
+          wiki.db.$client.exec("UPDATE migration_jobs SET next_attempt_at = 0 WHERE status = 'active'")
+        }
+        const job = valueOf(await process.service.get(id))
+        expect({ seed, action, status: job.status }).toEqual({ seed, action, status: action === 'apply' ? 'done' : 'waiting' })
+      }
+
+      const pages = pagesOf(wiki)
+      expected ??= pages
+      expect({ seed, pages }).toEqual({ seed, pages: expected })
+      expect({ seed, assets: countOf(wiki, 'assets'), comments: countOf(wiki, 'page_comments') }).toEqual({ seed, assets: 7, comments: 3 })
+    }
+  }, TIMEOUT_MS * 2)
+})

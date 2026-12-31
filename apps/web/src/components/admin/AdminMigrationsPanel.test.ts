@@ -379,6 +379,54 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.get('[role="status"]').text()).toBe('Checking the source')
   })
 
+  test('sends Word and PDF files as one ZIP, which is the same again when the upload goes on', async () => {
+    const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [{ feature: 'pdf-layout', support: 'partial' }] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })
+    const sent: number[][] = []
+    const waiting = job({ adapter: 'documents', name: 'office and 1 more', partSize: 16_384 })
+    api.adminCreateMigration.mockResolvedValue(waiting)
+    api.adminMigration.mockResolvedValue(waiting)
+    api.adminUploadMigrationPart.mockImplementation(async (_id: string, _offset: number, part: Blob) => {
+      sent.push([...new Uint8Array(await part.arrayBuffer())])
+      // The connection is lost.
+      throw new TypeError('lost')
+    })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('documents')
+    expect(panel.text()).toContain('Layout of PDF files (guessed)')
+    await submit(panel)
+    expect(panel.text()).toContain('Choose Word or PDF files.')
+
+    const files = [new File(['%PDF-plan'], 'plan.pdf'), new File(['PK office'], 'office.docx')]
+    // Dropped, as somebody would from a folder.
+    await panel.get('form .border-dashed').trigger('drop', { dataTransfer: { files, types: ['Files'] } })
+    expect(panel.text()).toContain('2 files, 18 B')
+    await submit(panel)
+    expect(api.adminCreateMigration).toHaveBeenCalledWith(expect.objectContaining({ adapter: 'documents', name: 'office and 1 more' }))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    const whole = sent.shift()!
+    expect(String.fromCharCode(...whole)).toContain('office.docx')
+    expect(String.fromCharCode(...whole)).toContain('%PDF-plan')
+
+    // Later the same files are chosen again, in another order, to send the rest.
+    api.adminUploadMigrationPart.mockImplementation(async (_id: string, offset: number, part: Blob) => {
+      sent.push([...new Uint8Array(await part.arrayBuffer())])
+      return job({ adapter: 'documents', partSize: 4, sourceSize: offset + part.size })
+    })
+    api.adminMigrationStep.mockResolvedValue(job({ adapter: 'documents', phase: 'preflight', status: 'active', actions: ['cancel'] }))
+    const again = await openJob(job({ adapter: 'documents', name: 'Half sent', partSize: 4, sourceSize: 4 }))
+    expect(again.text()).toContain('Choose the same files to continue.')
+    const input = again.get('input[type="file"]')
+    expect(input.attributes('multiple')).toBeDefined()
+    Object.defineProperty(input.element, 'files', { value: files.toReversed(), configurable: true })
+    await input.trigger('change')
+    await vi.waitFor(() => expect(again.get('button[type="submit"]').attributes('disabled')).toBeUndefined())
+    await again.get('form').trigger('submit')
+    await vi.waitFor(() => expect(api.adminMigrationStep).toHaveBeenCalledWith('j1', 'check'))
+    expect(sent.flat()).toEqual(whole.slice(4))
+  })
+
   test('reads a connected source and prepares the changes without being asked, once each', async () => {
     const connected = (more: Partial<MigrationJobDetails>) => job({ adapter: 'remote', ...more })
     api.adminMigrationStep
