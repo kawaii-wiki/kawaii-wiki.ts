@@ -31,6 +31,11 @@ Versioning; API compatibility details are in `docs/API.md`.
 - A person of an import is connected to an account when you select **Connect**,
   no longer as soon as an account is chosen in the list.
 
+### Fixed
+
+- Changing the type of a Base column to a date no longer fails with an error
+  while the rows are being read again.
+
 ## [1.15.0] - 2026-12-30
 
 ### Added

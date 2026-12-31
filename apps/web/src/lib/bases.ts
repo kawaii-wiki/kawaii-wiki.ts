@@ -135,6 +135,12 @@ const pointText = (point: string, timeZone: string | undefined): string =>
 export const dateValueText = ({ start, end, timeZone }: DateValue): string =>
   end ? `${pointText(start, timeZone)} – ${pointText(end, timeZone)}` : pointText(start, timeZone)
 
+/** A cell as a date. Right after its column changed its type, it can still hold what it held before. */
+export const dateOf = (value: Json): DateValue | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { readonly start?: unknown }).start === 'string'
+    ? value as unknown as DateValue
+    : null
+
 /** The value of a property that follows from the row itself, or the stored one. */
 export const valueIn = (row: BaseRowView, property: BaseProperty): Json => {
   switch (property.type) {
@@ -188,7 +194,10 @@ export const valueLabel = (property: BaseProperty, value: Json, references: Base
   if (value === null || value === undefined || value === '') return ''
   switch (property.type) {
     case 'number': return typeof value === 'number' ? numberText(value, property.config) : String(value)
-    case 'date': return dateValueText(value as unknown as DateValue)
+    case 'date': {
+      const date = dateOf(value)
+      return date ? dateValueText(date) : String(value)
+    }
     case 'created_at': case 'updated_at': return formatDateTime(value as number)
     case 'checkbox': return value ? t('baseYes') : ''
     case 'formula': case 'rollup': return isShare(property) && typeof value === 'number' ? shareText(value) : computedLabel(value)
