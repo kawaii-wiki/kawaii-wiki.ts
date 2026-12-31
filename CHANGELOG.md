@@ -5,15 +5,10 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-31
+
 ### Added
 
-- Checks before a cut-over for import jobs: how many pages, files, comments,
-  versions, restrictions, people and groups the source has against what is here,
-  and what should stop a release, such as broken links, missing files and pages
-  that more people can read than in the source. In the admin screen, and in the
-  JSON, CSV and HTML reports. See `docs/MIGRATION_CUTOVER.md` for the runbook.
-- Conflicts of a newer import can be held for a decision, and decided page by
-  page: keep what is here, or take what the source has.
 - Imports from Notion make a Base of each database: its properties, rows with
   their values, relations, formulas and rollups that can be written here, and,
   through the API, the saved views that have a counterpart. Values come only to
@@ -36,6 +31,24 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Changed
 
+- The page that a Notion database becomes no longer holds a table of its rows,
+  and the rows of an imported database hold their values in the cells of the
+  Base in place of a list at the top of the page.
+
+## [1.17.0] - 2026-12-31
+
+### Added
+
+- Checks before a cut-over for import jobs: how many pages, files, comments,
+  versions, restrictions, people and groups the source has against what is here,
+  and what should stop a release, such as broken links, missing files and pages
+  that more people can read than in the source. In the admin screen, and in the
+  JSON, CSV and HTML reports. See `docs/MIGRATION_CUTOVER.md` for the runbook.
+- Conflicts of a newer import can be held for a decision, and decided page by
+  page: keep what is here, or take what the source has.
+
+### Changed
+
 - A newer import never brings back a page or a file that was deleted here,
   also not one that was moved into a personal space, whatever the job does with
   conflicts.
@@ -49,9 +62,6 @@ Versioning; API compatibility details are in `docs/API.md`.
   its siblings moved.
 - A person of an import is connected to an account when you select **Connect**,
   no longer as soon as an account is chosen in the list.
-- The page that a Notion database becomes no longer holds a table of its rows,
-  and the rows of an imported database hold their values in the cells of the
-  Base in place of a list at the top of the page.
 
 ## [1.16.0] - 2026-12-31
 
