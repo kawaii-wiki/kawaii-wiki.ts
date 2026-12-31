@@ -8,7 +8,7 @@ import {
 } from '@kawaii-wiki/core'
 import { Api, type AiAssistResult, type AiStatus } from '@/lib/api'
 import { changesOf } from '@/lib/aiChanges'
-import type { AiSuggestionMode, AiTarget } from '@/lib/aiSuggestion'
+import { addedWhereApplied, type AiSuggestionMode, type AiTarget } from '@/lib/aiSuggestion'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
 import { readMigratedStorage, writeStorage } from '@/lib/storage'
@@ -26,6 +26,8 @@ const props = defineProps<{
   path: string
   /** What would be sent. */
   target: AiTarget
+  /** The whole text of the page, as it is being edited. */
+  content: string
   /** Something is selected, but where it is written could not be told. */
   selectionUnused?: boolean
   /** Why the last suggestion could not be put into the page. */
@@ -48,6 +50,7 @@ const ACTION_KEY = 'kawaii-wiki.ts:ai-action'
 const LANGUAGE_KEY = 'kawaii-wiki.ts:ai-language'
 const PREVIEW_CHARS = 80
 const LANGUAGES = ['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'fr', 'de', 'es']
+const ADDED_SHOWN = 3
 
 const nameOfLanguage = (code: string): string =>
   new Intl.DisplayNames([activeLocale()], { type: 'language' }).of(code)!
@@ -58,10 +61,18 @@ const instruction = ref('')
 const language = ref(LANGUAGES.find((code) => code === readMigratedStorage(LANGUAGE_KEY)) ?? (activeLocale() === 'ja' ? 'en' : 'ja'))
 const busy = ref(false)
 const error = ref<string | null>(null)
-/** The suggestion, with the text it was written for and whether a selection had to be left out. */
-const result = ref<(AiAssistResult & { readonly action: AiAssistAction; readonly target: AiTarget; readonly unused: boolean }) | null>(null)
+/** The suggestion, with what was asked, the text it was written for and whether a selection had to be left out. */
+const result = ref<(AiAssistResult & {
+  readonly action: AiAssistAction
+  readonly instruction: string
+  readonly target: AiTarget
+  readonly unused: boolean
+}) | null>(null)
 /** The suggestion as it will be taken: it can be corrected first. */
 const edited = ref('')
+/** What the last attempt to take the suggestion would have added to the page. */
+const added = ref<readonly string[]>([])
+watch(edited, () => { added.value = [] })
 /** The form is folded away once there is a suggestion, so that the suggestion has the room. */
 const asking = ref(false)
 const view = ref<'suggestion' | 'changes'>('suggestion')
@@ -142,6 +153,7 @@ async function write(): Promise<void> {
   const asked = action.value
   const target = { ...props.target }
   const unused = Boolean(props.selectionUnused)
+  const wanted = instruction.value
   sent = { path: props.path, target }
   writeStorage(ACTION_KEY, asked)
   if (asked === 'translate') writeStorage(LANGUAGE_KEY, language.value)
@@ -150,13 +162,14 @@ async function write(): Promise<void> {
       action: asked,
       path: props.path,
       text: target.text,
-      ...(instruction.value.trim() ? { instruction: instruction.value } : {}),
+      ...(wanted.trim() ? { instruction: wanted } : {}),
       ...(asked === 'translate' ? { language: nameOfLanguage(language.value) } : {}),
     }, mine.signal)
     if (request !== mine) return
     // The one before stays until here, so that a failure or a stop loses nothing.
-    result.value = { ...written, action: asked, target, unused }
+    result.value = { ...written, action: asked, instruction: wanted, target, unused }
     edited.value = written.text
+    added.value = []
     asking.value = false
     if (!props.open) toast.success(t('aiSuggestionArrived'))
     copied.value = null
@@ -168,6 +181,13 @@ async function write(): Promise<void> {
   } finally {
     if (request === mine) busy.value = false
   }
+}
+
+/** Takes the suggestion, unless the page would get something from it that loads or leads away. */
+function take(mode: AiSuggestionMode): void {
+  const made = result.value!
+  added.value = addedWhereApplied(props.content, made.target, mode, { edited: edited.value, written: made.text, asked: made.instruction })
+  if (!added.value.length) emit('apply', edited.value, mode, made.target)
 }
 
 async function copy(): Promise<void> {
@@ -290,6 +310,12 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
         <div class="-mx-4 -mb-4 grid gap-2 border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3 [@media(min-height:40em)_and_(min-width:30em)]:sticky [@media(min-height:40em)_and_(min-width:30em)]:-bottom-4">
           <p v-if="stale" class="text-sm text-amber-700 dark:text-amber-400" role="alert">{{ t(result.target.whole ? 'aiPageChanged' : 'aiPartChanged') }}</p>
           <p v-if="problem" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ problem }}</p>
+          <div v-if="added.length" class="text-sm text-red-700 dark:text-red-400" role="alert">
+            <p>{{ t('aiWouldAdd') }}</p>
+            <ul class="list-disc break-all pl-5">
+              <li v-for="one in added.slice(0, ADDED_SHOWN)" :key="one">{{ one }}</li>
+            </ul>
+          </div>
           <div class="flex flex-wrap gap-2">
             <button v-if="copyFirst" class="btn-primary" type="button" @click="copy">{{ t('aiCopy') }}</button>
             <button
@@ -298,7 +324,7 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
               :class="index === 0 && !copyFirst ? 'btn-primary' : 'btn-ghost'"
               type="button"
               :disabled="Boolean(problem) && choice.mode === 'replace'"
-              @click="emit('apply', edited, choice.mode, result.target)"
+              @click="take(choice.mode)"
             >
               {{ t(choice.label) }}
             </button>

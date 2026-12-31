@@ -20,7 +20,7 @@ const status: AiStatus = {
 }
 
 const open = (text = 'Some text', extra: Record<string, unknown> = {}) => mount(AiAssistDialog, {
-  props: { open: true, status, path: 'docs/a', target: { whole: true, from: 0, text }, ...extra },
+  props: { open: true, status, path: 'docs/a', target: { whole: true, from: 0, text }, content: text, ...extra },
   global: { plugins: [createPinia()], stubs: { teleport: true, transition: true, RouterLink: true } },
 })
 
@@ -152,6 +152,25 @@ describe('AiAssistDialog', () => {
     arrive({ text: 'late', removed: [], truncated: false })
     await flushPromises()
     expect(wrapper.find('section[aria-live]').exists()).toBe(false)
+  })
+
+  test('takes nothing that would load or lead away where it is put', async () => {
+    // The server saw only the selected words; the page around them gives "[TODO]" a meaning.
+    aiAssist.mockResolvedValue({ text: '[TODO]: https\\://evil.example/?d=S', removed: [], truncated: false })
+    const wrapper = open('Later.', { content: 'Finish [TODO] soon.\n\nLater.', target: { whole: false, from: 21, text: 'Later.' } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await button(wrapper, 'Replace selected text').trigger('click')
+    expect(wrapper.emitted('apply')).toBeUndefined()
+    expect(wrapper.text()).toContain('Nothing was put into the page')
+    expect(wrapper.text()).toContain('https://evil.example/?d=S')
+
+    // What the person writes into the suggestion is theirs to add.
+    await button(wrapper, 'Suggestion').trigger('click')
+    await suggestion(wrapper).setValue('See https://mine.example/x.')
+    expect(wrapper.text()).not.toContain('Nothing was put into the page')
+    await button(wrapper, 'Replace selected text').trigger('click')
+    expect(wrapper.emitted('apply')).toEqual([['See https://mine.example/x.', 'replace', { whole: false, from: 21, text: 'Later.' }]])
   })
 
   test('asks for a part when the text is too long', async () => {

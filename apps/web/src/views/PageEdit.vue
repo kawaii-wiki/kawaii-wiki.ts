@@ -1068,6 +1068,7 @@ async function archive(): Promise<void> {
       :status="ai"
       :path="assistPath"
       :target="assistTarget"
+      :content="content"
       :selection-unused="assistSelectionUnused"
       :problem="assistProblem"
       @close="assistOpen = false"

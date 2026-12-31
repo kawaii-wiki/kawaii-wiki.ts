@@ -1,4 +1,6 @@
 /** Puts a suggestion into the page where the text that was sent still is. */
+import { addedByChange } from '@kawaii-wiki/core'
+
 export interface AiTarget {
   /** The whole page was sent, not a part that was selected. */
   readonly whole: boolean
@@ -120,4 +122,25 @@ export const applySuggestion = (content: string, target: AiTarget, suggestion: s
   const after = blockEnd(content, end)
   return [content.slice(0, after).replace(/\n+$/, ''), suggestion.trim(), content.slice(after).replace(/^\n+/, '')]
     .filter(Boolean).join('\n\n')
+}
+
+/**
+ * The links, images and diagrams that putting a suggestion there would add to the page. The
+ * server sees only the text that was sent, and what an answer to it does can depend on what
+ * stands around it. What the person wrote into the suggestion is theirs, so only what the
+ * model's own text would add there too is counted.
+ */
+export const addedWhereApplied = (
+  content: string, target: AiTarget, mode: AiSuggestionMode,
+  suggestion: { readonly edited: string; readonly written: string; readonly asked: string },
+): string[] => {
+  const after = applySuggestion(content, target, suggestion.edited, mode)
+  const asWritten = applySuggestion(content, target, suggestion.written, mode)
+  // Where nothing can be put, nothing is added.
+  if (after === null || asWritten === null) return []
+  const asked = `${target.text}\n\n${suggestion.asked}`
+  const added = addedByChange(content, after, asked)
+  if (!added.length) return []
+  const byModel = new Set(addedByChange(content, asWritten, asked))
+  return added.filter((one) => byModel.has(one))
 }

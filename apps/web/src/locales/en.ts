@@ -2836,6 +2836,7 @@ export const en = {
   aiWriteWholePage: 'Write a suggestion for the whole page',
   aiPageChanged: 'The page has changed since this was written, so it cannot replace the page text. Write another suggestion, or take this one without overwriting.',
   aiPartChanged: 'The text this was written for has changed or is gone. Write another suggestion, or copy this one.',
+  aiWouldAdd: 'Nothing was put into the page, because there it would add a link, image or block that the page does not have. Remove this from the suggestion, or copy the suggestion and paste it yourself:',
   aiProviderNow: 'The AI in use now: {where}.',
   aiAskSendsTo: 'Your question and parts of related pages are sent to {where}.',
   aiFromDraft: 'Includes text from drafts that are not published.',

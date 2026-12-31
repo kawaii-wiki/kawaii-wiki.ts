@@ -36,28 +36,86 @@ export interface ConfinedMarkdown {
 
 const MAX_REPORTED = 20
 
-// A line that opens or closes a fence, also inside a quote or a list.
-const FENCE = /^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*)(`{3,}|~{3,})[ \t]*([^\n]*)$/
+// The pages can be set to read math and emoji, and always make links of addresses. What a
+// model wrote is checked with these as far apart as they can be set.
+let made: ReturnType<typeof createRenderer>[] | null = null
+// Made when first needed: most who load this module never do.
+const pageRenderers = (): ReturnType<typeof createRenderer>[] =>
+  (made ??= [createRenderer(), createRenderer({ features: { math: true, emoji: true } })])
 
-const closesFence = (line: string, marker: string): boolean =>
-  new RegExp(`^[ \\t>]*\\${marker[0]}{${marker.length},}[ \\t]*$`).test(line)
+// What can stand before a fence on its line, once the text is somewhere in a page:
+// indentation, quote and list marks, and the labels of footnotes.
+const BEFORE_FENCE = /(?:[ \t>]|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\][^\s]+\]:)*/y
+const FENCE_MARKER = /`{3,}|~{3,}/y
+
+const languageOf = (info: string): string => info.trim().split(/[\s{]/)[0] ?? ''
+
+interface Fence {
+  readonly line: number
+  readonly end: number
+  readonly info: string
+  /** What tells this block from another. */
+  readonly block: string
+  /** A page shows it as more than code: a diagram, a card, a list. */
+  readonly draws: () => boolean
+}
+
+/** The fences that a page renderer finds. */
+const fencesOf = (markdown: string, renderer = pageRenderers()[0]!): Fence[] => {
+  const tokens: ReturnType<MarkdownIt['parse']> = []
+  renderer.markdown.block.parse(markdown, renderer.markdown, {}, tokens)
+  const md = renderer.markdown
+  // A fence that a renderer does not know is shown as code, whatever it is named.
+  const draws = (at: number): boolean => {
+    try {
+      return !/^<pre(?:\s+(?:data-[\w-]+="[^"]*"|class="hljs"))*><code[\s>]/.test(md.renderer.rules.fence!(tokens, at, md.options, {}, md.renderer))
+    } catch {
+      return true
+    }
+  }
+  return tokens.flatMap((token, at) => (token.type === 'fence' && token.map
+    ? [{ line: token.map[0], end: token.map[1], info: token.info, block: `${token.info}\n${token.content}`, draws: () => draws(at) }]
+    : []))
+}
+
+/** The blocks that are drawn as more than their text, however the pages are set. */
+const drawnBy = (markdown: string): Set<string> => {
+  const [first, ...others] = pageRenderers().map((renderer) => new Set(fencesOf(markdown, renderer)
+    .filter(({ info }) => !isPlainCodeFence(languageOf(info))).map(({ block }) => block)))
+  return new Set([...first!].filter((block) => others.every((set) => set.has(block))))
+}
 
 /**
- * Turns every fence that could do more than show its text into a text fence,
- * unless the source already has the very same block.
+ * Turns every fence that could do more than show its text into a text fence, unless the
+ * source already has the very same block. Where the text will stand in a page is not known,
+ * and the marks before it there can make a fence of what is none here, so every line that
+ * could open one is changed, not only those that open one here.
  */
 const calmBlocks = (output: string, source: string): string => {
+  const drawn = drawnBy(source)
   const lines = output.split('\n')
-  for (let index = 0; index < lines.length; index += 1) {
-    const [, prefix, marker, info] = FENCE.exec(lines[index]!) ?? []
-    if (marker === undefined || (marker.startsWith('`') && info!.includes('`'))) continue
-    let end = index + 1
-    while (end < lines.length && !closesFence(lines[end]!, marker)) end += 1
-    const language = info!.trim().split(/[\s{]/)[0] ?? ''
-    if (!isPlainCodeFence(language) && !source.includes(lines.slice(index, end + 1).join('\n'))) {
-      lines[index] = `${prefix}${marker}text`
+  const kept = new Set<number>()
+  for (const { line, end, info, block } of fencesOf(output)) {
+    const shows = isPlainCodeFence(languageOf(info)) || drawn.has(block)
+    if (!shows || !source.includes(lines.slice(line, end).join('\n'))) continue
+    for (let index = line; index < end; index += 1) kept.add(index)
+  }
+  for (const [index, line] of lines.entries()) {
+    if (kept.has(index)) continue
+    BEFORE_FENCE.lastIndex = 0
+    FENCE_MARKER.lastIndex = BEFORE_FENCE.exec(line)![0].length
+    const marker = FENCE_MARKER.exec(line)?.[0]
+    if (!marker) continue
+    const info = line.slice(FENCE_MARKER.lastIndex)
+    if (marker.startsWith('`') && info.includes('`')) continue
+    if (!isPlainCodeFence(languageOf(info))) lines[index] = `${line.slice(0, line.length - info.length)}text`
+  }
+  // And whatever a renderer still draws, however it is written.
+  for (const renderer of pageRenderers()) {
+    for (const { line, info, block } of fencesOf(lines.join('\n'), renderer)) {
+      if (isPlainCodeFence(languageOf(info)) || drawn.has(block)) continue
+      lines[line] = `${lines[line]!.slice(0, lines[line]!.length - info.length)}text`
     }
-    index = end
   }
   return lines.join('\n')
 }
@@ -102,7 +160,9 @@ interface Found {
   readonly start: number
   readonly length: number
   /** The shorter reading of the same place, which this one only adds a tail to. */
-  readonly head?: string
+  readonly head?: { readonly address: string; readonly end: number }
+  /** Where the "(" of the "](" before a link target is. */
+  readonly opening?: number
 }
 
 /** A browser reads "\" as "/", so both are looked at as "/". */
@@ -123,7 +183,9 @@ const urlsIn = (text: string): Found[] => {
     found.push({ address, start: match.index, length: address.length })
     TAIL.lastIndex = match.index + match[0].length
     const longer = trimmed(match[0] + TAIL.exec(all)![0])
-    if (longer.length > address.length) found.push({ address: longer, start: match.index, length: longer.length, head: address })
+    if (longer.length > address.length) {
+      found.push({ address: longer, start: match.index, length: longer.length, head: { address, end: match.index + address.length } })
+    }
   }
   return found
 }
@@ -146,7 +208,7 @@ const emailsIn = (text: string): Found[] => {
       if (!host) continue
       const address = text.slice(start, at) + host
       if (address === head || VERSION.test(address)) continue
-      found.push({ address, start, length: address.length, ...(head === undefined ? {} : { head }) })
+      found.push({ address, start, length: address.length, ...(head === undefined ? {} : { head: { address: head, end: start + head.length } }) })
       head = address
     }
   }
@@ -169,14 +231,59 @@ const targetsIn = (text: string): Found[] => {
     // Without the title that may follow. Only the start of a run of spaces is tried: trying
     // every place in it takes time that grows with its square.
     const target = (end < 0 ? rest : rest.slice(0, end)).replace(/(?<!\s)\s+(?:"[^"]*"|'[^']*')\s*$/, '')
-    if (ELSEWHERE.test(target.replace(/[\t\r\n]/g, ''))) found.push({ address: target, start, length: target.length })
+    if (ELSEWHERE.test(target.replace(/[\t\r\n]/g, ''))) found.push({ address: target, start, length: target.length, opening: start - 1 })
   }
   return found
 }
 
+// The escapes and entities that a link destination is read through, as in "https\://".
+const ESCAPED = /\\[!-/:-@[-`{-~]|&(?:#x[0-9a-f]{1,8}|#\d{1,8}|[a-z][a-z0-9]{1,31});/gi
+
+/** Addresses that only show once escapes and entities are read, placed where they are written. */
+const escapedIn = (text: string): Found[] => {
+  const { unescapeAll } = pageRenderers()[0]!.markdown.utils
+  let plain = ''
+  // Where each character of `plain` begins and ends in `text`.
+  const from: number[] = []
+  const to: number[] = []
+  const take = (characters: string, at: number, end: number): void => {
+    plain += characters
+    for (let index = 0; index < characters.length; index += 1) {
+      from.push(at)
+      to.push(end)
+    }
+  }
+  const takeAsWritten = (at: number, end: number): void => {
+    for (let index = at; index < end; index += 1) take(text[index]!, index, index + 1)
+  }
+  let read = 0
+  for (const match of text.matchAll(ESCAPED)) {
+    takeAsWritten(read, match.index)
+    read = match.index + match[0].length
+    const characters = unescapeAll(match[0])
+    if (characters === match[0]) takeAsWritten(match.index, read)
+    else take(characters, match.index, read)
+  }
+  if (!plain) return []
+  takeAsWritten(read, text.length)
+  return [...targetsIn(plain), ...addressesIn(plain)].flatMap(({ address, start, length, head, opening }) => {
+    const at = from[start]!
+    const end = to[start + length - 1]!
+    // Written as it reads: the other passes have judged it.
+    if (text.slice(at, end) === plain.slice(start, start + length)) return []
+    return [{
+      address,
+      start: at,
+      length: end - at,
+      ...(head ? { head: { address: head.address, end: to[head.end - 1]! } } : {}),
+      ...(opening === undefined ? {} : { opening: from[opening]! }),
+    }]
+  }).sort((a, b) => a.start - b.start)
+}
+
 /** The address as words that nothing takes for one. */
 const defused = (address: string): string =>
-  address.replace(/:/g, '[:]').replace(/\./g, '[.]').replace(/@/g, '[@]').replace(/[\\/]{2,}/g, '[/]')
+  address.replace(/&(?=#?[a-z0-9]+;)/gi, '＆').replace(/:/g, '[:]').replace(/\./g, '[.]').replace(/@/g, '[@]').replace(/[\\/]{2,}/g, '[/]')
 
 /**
  * The text with these places, given in order, no longer leading anywhere, and with a space
@@ -204,26 +311,28 @@ const rewritten = (text: string, places: readonly Found[], spaces: ReadonlySet<n
   return out
 }
 
-const calmAddresses = (output: string, source: string): ConfinedMarkdown => {
-  const known = new Set([...addressesIn(source), ...targetsIn(source)].map(({ address }) => address))
+/** Every address that the text holds, in all the ways it can be read. */
+const writtenIn = (text: string): string[] => [...addressesIn(text), ...targetsIn(text), ...escapedIn(text)].map(({ address }) => address)
+
+const calmAddresses = (output: string, known: ReadonlySet<string>): ConfinedMarkdown => {
   const removed = new Set<string>()
   let text = output
-  for (const find of [targetsIn, addressesIn]) {
+  for (const find of [targetsIn, addressesIn, escapedIn]) {
     const added: Found[] = []
     const spaces = new Set<number>()
     let named = 0
     for (const place of find(text)) {
-      const { address, start, length, head } = place
+      const { address, start, length, head, opening } = place
       if (known.has(address)) continue
       // An address the source has, given a tail: a space ends it where the source did.
-      if (head !== undefined && known.has(head)) {
-        spaces.add(start + head.length)
+      if (head && known.has(head.address)) {
+        spaces.add(head.end)
         continue
       }
       added.push(place)
       // A link or image that lost its target is also taken apart, at the "(" of its "](", or it
       // would stay one that leads to nowhere on the wiki itself, such as a broken picture.
-      if (find === targetsIn) spaces.add(start - 1)
+      if (opening !== undefined) spaces.add(opening)
       // One inside another, as the address inside "mailto:", is named once.
       if (start + length <= named || removed.size === MAX_REPORTED) continue
       named = start + length
@@ -240,16 +349,26 @@ const MENTION = /\[(@(?:[^[\]\\\n]|\\.)*)\]\(\/_u\/[^)\s]*\)/g
 const calmMentions = (output: string, source: string): string =>
   output.replace(MENTION, (mention: string, label: string) => (source.includes(mention) ? mention : label))
 
-const checker = createRenderer()
-checker.markdown.set({ linkify: false })
-
 const decodeEntities = (value: string): string =>
   value.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
-/** Every address that the rendered Markdown would open or load. */
-const liveAddresses = (markdown: string): Set<string> => {
+let withoutMath: ReturnType<typeof createRenderer> | null = null
+
+const htmlOf = (renderer: ReturnType<typeof createRenderer>, markdown: string): string => {
+  try {
+    return renderer.renderMarkdown(markdown).html
+  } catch {
+    // KaTeX runs out of stack on a formula nested thousands deep. A page that holds one
+    // cannot show its math either, so it is read without.
+    return (withoutMath ??= createRenderer({ features: { emoji: true } })).renderMarkdown(markdown).html
+  }
+}
+
+/** Every address that a page would open or load, showing one of these, however it is set. */
+const liveAddresses = (documents: readonly string[]): Set<string> => {
   const live = new Set<string>()
-  for (const [tag] of checker.renderMarkdown(markdown).html.matchAll(/<[a-z][^>]*>/gi)) {
+  const html = pageRenderers().flatMap((renderer) => documents.map((document) => htmlOf(renderer, document))).join('')
+  for (const [tag] of html.matchAll(/<[a-z][^>]*>/gi)) {
     for (const [, name, raw] of tag.matchAll(/\s([a-z][\w:-]*)="([^"]*)"/gi)) {
       const value = slashed(decodeEntities(raw!))
       const isAddress = /^(?:href|src|srcset|poster|action|formaction|xlink:href)$/i.test(name!)
@@ -261,6 +380,49 @@ const liveAddresses = (markdown: string): Set<string> => {
     }
   }
   return live
+}
+
+/** The labels that the text defines, each of them used. */
+const usesOfLabels = (markdown: string): string =>
+  [...new Set([...markdown.matchAll(/\[((?:\\.|[^[\]\\]){1,999})\]:/g)].map(([, label]) => `[${label}]`))].join(' ')
+
+/**
+ * The text as pages may read it: by itself, and further down a page, where it is not taken
+ * for frontmatter and where the page uses the labels of its links and footnotes.
+ */
+const readings = (markdown: string): string[] => [markdown, `.\n\n${markdown}\n\n${usesOfLabels(markdown)}`]
+
+// What a link is written as when the page renders it, for one that has nothing to encode.
+const AS_WRITTEN = /^[\w\-.~:/?#@!$&'()*+,;=]*$/
+
+/**
+ * The addresses that a page has and may keep: those it shows, and what the ones `written`
+ * in it lead to, as a page writes that. One in code is also known where it is written out.
+ */
+const addressesOf = (page: string, written: ReadonlySet<string>): Set<string> => {
+  const { normalizeLink } = pageRenderers()[0]!.markdown
+  const known = liveAddresses(readings(page))
+  for (const address of written) {
+    for (const one of address.includes('@') ? [address, `mailto:${address}`] : [address]) {
+      known.add(slashed(AS_WRITTEN.test(one) ? one : normalizeLink(one)))
+    }
+    known.add(slashed(address))
+  }
+  return known
+}
+
+/**
+ * What a changed page would open, load or draw that the page before did not, and that was not
+ * written in `asked`. This reads the page as it will be, so the editor can tell what a
+ * suggestion does where it is put.
+ */
+export const addedByChange = (before: string, after: string, asked = ''): string[] => {
+  const known = addressesOf(before, new Set(writtenIn(`${before}\n\n${asked}`)))
+  const drawn = drawnBy(before)
+  const blocks = pageRenderers().flatMap((renderer) => fencesOf(after, renderer))
+    .filter(({ block, draws }) => !drawn.has(block) && draws())
+    .map(({ info }) => `\`\`\`${languageOf(info)}`)
+  return [...new Set([...[...liveAddresses([after])].filter((address) => !known.has(address)), ...blocks])]
 }
 
 /** Breaks every construct that could be a link, for text that stayed live after all. */
@@ -279,12 +441,16 @@ const flattened = (text: string): string =>
  * The text a model suggested for a page, without anything that acts: no address
  * the source did not have, no new embed or diagram, and no new mention.
  */
-export const confineAiMarkdown = (output: string, source: string): ConfinedMarkdown => {
+export const confineAiMarkdown = (output: string, given: string): ConfinedMarkdown => {
+  const source = given.replace(/\r\n?/g, '\n')
   // A browser drops tabs from an address.
   const plain = output.replace(/\r\n?/g, '\n').replace(/(?<=\S)\t+(?=\S)/g, ' ')
-  const calmed = calmAddresses(calmMentions(calmBlocks(plain, source), source), source)
-  const known = liveAddresses(source)
-  const isQuiet = (markdown: string): boolean => [...liveAddresses(markdown)].every((address) => known.has(address))
+  const written = new Set(writtenIn(source))
+  const calmed = calmAddresses(calmMentions(calmBlocks(plain, source), source), written)
+  const known = addressesOf(source, written)
+  // Read as the pages read it, also after the source, whose labels and marks it can lean on.
+  const isQuiet = (markdown: string): boolean => [...liveAddresses([...readings(markdown), `${source}\n\n${markdown}\n\n${usesOfLabels(markdown)}`])]
+    .every((address) => known.has(address))
   if (isQuiet(calmed.markdown)) return calmed
   const flat = flattened(calmed.markdown)
   return { markdown: isQuiet(flat) ? flat : '', removed: calmed.removed }
