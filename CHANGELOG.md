@@ -17,8 +17,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   groups as full, editor or viewer. The import screen has it ticked; an API
   request has to send `target.mapSpacePermissions`. The checks show who will be
   able to open each space before anything is written, and whom the source let in
-  who will not. Pages of a space that cannot be given exactly that are held back. No real Confluence or Notion was
-  available to test either.
+  who will not. Pages of a space that cannot be given exactly that are held
+  back. No real Confluence or Notion was available to test either.
 
 ### Changed
 
@@ -27,6 +27,57 @@ Versioning; API compatibility details are in `docs/API.md`.
   imported, and otherwise a link stands there.
 - The Confluence converter has version 4. A later import of the same source
   writes pages again whose text it now converts differently.
+
+## [1.22.0] - 2026-12-31
+
+### Added
+
+- Import jobs for Word (`.docx`) and PDF files: choose or drop several of them,
+  see before anything is written which pages they become and what of each file
+  does not come, then import and check the report. Pictures, tables, links,
+  footnotes, comments and, where nothing in it is left out on purpose, the file
+  itself come along; the same files again add nothing. Scanned pages stay
+  pictures: there is no text recognition. See `docs/DOCUMENTS.md`.
+
+### Changed
+
+- The preview of an import shows a new page as it will be read, not as its
+  Markdown.
+
+### Fixed
+
+- A ZIP that marks its file names as UTF-8 and writes them in Shift_JIS is read
+  with the right names.
+- A reading of an import source that somebody stopped no longer says that the
+  file cannot be imported.
+- A comment imported from Confluence or Notion can no longer open a code, video
+  or embed block, which would load content from another site for its readers.
+
+## [1.21.0] - 2026-12-31
+
+### Added
+
+- A calendar and a timeline let those who may edit a row move it by dragging,
+  also with a finger after holding it, or with Shift and the arrow keys. In the
+  timeline the ends of a bar change the first and the last day, and a dialog does
+  the same without dragging. A drag scrolls the page near its edges, and turns
+  the month of a calendar over the month buttons. A move can be undone, also after
+  another view was looked at, and does not write over what somebody else changed
+  in the meantime. See `docs/BASES.md`.
+- The search of the wiki finds rows of Bases by their values: text, numbers,
+  dates, addresses, the names of options and people (with or without the space
+  between their parts), and the titles of linked pages and rows. The result says which value holds the word, and names the
+  row's choices, people and dates. The quick search offers it. Only those who may
+  read both the row and the page of its Base find it, and what they may not read
+  changes neither their results nor their totals. This holds with every database
+  and search backend, and through MCP. No index has to be rebuilt. See
+  `docs/BASES.md`.
+- API: search hits can have `kind: "property"`.
+
+### Fixed
+
+- Enter and Escape that choose among the words of an input method, such as
+  Japanese, no longer open a search result or close a dialog.
 
 ## [1.20.0] - 2026-12-31
 

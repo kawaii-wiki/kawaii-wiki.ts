@@ -494,6 +494,111 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.get('[role="status"]').text()).toBe('Checking the source')
   })
 
+  test('shows a page that is not written yet as it will be read, not as its source', async () => {
+    api.adminCompareMigrationItem.mockResolvedValue({
+      wiki: null, cells: [], source: { title: 'a', content: '## Rooms\n\n**Quiet** room\n\n![The floor](/assets/not-yet.png)\n\n[plan](https://example.com/plan)\n' },
+    })
+    const panel = await openJob(planned(), [item('a')])
+    await press(panel, 'Text of a')
+    const dialog = panel.get('[role="dialog"]')
+    expect(dialog.get('h2 + div h2').text()).toContain('Rooms')
+    expect(dialog.get('strong').text()).toBe('Quiet')
+    expect(dialog.text()).not.toContain('**')
+    // The picture is not there yet, and the link would leave the import.
+    await dialog.get('img').trigger('error')
+    expect(dialog.text()).toContain('Picture: The floor')
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    await dialog.get('a[href="https://example.com/plan"]').trigger('click')
+    expect(opened).toHaveBeenCalledWith('https://example.com/plan', '_blank', 'noopener,noreferrer')
+    opened.mockRestore()
+  })
+
+  test('adds what is chosen again to the Word and PDF files, and takes one out', async () => {
+    const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('documents')
+    const drop = async (...files: File[]): Promise<void> => {
+      await panel.get('form .border-dashed').trigger('drop', { dataTransfer: { files, types: ['Files'] } })
+    }
+    const plan = new File(['%PDF-plan'], 'plan.pdf', { lastModified: 1 })
+    await drop(plan)
+    await drop(plan, new File(['PK office'], 'office.docx', { lastModified: 1 }))
+    expect(panel.text()).toContain('2 files, 18 B')
+    await press(panel, 'Take out plan.pdf')
+    expect(panel.text()).toContain('1 file, 9 B')
+    expect(panel.get('ul[aria-label="Chosen files"]').text()).toContain('office.docx')
+    expect(panel.text()).not.toContain('plan.pdf')
+
+    // Let go beside the field, they are taken all the same, in the order of their numbers, and an old one is marked.
+    const beside = [new File(['x'], 'minutes 10.docx'), new File(['x'], 'minutes 2.doc')]
+    await panel.get('form h3').trigger('drop', { dataTransfer: { files: beside, types: ['Files'] } })
+    expect(panel.findAll('ul[aria-label="Chosen files"] li').map((row) => row.text())).toEqual([
+      expect.stringContaining('minutes 2.doc'), expect.stringContaining('minutes 10.docx'), expect.stringContaining('office.docx'),
+    ])
+    expect(panel.get('ul[aria-label="Chosen files"] li').text()).toContain('Cannot be read. Save it as .docx.')
+    await press(panel, 'Take out all')
+    expect(panel.find('ul[aria-label="Chosen files"]').exists()).toBe(false)
+  })
+
+  test('says of a reading that somebody stopped that it was stopped, not that the file cannot be used', async () => {
+    const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })
+    const panel = await openJob(job({ adapter: 'documents', phase: 'preflight', status: 'cancelled', actions: ['resume', 'delete'] }))
+    expect(panel.text()).not.toContain('Create again with another file or source')
+    expect(panel.text()).not.toContain('This file cannot be imported')
+    expect(panel.findAll('button.btn-primary').map((button) => button.text())).toContain('Continue')
+  })
+
+  test('sends Word and PDF files as one ZIP, which is the same again when the upload goes on', async () => {
+    const documents: MigrationAdapterView = { id: 'documents', version: 1, input: 'archive', fields: [], capabilities: [{ feature: 'pdf-layout', support: 'partial' }] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [documents], imported: [] })
+    const sent: number[][] = []
+    const waiting = job({ adapter: 'documents', name: 'office and 1 more', partSize: 16_384 })
+    api.adminCreateMigration.mockResolvedValue(waiting)
+    api.adminMigration.mockResolvedValue(waiting)
+    api.adminUploadMigrationPart.mockImplementation(async (_id: string, _offset: number, part: Blob) => {
+      sent.push([...new Uint8Array(await part.arrayBuffer())])
+      // The connection is lost.
+      throw new TypeError('lost')
+    })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('documents')
+    expect(panel.text()).toContain('Layout of PDF files (guessed)')
+    await submit(panel)
+    expect(panel.text()).toContain('Choose Word or PDF files.')
+
+    const files = [new File(['%PDF-plan'], 'plan.pdf'), new File(['PK office'], 'office.docx')]
+    // Dropped, as somebody would from a folder.
+    await panel.get('form .border-dashed').trigger('drop', { dataTransfer: { files, types: ['Files'] } })
+    expect(panel.text()).toContain('2 files, 18 B')
+    await submit(panel)
+    expect(api.adminCreateMigration).toHaveBeenCalledWith(expect.objectContaining({ adapter: 'documents', name: 'office and 1 more' }))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    const whole = sent.shift()!
+    expect(String.fromCharCode(...whole)).toContain('office.docx')
+    expect(String.fromCharCode(...whole)).toContain('%PDF-plan')
+
+    // Later the same files are chosen again, in another order, to send the rest.
+    api.adminUploadMigrationPart.mockImplementation(async (_id: string, offset: number, part: Blob) => {
+      sent.push([...new Uint8Array(await part.arrayBuffer())])
+      return job({ adapter: 'documents', partSize: 4, sourceSize: offset + part.size })
+    })
+    api.adminMigrationStep.mockResolvedValue(job({ adapter: 'documents', phase: 'preflight', status: 'active', actions: ['cancel'] }))
+    const again = await openJob(job({ adapter: 'documents', name: 'Half sent', partSize: 4, sourceSize: 4 }))
+    expect(again.text()).toContain('Choose the same files to continue.')
+    const input = again.get('input[type="file"]')
+    expect(input.attributes('multiple')).toBeDefined()
+    Object.defineProperty(input.element, 'files', { value: files.toReversed(), configurable: true })
+    await input.trigger('change')
+    await vi.waitFor(() => expect(again.get('button[type="submit"]').attributes('disabled')).toBeUndefined())
+    await again.get('form').trigger('submit')
+    await vi.waitFor(() => expect(api.adminMigrationStep).toHaveBeenCalledWith('j1', 'check'))
+    expect(sent.flat()).toEqual(whole.slice(4))
+  })
+
   test('reads a connected source and prepares the changes without being asked, once each', async () => {
     const connected = (more: Partial<MigrationJobDetails>) => job({ adapter: 'remote', ...more })
     api.adminMigrationStep

@@ -261,6 +261,7 @@ const createStager = (run: JobRun, deps: StageDeps, secrets: MigrationSecrets, a
         filename, mime, folder: item.folder ?? '', metadata: { ...item.metadata, sha256: checksum },
         ...(item.restricted ? { restricted: true } : {}),
         ...(item.pageExternalId ? { pageExternalId: item.pageExternalId } : {}),
+        ...(item.withPage ? { withPage: true } : {}),
       }
       await deps.files.putFile(job.sourceKey, record.id, bytes)
       const issues = isWhole(bytes)

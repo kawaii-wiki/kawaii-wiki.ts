@@ -95,6 +95,18 @@ const items = computed<CommandItem[]>(() => {
   for (const hit of search.hits.value) pushPage(hit.path, hit.title, `/${hit.path}`, pageByPath.value.get(hit.path)?.icon ?? '')
   for (const page of localPages.value) pushPage(page.path, page.title, `/${page.path}`, page.icon)
 
+  // Titles are all that is looked at here. The words of pages and of the values of rows are searched on
+  // the search screen: below the best title, and first when no title matches.
+  const text = search.q.value.trim()
+  if (text) {
+    out.splice(Math.min(out.length, 1), 0, {
+      key: 'search-text',
+      label: t('searchAllText', { query: text }),
+      detail: t('searchAllTextDetail'),
+      run: () => router.push({ name: 'search', query: { q: text } }),
+    })
+  }
+
   // Whatever was typed can be asked as it is. With nothing typed it comes high up, where it is seen,
   // and not first, so that Enter still opens a page.
   const typed = search.q.value.trim()
@@ -238,7 +250,7 @@ function onKeydown(event: KeyboardEvent): void {
     void openPalette()
     return
   }
-  if (!open.value) return
+  if (!open.value || event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     event.preventDefault()
     close()

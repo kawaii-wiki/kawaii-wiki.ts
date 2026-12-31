@@ -210,9 +210,10 @@ export const spacePagesLines = ({ pages, held, restricted }: SpaceOpening): stri
 ]
 
 /** What a finding says about one of its examples beyond the name. */
-export const exampleRemarks = ({ issues = [], links = [] }: MigrationCheck['examples'][number]): string[] => [
+export const exampleRemarks = ({ issues = [], links = [], more }: MigrationCheck['examples'][number]): string[] => [
   ...(links.length ? [t('migrationBrokenLinks', { names: links.map((text) => t('migrationQuoted', { text })).join(t('listSeparator')) })] : []),
   ...issues.map(migrationRemark),
+  ...(more ? [t('migrationRemarksMore', { count: more })] : []),
 ]
 
 /** The JSON report of a job, as far as the report for the team reads it. */

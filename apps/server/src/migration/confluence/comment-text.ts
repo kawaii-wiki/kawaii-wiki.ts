@@ -26,6 +26,8 @@ const harmless = (value: string): string =>
     // `](…)`, `][…]` and `]:` make links, and `[[…]]` is one.
     .replace(/\](?=[([:\u0000])/g, ']\u200B')
     .replace(/\[(?=[[\u0000])/g, '[\u200B')
+    // Three of these open a block, and several blocks of the wiki load what they name from another site.
+    .replace(/([`~])(?=\1)/g, '$1\u200B')
 
 const label = (value: string): string => value.replace(/[\\[\]\s]+/g, ' ').trim()
 
@@ -41,6 +43,7 @@ const inline = (part: Inline, keep: Keep | null): string => {
     case 'math': return plain(part.v)
     case 'mark': return part.c.map((inner) => inline(inner, keep)).join('')
     case 'break': return '\n'
+    case 'note': return ''
     case 'image': return `[image: ${label(plain(part.alt)) || 'without a description'}]`
     case 'link': {
       const words = part.c.map((inner) => inline(inner, null)).join('')
@@ -86,6 +89,10 @@ const block = (part: Block, keep: Keep): string => {
 }
 
 const textOf = (blocks: readonly Block[], keep: Keep): string => blocks.map((part) => block(part, keep)).filter(Boolean).join('\n\n')
+
+/** The same for a source whose comments are plain lines. */
+export const commentLines = (lines: readonly string[]): string =>
+  commentText(lines.map((line) => ({ t: 'paragraph', c: [{ t: 'text', v: line }] })))
 
 export const commentText = (blocks: readonly Block[]): string => {
   const kept: string[] = []

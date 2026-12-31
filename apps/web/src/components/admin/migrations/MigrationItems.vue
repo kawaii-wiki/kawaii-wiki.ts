@@ -19,6 +19,8 @@ const props = defineProps<{
   editable: boolean
   /** Nothing is written yet, so what an update would change can be looked at. */
   planned?: boolean
+  /** The pages come from files, whose pictures and originals go with their page. */
+  fromFiles?: boolean
   withDatabases?: boolean
   /** The job was told to wait for a decision on every conflict. */
   review: boolean
@@ -312,7 +314,7 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
             </p>
           </fieldset>
         </template>
-        <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path" :hint="t('migrationItemAlone')">
+        <FormField v-if="editing.kind === 'page'" :label="t('path')" for-id="migration-item-path" :hint="t(fromFiles ? 'migrationItemWithFiles' : 'migrationItemAlone')">
           <input id="migration-item-path" v-model.trim="path" class="input" maxlength="500" required />
         </FormField>
         <label class="flex items-start gap-2 text-sm">

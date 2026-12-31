@@ -138,7 +138,8 @@ const emptyText = computed(() => {
 })
 
 /** The archive cannot be read, or holds nothing to import: only another one helps, and a job takes one. */
-const needsOtherFile = computed(() => job.value?.phase === 'preflight' && adapter.value?.input === 'archive' && !isActive.value && !can('prepare'))
+// Somebody who stopped the reading has said nothing about the file.
+const needsOtherFile = computed(() => job.value?.phase === 'preflight' && job.value.status !== 'cancelled' && adapter.value?.input === 'archive' && !isActive.value && !can('prepare'))
 /** Reading the same file again cannot end differently for these. */
 const UNREADABLE: ReadonlySet<string> = new Set([
   'not-an-archive', 'archive-damaged', 'archive-encrypted', 'archive-nested', 'compression', 'csv-backup', 'not-confluence-export',
@@ -341,6 +342,8 @@ const publishNotes = computed(() => {
   const space = job.value?.target.restrictedSpace
   return [
     ...(count ? [t('migrationPublishConfirm', { count })] : []),
+    // Word and PDF files are attached to their pages, with what was written in their margins.
+    ...(count && job.value?.adapter === 'documents' ? [t('migrationPublishOriginals')] : []),
     // Pages that all went into the space for administrators are read by nobody else.
     ...(props.guestsRead && !isReadByMembers.value ? [t('migrationGuestsRead')] : []),
     ...(space ? [t('migrationPublishRestricted', { name: space })] : []),
@@ -678,6 +681,7 @@ onBeforeUnmount(() => {
       </section>
 
       <MigrationItems
+        :from-files="job.adapter === 'documents'"
         v-if="job.summary && !job.cleanedAt && !isReading" ref="items" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" :planned="isPlan"
         :with-databases="Boolean(job.summary.bases?.total)" :review="job.target.conflicts === 'review'"
         :conflicts="job.summary.pages.conflicts" :all-apart="isAllApart" @decided="decided"

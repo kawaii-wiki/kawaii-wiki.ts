@@ -11,6 +11,7 @@ import type { AuthAccountRepository } from './auth-accounts.ts'
 import type { AuthRecoveryRepository } from './auth-recovery.ts'
 import type { AuthzRepository } from './authz.ts'
 import type { BaseFlowRepository } from './base-flows.ts'
+import type { BaseSearchRepository } from './base-search.ts'
 import type { BaseRepository } from './bases.ts'
 import type { CommentRepository } from './comments.ts'
 import type { LinkPreviewRepository } from './link-previews.ts'
@@ -66,6 +67,7 @@ export interface ServiceRepositories {
   readonly settings: SettingsRepository
   readonly pageReads: PageReadRepository
   readonly bases: BaseRepository
+  readonly baseSearch: BaseSearchRepository
   readonly reviews: ReviewRepository
   readonly spaces: SpaceRepository
 }

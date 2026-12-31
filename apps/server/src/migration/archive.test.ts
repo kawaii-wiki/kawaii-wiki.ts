@@ -166,10 +166,11 @@ describe('archives', () => {
     expect(await other.text('large.txt', 100)).toBe('with long sizes')
   })
 
-  test('may name their files in an older encoding', async () => {
+  // The second says UTF-8 and is not, which some tools write.
+  test.each([0, 0x800])('may name their files in an older encoding, marked %p', async (flags) => {
     // 議事録.md in Shift_JIS, as Windows writes it.
     const name = new Uint8Array([0x8b, 0x63, 0x8e, 0x96, 0x98, 0x5e, 0x2e, 0x6d, 0x64])
-    const archive = await openEntries([{ name, content: text('x'), flags: 0 }])
+    const archive = await openEntries([{ name, content: text('x'), flags }])
     expect(archive.entries.map((entry) => entry.name)).toEqual(['議事録.md'])
   })
 

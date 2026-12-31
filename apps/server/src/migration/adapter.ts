@@ -327,6 +327,8 @@ export interface SourceAsset extends SourceItem {
   readonly expectedSize?: number
   /** `externalId` of the page that holds the file in the source. It decides who may see the file. */
   readonly pageExternalId?: string
+  /** The file is part of that page: it is not written when the page is left as it is here. */
+  readonly withPage?: boolean
   /**
    * Called once, right after the batch was received, so that addresses that
    * expire still work. Throws `MigrationSourceError` for a file that is larger

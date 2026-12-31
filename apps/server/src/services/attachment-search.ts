@@ -10,7 +10,7 @@ import { DOCX_MIME, PDF_MIME } from '../attachments/types.ts'
 import { containsWords, queryWords, wordsOf } from '../attachments/words.ts'
 import type { AttachmentSearchRepository, AttachmentUse } from '../repositories/attachment-search.ts'
 import { parseSearchQuery } from './search-query.ts'
-import { bestTextWindow, finalScore, highlightedText } from './search-support.ts'
+import { bestTextWindow, finalScore, highlightedText, matchesFilters } from './search-support.ts'
 import type { SearchFileType, SearchFilters, SearchHit } from './search.ts'
 
 /** More words than this do not make a search more precise, only slower. */
@@ -36,21 +36,6 @@ export interface AttachmentSearch {
   /** Every match among the attachments that this reader may open, without snippets. */
   find(query: string, options: AttachmentQuery, canRead: (path: string) => boolean): Promise<SearchHit[]>
   addSnippets(query: string, hits: readonly SearchHit[]): Promise<SearchHit[]>
-}
-
-const matchesFilters = (use: AttachmentUse, filters: SearchFilters): boolean => {
-  const label = filters.label?.trim()
-  const author = filters.author?.trim().toLowerCase()
-  const is = (wanted: string | undefined, value: string): boolean => !wanted?.trim() || wanted.trim() === value
-  return use.path.startsWith(filters.pathPrefix?.trim() ?? '')
-    && (!label || use.labels.includes(JSON.stringify(label)))
-    && is(filters.status, use.status)
-    && is(filters.spaceKey, use.spaceKey)
-    && is(filters.locale, use.locale)
-    && (!author || use.authorId === filters.author?.trim()
-      || Boolean(use.authorName?.toLowerCase().includes(author)))
-    && use.updatedAt >= (filters.updatedAfter ?? -Infinity)
-    && use.updatedAt <= (filters.updatedBefore ?? Infinity)
 }
 
 const isNewer = (use: AttachmentUse, other: AttachmentUse | undefined): boolean =>

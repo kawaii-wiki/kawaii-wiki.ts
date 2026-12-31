@@ -114,7 +114,7 @@ export type StagedBase = Omit<SourceBase, 'kind' | 'externalId' | 'title' | 'url
   /** Other sides of relations that the job put into Bases which it did not make. */
   readonly related?: readonly { readonly baseId: string; readonly propertyId: string }[]
 }
-export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricted' | 'pageExternalId'> & {
+export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricted' | 'pageExternalId' | 'withPage'> & {
   readonly folder: string
   readonly mime: string
   readonly includedByAdmin?: boolean

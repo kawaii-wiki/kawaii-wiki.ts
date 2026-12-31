@@ -57,6 +57,7 @@ const makeRouter = async (): Promise<Router> => {
     routes: [
       { path: '/', component: { template: '<div />' } },
       { path: '/_new', name: 'new', component: { template: '<div />' } },
+      { path: '/_search', name: 'search', component: { template: '<div />' } },
       { path: '/:path(.*)*', component: { template: '<div />' } },
     ],
   })
@@ -138,6 +139,48 @@ describe('CommandPalette', () => {
     expect(api.search).toHaveBeenCalledWith('alpha', expect.objectContaining({ limit: 8, scope: 'title' }))
     expect(document.body.textContent).toContain('Alpha')
     expect(document.querySelector('[role="option"]')?.getAttribute('aria-selected')).toBe('true')
+  })
+
+  test('leaves Enter and Escape to an input method while words are being chosen', async () => {
+    api.search.mockResolvedValue({ query: 'alpha', hits: [hit('docs/alpha', 'Alpha')], total: 1, limit: 8, offset: 0, hasMore: false })
+    const router = await makeRouter()
+    mountPalette(router)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await settle()
+    await paletteInput().setValue('alpha')
+    await vi.advanceTimersByTimeAsync(140)
+    await settle()
+    for (const key of ['Enter', 'Escape']) window.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true }))
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/docs/alpha')
+  })
+
+  test('offers the search of all text: below the best title, and first when no title matches', async () => {
+    api.search.mockResolvedValue({ query: 'alpha', hits: [hit('docs/alpha', 'Alpha')], total: 1, limit: 8, offset: 0, hasMore: false })
+    const router = await makeRouter()
+    mountPalette(router)
+    const options = (): string[] => [...document.querySelectorAll('[role="option"]')].map((item) => item.textContent!.replace(/\s+/g, ' ').trim())
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await settle()
+    await paletteInput().setValue('alpha')
+    await vi.advanceTimersByTimeAsync(140)
+    await settle()
+    expect(options()[0]).toContain('Alpha')
+    expect(options()[1]).toContain('Search all text for "alpha"')
+
+    api.search.mockResolvedValue({ query: 'kerberos', hits: [], total: 0, limit: 8, offset: 0, hasMore: false })
+    await paletteInput().setValue('kerberos')
+    await vi.advanceTimersByTimeAsync(140)
+    await settle()
+    expect(options()[0]).toContain('Search all text for "kerberos"')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/_search?q=kerberos')
   })
 
   test('shows recent searches and lets keyboard selection open a result', async () => {
