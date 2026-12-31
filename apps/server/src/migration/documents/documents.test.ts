@@ -155,7 +155,7 @@ describe('the documents adapter', () => {
     const { items } = await convert({ 'x.docm': tracked })
     const [page] = pagesOf(items)
     expect(page!.content).toBe('kept added')
-    expect(codesOf(page!)).toEqual(['macros-dropped', 'hidden-text', 'tracked-changes', 'original-withheld'])
+    expect(codesOf(page!)).toEqual(['original-withheld', 'macros-dropped', 'hidden-text', 'tracked-changes'])
     expect(items.filter(({ kind }) => kind === 'asset')).toEqual([])
 
     const scripted = await convert({ 'x.pdf': pdfDocument({ script: 'app.alert(1)', pages: [{ texts: [{ at: [72, 700], text: 'words' }] }] }) })
@@ -245,6 +245,56 @@ describe('the documents adapter', () => {
       'In a frame of its own stands one remark.',
       'Section 2 of 2026',
     ])
+  }, TIMEOUT_MS)
+
+  test('keeps a table that goes on over the page whole, and a link to its own words', async () => {
+    type Line = readonly [number, number, number, number]
+    const ruled = (ys: readonly number[]): Line[] => [
+      ...ys.map((y): Line => [72, y, 480, y]),
+      ...[72, 202, 480].map((x): Line => [x, ys.at(-1)!, x, ys[0]!]),
+    ]
+    const page = await onlyPage('long.pdf', pdfDocument({ pages: [
+      {
+        texts: [
+          { at: [72, 750], text: 'Working rules', size: 18, font: 'bold' },
+          // Set to the right, so what follows is not the same paragraph.
+          { at: [420, 720], text: 'Revised in April' },
+          { at: [72, 696], text: 'These are the rules of the desk.' },
+          // As large as the title: a level of its own.
+          { at: [72, 660], text: 'Chapter one', size: 18, font: 'bold' },
+          { at: [72, 636], text: 'Applying', size: 14, font: 'bold' },
+          { at: [78, 608], text: 'What' }, { at: [208, 608], text: 'When' },
+          { at: [78, 586], text: 'Leave' }, { at: [208, 586], text: 'Ask a week ahead of the' },
+        ],
+        lines: ruled([624, 600, 578]),
+      },
+      {
+        texts: [
+          { at: [208, 746], text: 'first day.' },
+          { at: [78, 724], text: 'Sickness' }, { at: [208, 724], text: 'Call.' },
+          { at: [72, 690], text: 'See the' }, { at: [112, 690], text: 'handbook' }, { at: [170, 690], text: 'for more.' },
+        ],
+        // The rectangle of the link reaches a point into the words on both sides.
+        links: [[[111, 686, 171, 702], 'https://example.com/handbook']],
+        lines: ruled([762, 738, 716]),
+      },
+    ] }))
+    expect(readable(page.content).split('\n\n').slice(0, 6)).toEqual([
+      'Revised in April',
+      'These are the rules of the desk.',
+      '## Chapter one',
+      '### Applying',
+      ['| What | When |', '| --- | --- |', '| Leave | Ask a week ahead of the first day. |', '| Sickness | Call. |'].join('\n'),
+      'See the [handbook](https://example.com/handbook) for more.',
+    ])
+  }, TIMEOUT_MS)
+
+  test('takes the name of the file as the title where the one inside is that of an earlier copy', async () => {
+    const titled = (words: string): Uint8Array => wordFile({ body: line(words, { style: 'Title' }) + line('Text.') })
+    const copied = await onlyPage('Minutes 2026-02.docx', titled('Minutes 2026-01'))
+    expect([copied.title, codesOf(copied)]).toEqual(['Minutes 2026-02', ['title-from-name']])
+    expect((await onlyPage('v2 final.docx', titled('Plan for 2026'))).title).toBe('Plan for 2026')
+    expect((await onlyPage('Minutes 2026-01.docx', titled('Minutes 2026-01'))).title).toBe('Minutes 2026-01')
   }, TIMEOUT_MS)
 
   test('takes a page full of lines in its time', async () => {

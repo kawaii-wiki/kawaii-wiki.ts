@@ -126,17 +126,32 @@ const belowTitle = (entries: readonly Entry[]): readonly Entry[] => (
 )
 
 /**
+ * A form that is copied for each month keeps the title of the month it was
+ * copied from, while its file gets the right name: the same words, other numbers.
+ */
+const hasOtherNumbers = (title: string, name: string): boolean => {
+  const plain = (words: string): string => words.normalize('NFKC').toLowerCase().replace(/[\s_\-()]+/g, '')
+  const [inside, outside] = [plain(title), plain(name)]
+  return inside !== outside && inside.replace(/\d+/g, '#') === outside.replace(/\d+/g, '#')
+}
+
+/**
  * What leaves something out or changes what it says comes first, and what is
  * only looks last: before a page is written, its first remarks are the ones read.
  */
 const weightOf = ({ severity, code }: MigrationIssue): number =>
-  (severity === 'unsupported' ? 0 : severity === 'info' ? 3 : /^(colour|highlighting|underlining)-dropped$|^ruby$/.test(code) ? 2 : 1)
+  // That the file is not attached comes before all: somebody may take the page for the only copy they need.
+  (code === 'original-withheld' || code === 'original-too-large' ? -1
+    : severity === 'unsupported' ? 0 : severity === 'info' ? 3 : /^(colour|highlighting|underlining)-dropped$|^ruby$/.test(code) ? 2 : 1)
 const byWeight = (issues: readonly MigrationIssue[]): MigrationIssue[] => [...issues].sort((a, b) => weightOf(a) - weightOf(b))
 
 export const assemble = (model: DocumentModel, settings: AssembleSettings): Assembled => {
   const issues = createIssues()
   const limit = settings.pageBytes
-  const title = (model.title || baseName(settings.name)).slice(0, MAX_TITLE)
+  const named = baseName(settings.name)
+  const isStale = hasOtherNumbers(model.title ?? '', named)
+  if (isStale) issues.add('info', 'title-from-name', 'The title is the name of the file: the one inside it has other numbers, as of an earlier copy.', `“${shorten(model.title!, 60)}”`)
+  const title = ((isStale ? '' : model.title) || named).slice(0, MAX_TITLE)
   // The wiki takes no file that may hold macros.
   const withheld = model.withheld ?? (/\.docm$/i.test(settings.name) ? 'a format that may hold macros' : null)
   const attachOriginal = !withheld && settings.size <= settings.assetBytes

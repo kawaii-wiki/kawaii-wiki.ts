@@ -352,8 +352,12 @@ const readPage = async (
     }
     const font = fontOf(item.fontName)
     // Many Japanese and Chinese fonts have one width for every character, also in running text.
-    const span: Span = { x, y, width: item.width, size, text: words, link: null, ...font, mono: font.mono && !CJK.test(words) }
-    const link = links.find(({ rect }) => rect.left < x + item.width && rect.right > x && holds(rect, Math.min(Math.max(x + item.width / 2, rect.left), rect.right), y - size * 0.3))
+    // Office programs slant a font that has no italic of its own.
+    const span: Span = { x, y, width: item.width, size, text: words, link: null, ...font, italic: font.italic || Math.abs(c) > size * 0.15, mono: font.mono && !CJK.test(words) }
+    // The rectangle of a link may reach a hair into the words beside its own.
+    const enough = Math.min(size * 0.4, item.width / 2)
+    const link = links.find(({ rect }) => Math.min(rect.right, x + item.width) - Math.max(rect.left, x) > enough
+      && holds(rect, Math.min(Math.max(x + item.width / 2, rect.left), rect.right), y - size * 0.3))
     if (!link || !item.width || !words.trim()) {
       spans.push(span)
       continue
@@ -367,9 +371,10 @@ const readPage = async (
       spans.push({ ...span, link: link.url })
       continue
     }
-    const boundary = /\s/
-    while (from > 0 && !boundary.test(words[from - 1]!) && !boundary.test(words[from] ?? ' ')) from -= 1
-    while (to < length && !boundary.test(words[to]!) && !boundary.test(words[to - 1] ?? ' ')) to += 1
+    // Words are not cut apart. Japanese and Chinese have no spaces to say where one ends.
+    const within = (at: number): boolean => [words[at - 1]!, words[at]!].every((char) => !/\s/.test(char) && !CJK.test(char))
+    while (from > 0 && from < length && within(from)) from -= 1
+    while (to > 0 && to < length && within(to)) to += 1
     for (const [start, end, address] of [[0, from, null], [from, to, link.url], [to, length, null]] as const) {
       if (end > start) spans.push({ ...span, x: x + item.width * start / length, width: item.width * (end - start) / length, text: words.slice(start, end), link: address })
     }

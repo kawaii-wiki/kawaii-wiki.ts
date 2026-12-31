@@ -22,8 +22,9 @@ is.
 
 A page takes its title from the document: the **Title** style or the only first
 heading of a Word file, the largest heading on the first page of a PDF, and else
-the name of the file. The headings below the title start one level down, under
-it. Its path comes from the name of the file and its folder.
+the name of the file. Where the title inside differs from the name of the file
+only in its numbers, as in a form that is copied each month, the name of the file
+is used. The headings below the title start one level down, under it. Its path comes from the name of the file and its folder.
 A very long document with 2 to 40 chapters becomes one page per chapter below a
 page that lists them.
 
@@ -33,7 +34,7 @@ page that lists them.
 | --- | --- | --- |
 | Text and headings | As written | Guessed from size and position |
 | Lists and check boxes | Yes | Guessed from the marks at the start of lines |
-| Tables | Yes; merged cells are split | With drawn borders, merged cells too; else guessed from text that lines up |
+| Tables | Yes; merged cells are split | With drawn borders, merged cells and tables that go on over pages too; else guessed from text that lines up |
 | Struck-through words | Yes | Where a line is drawn through them |
 | Pictures | PNG, JPEG, GIF, WebP and AVIF | Yes; very small and repeated ones are left out |
 | Links | Yes | Yes |

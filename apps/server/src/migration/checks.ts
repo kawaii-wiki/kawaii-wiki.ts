@@ -60,6 +60,7 @@ export const CHECKS = {
   'restricted-left-out': ['warning', 'Not imported, because only some people could read them in the source.', '移行元では一部の人しか読めないため、取り込まない項目。'],
   'left-out': ['warning', 'Held back or excluded from the import.', '保留した項目と、対象から外した項目。'],
   'link-anchor': ['warning', 'Links to sections that are not there.', '存在しない節へのリンク。'],
+  'original-not-attached': ['warning', 'The file itself is not attached to these pages: keep your copy of it.', '元のファイルを添付しないページ。元のファイルは手元に残してください。'],
   simplified: ['warning', 'Came in part only.', '一部だけを取り込んだ項目。'],
   unsupported: ['warning', 'Content that this wiki has no place for.', 'このWikiに対応する機能がない内容。'],
   'space-readers-check': ['warning', 'Spaces for members only: compare the members with those who could view them in the source.', 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。'],
@@ -220,6 +221,8 @@ const LINK_CODES: ReadonlySet<string> = new Set([...PLANNED_LINK_CODES, 'link-br
 const NOT_SIMPLIFIED: ReadonlySet<string> = new Set([
   ...LINK_CODES, 'link-anchor', 'restricted-since-import', 'view-restriction-mapped', 'edit-restriction-mapped', 'space-readers-unmapped',
   'cell-changed-here',
+  // Has a finding of its own.
+  'original-withheld', 'original-too-large',
 ])
 const RANK: Record<CheckSeverity, number> = { info: 0, warning: 1, blocker: 2 }
 /** What makes publishing a page open it to people whom the source did not let see it, or may. */
@@ -570,6 +573,7 @@ export const createInspection = (
         item.reason ? { issues: [{ severity: 'lossy', code: item.reason, message: item.message ?? '' }] } : detailed(issues))
     }
     else if (isResult && job.status !== 'active' && item.action !== 'none' && ['staged', 'writing', 'written'].includes(item.state)) add('not-written')
+    if (issues.some(({ code }) => code === 'original-withheld' || code === 'original-too-large')) add('original-not-attached')
     if (result === 'conflicts') {
       if (item.reason === 'target-deleted') add('deleted-here')
       else if (item.reason === KEPT_BY_REVIEW) add('kept-by-decision')
