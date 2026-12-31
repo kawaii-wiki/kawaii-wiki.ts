@@ -239,11 +239,12 @@ const picturesOf = async (
     const xs = corners.map(([x]) => x!)
     const ys = corners.map(([, y]) => y!)
     const rect = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+    // Counted however small: a scan that is cut into low strips still covers its page.
+    covered.push(rect)
     if (rect.right - rect.left < SMALLEST || rect.bottom - rect.top < SMALLEST) {
       issues.add('info', 'small-pictures-dropped', 'Small pictures, such as icons, are left out.', `p. ${number}`)
       return
     }
-    covered.push(rect)
     const kind: PixelKind | null = image?.kind === 1 ? 'gray1' : image?.kind === 2 ? 'rgb' : image?.kind === 3 ? 'rgba' : null
     if (!image?.data || !kind) {
       issues.add('unsupported', 'picture-unreadable', 'A picture that cannot be read is left out.', `p. ${number}`)

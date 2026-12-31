@@ -385,6 +385,11 @@ describe('the documents adapter', () => {
     const scan = await onlyPage('scan.pdf', pdfDocument({ pages: [{ pictures: [[0, 0, 612, 792]], raw: `q 3 Tr ${at(700, 'words of the scan')} Q` }] }))
     expect(scan.content).toContain('words of the scan')
     expect(codesOf(scan)).not.toContain('hidden-text')
+
+    // Some scanners write a page as many low strips, each too small to be kept as a picture.
+    const strips = Array.from({ length: 50 }, (_, index) => [0, index * 16, 612, 16] as const)
+    const cut = await onlyPage('cut.pdf', pdfDocument({ pages: [{ pictures: strips, raw: `q 3 Tr ${at(700, 'words of the cut scan')} Q` }] }))
+    expect(cut.content).toContain('words of the cut scan')
     // A second copy of the words for searching hides nothing.
     const twice = await onlyPage('twice.pdf', pdfDocument({ pages: [{ raw: `${at(700, 'painted')} q 3 Tr ${at(700, 'painted')} Q` }] }))
     expect(codesOf(twice)).not.toContain('hidden-text')
