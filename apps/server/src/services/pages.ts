@@ -275,6 +275,8 @@ export interface PageMovePlan {
   /** Pages that would stop being rows of their Base. */
   readonly parted: readonly BaseRowEntry[]
   readonly restrictionProblem: RestrictionProblem | null
+  /** Whether columns of Bases that the mover cannot see would go to where others see them. */
+  readonly movesUnseenColumns: boolean
 }
 
 /** What a copy would do. */
@@ -386,6 +388,8 @@ export interface PageServiceOptions {
   readonly policy?: () => Promise<PermissionPolicy>
   /** The rows that a move takes away from their Base, see `rowsPartedBy`. */
   readonly partedRows?: (moves: readonly PageMove[]) => Promise<readonly BaseRowEntry[]>
+  /** See `movesUnseenColumns`. */
+  readonly movesUnseenColumns?: (principal: Principal | null, moves: readonly PageMove[], parted: readonly BaseRowEntry[]) => Promise<boolean>
   /** Told of every change of a page's text, whoever or whatever made it, before the change is returned. */
   readonly onTextChange?: (edit: { readonly pageId: string; readonly before: string; readonly after: string }) => Promise<void>
   /** The names that imported versions of a page were written under, by the id of the version. */
@@ -790,7 +794,7 @@ export const createPageService = (
     if (!tree.ok) return tree
     const { to, pages, subpages } = tree.value
     if (!pages.length) return missing
-    if (to === from) return ok({ from, to, pages: [], subpages, conflicts: [], refused: [], relinked: [], parted: [], restrictionProblem: null })
+    if (to === from) return ok({ from, to, pages: [], subpages, conflicts: [], refused: [], relinked: [], parted: [], restrictionProblem: null, movesUnseenColumns: false })
     if (subtree && isInTree(to, from)) return err(validationError('A page cannot be moved below itself', 'newPath'))
     const allowedThere = await requirePagePermission(principal, 'page:move', to)
     if (!allowedThere.ok) return allowedThere
@@ -809,6 +813,7 @@ export const createPageService = (
       .map((page) => ({ page, content: redirectPageLinks(page.content, (path) => newPaths.get(path)) }))
       .filter(({ page, content }) => content !== page.content)
 
+    const parted = await options.partedRows?.(pages) ?? []
     return ok({
       from,
       to,
@@ -818,7 +823,8 @@ export const createPageService = (
       refused: pages.filter(({ page, newPath }) => blocked.has(page.id) || ![page.path, newPath].every((path) => can(principal, 'page:move', { path })))
         .map(({ page }) => page),
       relinked,
-      parted: await options.partedRows?.(pages) ?? [],
+      parted,
+      movesUnseenColumns: await options.movesUnseenColumns?.(principal, pages, parted) ?? false,
       restrictionProblem: await restrictionProblemOf(
         principal,
         (held) => carriedRestrictions([...held?.values() ?? []].flat(), { from, to }, pages.map(({ page }) => page.path), [])
@@ -829,13 +835,14 @@ export const createPageService = (
   }
 
   const carryOut = async (
-    { from, to, pages, conflicts, refused, relinked, parted, restrictionProblem }: PageMovePlan,
+    { from, to, pages, conflicts, refused, relinked, parted, restrictionProblem, movesUnseenColumns }: PageMovePlan,
     principal: Principal | null,
   ): Promise<Result<MovedPage[], AppError>> => {
     if (refused.length) return err(pages.length > 1 ? forbidden('You do not have permission to move every page below this one') : forbidden())
     const [inTheWay] = conflicts
     if (inTheWay) return err(pathConflict(inTheWay, inTheWay.path))
     if (restrictionProblem) return err(restrictionError(restrictionProblem))
+    if (movesUnseenColumns) return err(conflict('Columns that you cannot see would move with a Base; ask someone who can see every column to move this page'))
 
     const crossesSpaces = spaceKeyOf(from) !== spaceKeyOf(to)
     const rewrites = relinked.map(({ page, content }) => ({ page, content, ...renderPageMarkdown(content) }))

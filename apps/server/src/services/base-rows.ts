@@ -5,6 +5,7 @@
  */
 import { type BaseProperty, type Principal, can, isPersonalPath, spaceKeyOf } from '@kawaii-wiki/core'
 import type { BaseRepository, BaseRowEntry } from '../repositories/bases.ts'
+import { type LimitSource, limitedProperties } from './base-access.ts'
 import type { PageAccessService } from './page-access.ts'
 
 export const canBeRowOf = (homePath: string, rowPath: string): boolean =>
@@ -36,35 +37,46 @@ const leadsTo = ({ type, config }: BaseProperty): string[] => {
   return (config.button?.actions ?? []).flatMap((action) => action.type === 'add_row' ? [action.base] : [])
 }
 
+interface ShownFrom {
+  readonly repository: LimitSource
+  readonly access: Pick<PageAccessService, 'canSee'>
+  /** A backup of the whole site: it takes every column, also those that its maker is not to see. */
+  readonly everything?: boolean
+}
+
 /**
- * The properties that a reader is told of. A relation only to whoever can see the Base that it leads to,
- * because the other side of a two-way relation is named after the Base it came from, and a button that adds
- * rows elsewhere only to whoever can see there. One that leads to no Base any more is for an administrator
- * to remove. `carried` names pages that the reader has anyway.
+ * The properties of a Base that a reader is told of. A relation only to whoever can see the Base that it
+ * leads to, because the other side of a two-way relation is named after the Base it came from, and a button
+ * that adds rows elsewhere only to whoever can see there. One that leads to no Base any more is for an
+ * administrator to remove. `carried` names pages that the reader has anyway. A limited column, and what is
+ * built on one, only to those it is limited to: `limited` are the ids that are left out for that.
  */
-export const shownProperties = async (
+export const visibleProperties = async (
   principal: Principal | null,
+  baseId: string,
   properties: readonly BaseProperty[],
-  { repository, access }: { readonly repository: Pick<BaseRepository, 'find' | 'findPages'>; readonly access: Pick<PageAccessService, 'canSee'> },
+  { repository, access, everything = false }: ShownFrom,
   carried: (pageId: string) => boolean = () => false,
-): Promise<BaseProperty[]> => {
+): Promise<{ readonly properties: BaseProperty[]; readonly limited: ReadonlySet<string> }> => {
   const seen = new Map<string, Promise<boolean>>()
-  const sees = (baseId: string): Promise<boolean> => {
-    let known = seen.get(baseId)
+  const sees = (leadsToBase: string): Promise<boolean> => {
+    let known = seen.get(leadsToBase)
     if (!known) {
       known = (async () => {
-        const base = await repository.find(baseId)
+        const base = await repository.find(leadsToBase)
         if (!base) return can(principal, 'admin:access')
         if (carried(base.pageId)) return true
         const [home] = await repository.findPages([base.pageId])
         return home?.lifecycle === 'active' && await access.canSee(principal, home)
       })()
-      seen.set(baseId, known)
+      seen.set(leadsToBase, known)
     }
     return known
   }
-  const shown = await Promise.all(properties.map(async (property) => (await Promise.all(leadsTo(property).map(sees))).every(Boolean)))
-  return properties.filter((_, index) => shown[index])
+  const limited = everything ? new Set<string>() : await limitedProperties(principal, baseId, properties, repository)
+  const shown = await Promise.all(properties.map(async (property) =>
+    !limited.has(property.id) && (await Promise.all(leadsTo(property).map(sees))).every(Boolean)))
+  return { properties: properties.filter((_, index) => shown[index]), limited }
 }
 
 export const everyRow = async (repository: Pick<BaseRepository, 'listRows'>, baseId: string): Promise<BaseRowEntry[]> => {

@@ -2,7 +2,7 @@
 import type { AppError } from '../errors.ts'
 import { validationError } from '../errors.ts'
 import { err, ok, type Result } from '../result.ts'
-import { type FormConfig, parseForm, readForm } from './forms.ts'
+import { type FormConfig, FORM_LIMITS, parseForm, readForm } from './forms.ts'
 import { type BaseProperty, TITLE_PROPERTY } from './model.ts'
 import {
   type Aggregate, type DateInterval, type Filter, type Sort,
@@ -197,6 +197,27 @@ const reinsert = <T>(sent: readonly T[], stored: readonly T[], key: (entry: T) =
   return result
 }
 
+const sameList = (one: readonly string[], other: readonly string[]): boolean => JSON.stringify(one) === JSON.stringify(other)
+
+/** Grouping that comes back as it was given out, without the unseen levels, stays as it is stored. */
+const keepGroups = (stored: readonly string[] | undefined, sent: readonly string[] | undefined, unseen: ReadonlySet<string>): readonly string[] | undefined =>
+  stored?.some((id) => unseen.has(id)) && sameList(stored.filter((id) => !unseen.has(id)), sent ?? []) ? stored : sent
+
+/** The dates that place rows and the files that cover cards: an unseen one stays until another is chosen. */
+const keepPlaces = (stored: ViewConfig, unseen: ReadonlySet<string>): Partial<Layout> =>
+  Object.fromEntries((['date', 'endDate', 'cover'] as const).flatMap((key) => {
+    const value = stored[key]
+    return value !== undefined && unseen.has(value) ? [[key, value]] : []
+  }))
+
+/** A form keeps what it asks about unseen columns: whoever saves it did not see the question. */
+const keepQuestions = (stored: FormConfig | undefined, sent: FormConfig, unseen: ReadonlySet<string>): FormConfig => {
+  if (!stored) return sent
+  const fields = reinsert(sent.fields, stored.fields, ({ property }) => property, ({ property }) => unseen.has(property), FORM_LIMITS.fields)
+  const respondent = sent.respondent ?? (stored.respondent !== undefined && unseen.has(stored.respondent) ? stored.respondent : undefined)
+  return { ...sent, fields, ...(respondent ? { respondent } : {}) }
+}
+
 /**
  * The settings to store when they are saved by somebody who is not shown every property: what was sent,
  * and what the stored settings say about the `unseen` ones, which the sender could not mean to take out.
@@ -207,14 +228,14 @@ export const keepUnseen = (stored: ViewConfig, sent: ViewConfig, unseen: Readonl
   const sorts = reinsert(sent.sorts ?? [], stored.sorts ?? [], ({ property }) => property, keep, QUERY_LIMITS.sorts)
   const aggregates = reinsert(sent.aggregates ?? [], stored.aggregates ?? [], (entry) => `${entry.property} ${entry.function}`, keep, 100)
   const columns = reinsert(sent.columns ?? [], stored.columns ?? [], ({ property }) => property, keep, Number.POSITIVE_INFINITY)
+  const groupBy = keepGroups(stored.groupBy, sent.groupBy, unseen)
   return {
     ...(filter ? { filter } : {}),
     ...(sorts.length ? { sorts } : {}),
-    // Relations cannot group rows, place them or cover them, and nothing else is kept from a reader.
-    ...(sent.groupBy ? { groupBy: sent.groupBy } : {}),
+    ...(groupBy ? { groupBy } : {}),
+    ...keepPlaces(stored, unseen),
     ...layoutOf(sent),
-    // A form asks for nothing that could be kept from whoever edits it.
-    ...(sent.form ? { form: sent.form } : {}),
+    ...(sent.form ? { form: keepQuestions(stored.form, sent.form, unseen) } : {}),
     ...(aggregates.length ? { aggregates } : {}),
     ...(columns.length ? { columns } : {}),
   }
