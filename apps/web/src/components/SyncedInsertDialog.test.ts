@@ -42,6 +42,26 @@ describe('SyncedInsertDialog', () => {
     expect(wrapper.emitted('choose')).toEqual([[block('night')]])
   })
 
+  test('forgets an Enter whose dialog was closed before the answer came, also when it is opened again', async () => {
+    const answers: Array<() => void> = []
+    vi.spyOn(Api.syncedBlocks, 'search').mockImplementation((words) => new Promise((resolve) => {
+      answers.push(() => resolve(found([block(words || 'any')])))
+    }))
+    const { wrapper, words } = await show()
+    await words.setValue('night')
+    await words.trigger('keydown', { key: 'Enter' })
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    // The list of the dialog as opened again comes first, then what the Enter had asked for.
+    answers.at(-1)!()
+    await flushPromises()
+    answers[1]!()
+    await flushPromises()
+
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.emitted('choose')).toBeUndefined()
+  })
+
   test('says on each row how many pages show it, what limits it, and when there are more', async () => {
     vi.spyOn(Api.syncedBlocks, 'search').mockResolvedValue(found([block('night', { shownOn: 2 }), block('draft', { limited: 'unpublished' })], { total: 25, offered: 30 }))
     const { wrapper } = await show()

@@ -16,7 +16,7 @@ import { localizeBlocks } from '@/lib/blockText'
 import { enhanceSyncedBlocks } from '@/lib/syncedBlocks'
 import { isReferenceText } from '@/lib/syncedEdit'
 import { htmlToMarkdown, type PasteLoss } from '@/lib/htmlPaste'
-import { clearForBlocks, keepAtBlockEdges, keepLinesApart, reachesOverBlockEdge } from '@/lib/visualBlockEdges'
+import { clearForBlocks, keepAtBlockEdges, keepLinesApart, reachesOverBlockEdge, takeSelected } from '@/lib/visualBlockEdges'
 import { CARD, cardBeside, FRAME, offerSelected, releaseFrame } from '@/lib/visualSynced'
 import { useSyncedEditing } from '@/composables/useSyncedEditing'
 import { useToast } from '@/composables/useToast'
@@ -212,8 +212,8 @@ function insertHtml(html: string): void {
   const selection = window.getSelection()
   if (!selection?.rangeCount) return
   keepBlocksApart('insertText')
+  takeSelected(editor.value!, selection)
   const range = selection.getRangeAt(0)
-  range.deleteContents()
   const fragment = range.createContextualFragment(html)
   const last = fragment.lastChild
   range.insertNode(fragment)
@@ -1212,8 +1212,12 @@ function pasteBlocks(markdown: string): void {
   insertMarkdownSnippet(markdown)
 }
 
-/** Source and titles take text only. */
-const takesTextOnly = (): boolean => Boolean(closestIn(editor.value!, window.getSelection()?.anchorNode, 'pre, [data-callout-title]'))
+/** Source and titles take text only. A selection that reaches out of one is replaced as any other is. */
+const takesTextOnly = (): boolean => {
+  const selection = window.getSelection()
+  const held = closestIn(editor.value!, selection?.anchorNode, 'pre, [data-callout-title]')
+  return Boolean(held) && held!.contains(selection!.focusNode)
+}
 
 function insertPlainText(text: string): void {
   const selection = window.getSelection()

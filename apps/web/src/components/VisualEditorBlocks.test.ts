@@ -620,6 +620,27 @@ describe('synced blocks in the visual editor', () => {
   const WIDE = '| a | b |\n| --- | --- |\n| c | d |\n| e | f |\n'
   const cell = (editor: Element, text: string): Node => [...editor.querySelectorAll('th, td')].find((held) => held.textContent === text)!.firstChild!
 
+  test('empties the cells that pasted words replace, and moves none', async () => {
+    const { editor, markdown } = await untouched(`Before\n\n${WIDE}\nAfter\n`)
+    await select(lines(editor.element)[0]!.firstChild!, 3, cell(editor.element, 'c'), 1)
+    await transfer(editor.element, 'paste', '<p>X</p>')
+    expect(markdown()).toBe('BefX\n\n|  |  |\n| --- | --- |\n|  | d |\n| e | f |\n\nAfter\n')
+  })
+
+  test('takes a reference as a block when the selection reaches out of the title of a callout', async () => {
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([])
+    const { editor, markdown } = await untouched(`\`\`\`callout\ntype: info\ntitle: Notice\n\nBody\n\`\`\`\n\n${WIDE}`)
+    const title = editor.element.querySelector('[data-callout-title]')!.firstChild!
+    await select(title, 3, cell(editor.element, 'c'), 1)
+    await transfer(editor.element, 'paste', '', REFERENCE)
+
+    // A card, not the lines that name it, and the table keeps its cells.
+    expect(editor.element.querySelectorAll('.kw-synced')).toHaveLength(1)
+    expect(markdown()).toContain(`${REFERENCE}\n`)
+    expect(markdown()).toContain('title: Not\n')
+    expect(markdown()).toContain('|  |  |\n| --- | --- |\n|  | d |\n| e | f |')
+  })
+
   test.each([
     ['text that offers no block', ''],
     ['text that offers one', '\n<!-- kw:synced v=1 id=abcd1234 -->\n\nOffered\n\n<!-- /kw:synced -->\n'],

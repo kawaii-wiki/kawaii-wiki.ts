@@ -20,17 +20,20 @@ let run = 0
 /** The words that the list is for. */
 let listed: string | null = null
 
-async function search(): Promise<void> {
+/** Asks for what matches the words. False when that failed, or a later question has taken its place. */
+async function search(): Promise<boolean> {
   const current = run += 1
   const wanted = words.value
   try {
     const answer = await Api.syncedBlocks.search(wanted, props.pageId)
-    if (current !== run) return
+    if (current !== run) return false
     found.value = answer
     listed = wanted
     failed.value = false
+    return true
   } catch {
     if (current === run) failed.value = true
+    return false
   }
 }
 
@@ -41,7 +44,8 @@ async function takeFirst(event: KeyboardEvent): Promise<void> {
   event.preventDefault()
   if (listed !== words.value) {
     clearTimeout(timer)
-    await search()
+    // Closed and opened again, or typed on, while it was asked: this Enter is not for what is listed then.
+    if (!await search()) return
   }
   const first = !failed.value && listed === words.value ? found.value?.blocks[0] : undefined
   if (first && props.open) emit('choose', first)

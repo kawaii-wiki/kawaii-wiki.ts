@@ -326,17 +326,24 @@ export const keepLinesApart = (root: HTMLElement, selection: Selection, forward:
 }
 
 /**
+ * Takes away what is selected, for what is put in its place, and leaves the cursor
+ * where the selection began. A table keeps its cells, as above.
+ */
+export const takeSelected = (root: HTMLElement, selection: Selection): void => {
+  if (!selection.rangeCount || selection.isCollapsed) return
+  const [start, end] = endsOf(selection)
+  emptyBetween(root, start, end)
+  selection.collapse(...start)
+}
+
+/**
  * For blocks that are pasted over a selection: takes the selected text away, with
  * the lines that this empties, and leaves the cursor on a line where they belong.
  */
 export const clearForBlocks = (root: HTMLElement, selection: Selection): void => {
   if (!selection.rangeCount || selection.isCollapsed) return
   const touched = [...root.querySelectorAll<HTMLElement>(`${LINE}, ul, ol`)].filter((line) => selection.getRangeAt(0).intersectsNode(line))
-  if (!keepAtBlockEdges(root, selection, true)) {
-    const [start, end] = endsOf(selection)
-    emptyBetween(root, start, end)
-    selection.collapse(...start)
-  }
+  if (!keepAtBlockEdges(root, selection, true)) takeSelected(root, selection)
   const range = selection.getRangeAt(0)
   for (const line of touched.reverse()) {
     if (line.isConnected && isBare(line) && !line.contains(range.startContainer)) line.remove()
