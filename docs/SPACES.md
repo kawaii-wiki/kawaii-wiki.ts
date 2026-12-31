@@ -221,7 +221,7 @@ or public links.
 | Setting | Meaning |
 | --- | --- |
 | Public links | Without them, existing public links to pages of the space do not open, and nobody can create new ones. Off when a members-only space is created, and turned off when a space is closed, unless whoever closes it keeps them on. Turning them on again also opens the old links. |
-| AI policy | Which AI providers may get the text of the space: `off` (default), `local` or `any`. The value is stored and can be read and changed with the API. No feature uses it yet. |
+| AI policy | Which AI providers may get the text of the space: `off` (default), `local` or `any`. Set in the space's settings or with the API. A space that nobody has set up counts as `off`, and personal spaces are never used. See [AI features](AI.md). |
 | Owner | The person to ask about the space. The owner always has full access. |
 | Order | Administrators set the order of the spaces in the list and the page tree. |
 

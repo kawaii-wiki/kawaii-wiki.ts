@@ -5,6 +5,19 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-31
+
+### Added
+
+- AI writing help in the editor, "Ask the wiki" with follow-up questions and
+  cited pages and versions, and search by meaning, with OpenAI-compatible,
+  Gemini and Ollama providers. Off until a provider is configured, an
+  administrator turns AI on and a space allows it. Pages are used only for
+  people who may read them. The adapters have been tested against stand-in
+  servers only; no real provider was called. See `docs/AI.md`.
+- Schema: tables for the search index, the chats and the usage of AI. They are
+  added at start.
+
 ## [1.19.0] - 2026-12-31
 
 ### Added

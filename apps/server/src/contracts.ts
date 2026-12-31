@@ -112,3 +112,17 @@ export type { RollBackForecast } from './migration/rollback.ts'
 export type { CheckSeverity, MigrationCheck, MigrationChecks, MigrationExpectation } from './migration/checks.ts'
 export type { MigrationCapability, MigrationField, MigrationFinding, MigrationInventory, MigrationIssue } from './migration/adapter.ts'
 export type { MigrationResult, MigrationSummary, MigrationTotals } from './migration/summary.ts'
+export type {
+  AiAdminView,
+  AiAnswer,
+  AiAssistResult,
+  AiCitation,
+  AiConversation,
+  AiConversationMessage,
+  AiConversationSummary,
+  AiEndpointView,
+  AiProviderDescription,
+  AiSearchHit,
+  AiSearchResult,
+  AiStatus,
+} from './ai/types.ts'

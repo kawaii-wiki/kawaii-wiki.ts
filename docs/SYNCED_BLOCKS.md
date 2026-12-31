@@ -133,7 +133,8 @@ available.
   too. Otherwise the place says that the block is not available, also when the
   visitor could read the source in another way.
 - **Search** finds the words of a block on its source page only, not on the pages
-  that show it.
+  that show it. So do search by meaning and Ask the wiki, which also send and
+  quote them for that page only ([AI features](AI.md)).
 - **Backlinks and link checks** count a link in a block for its source page only.
 - **Comments and reviews** belong to the page that they are on. A comment can be
   made on the source; an approval of a page does not cover what the page shows

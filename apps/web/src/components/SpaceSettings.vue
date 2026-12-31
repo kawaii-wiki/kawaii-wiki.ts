@@ -10,6 +10,9 @@ import { useAuth } from '@/stores/auth'
 import { usePages } from '@/stores/pages'
 import { useDialogs } from '@/composables/useDialogs'
 import { useToast } from '@/composables/useToast'
+import { useAiStatus } from '@/composables/useAiStatus'
+import AiProviderNotice from '@/components/ai/AiProviderNotice.vue'
+import { destinationOf } from '@/lib/aiSources'
 import FileInput from '@/components/FileInput.vue'
 import FormField from '@/components/FormField.vue'
 import SpaceAccessField from '@/components/SpaceAccessField.vue'
@@ -22,12 +25,15 @@ const pagesStore = usePages()
 const dialogs = useDialogs()
 const toast = useToast()
 const { t } = useI18n()
+// Says where the text would go, so that the choice below can be made knowing it.
+const ai = useAiStatus(() => auth.user?.id)
 
 const name = ref('')
 const icon = ref('')
 const description = ref('')
 const access = ref<SpaceAccess>('site')
 const publicSharing = ref(true)
+const aiPolicy = ref<SpaceView['aiPolicy']>('off')
 const ownerId = ref('')
 const people = ref<SpaceSubjectView[]>([])
 const skipExisting = ref(false)
@@ -45,6 +51,7 @@ watch(() => props.space, (space) => {
   description.value = space.description
   access.value = space.access
   publicSharing.value = space.publicSharing
+  aiPolicy.value = space.aiPolicy
   ownerId.value = space.owner?.id ?? ''
 }, { immediate: true })
 
@@ -81,8 +88,26 @@ const accessQuestion = (space: SpaceView): string => {
   return [t('closeSpaceConfirm', { name: space.name }), ...links].join(' ')
 }
 
+/** Where the text of the space goes under a choice, as far as AI is on. */
+const destinations = (policy: SpaceView['aiPolicy']): string[] => [...new Set([ai.value?.provider, ai.value?.embedding]
+  .flatMap((endpoint) => (endpoint && (policy === 'any' || (policy === 'local' && endpoint.locality === 'local'))
+    ? [destinationOf(t, endpoint)]
+    : [])))]
+
 async function save(): Promise<void> {
   const { space } = props
+  const added = destinations(aiPolicy.value).filter((to) => !destinations(space.aiPolicy).includes(to))
+  // "Also outside services" holds for whatever provider is set later, so it is asked about also while none is outside.
+  const outside = [ai.value?.provider, ai.value?.embedding].some((endpoint) => endpoint?.locality === 'cloud')
+  const later = aiPolicy.value === 'any' && space.aiPolicy !== 'any' && !outside
+  if (!isPersonal.value && space.pages && (added.length || later) && !await dialogs.confirm({
+    title: t('aiAllowSending'),
+    message: [
+      ...(added.length ? [t('aiConfirmAllow', { name: space.name, count: space.pages, where: added.join(t('listSeparator')) })] : []),
+      ...(later ? [t('aiConfirmAllowLater', { name: space.name })] : []),
+    ].join(' '),
+    confirmLabel: t('aiAllowSending'),
+  })) return
   if (access.value !== space.access && !await dialogs.confirm({
     title: t('changeSpaceAccess'),
     message: accessQuestion(space),
@@ -92,6 +117,7 @@ async function save(): Promise<void> {
     ...(access.value === space.access ? {} : { access: access.value }),
     ...(ownerId.value === (space.owner?.id ?? '') ? {} : { ownerId: ownerId.value || null }),
     ...(publicSharing.value === space.publicSharing && !closes.value ? {} : { publicSharing: publicSharing.value }),
+    ...(aiPolicy.value === space.aiPolicy ? {} : { aiPolicy: aiPolicy.value }),
   }
   if (await run(() => Api.updateSpace(space.key, { name: name.value, icon: icon.value, description: description.value, ...changes }), t('spaceSaved'))) emit('changed')
 }
@@ -169,6 +195,18 @@ async function importPages(files: FileList | null): Promise<void> {
             <span class="block text-[var(--c-text-muted)]">{{ t('spacePublicSharingHint') }}</span>
           </span>
         </label>
+        <FormField :label="t('aiSpacePolicy')" for-id="space-settings-ai" :hint="t('aiSpacePolicyHint')">
+          <select id="space-settings-ai" v-model="aiPolicy" class="input">
+            <option value="off">{{ t('aiSpacePolicyOff') }}</option>
+            <option value="local">{{ t('aiSpacePolicyLocal') }}</option>
+            <option value="any">{{ t('aiSpacePolicyAny') }}</option>
+          </select>
+        </FormField>
+        <div v-if="ai?.provider || ai?.reason === 'disabled'" class="text-sm text-[var(--c-text-muted)]">
+          <AiProviderNotice v-if="ai.provider" :provider="ai.provider" sentence="aiProviderNow" />
+          <p v-if="ai.embedding && aiPolicy !== 'off' && aiPolicy !== space.aiPolicy">{{ t('aiDraftsSent') }}</p>
+          <p v-if="ai.reason === 'disabled'">{{ t('aiDisabled') }}</p>
+        </div>
       </template>
       <p v-else class="text-sm text-[var(--c-text-muted)]">{{ t('personalSpaceHint') }}</p>
       <button class="btn-primary justify-self-start" type="submit" :disabled="busy || !name.trim()">{{ t('saveSpace') }}</button>

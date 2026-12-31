@@ -47,6 +47,8 @@ import { createReviewService, type ReviewService } from './reviews.ts'
 import { createSpaceService, type SpaceService } from './spaces.ts'
 import { createSyncedBlockService, type SyncedBlockService } from './synced-blocks.ts'
 import { createPageMoveService, type PageMoveService } from './page-moves.ts'
+import { createAiService, type AiService } from '../ai/service.ts'
+import type { AiEnv } from '../ai/env.ts'
 import {
   createWebhookService,
   type WebhookFetcher,
@@ -83,9 +85,12 @@ export interface ServiceOptions {
   readonly onAutomationPage?: (page: PageRecord, principal: Principal, baseId: string) => Promise<void>
   /** How often a run of an automation is tried. */
   readonly automationRetry?: Partial<AutomationRetry>
+  /** The AI providers of this installation. Without them every AI feature is off. */
+  readonly ai?: AiEnv | null
 }
 
 export interface Services {
+  readonly ai: AiService
   readonly pages: PageService
   readonly pageAccess: PageAccessService
   readonly syncedBlocks: SyncedBlockService
@@ -377,7 +382,26 @@ export const createServiceLayer = (
     shares,
     privateWiki: () => settings.public().privateWiki,
   })
+  const search = createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
+    urlForStorageName: options.assetUrl ?? defaultAssetUrl,
+    searchText: readsAttachments,
+  }))
+  const ai = createAiService({
+    env: options.ai ?? null,
+    repository: repositories.ai,
+    pageReads: repositories.pageReads,
+    pages: pageService,
+    access: pageAccess,
+    spaces,
+    search,
+    settings: repositories.settings,
+    authz,
+    users,
+    resolver: options.webhookResolver,
+    logger: options.logger,
+  })
   return {
+    ai,
     pages: pageService,
     pageAccess,
     syncedBlocks: createSyncedBlockService({
@@ -398,10 +422,7 @@ export const createServiceLayer = (
       users: () => repositories.admin.listUsers(),
       onChange: options.onBaseChange,
     }),
-    search: createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
-      urlForStorageName: options.assetUrl ?? defaultAssetUrl,
-      searchText: readsAttachments,
-    })),
+    search,
     users,
     assets,
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),

@@ -26,3 +26,13 @@ export interface CommentableEditor {
   currentPlace(): CommentPlace | null
   showMark(mark: CommentMark): void
 }
+
+/** What an editor offers to writing help. */
+export interface AssistableEditor extends CommentableEditor {
+  /** Null when nothing is selected. `from` is -1 where the editor does not know the place in the Markdown. */
+  selectedText(): { from: number; text: string } | null
+  /** Takes in a change made beside the editor as a step that can be undone, where the editor needs telling. */
+  apply?(markdown: string): void
+  /** Puts the cursor back, after such a change in an editor that takes it in by itself. */
+  focus?(): void
+}
