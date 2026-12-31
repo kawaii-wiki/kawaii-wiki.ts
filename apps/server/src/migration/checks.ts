@@ -564,7 +564,9 @@ export const createInspection = (
       total[kind] += 1
       if (item.kind === 'page' && job.adapter === 'documents' && result !== 'leftOut' && result !== 'failed' && item.state !== 'failed') {
         const key = item.title.trim().toLowerCase()
-        titled.set(key, [...(titled.get(key) ?? []), example])
+        const same = titled.get(key)
+        if (same) same.push(example)
+        else titled.set(key, [example])
       }
       countDelta(kind, result, item.reason)
     }

@@ -42,14 +42,22 @@ page that lists them.
 | Comments | Yes, with replies | Notes and highlights |
 | Colours, fonts, alignment, page layout | No | No |
 | Charts, SmartArt, drawn shapes | No | No |
-| Headers and footers | Their text once, at the top and the bottom | Repeated lines once; page numbers not |
+| Headers and footers | The text of those the document shows, once, at the top and the bottom | Repeated lines once; page numbers not |
 | Tracked changes | Imported as accepted | — |
-| Hidden text | No | — |
+| Hidden text | No | No |
 
 The **file itself** is attached to its page, so that it can be compared; who
 reads the page can open it. It is not attached when it holds something that the page leaves out on purpose
 (macros or other programs, scripts, files inside a PDF, hidden text, tracked
 changes), or when it is larger than the wiki accepts.
+
+**Hidden text** is what Word or a PDF viewer does not show. In Word: the hidden
+format, set on words or through a style, and hidden rows, pictures and numbers.
+In a PDF: text painted with neither fill nor outline, fully transparent or in a
+layer that is off, and notes marked hidden. The words of a scan, which are
+painted unseen over its picture, do come. White or very small text, text under a
+picture or a shape, and text that is clipped away are **not** recognised as
+hidden: look through the preview of a file that may hold such text.
 
 A page counts as imported completely only when nothing of the list above was
 found in its file. Fonts, sizes, alignment and page layout never come and are not

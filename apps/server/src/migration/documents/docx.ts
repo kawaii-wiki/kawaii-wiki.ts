@@ -7,6 +7,7 @@ import { posix } from 'node:path'
 import type { CommentAnchor } from '@kawaii-wiki/core'
 import type { SourceComment } from '../adapter.ts'
 import { openArchive, type MigrationArchive } from '../archive.ts'
+import { commentLines } from '../confluence/comment-text.ts'
 import { colourOf, type Block, type Cell, type Inline } from '../confluence/ir.ts'
 import { safeUrl } from '../confluence/urls.ts'
 import { isElement, parseXml, textOf, type XmlElement } from '../confluence/xml.ts'
@@ -123,7 +124,8 @@ interface Style {
   readonly outline?: number
   readonly numId?: string
   readonly ilvl?: number
-  readonly hidden: boolean
+  /** Undefined: the style says nothing about it. */
+  readonly hidden?: boolean
 }
 
 const numberOf = (value: string | undefined): number | undefined => {
@@ -147,17 +149,52 @@ const stylesOf = (root: XmlElement | null): ReadonlyMap<string, Style> => {
   for (const style of elements(first(root ?? undefined, 'styles'), 'style')) {
     const paragraph = first(style, 'pPr')
     const numbering = first(paragraph, 'numPr')
+    const vanish = first(first(style, 'rPr'), 'vanish')
+    // A table style can hide only some cells, such as its first row. All of the table then counts as hidden:
+    // what somebody reading the file does not see must not come.
+    const inParts = elements(style, 'tblStylePr').some((part) => isOn(first(first(part, 'rPr'), 'vanish')))
     styles.set(attr(style, 'styleId') ?? '', {
       name: value(style, 'name') ?? '',
       basedOn: value(style, 'basedOn'),
       outline: numberOf(value(paragraph, 'outlineLvl')),
       numId: value(numbering, 'numId'),
       ilvl: numberOf(value(numbering, 'ilvl')),
-      hidden: isOn(first(first(style, 'rPr'), 'vanish')),
+      hidden: inParts || (vanish ? isOn(vanish) : undefined),
     })
   }
   return styles
 }
+
+/** What applies where a paragraph, a table or the text itself names no style. */
+const defaultsOf = (root: XmlElement | null): { paragraph?: string; table?: string; hidden: boolean } => {
+  const all = first(root ?? undefined, 'styles')
+  const marked = (type: string): string | undefined =>
+    attr(elements(all, 'style').find((style) => attr(style, 'type') === type && ['1', 'true', 'on'].includes(attr(style, 'default') ?? '')), 'styleId')
+  return {
+    paragraph: marked('paragraph'),
+    table: marked('table'),
+    hidden: isOn(first(first(first(first(all, 'docDefaults'), 'rPrDefault'), 'rPr'), 'vanish')),
+  }
+}
+
+/** Whether an element, or something in it, is as `matches` says. */
+const some = (element: XmlElement, matches: (node: XmlElement) => boolean): boolean => {
+  const rest = [element]
+  while (rest.length) {
+    const next = rest.pop()!
+    if (matches(next)) return true
+    for (const inner of elements(next)) rest.push(inner)
+  }
+  return false
+}
+
+/** A picture, shape or object that the file keeps and does not show. */
+const isUnseen = (element: XmlElement): boolean => some(element, (node) =>
+  (['docPr', 'cNvPr'].includes(local(node.name)) && ['1', 'true', 'on'].includes(attr(node, 'hidden') ?? ''))
+  || /visibility\s*:\s*hidden/i.test(attr(node, 'style') ?? ''))
+
+const symbolOf = (node: XmlElement): string | undefined =>
+  SYMBOLS[`${(attr(node, 'font') ?? '').toLowerCase()}:${(attr(node, 'char') ?? '').toLowerCase().replace(/^f0/, '')}`]
 
 /** A style and those that it is based on, the closest first. */
 const chainOf = (styles: ReadonlyMap<string, Style>, id: string | undefined): Style[] => {
@@ -177,6 +214,8 @@ interface Level {
   readonly format: string
   readonly text: string
   readonly start: number
+  /** The number or mark is not shown. */
+  readonly hidden: boolean
 }
 
 interface AbstractList {
@@ -234,6 +273,7 @@ const numberingOf = (root: XmlElement | null, styles: ReadonlyMap<string, Style>
         format: value(level, 'numFmt') ?? 'decimal',
         text: value(level, 'lvlText') ?? '',
         start: numberOf(value(level, 'start')) ?? 1,
+        hidden: isOn(first(first(level, 'rPr'), 'vanish')),
       })
     }
     abstracts.set(attr(list, 'abstractNumId') ?? '', { levels, linkedStyle: value(list, 'numStyleLink') })
@@ -299,6 +339,8 @@ interface Paragraph {
   /** What stood in boxes beside the line. */
   readonly boxes: XmlElement[]
   readonly comments: string[]
+  /** What its text is where a run says nothing of its own. */
+  readonly hidden: boolean
 }
 
 interface Story {
@@ -333,7 +375,9 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     const part = partOf(type)
     return part ? await readPart(archive, part) : null
   }
-  const styles = stylesOf(await read('styles'))
+  const stylesRoot = await read('styles')
+  const styles = stylesOf(stylesRoot)
+  const defaults = defaultsOf(stylesRoot)
   const numbering = numberingOf(await read('numbering'), styles)
 
   const issues = createIssues()
@@ -348,6 +392,60 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
   let trackedChanges = false
   let hiddenText = false
   let programs = archive.entries.some(({ name }) => /(^|\/)vbaProject\.bin$/i.test(name))
+
+  // ----- what somebody reading the file does not see -----
+
+  const hiddenBy = (id: string | undefined): boolean | undefined => chainOf(styles, id).find((style) => style.hidden !== undefined)?.hidden
+  /** What the style of the table says that is being read. */
+  let tableHidden: boolean | undefined
+  const tableStyleHidden = (table: XmlElement): boolean | undefined => hiddenBy(value(first(table, 'tblPr'), 'tblStyle') ?? defaults.table)
+  const paragraphHidden = (paragraph: XmlElement): boolean =>
+    hiddenBy(value(first(paragraph, 'pPr'), 'pStyle') ?? defaults.paragraph) ?? tableHidden ?? defaults.hidden
+  /** A run has its own say, then its style, then what is around it. A run of an equation has two sets of properties. */
+  const runHidden = (run: XmlElement, around: boolean): boolean => {
+    const properties = elements(run, 'rPr')
+    const direct = properties.map((each) => first(each, 'vanish')).find((vanish) => vanish !== undefined)
+    if (direct) return isOn(direct)
+    return hiddenBy(properties.map((each) => value(each, 'rStyle')).find((id) => id !== undefined)) ?? around
+  }
+
+  /**
+   * Calls `take` for what somebody reading the file sees below an element:
+   * nothing hidden, and nothing that tracked changes took out. Where it answers
+   * true, what is inside is left to it.
+   */
+  const visit = (element: XmlElement, hidden: boolean, take: (node: XmlElement, name: string) => boolean | void): void => {
+    for (const node of elements(element)) {
+      const name = local(node.name)
+      // The copy for old programs says the same again.
+      if (name === 'Fallback' || name === 'rPr' || name === 'pPr') continue
+      if (name === 'del' || name === 'moveFrom') trackedChanges = true
+      else if (name === 'tr' && isOn(first(first(node, 'trPr'), 'hidden'))) hiddenText = true
+      else if ((name === 'drawing' || name === 'pict' || name === 'object') && isUnseen(node)) hiddenText = true
+      else if (name === 'r' && runHidden(node, hidden)) {
+        hiddenText ||= some(node, (inner) => ['t', 'sym', 'textpath', 'drawing', 'pict', 'object'].includes(local(inner.name)))
+      } else {
+        if (name === 'ins' || name === 'moveTo') trackedChanges = true
+        const outer = tableHidden
+        if (name === 'tbl') tableHidden = tableStyleHidden(node)
+        if (!take(node, name)) visit(node, name === 'p' ? paragraphHidden(node) : hidden, take)
+        tableHidden = outer
+      }
+    }
+  }
+
+  /** The words below an element that somebody reading the file sees. */
+  const wordsSeen = (element: XmlElement, hidden: boolean): string => {
+    const parts: string[] = []
+    visit(element, hidden, (node, name) => {
+      if (name === 't') parts.push(textOf(node))
+      else if (name === 'tab') parts.push(' ')
+      else if (name === 'noBreakHyphen') parts.push('-')
+      else if (name === 'sym') parts.push(symbolOf(node) ?? '')
+      else if (name === 'br' || name === 'cr') parts.push('\n')
+    })
+    return parts.join('')
+  }
 
   const placeOf = (words: string): string => {
     const quoted = words.trim() ? `“${shorten(words, 40)}”` : `¶ ${paragraphs}`
@@ -531,15 +629,21 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     }
   }
 
+  /** Comments whose mark in the text is hidden, which a reader of the file does not get to see either. */
+  const hiddenComments = new Set<string>()
+  const leftHidden = (paragraph: Paragraph): void => {
+    hiddenText = true
+    paragraph.problems.push(['lossy', 'hidden-text', 'Hidden text is not imported.'])
+  }
+
   const run = (story: Story, paragraph: Paragraph, element: XmlElement, link: string | null): void => {
     const properties = first(element, 'rPr')
-    const hidden = isOn(first(properties, 'vanish')) || chainOf(styles, value(properties, 'rStyle')).some((style) => style.hidden)
+    const hidden = runHidden(element, paragraph.hidden)
     let format: Format | undefined
     const add = (words: string): void => {
       if (!words || isDropped(story.fields)) return
       if (hidden) {
-        hiddenText = true
-        paragraph.problems.push(['lossy', 'hidden-text', 'Hidden text is not imported.'])
+        leftHidden(paragraph)
         return
       }
       const address = linkOf(story.fields) ?? link
@@ -556,12 +660,15 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
       else if (name === 'tab') add(' ')
       else if (name === 'noBreakHyphen') add('-')
       else if (name === 'sym') {
-        const code = (attr(node, 'char') ?? '').toLowerCase().replace(/^f0/, '')
-        const symbol = SYMBOLS[`${(attr(node, 'font') ?? '').toLowerCase()}:${code}`]
+        const symbol = symbolOf(node)
         if (symbol) add(symbol)
         else paragraph.problems.push(['lossy', 'symbol-lost', 'A character of a symbol font is left out.'])
       } else if (isDropped(story.fields) || hidden) {
-        if (hidden && (name === 'drawing' || name === 'pict' || name === 'object')) hiddenText = true
+        if (!hidden) return
+        if (name === 'commentReference') hiddenComments.add(attr(node, 'id') ?? '')
+        if (['drawing', 'pict', 'object', 'footnoteReference', 'endnoteReference', 'commentReference'].includes(name)) leftHidden(paragraph)
+      } else if ((name === 'drawing' || name === 'pict' || name === 'object') && isUnseen(node)) {
+        leftHidden(paragraph)
       } else if (name === 'br' || name === 'cr') {
         const type = attr(node, 'type')
         if (type !== 'page' && type !== 'column') paragraph.pieces.push({ kind: 'inline', inline: { t: 'break' }, link })
@@ -580,9 +687,10 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
         paragraph.pieces.push({ kind: 'inline', inline: { t: 'note', n: number }, link: null })
       } else if (name === 'commentReference') paragraph.comments.push(attr(node, 'id') ?? '')
       else if (name === 'ruby') {
-        const base = descendants(first(node, 'rubyBase') ?? node, (inner) => inner === 't').map(textOf).join('')
-        const reading = descendants(first(node, 'rt') ?? node, (inner) => inner === 't').map(textOf).join('')
-        add(first(node, 'rt') && reading ? `${base}（${reading}）` : base)
+        const base = wordsSeen(first(node, 'rubyBase') ?? node, hidden)
+        const above = first(node, 'rt')
+        const reading = above ? wordsSeen(above, hidden) : ''
+        add(reading ? `${base}（${reading}）` : base)
         paragraph.problems.push(['lossy', 'ruby', 'Readings above characters are written after them in brackets.'])
       } else if (name === 'AlternateContent') for (const inner of chosen(node)) for (const next of elements(inner)) content(next)
     }
@@ -612,7 +720,7 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
         inline(story, paragraph, elements(node), link)
         story.fields.splice(story.fields.lastIndexOf(field), 1)
       } else if (name === 'oMath' || name === 'oMathPara') {
-        const formula = descendants(node, (inner) => inner === 't').map(textOf).join('')
+        const formula = wordsSeen(node, paragraph.hidden)
         if (formula && !isDropped(story.fields)) {
           addText(story, paragraph, formula, {}, link)
           paragraph.problems.push(['lossy', 'equation-flattened', 'An equation is written as plain characters. Check it against the original.'])
@@ -647,7 +755,7 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     paragraphs += 1
     const properties = first(element, 'pPr')
     const chain = chainOf(styles, value(properties, 'pStyle'))
-    const paragraph: Paragraph = { pieces: [], problems: [], boxes: [], comments: [] }
+    const paragraph: Paragraph = { pieces: [], problems: [], boxes: [], comments: [], hidden: paragraphHidden(element) }
     // A comment that began in an earlier paragraph goes on here.
     for (const id of story.quoting) {
       const quote = quotes.get(id)
@@ -659,20 +767,22 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     let inlines = inlinesFrom(paragraph.pieces)
     const words = plainText(inlines)
     const hasContent = words.trim() !== '' || paragraph.pieces.some((piece) => piece.kind === 'inline' && piece.inline.t !== 'break')
-    for (const [severity, code, message] of paragraph.problems) issues.add(severity, code, message, placeOf(words))
-
     const numbered = first(properties, 'numPr')
     const numId = value(numbered, 'numId') ?? chain.find((style) => style.numId !== undefined)?.numId
     const ilvl = numberOf(value(numbered, 'ilvl')) ?? chain.find((style) => style.ilvl !== undefined)?.ilvl ?? 0
     const counted = hasContent && numId !== undefined && numId !== '0' ? numbering.next(numId, ilvl) : null
     const level = headingLevel(properties, chain)
     const styleName = chain[0]?.name ?? ''
+    // Before this paragraph becomes the heading that later places are named by.
+    const place = placeOf(words)
 
     if (hasContent) {
       if (level !== null && words.trim()) {
         // A heading is bold by itself.
         inlines = inlinesFrom(paragraph.pieces.map((piece) => piece.kind === 'text' ? { ...piece, format: { ...piece.format, strong: false } } : piece))
-        const label = counted && counted.level.format !== 'bullet' && counted.level.format !== 'none' ? counted.label.trim() : ''
+        // A number that is not shown may hold words of its own.
+        if (counted?.level.hidden && /\p{L}/u.test(counted.level.text.replace(/%\d/g, ''))) leftHidden(paragraph)
+        const label = counted && !counted.level.hidden && counted.level.format !== 'bullet' && counted.level.format !== 'none' ? counted.label.trim() : ''
         if (label) inlines = [{ t: 'text', v: `${label} ` }, ...inlines]
         const entry: Entry = { kind: 'heading', level: level === 'title' ? 1 : Math.min(level, 6), inlines }
         if (level === 'title') titles.add(entry)
@@ -694,6 +804,7 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
           : { kind: 'text', inlines })
       }
     } else if (CODE_STYLE.test(styleName) && out.at(-1)?.kind === 'code') out.push({ kind: 'code', text: '' })
+    for (const [severity, code, message] of paragraph.problems) issues.add(severity, code, message, place)
     for (const box of paragraph.boxes) blockEntries(story, elements(box), out)
   }
 
@@ -731,10 +842,16 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     const rows: Open[][] = []
     /** The cell that each column of the grid is merged into. */
     const merged = new Map<number, Open>()
+    const outer = tableHidden
+    tableHidden = tableStyleHidden(element)
     for (const row of rowsOf(element)) {
       const properties = first(row, 'trPr')
       if (first(properties, 'del')) {
         trackedChanges = true
+        continue
+      }
+      if (isOn(first(properties, 'hidden'))) {
+        hiddenText = true
         continue
       }
       const header = isOn(first(properties, 'tblHeader')) || (firstRowIsHeader && rows.length === 0)
@@ -763,6 +880,7 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
       }
       rows.push(cells)
     }
+    tableHidden = outer
     // Not every program says that the first row is the heading. One that is all in bold is.
     const top = rows[0]
     if (rows.length > 1 && top && !top.some((cell) => cell.header) && isAllBold(top)) for (const cell of top) cell.header = true
@@ -838,16 +956,22 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
   const extended = elements(first(await read('commentsExtended') ?? undefined, 'commentsEx'), 'commentEx')
   const extensions = new Map(extended.map((entry) => [attr(entry, 'paraId') ?? '', entry]))
   const byParagraph = new Map<string, string>()
+  /** Keys that are taken: two comments of a file may claim one number. */
+  const keys = new Set<string>()
   for (const comment of written.slice(0, MAX_COMMENTS)) {
     const id = attr(comment, 'id') ?? ''
+    if (hiddenComments.has(id)) continue
+    let key = id
+    for (let number = 2; keys.has(key); number += 1) key = `${id}+${number}`
+    keys.add(key)
     const lines = descendants(comment, (name) => name === 'p')
     // Only Word names the paragraphs of its comments, which is how it tells what answers what.
     const paraId = attr(lines.at(-1), 'paraId')
-    if (paraId !== undefined) byParagraph.set(paraId, id)
+    if (paraId !== undefined) byParagraph.set(paraId, key)
     const extension = paraId === undefined ? undefined : extensions.get(paraId)
     const parentPara = attr(extension, 'paraIdParent')
     const parent = parentPara === undefined ? undefined : byParagraph.get(parentPara)
-    const words = lines.map((line) => descendants(line, (name) => name === 't').map(textOf).join('')).join('\n').trim()
+    const words = lines.map((line) => wordsSeen(line, paragraphHidden(line))).join('\n').trim()
     if (!words) continue
     const quote = (quotes.get(id) ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_QUOTE)
     const anchor: CommentAnchor | undefined = quote
@@ -856,12 +980,12 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
     const author = (attr(comment, 'author') ?? '').trim()
     const date = attr(comment, 'date')
     const value: SourceComment = {
-      key: id,
-      ...(parent !== undefined && parent !== id ? { parentKey: parent } : {}),
+      key,
+      ...(parent !== undefined && parent !== key ? { parentKey: parent } : {}),
       ...(author ? { author: { key: '', name: author } } : {}),
       ...(date ? { createdAt: date } : {}),
       ...(attr(extension, 'done') === '1' ? { resolved: true } : {}),
-      body: words.replace(/kwref:/g, 'kwref\u2060:'),
+      body: commentLines(words.split('\n')),
       ...(anchor && parent === undefined ? { anchor, marked: true } : {}),
     }
     comments.push({ at: commentAt.get(id) ?? 0, comment: value })
@@ -872,23 +996,39 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
   // A page of the wiki has no sheets to repeat them on, so each line is said once: of the headers above the
   // text, of the footers below it. A mark such as “confidential” must not get lost.
   const around: Record<'header' | 'footer', string[]> = { header: [], footer: [] }
-  for (const relationship of relationships.values()) {
-    if ((relationship.type !== 'header' && relationship.type !== 'footer') || relationship.external) continue
+  // Word keeps headers for a first page or for even pages that it does not show unless that is switched on.
+  const sections = descendants(body, (name) => name === 'sectPr')
+  const isFirstShown = sections.some((section) => isOn(first(section, 'titlePg')))
+  const isEvenShown = isOn(first(first(await read('settings') ?? undefined, 'settings'), 'evenAndOddHeaders'))
+  const shown = new Set(sections.flatMap((section) => elements(section))
+    .filter((reference) => /^(header|footer)Reference$/.test(local(reference.name)))
+    .filter((reference) => {
+      const type = attr(reference, 'type') ?? 'default'
+      return type === 'default' || (type === 'first' && isFirstShown) || (type === 'even' && isEvenShown)
+    })
+    .map((reference) => attr(reference, 'id')))
+  for (const [id, relationship] of relationships) {
+    if ((relationship.type !== 'header' && relationship.type !== 'footer') || relationship.external || !shown.has(id)) continue
     const root = await readPart(archive, relationship.target)
     if (!root) continue
     const lines = around[relationship.type]
     let inField = 0
-    for (const paragraph of descendants(root, (name) => name === 'p')) {
+    const paragraphsSeen: Array<readonly [paragraph: XmlElement, hidden: boolean]> = []
+    visit(root, defaults.hidden, (node, name) => {
+      if (name !== 'p') return false
+      paragraphsSeen.push([node, paragraphHidden(node)])
+      return true
+    })
+    for (const [paragraph, hidden] of paragraphsSeen) {
       const parts: string[] = []
-      for (const node of descendants(paragraph, (name) => name === 't' || name === 'tab' || name === 'fldChar' || name === 'textpath')) {
-        const name = local(node.name)
+      visit(paragraph, hidden, (node, name) => {
         if (name === 'fldChar') {
           const type = attr(node, 'fldCharType')
           if (type === 'begin') inField += 1
           else if (type === 'end') inField -= 1
         } else if (name === 'textpath') parts.push(attr(node, 'string') ?? '')
-        else if (inField <= 0) parts.push(name === 'tab' ? ' ' : textOf(node))
-      }
+        else if (inField <= 0 && (name === 't' || name === 'tab')) parts.push(name === 'tab' ? ' ' : textOf(node))
+      })
       const line = parts.join('').replace(/\s+/g, ' ').trim()
       // Page numbers alone say nothing.
       if (!line.replace(/[\d\s\-–—/|.]+|page|of/gi, '')) continue
@@ -898,6 +1038,8 @@ export const readDocx = async (bytes: Uint8Array, settings: ReadSettings): Promi
   const [besides] = [...around.header, ...around.footer]
   if (besides) issues.add('info', 'header-footer', 'The text of headers and footers is at the top and the bottom of the page, once.', `“${shorten(besides, 60)}”`)
 
+  // Also for what was hidden where no line of the page stands for it, such as a header or a row.
+  if (hiddenText) issues.add('lossy', 'hidden-text', 'Hidden text is not imported.')
   if (trackedChanges) issues.add('lossy', 'tracked-changes', 'Tracked changes are imported as if they were accepted.')
   if (archive.entries.some(({ name }) => /(^|\/)vbaProject\.bin$/i.test(name))) {
     issues.add('unsupported', 'macros-dropped', 'The document holds macros. They are not imported and never run.')

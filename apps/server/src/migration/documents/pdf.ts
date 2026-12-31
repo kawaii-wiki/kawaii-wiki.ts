@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import type { CommentAnchor } from '@kawaii-wiki/core'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import type { SourceComment } from '../adapter.ts'
+import { commentLines } from '../confluence/comment-text.ts'
 import { safeUrl } from '../confluence/urls.ts'
 import { CJK, layoutOf, type LayoutPage, type Picture, type Span } from './layout.ts'
 import {
@@ -16,6 +17,7 @@ import {
 } from './model.ts'
 import { pngOf, type PixelKind } from './png.ts'
 import type { Rule } from './rules.ts'
+import { accountFor, glyphsIn, mayHide, painterOf, seenParts, withoutCopies, type Glyph, type Painter } from './unseen.ts'
 
 const MAX_PAGES = 2_000
 const MAX_CHARACTERS = 4_000_000
@@ -84,6 +86,8 @@ interface PageReading {
   readonly page: LayoutPage
   readonly notes: readonly Note[]
   readonly hasScript: boolean
+  /** Something on the page is kept in the file and not shown. */
+  readonly hasHidden: boolean
   readonly characters: number
 }
 
@@ -179,17 +183,47 @@ const rulesOf = (OPS: Pdfjs['OPS'], paint: number, data: ArrayLike<number>, plac
   return rules
 }
 
+interface Painted {
+  readonly found: Found[]
+  /** Shapes and whatever else paints without being a picture. */
+  readonly drawn: number
+  readonly rules: Rule[]
+  /** Where pictures are painted, also those that are not taken. */
+  readonly covered: Rect[]
+  /** The characters of the page, where some of them may be hidden. */
+  readonly glyphs: Glyph[]
+  readonly hasHiddenPicture: boolean
+}
+
 const picturesOf = async (
   pdfjs: Pdfjs, page: PDFPageProxy, number: number, toView: (x: number, y: number) => number[], issues: Issues,
-): Promise<{ found: Found[]; drawn: number; rules: Rule[] }> => {
+  isLayerShown: (layer: unknown) => boolean,
+): Promise<Painted> => {
   const operators = await page.getOperatorList({ annotationMode: 0 })
   const { OPS, Util } = pdfjs
   const found: Found[] = []
   /** Shapes and whatever else paints without being a picture. */
   let drawn = 0
   const rules: Rule[] = []
-  let matrix: Matrix = [1, 0, 0, 1, 0, 0]
-  const stack: Matrix[] = []
+  const covered: Rect[] = []
+  const glyphs: Glyph[] = []
+  let hasHiddenPicture = false
+  const scales = new Map<string, number>()
+  const painter: Painter = painterOf({
+    OPS,
+    multiply: (left, right) => Util.transform(left, right),
+    scaleOf: (name) => {
+      let scale = scales.get(name)
+      if (scale === undefined) {
+        scale = (page.commonObjs.has(name) ? (page.commonObjs.get(name) as { fontMatrix?: number[] }).fontMatrix?.[0] : undefined) ?? 0.001
+        scales.set(name, scale)
+      }
+      return scale
+    },
+    isLayerShown,
+    toView,
+    glyphs: mayHide(OPS, operators, isLayerShown) ? glyphs : null,
+  })
   const load = (id: string): Promise<Pixels | null> => new Promise((resolve) => {
     const store = id.startsWith('g_') ? page.commonObjs : page.objs
     store.get(id, (image: Pixels | null) => resolve(image))
@@ -199,7 +233,7 @@ const picturesOf = async (
     const bits = typeof data === 'string' ? (await load(data))?.data : data
     return bits ? { width, height, kind: 1, data: bits } : null
   }
-  const place = (image: Pixels | null): void => {
+  const place = (image: Pixels | null, matrix = painter.matrix): void => {
     const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) =>
       toView(matrix[0]! * u! + matrix[2]! * v! + matrix[4]!, matrix[1]! * u! + matrix[3]! * v! + matrix[5]!))
     const xs = corners.map(([x]) => x!)
@@ -209,6 +243,7 @@ const picturesOf = async (
       issues.add('info', 'small-pictures-dropped', 'Small pictures, such as icons, are left out.', `p. ${number}`)
       return
     }
+    covered.push(rect)
     const kind: PixelKind | null = image?.kind === 1 ? 'gray1' : image?.kind === 2 ? 'rgb' : image?.kind === 3 ? 'rgba' : null
     if (!image?.data || !kind) {
       issues.add('unsupported', 'picture-unreadable', 'A picture that cannot be read is left out.', `p. ${number}`)
@@ -220,50 +255,68 @@ const picturesOf = async (
     })
   }
   for (let at = 0; at < operators.fnArray.length; at += 1) {
-    const operator = operators.fnArray[at]
+    const operator = operators.fnArray[at]!
     const args = operators.argsArray[at] as unknown[] | null
-    if (operator === OPS.save) stack.push(matrix)
-    else if (operator === OPS.restore) matrix = stack.pop() ?? matrix
-    else if (operator === OPS.transform) matrix = Util.transform(matrix, args as number[])
-    else if (operator === OPS.paintFormXObjectBegin) {
-      stack.push(matrix)
-      if (args?.[0]) matrix = Util.transform(matrix, args[0] as number[])
-    } else if (operator === OPS.paintFormXObjectEnd) matrix = stack.pop() ?? matrix
-    else if (operator === OPS.constructPath && rules.length < MAX_RULES) {
+    painter.take(operator, args)
+    const isPicture = operator === OPS.paintImageXObject || operator === OPS.paintInlineImageXObject
+      || operator === OPS.paintImageMaskXObject || operator === OPS.paintImageMaskXObjectGroup
+    if (operator === OPS.constructPath) {
       drawn += 1
-      const data = (args?.[1] as Array<ArrayLike<number> | null> | undefined)?.[0]
+      const data = rules.length < MAX_RULES && painter.isShown ? (args?.[1] as Array<ArrayLike<number> | null> | undefined)?.[0] : null
       if (data) {
+        const matrix = painter.matrix
         rules.push(...rulesOf(OPS, args![0] as number, data, (x, y) =>
           toView(matrix[0]! * x + matrix[2]! * y + matrix[4]!, matrix[1]! * x + matrix[3]! * y + matrix[5]!)).slice(0, MAX_RULES - rules.length))
       }
-    } else if (operator === OPS.constructPath || operator === OPS.shadingFill || operator === OPS.paintImageXObjectRepeat
+    } else if (operator === OPS.shadingFill || operator === OPS.paintImageXObjectRepeat
       || operator === OPS.paintImageMaskXObjectRepeat || operator === OPS.paintInlineImageXObjectGroup) drawn += 1
-    else if (found.length >= MAX_FILES) continue
+    else if (!isPicture || found.length >= MAX_FILES) continue
+    else if (!painter.isShown || painter.isClear) hasHiddenPicture = true
     else if (operator === OPS.paintImageXObject) place(await load(String(args?.[0])))
     else if (operator === OPS.paintInlineImageXObject) place(args?.[0] as Pixels)
     else if (operator === OPS.paintImageMaskXObject) place(await stencil(args?.[0] as Stencil))
-    else if (operator === OPS.paintImageMaskXObjectGroup) {
+    else {
       // Strips of one scan, which pdf.js hands over together.
       const strips = args?.[0] as Stencil[]
-      for (const each of strips.slice(0, MAX_FILES - found.length)) {
-        const before = matrix
-        matrix = Util.transform(matrix, each.transform!)
-        place(await stencil(each))
-        matrix = before
-      }
+      for (const each of strips.slice(0, MAX_FILES - found.length)) place(await stencil(each), Util.transform(painter.matrix, each.transform!))
     }
   }
-  return { found, drawn, rules }
+  return { found, drawn, rules, covered, glyphs, hasHiddenPicture }
 }
 
+/** Hidden (2) and not to be viewed (32), of the flags of an annotation. */
+const UNSEEN_ANNOTATION = 0x22
+
+/** Room around a picture for words that stand on its edge. */
+const EDGE = 4
+
+const areaOf = (rect: Rect): number => (rect.right - rect.left) * (rect.bottom - rect.top)
+
+/**
+ * The words of a scan are painted unseen over its picture, so that they can be
+ * searched: those are what the reader sees there, and stay. Sorted by height.
+ */
+const judged = (glyphs: readonly Glyph[], covered: readonly Rect[], isScan: boolean): Glyph[] =>
+  withoutCopies(glyphs).map((glyph): Glyph => {
+    const x = (glyph.x + glyph.endX) / 2
+    return glyph.hidden === 'unpainted' && isScan && covered.some((rect) =>
+      x >= rect.left - EDGE && x <= rect.right + EDGE && glyph.y >= rect.top - EDGE && glyph.y <= rect.bottom + EDGE)
+      ? { ...glyph, hidden: null } : glyph
+  }).sort((a, b) => a.y - b.y)
+
 const readPage = async (
-  pdfjs: Pdfjs, page: PDFPageProxy, number: number, issues: Issues, pictures: Found[],
+  pdfjs: Pdfjs, page: PDFPageProxy, number: number, issues: Issues, pictures: Found[], isLayerShown: (layer: unknown) => boolean,
 ): Promise<PageReading> => {
   const viewport = page.getViewport({ scale: 1 })
   const toView = (x: number, y: number): number[] => viewport.convertToViewportPoint(x, y) as number[]
   // Before the text: this also loads the fonts, which say what is bold or of one width.
-  const { found, drawn, rules } = await picturesOf(pdfjs, page, number, toView, issues)
+  const { found, drawn, rules, covered, glyphs: painted, hasHiddenPicture } = await picturesOf(pdfjs, page, number, toView, issues, isLayerShown)
   pictures.push(...found)
+  // Some scanners cut their picture of a page into strips.
+  const isMostlyPicture = covered.reduce((sum, rect) => sum + areaOf(rect), 0) > viewport.width * viewport.height * 0.4
+  const glyphs = judged(painted, covered, isMostlyPicture)
+  const hidesWords = glyphs.some(({ hidden, words }) => hidden && words.trim())
+  let hasHidden = hasHiddenPicture || hidesWords
 
   const annotations = await page.getAnnotations() as ReadonlyArray<Record<string, unknown>>
   const rectOf = (annotation: Record<string, unknown>): Rect => {
@@ -276,9 +329,16 @@ const readPage = async (
   const notes: Note[] = []
   const filled: Span[] = []
   let hasScript = Boolean((await page.getJSActions())?.size)
+  const unseen = new Set<string>()
   for (const annotation of annotations) {
     const subtype = String(annotation.subtype)
     if (annotation.actions || annotation.action === 'Launch') hasScript = true
+    if (Number(annotation.annotationFlags ?? 0) & UNSEEN_ANNOTATION) {
+      unseen.add(String(annotation.id))
+      const said = (annotation.contentsObj as { str?: string } | undefined)?.str || annotation.fieldValue
+      if (said && subtype !== 'Link' && subtype !== 'Popup') hasHidden = true
+      continue
+    }
     if (subtype === 'Link') {
       const url = safeUrl(String(annotation.url ?? annotation.unsafeUrl ?? ''))
       if (url) links.push({ rect: rectOf(annotation), url })
@@ -306,6 +366,12 @@ const readPage = async (
       }
     }
   }
+  // An answer to a note that is not shown is not shown either.
+  for (let at = notes.length - 1; at >= 0; at -= 1) {
+    if (!unseen.has(notes[at]!.parent ?? '')) continue
+    notes.splice(at, 1)
+    hasHidden = true
+  }
 
   const content = await page.getTextContent()
   const fonts = new Map<string, { bold: boolean; italic: boolean; mono: boolean }>()
@@ -325,6 +391,31 @@ const readPage = async (
     return known
   }
 
+  /** A run of words as the spans of the layout: one, or several where a link covers some of it. */
+  const spansOf = (words: string, x: number, width: number, y: number, size: number, fontName: string, slant: number): Span[] => {
+    const font = fontOf(fontName)
+    // Many Japanese and Chinese fonts have one width for every character, also in running text.
+    // Office programs slant a font that has no italic of its own.
+    const span: Span = { x, y, width, size, text: words, link: null, ...font, italic: font.italic || Math.abs(slant) > size * 0.15, mono: font.mono && !CJK.test(words) }
+    // The rectangle of a link may reach a hair into the words beside its own.
+    const enough = Math.min(size * 0.4, width / 2)
+    const link = links.find(({ rect }) => Math.min(rect.right, x + width) - Math.max(rect.left, x) > enough
+      && holds(rect, Math.min(Math.max(x + width / 2, rect.left), rect.right), y - size * 0.3))
+    if (!link || !width || !words.trim()) return [span]
+    // A link may cover only some words of a run. Its share of the width says which.
+    const length = words.length
+    const cut = (at: number): number => Math.max(0, Math.min(length, Math.round((at - x) / width * length)))
+    let from = cut(link.rect.left)
+    let to = cut(link.rect.right)
+    if (to - from >= length * 0.85 || to <= from) return [{ ...span, link: link.url }]
+    // Words are not cut apart. Japanese and Chinese have no spaces to say where one ends.
+    const within = (at: number): boolean => [words[at - 1]!, words[at]!].every((char) => !/\s/.test(char) && !CJK.test(char))
+    while (from > 0 && from < length && within(from)) from -= 1
+    while (to > 0 && to < length && within(to)) to += 1
+    return ([[0, from, null], [from, to, link.url], [to, length, null]] as const).flatMap(([start, end, address]) => (end > start
+      ? [{ ...span, x: x + width * start / length, width: width * (end - start) / length, text: words.slice(start, end), link: address }] : []))
+  }
+
   const spans: Span[] = []
   let rotated = ''
   let characters = 0
@@ -337,54 +428,30 @@ const readPage = async (
     const size = Math.hypot(c, d) || item.height || 10
     // pdf.js fills a wide gap, such as that between columns, with one space. The gap says more without it.
     if (!words.trim() && item.width > size) continue
-    characters += words.trim().length
-    if (content.styles[item.fontName]?.vertical) {
-      rotated += words
-      continue
-    }
-    if (Math.abs(Math.atan2(b, a)) > 0.15) {
-      rotated += ` ${words}`
-      continue
-    }
-    if (x > viewport.width + size || x + item.width < -size || y < -size || y > viewport.height + size) {
-      issues.add('info', 'off-page-text', 'Words outside the edges of a page are left out.', `p. ${number}`)
-      continue
-    }
-    const font = fontOf(item.fontName)
-    // Many Japanese and Chinese fonts have one width for every character, also in running text.
-    // Office programs slant a font that has no italic of its own.
-    const span: Span = { x, y, width: item.width, size, text: words, link: null, ...font, italic: font.italic || Math.abs(c) > size * 0.15, mono: font.mono && !CJK.test(words) }
-    // The rectangle of a link may reach a hair into the words beside its own.
-    const enough = Math.min(size * 0.4, item.width / 2)
-    const link = links.find(({ rect }) => Math.min(rect.right, x + item.width) - Math.max(rect.left, x) > enough
-      && holds(rect, Math.min(Math.max(x + item.width / 2, rect.left), rect.right), y - size * 0.3))
-    if (!link || !item.width || !words.trim()) {
-      spans.push(span)
-      continue
-    }
-    // A link may cover only some words of a run. Its share of the width says which.
-    const length = words.length
-    const cut = (at: number): number => Math.max(0, Math.min(length, Math.round((at - x) / item.width * length)))
-    let from = cut(link.rect.left)
-    let to = cut(link.rect.right)
-    if (to - from >= length * 0.85 || to <= from) {
-      spans.push({ ...span, link: link.url })
-      continue
-    }
-    // Words are not cut apart. Japanese and Chinese have no spaces to say where one ends.
-    const within = (at: number): boolean => [words[at - 1]!, words[at]!].every((char) => !/\s/.test(char) && !CJK.test(char))
-    while (from > 0 && from < length && within(from)) from -= 1
-    while (to > 0 && to < length && within(to)) to += 1
-    for (const [start, end, address] of [[0, from, null], [from, to, link.url], [to, length, null]] as const) {
-      if (end > start) spans.push({ ...span, x: x + item.width * start / length, width: item.width * (end - start) / length, text: words.slice(start, end), link: address })
+    const vertical = content.styles[item.fontName]?.vertical
+    const run = { x, y, along: [a / (Math.hypot(a, b) || 1), b / (Math.hypot(a, b) || 1)] as const, width: item.width, size }
+    const inside = hidesWords && !vertical ? glyphsIn(glyphs, run) : []
+    // Where a page hides words, where the letters of vertical text stand is not worked out, so it is left out.
+    if (hidesWords && vertical) continue
+    // What cannot be placed glyph by glyph on a page that hides words is not taken on trust.
+    const parts = hidesWords && (inside.some(({ hidden }) => hidden) || !accountFor(inside, words))
+      ? seenParts(inside, run).map((part) => ({ words: part.text, from: part.from, width: part.to - part.from }))
+      : [{ words, from: 0, width: item.width }]
+    const isRotated = Math.abs(Math.atan2(b, a)) > 0.15
+    for (const part of parts) {
+      characters += part.words.trim().length
+      if (vertical) rotated += part.words
+      else if (isRotated) rotated += ` ${part.words}`
+      else if (x > viewport.width + size || x + item.width < -size || y < -size || y > viewport.height + size) {
+        issues.add('info', 'off-page-text', 'Words outside the edges of a page are left out.', `p. ${number}`)
+      } else spans.push(...spansOf(part.words, x + part.from, part.width, y, size, item.fontName, c))
     }
   }
   if (rotated.trim()) {
     issues.add('lossy', 'rotated-text', 'Words written at an angle or from top to bottom, such as a watermark, are put at the end of their page.', `p. ${number}`)
     spans.push({ x: 0, y: viewport.height, width: viewport.width, size: 10, text: rotated.trim(), bold: false, italic: false, mono: false, link: null })
   }
-  // Some scanners cut their picture of a page into strips.
-  const isMostlyPicture = found.reduce((sum, { rect }) => sum + (rect.right - rect.left) * (rect.bottom - rect.top), 0) > viewport.width * viewport.height * 0.4
+  if (hasHidden) issues.add('lossy', 'hidden-text', 'Hidden text is not imported.', `p. ${number}`)
   if (!characters) {
     if (isMostlyPicture) {
       issues.add('lossy', 'scanned-page', 'A page is a picture, such as a scan. Its words cannot be searched or edited: text recognition (OCR) is not done.', `p. ${number}`)
@@ -392,7 +459,7 @@ const readPage = async (
       issues.add('unsupported', 'drawing-page-dropped', 'A page without any text, such as a drawing, is left out.', `p. ${number}`)
     }
   }
-  return { page: { width: viewport.width, height: viewport.height, spans: [...spans, ...filled], pictures: [], rules }, notes, hasScript, characters }
+  return { page: { width: viewport.width, height: viewport.height, spans: [...spans, ...filled], pictures: [], rules }, notes, hasScript, hasHidden, characters }
 }
 
 const open = async (bytes: Uint8Array) => {
@@ -433,10 +500,12 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
     const readings: PageReading[] = []
     let characters = 0
     let damaged = 0
+    const layers = await document.getOptionalContentConfig()
+    const isLayerShown = (layer: unknown): boolean => layers.isVisible(layer as Parameters<typeof layers.isVisible>[0])
     for (let number = 1; number <= document.numPages; number += 1) {
       try {
         const page = await document.getPage(number)
-        const reading = await readPage(pdfjs, page, number, issues, pictures)
+        const reading = await readPage(pdfjs, page, number, issues, pictures, isLayerShown)
         readings.push(reading)
         characters += reading.characters
         page.cleanup()
@@ -444,7 +513,7 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
         if (error instanceof DocumentError) throw error
         damaged += 1
         issues.add('unsupported', 'page-unreadable', 'A page is damaged and is left out.', `p. ${number}`)
-        readings.push({ page: { width: 612, height: 792, spans: [], pictures: [] }, notes: [], hasScript: false, characters: 0 })
+        readings.push({ page: { width: 612, height: 792, spans: [], pictures: [] }, notes: [], hasScript: false, hasHidden: false, characters: 0 })
       }
       if (characters > MAX_CHARACTERS) throw new DocumentError('document-too-large', 'The document has more text than one import can take.')
     }
@@ -486,7 +555,12 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
     const layout = layoutOf(readings.map(({ page }, index) => ({ ...page, pictures: placed[index]! })), issues)
 
     const comments: DocumentComment[] = []
-    const noted = readings.flatMap(({ notes }, index) => notes.map((note) => ({ note, page: index + 1 }))).slice(0, MAX_COMMENTS)
+    // A file may name one note on several pages. It is one comment.
+    const byId = new Map<string, { note: Note; page: number }>()
+    readings.forEach(({ notes }, index) => {
+      for (const note of notes) if (!byId.has(note.id)) byId.set(note.id, { note, page: index + 1 })
+    })
+    const noted = [...byId.values()].slice(0, MAX_COMMENTS)
     const keys = new Set(noted.map(({ note }) => note.id))
     for (const { note, page } of noted) {
       const words = readings[page - 1]!.page.spans
@@ -505,7 +579,7 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
         ...(reply ? { parentKey: note.parent } : {}),
         ...(note.author ? { author: { key: '', name: note.author } } : {}),
         ...(note.date ? { createdAt: note.date } : {}),
-        body: note.body.replace(/kwref:/g, 'kwref\u2060:'),
+        body: commentLines(note.body.split(/\r\n?|\n/)),
         ...(anchor && !reply ? { anchor, marked: true } : {}),
       }
       comments.push({ at, comment })
@@ -519,6 +593,10 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
     }
     issues.add('lossy', 'pdf-layout', 'A PDF has no headings, lists or tables of its own: they are guessed from where the words stand. Check them, and drawings, against the file.')
 
+    const withheld = [
+      ...(hasScript || attachments?.size ? ['scripts or files inside it'] : []),
+      ...(readings.some((reading) => reading.hasHidden) ? ['hidden text'] : []),
+    ]
     return {
       title: layout.title,
       entries: layout.entries,
@@ -526,7 +604,7 @@ export const readPdf = async (bytes: Uint8Array, settings: ReadSettings): Promis
       comments,
       files,
       issues: issues.list(),
-      withheld: hasScript || attachments?.size ? 'scripts or files inside it' : null,
+      withheld: withheld.length ? withheld.join(', ') : null,
     }
   } finally {
     await task.destroy().catch(() => undefined)

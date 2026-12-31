@@ -82,6 +82,8 @@ export interface WordFile {
   /** By id: a file in `word/`. */
   readonly media?: Readonly<Record<string, readonly [name: string, data: Uint8Array, type?: string]>>
   readonly header?: string
+  /** Styles beside the ones of every document, as `w:style` elements. */
+  readonly styles?: string
   readonly extra?: readonly ZipEntry[]
 }
 
@@ -113,14 +115,14 @@ const relationship = (id: string, type: string, target: string, external = false
 const relationships = (inner: string): string =>
   `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${inner}</Relationships>`
 
-export const wordFile = ({ body, footnotes = {}, comments = [], links = {}, media = {}, header, extra = [] }: WordFile): Uint8Array<ArrayBuffer> => {
+export const wordFile = ({ body, footnotes = {}, comments = [], links = {}, media = {}, header, styles = '', extra = [] }: WordFile): Uint8Array<ArrayBuffer> => {
   const parts: ZipEntry[] = [
     { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
     { name: '_rels/.rels', data: relationships(relationship('rId1', 'officeDocument', 'word/document.xml')) },
-    { name: 'word/document.xml', data: xml('w:document', `<w:body>${body}</w:body>`) },
+    { name: 'word/document.xml', data: xml('w:document', `<w:body>${body}${header === undefined ? '' : '<w:sectPr><w:headerReference w:type="default" r:id="rHeader"/></w:sectPr>'}</w:body>`) },
     {
       name: 'word/styles.xml',
-      data: xml('w:styles', STYLES.map(([id, name, more]) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>${more}</w:style>`).join('')),
+      data: xml('w:styles', STYLES.map(([id, name, more]) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>${more}</w:style>`).join('') + styles),
     },
     { name: 'word/numbering.xml', data: NUMBERING },
     {
@@ -207,7 +209,15 @@ export interface PdfPage {
   /** Straight lines, as borders and strokes through words are drawn: from and to, from the left and the bottom. */
   readonly lines?: ReadonlyArray<readonly [x1: number, y1: number, x2: number, y2: number]>
   readonly links?: ReadonlyArray<readonly [rect: readonly [number, number, number, number], url: string]>
-  readonly comments?: ReadonlyArray<{ readonly rect: readonly [number, number, number, number]; readonly text: string; readonly author?: string }>
+  readonly comments?: ReadonlyArray<{
+    readonly rect: readonly [number, number, number, number]
+    readonly text: string
+    readonly author?: string
+    /** A viewer does not show it. */
+    readonly hidden?: boolean
+  }>
+  /** Operators as they are, after the rest. `/GS1 gs` paints fully transparent, `/OC /L1 BDC … EMC` is a layer that is off. */
+  readonly raw?: string
 }
 
 export interface PdfDocument {
@@ -229,7 +239,7 @@ export const pdfDocument = ({ pages, script }: PdfDocument): Uint8Array<ArrayBuf
   const stream = (head: string, data: Buffer): number =>
     add(Buffer.concat([Buffer.from(`<< ${head} /Length ${data.length} /Filter /FlateDecode >>\nstream\n`), data, Buffer.from('\nendstream')]))
 
-  add(`<< /Type /Catalog /Pages 2 0 R${script === undefined ? '' : ` /OpenAction << /S /JavaScript /JS ${literal(script)} >>`} >>`)
+  add('') // the catalog, once the layer that is off has a number
   add('') // the page tree, once the pages are known
   add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>')
   add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>')
@@ -241,7 +251,10 @@ export const pdfDocument = ({ pages, script }: PdfDocument): Uint8Array<ArrayBuf
 
   const flagged = add('<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+OfficeSerif /Encoding /WinAnsiEncoding /FontDescriptor << /Type /FontDescriptor /FontName /ABCDEF+OfficeSerif /Flags 33 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 >> >>')
 
-  const kids = pages.map(({ texts = [], pictures = [], stencils = [], lines = [], links = [], comments = [] }, index) => {
+  const layer = add('<< /Type /OCG /Name (Off) >>')
+  objects[0] = Buffer.from(`<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [${layer} 0 R] /D << /OFF [${layer} 0 R] >> >>${script === undefined ? '' : ` /OpenAction << /S /JavaScript /JS ${literal(script)} >>`} >>`)
+
+  const kids = pages.map(({ texts = [], pictures = [], stencils = [], lines = [], links = [], comments = [], raw = '' }, index) => {
     const images = pictures.map((_, at) => stream(
       '/Type /XObject /Subtype /Image /Width 40 /Height 40 /ColorSpace /DeviceRGB /BitsPerComponent 8',
       deflateSync(Buffer.alloc(40 * 40 * 3, 60 + (index * 7 + at * 31) % 190)),
@@ -253,16 +266,17 @@ export const pdfDocument = ({ pages, script }: PdfDocument): Uint8Array<ArrayBuf
       ...pictures.map(([x, y, width, height], at) => `q ${width} 0 0 ${height} ${x} ${y} cm /Im${at} Do Q`),
       ...stencils.map(([x, y, width, height], at) => `q ${width} 0 0 ${height} ${x} ${y} cm /Ma${at} Do Q`),
       ...lines.map(([x1, y1, x2, y2]) => `0.5 w ${x1} ${y1} m ${x2} ${y2} l S`),
+      raw,
     ].join('\n')
     const stored = stream('', deflateSync(Buffer.from(content, 'latin1')))
     const annotations = [
       ...links.map(([rect, url]) => add(`<< /Type /Annot /Subtype /Link /Rect [${rect.join(' ')}] /A << /S /URI /URI ${literal(url)} >> >>`)),
-      ...comments.map(({ rect, rect: [x1, y1, x2, y2], text, author }) => add(
-        `<< /Type /Annot /Subtype /Highlight /Rect [${rect.join(' ')}] /QuadPoints [${x1} ${y2} ${x2} ${y2} ${x1} ${y1} ${x2} ${y1}] /Contents ${hexString(text)}${author ? ` /T ${hexString(author)}` : ''} >>`,
+      ...comments.map(({ rect, rect: [x1, y1, x2, y2], text, author, hidden }) => add(
+        `<< /Type /Annot${hidden ? ' /F 2' : ''} /Subtype /Highlight /Rect [${rect.join(' ')}] /QuadPoints [${x1} ${y2} ${x2} ${y2} ${x1} ${y1} ${x2} ${y1}] /Contents ${hexString(text)}${author ? ` /T ${hexString(author)}` : ''} >>`,
       )),
     ]
     const xobjects = [...images.map((image, at) => `/Im${at} ${image} 0 R`), ...masks.map((mask, at) => `/Ma${at} ${mask} 0 R`)].join(' ')
-    return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${stored} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(' ')}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 ${flagged} 0 R >> /XObject << ${xobjects} >> >> >>`)
+    return add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${stored} 0 R /Annots [${annotations.map((id) => `${id} 0 R`).join(' ')}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 ${flagged} 0 R >> /XObject << ${xobjects} >> /ExtGState << /GS1 << /ca 0 /CA 0 >> >> /Properties << /L1 ${layer} 0 R >> >> >>`)
   })
   objects[1] = Buffer.from(`<< /Type /Pages /Count ${kids.length} /Kids [${kids.map((kid) => `${kid} 0 R`).join(' ')}] >>`)
 

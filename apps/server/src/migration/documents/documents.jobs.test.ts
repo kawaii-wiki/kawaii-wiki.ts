@@ -3,10 +3,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRenderer } from '@kawaii-wiki/core'
 import { createDb, type DB } from '../../db/client.ts'
 import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
 import { createTestProcess, createTestWiki, run, stageArchive, valueOf, workOff, zipOf, type ProcessOptions, type TestProcess } from '../test-support.ts'
-import { line, paragraph, pdfDocument, run as wordRun, samplePdfFile, sampleWordFile, wordFile } from './test-files.ts'
+import { commented, hyperlink, line, paragraph, pdfDocument, run as wordRun, samplePdfFile, sampleWordFile, table, wordFile } from './test-files.ts'
 
 const TIMEOUT_MS = 180_000
 const open: Array<{ db: DB; dir: string }> = []
@@ -137,6 +138,64 @@ describe('an import of Word and PDF files', () => {
     const [page] = valueOf(await process.service.items(staged.id, { kind: 'page' }, { limit: 5, offset: 0 }))
     valueOf(await process.service.decide(staged.id, page!.id, { included: true, path: 'team/handbook-2' }, wiki.admin))
     expect(valueOf(await process.service.get(staged.id)).summary).toMatchObject({ pages: { created: 1, conflicts: 0 }, assets: { created: 1, leftOut: 0, failed: 0 } })
+  }, TIMEOUT_MS)
+
+  test('keeps the comments of every file, which each file numbers from the start', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const word = (name: string): Uint8Array => wordFile({
+      body: paragraph(commented(0, wordRun(`Words of ${name}`))),
+      comments: [{ id: 0, author: name, text: `first of ${name}` }, { id: 0, author: name, text: `second of ${name}` }],
+    })
+    const pdf = (name: string): Uint8Array => pdfDocument({ pages: [{ texts: [{ at: [72, 700], text: `Words of ${name}` }], comments: [{ rect: [72, 695, 200, 712], text: `comment of ${name}` }] }] })
+    const done = await importing(process, zipOf({ 'a.docx': word('a'), 'b.docx': word('b'), 'c.pdf': pdf('c'), 'd.pdf': pdf('d') }))
+    expect(rows(wiki, 'SELECT p.path AS path, c.body AS body FROM page_comments c JOIN pages p ON p.id = c.page_id ORDER BY path, body')).toEqual([
+      { path: 'a', body: 'first of a' }, { path: 'a', body: 'second of a' },
+      { path: 'b', body: 'first of b' }, { path: 'b', body: 'second of b' },
+      { path: 'c', body: 'comment of c' }, { path: 'd', body: 'comment of d' },
+    ])
+    await run(process, done.id, 'rollBack')
+    expect(countOf(wiki, 'page_comments')).toBe(0)
+  }, TIMEOUT_MS)
+
+  test('lets no words of a file load anything or pass for another link', async () => {
+    const wiki = await createWiki()
+    const process = createTestProcess(wiki)
+    const site = 'https://tracker.example'
+    const words = `![i](${site}/i.png) [go](${site}/go) <img src=${site}/raw.png> | ![c](${site}/c.png) | \` ![r][r] [r]: ${site}/r.png`
+    const blocks = ['```hero', `image: ${site}/hero.png`, '```', '~~~embed', `url: ${site}/embed`, '~~~']
+    const file = wordFile({
+      body: [
+        line(words, { style: 'Heading1' }), line(words), line(words, { list: [1, 0] }), line(words, { style: 'Quote' }), line(words, { style: 'Code' }),
+        table([[words, 'b'], [words, 'c']]),
+        paragraph(hyperlink('rA', 'annex') + wordRun(' ') + hyperlink('rB', 'minutes')),
+        paragraph(commented(0, wordRun('quoted'))),
+        ...blocks.map((value) => line(value)),
+      ].join(''),
+      links: { rA: `annex.docx#) ![p](${site}/seen.png) (`, rB: `minutes.pdf?) <img src=${site}/q.png> [sign in](${site}/login) (` },
+      comments: [{ id: 0, author: 'A', text: words }, { id: 1, author: 'B', text: blocks.join('\n') }],
+      header: words,
+    })
+    const pdf = pdfDocument({ pages: [{ texts: [{ at: [72, 700], text: words }], comments: [{ rect: [72, 695, 200, 712], text: [words, ...blocks].join('\n') }] }] })
+    await importing(process, zipOf({ 'plan) ![f](x.png) (.docx': file, 'b.pdf': pdf }))
+
+    const renderer = createRenderer({ features: { math: true, emoji: true } })
+    const plain = (html: string): string => html.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
+    const written = [
+      ...(rows(wiki, 'SELECT content AS text FROM pages') as Array<{ text: string }>),
+      ...(rows(wiki, 'SELECT body AS text FROM page_comments') as Array<{ text: string }>),
+    ]
+    expect(written.length).toBe(5)
+    for (const { text: markdown } of written) {
+      const { html } = renderer.renderMarkdown(markdown)
+      // Nothing is loaded from elsewhere.
+      expect([...html.matchAll(/<(?:img|iframe|video|audio|source)\b[^>]*?\ssrc="(?!\/assets\/)[^"]*"/g)].map(([tag]) => tag)).toEqual([])
+      expect(html).not.toMatch(/data-[\w-]*(?:src|url)="[^"]*tracker/)
+      // A link to another site shows where it goes.
+      const disguised = [...html.matchAll(/<a\b[^>]*?\shref="(https?:[^"]*)"[^>]*>(.*?)<\/a>/g)]
+        .filter(([, href = '', label = '']) => decodeURI(plain(href)) !== plain(label))
+      expect(disguised.map(([link]) => link)).toEqual([])
+    }
   }, TIMEOUT_MS)
 
   test('says before writing which files are not attached to their page', async () => {

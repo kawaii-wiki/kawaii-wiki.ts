@@ -58,11 +58,18 @@ const hashOf = async ({ archive, signal }: Context, name: string): Promise<strin
   return hash.digest('hex')
 }
 
+/** Adds to a list of a map, without copying the list: a source may have tens of thousands of files of one size. */
+const addTo = <K>(map: Map<K, string[]>, key: K, value: string): void => {
+  const known = map.get(key)
+  if (known) known.push(value)
+  else map.set(key, [value])
+}
+
 /** For each document that has the content of an earlier one, the name of that one. */
 const copiesAmong = async (context: Context): Promise<ReadonlyMap<string, string>> => {
   const bySize = new Map<number, string[]>()
   for (const { name, size } of entriesOf(context)) {
-    if (DOCUMENT.test(name)) bySize.set(size, [...(bySize.get(size) ?? []), name])
+    if (DOCUMENT.test(name)) addTo(bySize, size, name)
   }
   const copies = new Map<string, string>()
   for (const names of bySize.values()) {
@@ -135,6 +142,8 @@ const readDocument = async (
       ? []
       : [{ severity: 'info' as const, code: 'same-name', message: `Another file of this import has the same name, so both pages get it: ${namesake}` }]),
   ]
+  // Word and PDF number their comments anew in every file, so the file is part of what names one.
+  const commentKey = (key: string): string => JSON.stringify([name, key])
   const pages = conversion.pages.map((page, index): SourcePage => ({
     kind: 'page',
     externalId: chapterId(name, page.key),
@@ -142,7 +151,8 @@ const readDocument = async (
     path: page.key ? `${path}/${page.key}` : path,
     ...(page.key ? { parent: { externalId: documentId(name), rest: page.key } } : {}),
     content: page.content,
-    comments: page.comments,
+    comments: page.comments.map(({ key, parentKey, ...comment }) =>
+      ({ ...comment, key: commentKey(key), ...(parentKey === undefined ? {} : { parentKey: commentKey(parentKey) }) })),
     issues: index === 0 ? [...about, ...page.issues] : page.issues,
     metadata: { ...provenance, fileSha256 },
   }))
@@ -183,7 +193,7 @@ const namesakesAmong = (context: Context): ReadonlyMap<string, string> => {
   for (const { name } of entriesOf(context)) {
     if (!DOCUMENT.test(name)) continue
     const key = name.replace(DOCUMENT, '').toLowerCase()
-    byName.set(key, [...(byName.get(key) ?? []), name])
+    addTo(byName, key, name)
   }
   return new Map([...byName.values()].flatMap((names) => (names.length < 2
     ? []

@@ -25,6 +25,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   with the right names.
 - A reading of an import source that somebody stopped no longer says that the
   file cannot be imported.
+- A comment imported from Confluence or Notion can no longer open a code, video
+  or embed block, which would load content from another site for its readers.
 
 ## [1.20.0] - 2026-12-31
 

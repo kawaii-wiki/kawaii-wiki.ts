@@ -1,16 +1,17 @@
 /** What Word and PDF files become, and which files are refused. */
 import { describe, expect, test } from 'bun:test'
-import { storedZip } from '@kawaii-wiki/core'
+import { renderMarkdown, storedZip } from '@kawaii-wiki/core'
 import { pdfFile } from '../../attachments/test-support.ts'
 import { checkMigrationAdapter } from '../adapter-contract.ts'
 import type { MigrationItem, SourcePage } from '../adapter.ts'
 import { documentsAdapter } from '../adapters/documents.ts'
 import { openArchive } from '../archive.ts'
+import { addressesFor } from './externals.ts'
 import { replaceReferences } from '../references.ts'
 import { runScript } from '../source.ts'
 import { PNG, zipOf } from '../test-support.ts'
 import {
-  commented, encryptedDocx, line, overExpandingPdf, paragraph, pdfDocument, run, samplePdfFile, sampleWordFile, wordFile, type PdfText,
+  commented, encryptedDocx, footnoteMark, image, line, overExpandingPdf, paragraph, pdfDocument, run, samplePdfFile, sampleWordFile, table, wordFile, type PdfText,
 } from './test-files.ts'
 
 const TIMEOUT_MS = 60_000
@@ -92,8 +93,9 @@ describe('the documents adapter', () => {
       { severity: 'info', code: 'header-footer', message: expect.any(String) as string, position: '“Example Ltd — internal”' },
     ])
     expect(page.comments).toEqual([
-      expect.objectContaining({ key: '0', author: { key: '', name: 'Ren' }, body: 'Also not before a holiday.', marked: true }),
-      expect.objectContaining({ key: '1', parentKey: '0', body: 'Agreed.', resolved: true }),
+      // Every file numbers its comments from the start, so the file is part of what tells them apart.
+      expect.objectContaining({ key: '["team/handbook.docx","0"]', author: { key: '', name: 'Ren' }, body: 'Also not before a holiday.', marked: true }),
+      expect.objectContaining({ key: '["team/handbook.docx","1"]', parentKey: '["team/handbook.docx","0"]', body: 'Agreed.', resolved: true }),
     ])
     expect(page.comments?.[0]?.anchor?.quote).toBe('Never release on Friday.')
   }, TIMEOUT_MS)
@@ -295,6 +297,126 @@ describe('the documents adapter', () => {
     expect([copied.title, codesOf(copied)]).toEqual(['Minutes 2026-02', ['title-from-name']])
     expect((await onlyPage('v2 final.docx', titled('Plan for 2026'))).title).toBe('Plan for 2026')
     expect((await onlyPage('Minutes 2026-01.docx', titled('Minutes 2026-01'))).title).toBe('Minutes 2026-01')
+  }, TIMEOUT_MS)
+
+  test('brings nothing that somebody reading a Word file does not see', async () => {
+    const vanish = '<w:rPr><w:vanish/></w:rPr>'
+    const styles = `<w:style w:type="paragraph" w:styleId="Internal"><w:name w:val="Internal"/>${vanish}</w:style>`
+      + '<w:style w:type="paragraph" w:styleId="Shown"><w:name w:val="Shown"/><w:basedOn w:val="Internal"/><w:rPr><w:vanish w:val="0"/></w:rPr></w:style>'
+      + `<w:style w:type="character" w:styleId="Private"><w:name w:val="Private"/>${vanish}</w:style>`
+      + `<w:style w:type="table" w:styleId="Draft"><w:name w:val="Draft"/><w:tblStylePr w:type="firstRow">${vanish}</w:tblStylePr></w:style>`
+    const bytes = wordFile({
+      styles,
+      body: [
+        line('For everybody'),
+        line('SECRET by paragraph style', { style: 'Internal' }),
+        line('Shown again by a style based on a hidden one', { style: 'Shown' }),
+        paragraph(run('Shown by the run', '<w:vanish w:val="0"/>'), { style: 'Internal' }),
+        paragraph(run('SECRET by character style', '<w:rStyle w:val="Private"/>') + run('Seen.')),
+        table([['SECRET by table style', 'b']]).replace('<w:tblLook', '<w:tblStyle w:val="Draft"/><w:tblLook'),
+        table([['Role'], ['SECRET in a hidden row'], ['Author']]).replace(/<w:tr>(?=(?:(?!<\/w:tr>).)*SECRET)/, '<w:tr><w:trPr><w:hidden/></w:trPr>'),
+        paragraph(run('Formula: ') + `<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r>${vanish}<m:t>SECRET formula</m:t></m:r><m:r><m:t>x+1</m:t></m:r></m:oMath>`),
+        paragraph(`<w:r><w:ruby><w:rt>${run('yomi')}</w:rt><w:rubyBase>${run('SECRET base', '<w:vanish/>')}${run('Base')}</w:rubyBase></w:ruby></w:r>`),
+        paragraph(image('rImage', 'SECRET picture').replace('<wp:docPr ', '<wp:docPr hidden="1" ')),
+        line('Footnoted') + paragraph(run('here') + footnoteMark(1).replace('<w:r>', '<w:r><w:rPr><w:vanish/></w:rPr>')),
+        paragraph(commented(0, run('Commented'))),
+      ].join(''),
+      footnotes: { 1: 'SECRET footnote' },
+      comments: [{ id: 0, author: 'A', text: 'seen comment' }],
+      media: { rImage: ['media/image1.png', PNG] },
+      header: 'Company',
+      extra: [],
+    })
+    const page = await onlyPage('a.docx', bytes)
+    expect(page.content).not.toContain('SECRET')
+    expect(page.content).toContain('Shown again by a style')
+    expect(page.content).toContain('Shown by the run')
+    expect(page.content).toContain('Seen.')
+    expect(page.content).toContain('Base（yomi）')
+    expect(codesOf(page)).toEqual(expect.arrayContaining(['original-withheld', 'hidden-text']))
+    expect((await convert({ 'a.docx': bytes })).items.filter((item) => item.kind === 'asset')).toEqual([])
+  }, TIMEOUT_MS)
+
+  test('brings nothing hidden of the headers, comments and numbers of a Word file', async () => {
+    const hidden = (words: string): string => run(words, '<w:vanish/>')
+    const part = (name: string, root: string, inner: string) => ({ [name]: `<w:${root} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${inner}</w:${root}>` })
+    const made = wordFile({ body: paragraph(commented(0, run('Words'))), comments: [{ id: 0, author: 'A', text: 'x' }], header: 'x' })
+    const archive = await openArchive({ size: made.byteLength, read: async (offset, length) => made.subarray(offset, offset + length) }, { files: 100, expandedBytes: 1 << 24, expansionRatio: 1_000 })
+    const parts = Object.fromEntries(await Promise.all(archive.entries.map(async ({ name }) => [name, await archive.text(name, 1 << 20)] as const)))
+    const changed = {
+      ...parts,
+      ...part('word/header1.xml', 'hdr', paragraph(run('Company ') + hidden('SECRET header'))),
+      ...part('word/comments.xml', 'comments', `<w:comment w:id="0" w:author="A">${paragraph(run('seen ') + hidden('SECRET comment'))}</w:comment>`),
+    }
+    const page = await onlyPage('b.docx', zipOf(changed))
+    expect(page.content).toContain('Company')
+    expect(page.content).not.toContain('SECRET')
+    expect(page.comments?.map(({ body }) => body)).toEqual(['seen'])
+    expect(codesOf(page)).toContain('hidden-text')
+
+    // A header for a first page that the document does not switch on is not shown, and does not come.
+    const first = zipOf({ ...parts, 'word/document.xml': parts['word/document.xml']!.replace('w:type="default" r:id="rHeader"', 'w:type="first" r:id="rHeader"') })
+    const unshown = (await onlyPage('c.docx', first)).content
+    expect(unshown).toStartWith('Words')
+    expect(unshown).not.toContain('Company')
+  }, TIMEOUT_MS)
+
+  test('brings nothing that somebody reading a PDF does not see, and keeps the words of a scan', async () => {
+    const at = (y: number, words: string): string => `BT /F1 11 Tf 72 ${y} Td (${words}) Tj ET`
+    const bytes = pdfDocument({ pages: [{
+      texts: [{ at: [72, 700], text: 'visible' }],
+      raw: [
+        'BT /F1 11 Tf 72 680 Td (seen ) Tj 3 Tr (SECRET in a line) Tj 0 Tr ( and seen) Tj ET',
+        `q 3 Tr ${at(640, 'SECRET unpainted')} Q`,
+        `q /GS1 gs ${at(620, 'SECRET transparent')} Q`,
+        `/OC /L1 BDC ${at(600, 'SECRET in a layer that is off')} EMC`,
+        `q 1 0 0 1 40 -40 cm BT /F1 11 Tf 2 Tc 80 Tz 3 Tr 32 620 Td [(SEC) -200 (RET moved)] TJ ET Q`,
+        at(540, 'visible after'),
+      ].join(' '),
+      comments: [{ rect: [72, 695, 200, 712], text: 'SECRET note', hidden: true }],
+    }] })
+    const page = await onlyPage('a.pdf', bytes)
+    expect(page.content).not.toContain('SECRET')
+    expect(page.content.replace(/\s+/g, ' ')).toContain('seen and seen')
+    expect(page.content).toContain('visible after')
+    expect(page.comments).toEqual([])
+    expect(codesOf(page)).toEqual(expect.arrayContaining(['original-withheld', 'hidden-text']))
+
+    const scan = await onlyPage('scan.pdf', pdfDocument({ pages: [{ pictures: [[0, 0, 612, 792]], raw: `q 3 Tr ${at(700, 'words of the scan')} Q` }] }))
+    expect(scan.content).toContain('words of the scan')
+    expect(codesOf(scan)).not.toContain('hidden-text')
+    // A second copy of the words for searching hides nothing.
+    const twice = await onlyPage('twice.pdf', pdfDocument({ pages: [{ raw: `${at(700, 'painted')} q 3 Tr ${at(700, 'painted')} Q` }] }))
+    expect(codesOf(twice)).not.toContain('hidden-text')
+  }, TIMEOUT_MS)
+
+  test('writes no link target of a file that says more than an address', () => {
+    const { fileAddress, chapterAddress, documentAddress } = addressesFor('team/a.docx')
+    const hostile = ') ![p](https://tracker.example/x.png) ('
+    for (const address of [fileAddress(`media/a${hostile}.png`), chapterAddress('k', `Chapter ${hostile}`), documentAddress(`b.docx#${hostile}`)!]) {
+      // As the platform writes it where the target did not come.
+      const written = replaceReferences(`[words](${address}) ![picture](${address}) [nested \`a]b\`](${address})`, ({ fallback }) => fallback)
+      // Whatever is left of the name stays part of one address of this wiki.
+      expect(renderMarkdown(written).html).not.toMatch(/(?:src|href)="(?:https?:)?\/\//)
+    }
+    expect(documentAddress('\u0001javascript:x.docx')).toBeNull()
+  })
+
+  test('takes tens of thousands of files of one size without holding the server', async () => {
+    const bytes = zipOf(Object.fromEntries(Array.from({ length: 60_000 }, (_, number) => [`d/${number}.docx`, ''])))
+    const archive = await openArchive({ size: bytes.byteLength, read: async (offset, length) => bytes.subarray(offset, offset + length) }, { files: 100_000, expandedBytes: 2 ** 30, expansionRatio: 1_000 })
+    let last = performance.now()
+    let longest = 0
+    const tick = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+    }, 20)
+    const signal = new AbortController().signal
+    const inventory = await documentsAdapter.preflight({ options: null, limits: { items: 100_000, pageBytes: 5 << 20, assetBytes: 25 << 20 }, signal, isolated: runScript(signal), archive })
+    clearInterval(tick)
+    expect(inventory.pages).toBe(60_000)
+    // Copying a list for each file held it for more than six seconds.
+    expect(longest).toBeLessThan(2_500)
   }, TIMEOUT_MS)
 
   test('takes a page full of lines in its time', async () => {
