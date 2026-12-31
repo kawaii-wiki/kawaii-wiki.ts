@@ -157,9 +157,10 @@ Pages are written by many people, and a page can hold text meant for a model.
 - The model is given no tools. It can write text and nothing else.
 - Answers are shown without links, images or HTML of their own; only the numbers of cited pages lead
   somewhere.
-- A suggestion for a page keeps only addresses that your text or instruction had. New addresses are
-  made inactive and listed, new embeds and diagrams become plain code blocks, and new mentions notify
-  nobody.
+- A suggestion for a page keeps only web and email addresses that your text or instruction had. New
+  ones are made inactive and listed, and nothing can be added to the end of an old one: a space
+  separates what follows it. New embeds and diagrams become plain code blocks, and new mentions
+  notify nobody.
 
 This limits what such text can do, not what it can say. A model can be wrong or can follow text in a
 page. Read answers and suggestions before you rely on them.

@@ -64,9 +64,28 @@ const calmBlocks = (output: string, source: string): string => {
 
 // A scheme, "//host" and "www." are what an editor or a browser takes for an address elsewhere.
 // The length of a scheme is bounded, so that long runs of "a.a.a" are not read over and over.
-const ADDRESS = /(?:\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|mailto|tel|sms|blob):(?=[^\s<>"'`|])|\b[a-z][a-z0-9+.-]{0,40}:(?=\/\/)|(?<![:\w/])(?=\/\/+[^\s/])|\bwww\.(?=[a-z0-9-]))(?:(?!\]\()[^\s<>"'`|])*/gi
+// A "scheme://" counts whatever stands before it: the page renderer also links one that
+// follows "_" or an escaped character, as in "\4https://". What ends an address is what ends
+// it for the renderer, to which the invisible U+FEFF is not a space, although it is to "\s".
+const ADDRESS = /(?:\b(?:https?|wss?|ftps?|file|data|javascript|vbscript|mailto|tel|sms|blob):(?=[^\p{Z}\p{Cc}<>"'`|])|[a-z][a-z0-9+.-]{0,40}:(?=\/\/)|(?<![:\w/])(?=\/\/+[^\p{Z}\p{Cc}/])|\bwww\.(?=[a-z0-9-]))(?:(?!\]\()[^\p{Z}\p{Cc}<>"'`|])*/giu
+// The page renderer reads on through quotes, "|" and backticks, so an address can be given
+// a tail that way. This reads that tail; a longer one than this is judged by its beginning.
+const TAIL = /(?:(?!\]\()[^\p{Z}\p{Cc}<>｜]){0,4096}/uy
+// An email address, which the renderer makes a "mailto:" link of: a name before an "@" and
+// a domain after it, in any script. An ASCII ending is not read on into the words that
+// follow without a space, as in Japanese.
+const NAME = /[-!#$%&'*+/=?^_`{|}~.a-z0-9]/i
+const domainWith = (letter: string): RegExp => new RegExp(
+  `@(?:\\[IPv6:[0-9a-f:.]+\\]|(?:(?:${letter}|-)+\\.)+(?:[a-z0-9-]+|(?:${letter}|-)+))`, 'iuy')
+// Where the domain ends is read in two ways, the shorter first: with letters only, as it ends
+// where `code`, a footnote or a formula begins, and with every sign the renderer takes into it.
+const DOMAINS = [domainWith('[\\p{L}\\p{M}\\p{N}\\p{So}\\p{Cf}]'), domainWith('[^\\p{Z}\\p{P}\\p{Cc}<>｜]')]
+/** Marks of Markdown that can stand against the front of an email address. */
+const LEADING = new Set('*_~|`\'"')
+// A version, as in "vue@3.4.1", is all numbers, which no domain is. An IPv4 address is kept in view.
+const VERSION = /@(?!(?:\d+\.){3}\d+$)v?\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|next|canary|dev)(?:\.\d+)?)?$/i
 /** Punctuation that closes a sentence or a bracket, not the address. */
-const TRAILING = new Set(').,;:!?]}*_~')
+const TRAILING = new Set(').,;:!?]}*_~"\'`|')
 /** A target longer than this is judged by its beginning, which holds what makes it lead away. */
 const MAX_TARGET = 4_096
 const ELSEWHERE = /^[\u0000-\u0020]*(?:[a-z][a-z0-9+.-]*:|\/\/)/i
@@ -75,21 +94,59 @@ interface Found {
   readonly address: string
   readonly start: number
   readonly length: number
+  /** The shorter reading of the same place, which this one only adds a tail to. */
+  readonly head?: string
 }
 
 /** A browser reads "\" as "/", so both are looked at as "/". */
 const slashed = (text: string): string => text.replace(/\\/g, '/')
 
-const addressesIn = (text: string): Found[] => {
+const trimmed = (address: string): string => {
+  let end = address.length
+  while (end > 0 && TRAILING.has(address[end - 1]!)) end -= 1
+  return address.slice(0, end)
+}
+
+const urlsIn = (text: string): Found[] => {
   const found: Found[] = []
-  for (const match of slashed(text).matchAll(ADDRESS)) {
-    let end = match[0].length
-    while (end > 0 && TRAILING.has(match[0][end - 1]!)) end -= 1
-    const address = match[0].slice(0, end)
-    if (address) found.push({ address, start: match.index, length: address.length })
+  const all = slashed(text)
+  for (const match of all.matchAll(ADDRESS)) {
+    const address = trimmed(match[0])
+    if (!address) continue
+    found.push({ address, start: match.index, length: address.length })
+    TAIL.lastIndex = match.index + match[0].length
+    const longer = trimmed(match[0] + TAIL.exec(all)![0])
+    if (longer.length > address.length) found.push({ address: longer, start: match.index, length: longer.length, head: address })
   }
   return found
 }
+
+const emailsIn = (text: string): Found[] => {
+  const found: Found[] = []
+  // Each name ends at its "@" and begins after the one before, so this reads the text once.
+  for (let at = text.indexOf('@'); at >= 0; at = text.indexOf('@', at + 1)) {
+    let start = at
+    while (start > 0 && NAME.test(text[start - 1]!)) start -= 1
+    let bare = start
+    while (LEADING.has(text[bare]!)) bare += 1
+    // Where the marks are all there is before the "@", they are the name.
+    if (bare < at) start = bare
+    if (start === at) continue
+    let head: string | undefined
+    for (const domain of DOMAINS) {
+      domain.lastIndex = at
+      const host = domain.exec(text)?.[0]
+      if (!host) continue
+      const address = text.slice(start, at) + host
+      if (address === head || VERSION.test(address)) continue
+      found.push({ address, start, length: address.length, ...(head === undefined ? {} : { head }) })
+      head = address
+    }
+  }
+  return found
+}
+
+const addressesIn = (text: string): Found[] => [...urlsIn(text), ...emailsIn(text)].sort((a, b) => a.start - b.start)
 
 /**
  * The targets of `](…)`, read as widely as the loosest reader here reads them:
@@ -102,7 +159,9 @@ const targetsIn = (text: string): Found[] => {
     const start = match.index + 2
     const rest = all.slice(start, start + MAX_TARGET)
     const end = rest.indexOf(')')
-    const target = (end < 0 ? rest : rest.slice(0, end)).replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '')
+    // Without the title that may follow. Only the start of a run of spaces is tried: trying
+    // every place in it takes time that grows with its square.
+    const target = (end < 0 ? rest : rest.slice(0, end)).replace(/(?<!\s)\s+(?:"[^"]*"|'[^']*')\s*$/, '')
     if (ELSEWHERE.test(target.replace(/[\t\r\n]/g, ''))) found.push({ address: target, start, length: target.length })
   }
   return found
@@ -110,25 +169,62 @@ const targetsIn = (text: string): Found[] => {
 
 /** The address as words that nothing takes for one. */
 const defused = (address: string): string =>
-  address.replace(/:/g, '[:]').replace(/\./g, '[.]').replace(/[\\/]{2,}/g, '[/]')
+  address.replace(/:/g, '[:]').replace(/\./g, '[.]').replace(/@/g, '[@]').replace(/[\\/]{2,}/g, '[/]')
+
+/**
+ * The text with these places, given in order, no longer leading anywhere, and with a space
+ * put in at each of `spaces`. Places can lie inside one another, so it is written in one
+ * pass over what they cover: rewriting them one by one takes time, and grows the text,
+ * with the square of their number.
+ */
+const rewritten = (text: string, places: readonly Found[], spaces: ReadonlySet<number>): string => {
+  const spans: Array<[from: number, to: number]> = []
+  for (const { start, length } of places) {
+    const last = spans.at(-1)
+    if (last && start <= last[1]) last[1] = Math.max(last[1], start + length)
+    else spans.push([start, start + length])
+  }
+  let out = ''
+  let from = 0
+  let span = 0
+  for (const to of [...new Set([...spaces, ...spans.flat(), text.length])].sort((a, b) => a - b)) {
+    while (span < spans.length && spans[span]![1] <= from) span += 1
+    const piece = text.slice(from, to)
+    const covered = span < spans.length && spans[span]![0] <= from
+    out += `${spaces.has(from) ? ' ' : ''}${covered ? defused(piece) : piece}`
+    from = to
+  }
+  return out
+}
 
 const calmAddresses = (output: string, source: string): ConfinedMarkdown => {
   const known = new Set([...addressesIn(source), ...targetsIn(source)].map(({ address }) => address))
   const removed = new Set<string>()
   let text = output
   for (const find of [targetsIn, addressesIn]) {
-    // From the end, so that the places that are still to be changed stay where they are.
-    for (const { address, start, length } of find(text).reverse()) {
+    const added: Found[] = []
+    const spaces = new Set<number>()
+    let named = 0
+    for (const place of find(text)) {
+      const { address, start, length, head } = place
       if (known.has(address)) continue
-      const written = text.slice(start, start + length)
-      removed.add(written)
-      // A link or image that lost its target is also taken apart, or it would stay one that
-      // leads to nowhere on the wiki itself, such as a broken picture.
-      const before = find === targetsIn ? `${text.slice(0, start - 2)}] (` : text.slice(0, start)
-      text = before + defused(written) + text.slice(start + length)
+      // An address the source has, given a tail: a space ends it where the source did.
+      if (head !== undefined && known.has(head)) {
+        spaces.add(start + head.length)
+        continue
+      }
+      added.push(place)
+      // A link or image that lost its target is also taken apart, at the "(" of its "](", or it
+      // would stay one that leads to nowhere on the wiki itself, such as a broken picture.
+      if (find === targetsIn) spaces.add(start - 1)
+      // One inside another, as the address inside "mailto:", is named once.
+      if (start + length <= named || removed.size === MAX_REPORTED) continue
+      named = start + length
+      removed.add(text.slice(start, start + length))
     }
+    text = rewritten(text, added, spaces)
   }
-  return { markdown: text, removed: [...removed].slice(0, MAX_REPORTED) }
+  return { markdown: text, removed: [...removed] }
 }
 
 // A mention tells the person when the page is saved. A model does not get to do that.
@@ -165,6 +261,8 @@ const flattened = (text: string): string =>
   slashed(text)
     .replace(/&/g, '＆')
     .replace(/</g, '‹')
+    // Reading "\" as "/" undoes "\@", which was what kept an email address from being one.
+    .replace(/(?<=[-!#$%&'*+/=?^_`{|}~.a-z0-9])@/gi, '[@]')
     .replace(/\]\s*\(/g, '] (')
     .replace(/\]\s*:/g, '] :')
     .replace(/:(?=\S)/g, ': ')
