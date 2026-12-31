@@ -95,7 +95,12 @@ export const useBase = (source: () => BaseSource) => {
     const date = layoutDate(config.value, properties)
     const end = type === 'timeline' ? layoutEndDate(config.value, properties) : undefined
     const range = type === 'calendar' ? calendarRange(focus.value) : timelineRange(focus.value, span.value)
-    return { groupBy: [], aggregates: [], ...(date ? { range: { property: date.id, ...(end ? { end: end.id } : {}), ...range } } : {}) }
+    return {
+      groupBy: [], aggregates: [],
+      ...(date ? { range: { property: date.id, ...(end ? { end: end.id } : {}), ...range } } : {}),
+      // Days are read from the first to the last, unless the view sorts by something else.
+      ...(date && !config.value.sorts?.length ? { sorts: [{ property: date.id, direction: 'asc' as const }] } : {}),
+    }
   }
 
   const queryBody = (): BaseQueryBody => ({

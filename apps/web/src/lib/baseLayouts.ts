@@ -106,6 +106,53 @@ export const rowDays = (row: BaseRowView, date: BaseProperty, end: BaseProperty 
   return { from: starts[0], to: to < starts[0] ? starts[0] : to }
 }
 
+/** Where a row of one or several days lies in one week of a calendar. */
+export interface WeekBar<T> {
+  readonly item: T
+  /** The first day of the week that it is on, and over how many it lies. */
+  readonly column: number
+  readonly length: number
+  /** The line, from 0. No two bars of one line share a day. */
+  readonly lane: number
+  /** Whether it goes on before the first, or after the last, of these days. */
+  readonly before: boolean
+  readonly after: boolean
+}
+
+/**
+ * Lays what lasts some days into the lines of a week: by the day it begins on there, the longer first,
+ * each on the first line that is free. What begins together and lasts as long keeps the order it came in.
+ */
+export const weekBars = <T>(items: readonly { readonly item: T; readonly days: DayRange }[], week: readonly string[]): WeekBar<T>[] => {
+  const first = week[0]!
+  const last = week[week.length - 1]!
+  const found = items.flatMap(({ item, days }) => {
+    if (days.to < first || days.from > last) return []
+    const column = days.from < first ? 0 : daysBetween(first, days.from)
+    const length = daysBetween(first, days.to > last ? last : days.to) - column + 1
+    return [{ item, column, length, before: days.from < first, after: days.to > last }]
+  }).sort((one, other) => one.column - other.column || other.length - one.length)
+  /** The first column of each line that nothing lies on yet. */
+  const free: number[] = []
+  return found.map((bar) => {
+    const lane = free.findIndex((column) => column <= bar.column)
+    const taken = lane < 0 ? free.length : lane
+    free[taken] = bar.column + bar.length
+    return { ...bar, lane: taken }
+  })
+}
+
+/**
+ * What a calendar and a timeline tell of a row besides its title: its state, and who has it. These are
+ * the first status and the first person of the properties that the view shows, in their order. A Base
+ * without a status property may keep it in a choice that says so by its name.
+ */
+export const glanceProperties = (shown: readonly BaseProperty[]): { status?: BaseProperty; person?: BaseProperty } => ({
+  status: shown.find(({ type }) => type === 'status')
+    ?? shown.find(({ type, name }) => type === 'select' && /status|^state$|ステータス|状態|進捗/i.test(name.trim())),
+  person: shown.find(({ type }) => type === 'person'),
+})
+
 export interface NestedRow {
   readonly row: BaseRowView
   readonly depth: number

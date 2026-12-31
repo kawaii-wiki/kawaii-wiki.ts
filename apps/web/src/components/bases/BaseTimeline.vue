@@ -11,12 +11,15 @@ import type { BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { useDayDrag } from '@/composables/useDayDrag'
 import { useMovableDates } from '@/composables/useMovableDates'
+import { orderedColumns } from '@/lib/bases'
 import { type DateEdge, type DateValues, movedDates, resizedDates } from '@/lib/baseDates'
 import {
-  type TimelineSpan, browserTimeZone, daysBetween, daysText, keyDays, layoutDate, layoutEndDate, nestRows, rowDays, storingRole, timelineRange, timelineStep, today,
+  type TimelineSpan, browserTimeZone, daysBetween, daysText, glanceProperties, keyDays, layoutDate, layoutEndDate, nestRows, rowDays, storingRole, timelineRange,
+  timelineStep, today,
 } from '@/lib/baseLayouts'
 import { activeLocale, useI18n } from '@/lib/i18n'
 import BaseDateDialog from './BaseDateDialog.vue'
+import BaseGlance from './BaseGlance.vue'
 import BaseMoveNotice from './BaseMoveNotice.vue'
 import BaseNewDated from './BaseNewDated.vue'
 
@@ -47,6 +50,11 @@ const marks = computed(() => {
   }
   return days
 })
+
+/** The middle of today, where the period holds it. */
+const todayAt = computed(() => now >= range.value.from && now <= range.value.to ? (daysBetween(range.value.from, now) + 0.5) / total.value * 100 : null)
+const glance = computed(() => glanceProperties(orderedColumns(properties.value, props.state.config.value)
+  .filter(({ hidden }) => !hidden).map(({ property }) => property)))
 
 const waits = computed(() => storingRole(properties.value, 'dependencies')?.id)
 const parent = computed(() => storingRole(properties.value, 'subitems')?.id)
@@ -166,14 +174,17 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
     <!-- The names stand beside the bars where there is room for both, and else above them. -->
     <div class="flex flex-wrap gap-x-3" aria-hidden="true">
       <span class="w-56 max-w-full"></span>
-      <div class="relative h-5 min-w-[min(100%,20rem)] flex-1 overflow-hidden whitespace-nowrap text-[var(--c-text-muted)]">
+      <div class="relative min-w-[min(100%,20rem)] flex-1 overflow-hidden whitespace-nowrap text-[var(--c-text-muted)]" :class="todayAt === null ? 'h-6' : 'h-12'">
         <span v-for="mark in marks" :key="mark.day" class="absolute border-l border-[var(--c-border)] pl-1" :style="{ left: `${position(mark.day)}%` }">{{ mark.label }}</span>
+        <!-- Set by as much of its own width as it is along the track, the word never leaves it at either end. -->
+        <span v-if="todayAt !== null" class="absolute bottom-0 font-medium text-red-700 dark:text-red-400" :style="{ left: `${todayAt}%`, transform: `translateX(-${todayAt}%)` }" data-today-label>{{ t('baseToday') }}</span>
       </div>
     </div>
     <ul class="grid grid-cols-1 gap-2">
       <li v-for="bar in bars" :key="bar.row.id" class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <div class="w-56 min-w-0 max-w-full" :style="bar.depth ? { paddingLeft: `${Math.min(bar.depth, 8)}rem` } : undefined">
           <a class="quiet-link block truncate font-medium" :href="`/${bar.row.path}`" :title="bar.row.title" @click.exact.prevent="emit('open', bar.row)"><span v-if="bar.depth" class="sr-only">{{ t('baseSubItemLevel', { level: bar.depth }) }}</span>{{ bar.row.title }}</a>
+          <BaseGlance :row="bar.row" :status="glance.status" :person="glance.person" :references="state.references.value" />
           <button v-if="movable(bar.row)" class="base-date-button" type="button" :data-dates="bar.row.id" @click="dated = bar.row">{{ bar.days }}<span class="sr-only">. {{ t('baseChangeDatesOf', { title: bar.row.title }) }}</span></button>
           <p v-else class="text-sm text-[var(--c-text-muted)]">{{ bar.days }}</p>
           <p v-if="bar.waitsFor.length" class="break-words text-[var(--c-text-muted)]">{{ t('baseWaitsFor', { names: listed(bar.waitsFor) }) }}</p>
@@ -187,6 +198,7 @@ const onBarKey = (event: KeyboardEvent, row: BaseRowView): void => {
             @click="emit('open', bar.row)" @keydown="onBarKey($event, bar.row)"
             @pointerdown="press($event, bar.row, 'move')" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
           ></button>
+          <span v-if="todayAt !== null" aria-hidden="true" data-today class="pointer-events-none absolute -inset-y-1 w-0.5 -translate-x-1/2 bg-red-600 dark:bg-red-400" :style="{ left: `${todayAt}%` }"></span>
           <!-- The days that the bar would be on, beside it: the finger or the pointer is there, not at the name. -->
           <span
             v-if="drag.dragging.value?.item.row.id === bar.row.id" aria-hidden="true" data-landing
