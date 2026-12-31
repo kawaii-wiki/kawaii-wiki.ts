@@ -187,6 +187,7 @@ where a circle or the limit is reached says so instead.
 | Download HTML, print | The text, as far as you may read it, with a note that it was written in at export, in the language of the person who downloads (English or Japanese) |
 | Markdown ZIP, site and space backup | Stays a reference. Files say `syncedBlocks: references` |
 | Site and space import | Stays, and leads to the imported pages |
+| [Import from Confluence](CONFLUENCE.md#content-that-several-pages-show) and [from Notion](NOTION.md#synced-blocks) | Made from `excerpt-include`, `include` and Notion's synced blocks |
 | Git mirror | Stays a reference |
 
 A reference in tabs stays a reference when the block holds a heading, which

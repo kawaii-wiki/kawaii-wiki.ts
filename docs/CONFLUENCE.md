@@ -27,11 +27,13 @@ backups there. This wiki does not read CSV backups.
 
 ## Before you start
 
-- Permissions of spaces are not copied. Who may read the imported pages is
-  decided by this wiki, for the folder you import into. When everyone is too
-  wide, prepare a members-only [space](MIGRATION.md#spaces) or page rules for
-  that folder first. The check names the groups that could view each space in
-  Confluence, where the source says.
+- Permissions of spaces are not copied unless you ask to
+  [carry space members over](#carry-space-members-over). Without that, who may
+  read the imported pages is decided by this wiki, for the folder you import
+  into. When everyone is too wide, prepare a members-only
+  [space](MIGRATION.md#spaces) or page rules for that folder first. The check
+  names the groups that could view each space in Confluence, where the source
+  says.
 - Restricted pages, the pages below them and their files are held back, unless
   you give the job a [space for restricted content](#restricted-content) or
   [carry the restrictions over](#carry-restrictions-over). Without the latter a
@@ -144,6 +146,7 @@ The limits for archives are those of [import jobs](CONFIGURATION.md#import-jobs)
 | Attachments | Latest version | Latest version | Latest version | As exported |
 | Labels | Yes | Yes | Yes | No |
 | Page restrictions | Yes | Yes | Yes | No |
+| Space permissions, [when asked for](#carry-space-members-over) | Yes | Yes | If the export has them | No |
 | Authors and dates | Yes | Yes | Yes | Days, and names where the page shows them |
 | Content properties | In the report | In the report | No | No |
 | Footer and inline comments, replies, resolved state | Yes | Yes | Yes | Counted |
@@ -287,8 +290,10 @@ gets nothing from a restriction.
   that are added there later.
 - Every attachment of a page is shown by its text or listed below it, and a file
   is stored only once its page is there with its restriction.
-- Who may view a whole space is not turned into anything. The report names them
-  on the home page of the space; give the space here its members yourself.
+- Who may view a whole space is a separate choice:
+  [carry space members over](#carry-space-members-over). Without it the report
+  names them on the home page of the space; give the space here its members
+  yourself.
 
 With the choice, apart from what goes into a space for restricted content, a
 restricted page or file is imported without its restriction only when you include
@@ -315,6 +320,58 @@ restriction of its page keeps from others goes to the trash in a rollback when n
 page shows it any more, also when it was renamed or moved here, or is only named
 in a comment, a template, a cover or a Base cell: without that page nothing would
 restrict it.
+
+### Carry space members over
+
+Tick **Carry space members over** (`target.mapSpacePermissions`) to make the
+[space](SPACES.md) with the same key members-only and give it the people and
+groups of the Confluence space. It works with the REST APIs and XML exports; an
+HTML export says nothing about permissions. The pages cannot go into a folder,
+because the space is the first part of their path.
+
+As with restrictions, nothing is connected by name or email address: check the
+source and preview the changes, connect the people and groups under **Admin →
+Import jobs**, then preview again and import. Connecting a group lets everyone
+in it in.
+
+| In the Confluence space | Role here |
+| --- | --- |
+| View, and administer the space | Full access |
+| View, add pages, delete pages and add attachments | Editor |
+| View, with less than that | Viewer. When it was more than viewing, the report says that they can no longer change anything |
+
+A role here never gives more than the permissions in Confluence did. Viewers of
+a space can also comment.
+
+- Who is not connected, or is deactivated in Confluence, is not added. Who may
+  view without signing in, any signed-in user, and subjects the source does not
+  name (such as roles of Cloud) are not added either. The report names each on
+  the home page of the space.
+- When nobody who was added has full access, the group of administrators gets
+  it, so that somebody can manage the space.
+- A space that the source gives no permissions for lets in administrators only.
+- The space is closed before any page or file is written into it.
+
+A space cannot be given exactly that, and its pages and files are **held back**
+in the preview with the reason, when:
+
+- it holds the home page of the wiki, is a personal space, or has a name that
+  the server uses (`api`, `assets`, `ui`),
+- it has pages that did not come from this source,
+- it is there already and is open, or lets in somebody whom Confluence does not,
+- an import closed it and somebody opened it here since, or
+- a page was given a path outside its space in the preview.
+
+An administrator can include held items one by one; whoever reads their new path
+may then read them. A space that was members-only before the first import, and
+lets in nobody beyond Confluence, is used as it is: its members are not changed.
+
+Importing the same source again adds and changes members of the spaces that an
+import made, as Confluence has them now. A change made here to a member stays,
+except that somebody whom Confluence no longer lets in is removed. A rollback
+removes a space that the import made when no page and no file is left in it and
+nobody changed it. Otherwise the space stays members-only, and members that the
+import changed go back where nobody changed them since.
 
 ## People, dates and history
 
@@ -362,7 +419,7 @@ So does every page that a person commented on after the import.
 
 ## Conversion
 
-The converter has version `3`. The report notes it on every page (`converter`).
+The converter has version `4`. The report notes it on every page (`converter`).
 When a later version of the wiki converts differently, this number changes.
 
 The storage format (XHTML with `ac:` and `ri:` elements), ADF (version 1) and
@@ -402,8 +459,9 @@ Text is escaped, so that characters of the source do not turn into formatting.
 | `code`, `noformat` | A code block with its language and title. A language that the wiki would draw as something of its own, such as `mermaid` or `recent`, is dropped |
 | `info`, `note`, `tip`, `warning`, `panel` | A callout with the title (`panel`: note) |
 | `expand` | An open callout with the title |
-| `excerpt`, `details` | Its content |
-| `excerpt-include`, `include` | A link to the page |
+| `excerpt` | Its content, as a block that other pages [can show](#content-that-several-pages-show) |
+| `details` | Its content |
+| `excerpt-include`, `include` | A [synced block](SYNCED_BLOCKS.md) that [shows the excerpt or the page](#content-that-several-pages-show), or a link to the page |
 | `section`, `column` | Columns, in the same order |
 | `status` | A status label |
 | `anchor` | Dropped |
@@ -421,6 +479,29 @@ Text is escaped, so that characters of the source do not turn into formatting.
 | `detailssummary`, `contentbylabel`, `content-by-label`, `blog-posts`, `tasks-report-macro`, `tasklist`, `content-report-table`, `livesearch`, `pagetreesearch` | A placeholder: Confluence works their content out when the page is viewed |
 | `html`, `html-include` | A placeholder; the code is kept as text and never run |
 | Any other macro | A placeholder |
+
+### Content that several pages show
+
+Confluence writes such content once and shows it on other pages with
+`excerpt-include` and `include`. Here these become
+[synced blocks](SYNCED_BLOCKS.md): the text stays on its page, and an edit there
+shows everywhere it is used.
+
+- An `excerpt` becomes a block of its page, under a name made from the name of
+  the excerpt. `excerpt-include` shows it; without a name, the first excerpt of
+  the page. `include` shows the whole page, whose text is put into one or more
+  blocks for that.
+- The block is shown to each reader with their rights for the page it stands
+  on. Who cannot open that page sees the link, not the text.
+- A link stands where a block cannot: the page did not come, is held back, is
+  hidden from the job or was deleted here; the macro stands within a line or a
+  table cell; the pages would show each other in a circle; or blocks would be
+  nested more than 3 deep. The report says which.
+- A later import turns a link into the block once the page has come.
+- An excerpt within a line stays ordinary text.
+
+An HTML export does not name these macros, so its pages hold what they showed.
+ADF pages of Cloud keep a copy for synced blocks of the Cloud editor.
 
 A **placeholder** is a box titled `Confluence macro: name` with the text of the
 macro and its source, so that nothing is lost and you can find these pages later.
@@ -482,8 +563,10 @@ What an import does not bring, or only in part:
 - **Comments:** 2,000 of one page are read, with at most 10 MiB of text. The time
   a comment was resolved is the time it was last changed. Mentions are text.
 - **History:** 200 versions of one page, without their messages.
-- **Permissions of spaces** are not copied. Page restrictions are held back or
-  [carried over](#carry-restrictions-over); an HTML export does not name them.
+- **Permissions of spaces** are copied only
+  [as space members](#carry-space-members-over), when asked for. Page
+  restrictions are held back or [carried over](#carry-restrictions-over); an
+  HTML export does not name either.
 - **Counts** in the [checks](MIGRATION.md#checks-before-a-cut-over) are what the
   account can see, or what the export holds. Nothing can tell what it does not
   see.
@@ -517,8 +600,9 @@ No Confluence account was available. In particular:
 - how comments, versions, restrictions and permissions look in an XML export is
   taken from public examples, so check the numbers in the report against
   Confluence
-- restrictions that were carried over should be compared with those in Confluence
-  for a few pages: the answers that name them were not seen from a real site
+- restrictions and space members that were carried over should be compared with
+  those in Confluence for a few pages and spaces: the answers that name them
+  were not seen from a real site
 
 Please report pages that do not convert well, with the macro name and the line of
 the report, and without content that is not yours to share.

@@ -105,8 +105,10 @@ bring something again, roll back the import that brought it, then import.
 ### Spaces
 
 The first part of a path is the [space](SPACES.md) of the page. An import does not
-set one up or change who can open it, so prepare the space first when the pages are
-not for everybody.
+set one up or change who can open it, unless it is told to
+[carry space members over](CONFLUENCE.md#carry-space-members-over)
+(`target.mapSpacePermissions`, for Confluence). Without that, prepare the space
+first when the pages are not for everybody.
 
 - **Members-only spaces:** when the folder of the import is in one, the files of
   the import belong to it from the start, like its pages. Without a folder, a file
@@ -303,7 +305,8 @@ group, and the connected accounts, what the source gave its group and people.
   administrator includes them one by one, or go to the space for restricted
   content of the job, which only administrators can open. Their files, comments
   and versions go with them. The wiki copies no permissions unless you ask for
-  [restrictions to be carried over](CONFLUENCE.md#carry-restrictions-over), so
+  [restrictions](CONFLUENCE.md#carry-restrictions-over) or
+  [space members](CONFLUENCE.md#carry-space-members-over) to be carried over, so
   set page rules for the folder first.
 - **Names from a source** give nobody access and are never taken to be an
   account or a group. Only an administrator connects them.
@@ -325,7 +328,7 @@ All routes need an administrator. A job that does not allow a step answers `409`
 | --- | --- |
 | `GET /api/admin/migration-sources` | `sources`: kinds of sources with their `fields` and `capabilities`; `imported`: the sources of earlier imports, with an `id` for `continues`; `guestsRead`: pages can be read without signing in |
 | `GET /api/admin/migrations` | Jobs, newest first; `limit`, `offset` |
-| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep`, `replace` or `review`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`), `continues`, `options`, `secrets` |
+| `POST /api/admin/migrations` | New job: `adapter`; optional `name`, `target` (`pathPrefix`, `conflicts`: `keep`, `replace` or `review`, `defaultStatus`, `restrictedSpace`, `mapRestrictions`, `mapSpacePermissions`), `continues`, `options`, `secrets` |
 | `GET /api/admin/migrations/{id}` | State, inventory, numbers and possible `actions` |
 | `DELETE /api/admin/migrations/{id}` | Delete the job and its files; the pages stay |
 | `PUT /api/admin/migrations/{id}/source?offset=` | One part of the archive as the raw body. All parts except the last have `partSize` bytes; continue at `sourceSize` |

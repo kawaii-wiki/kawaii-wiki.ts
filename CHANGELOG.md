@@ -5,6 +5,27 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Imports from Confluence and Notion keep content that is written once and
+  shown in several places: `excerpt-include`, `include` and Notion's synced
+  blocks (API) become synced blocks, so one edit shows everywhere. Readers see
+  them with their rights for the page of the original; where a block cannot be
+  made, a link stands there and the report says why.
+- Confluence imports (REST and XML export) can carry space permissions over:
+  the space with the same key becomes members-only with the connected people
+  and groups as full, editor or viewer (`target.mapSpacePermissions`, off
+  unless chosen). Pages of a space that cannot be given exactly that are held
+  back. No real Confluence or Notion was available to test either.
+
+### Changed
+
+- A Notion synced block whose original is on another page is no longer copied,
+  also when everyone may read the imported pages: the original's page has to be
+  imported, and otherwise a link stands there.
+- The Confluence converter has version 4. A later import of the same source
+  writes pages again whose text it now converts differently.
+
 ## [1.20.0] - 2026-12-31
 
 ### Added
