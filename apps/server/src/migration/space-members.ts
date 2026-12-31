@@ -271,7 +271,11 @@ export const createSpaceMembers = (
       if (!space) return null
       const home = space.home ? await jobs.findItem(itemIdOf(job.id, space.home)) : undefined
       // The home page says where the space is here, also when its path was taken.
-      const key = spaceKeyOf(home?.targetPath ?? normalizePath(space.key))
+      // The space that an earlier import made of this one stays the one that the rights of the source go to,
+      // also when the home page has been moved out of it here: what has been taken away there is taken away here.
+      const [record] = await origins.find([originIdOf(job.source, externalIdOf(space.key))])
+      const made = record?.kind === SPACE_KIND ? record.targetId : undefined
+      const key = made && (await target.spaces.look(made)).space ? made : spaceKeyOf(home?.targetPath ?? normalizePath(space.key))
       const rights = home?.data ? parseJson<StagedPage>(home.data).space?.rights : undefined
       return await decide(key, space.key, rights, isPrepared, space.name)
     },

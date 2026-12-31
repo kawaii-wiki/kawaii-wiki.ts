@@ -309,6 +309,16 @@ describe('an import that carries space permissions over', () => {
     expect((await space(server))!.isClosed).toBe(false)
   }, TIMEOUT_MS)
 
+  test('still takes away in the space it made what the source takes away, when the home page was moved out of it here', async () => {
+    const server = await setup()
+    await imported(server)
+    expect(await sees(server, server.ren)).toBe(true)
+    valueOf(await server.wiki.services.pages.move('docs', 'archive/docs-home', server.wiki.admin))
+    await imported(server, exportOf({ 'user:sam': ADMIN }))
+    expect(await sees(server, server.ren)).toBe(false)
+    expect(await sees(server, server.sam)).toBe(true)
+  }, TIMEOUT_MS)
+
   test('uses a space for members only that lets in nobody else, and leaves its members alone', async () => {
     for (const [extra, isTaken] of [[false, true], [true, false]] as const) {
       const server = await setup()

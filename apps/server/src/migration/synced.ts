@@ -65,15 +65,28 @@ export const findSyncedPlaces = (content: string): SyncedPlace[] => {
   if (!content.includes('synced')) return []
   const lines = content.split('\n')
   const found: Array<Omit<SyncedPlace, 'within'>> = []
+  // Where each closing fence stands, noted once: looking anew for each place that is never closed takes the square of the page.
+  const closings = new Map<string, number[]>()
+  lines.forEach((line, index) => {
+    const bare = line.replace(/^[ \t>]*/, '')
+    if (!/^`{3,}$/.test(bare)) return
+    const known = closings.get(bare)
+    if (known) known.push(index)
+    else closings.set(bare, [index])
+  })
+  const passed = new Map<string, number>()
   for (let at = 1; at < lines.length; at += 1) {
     const marker = MARKER_LINE.exec(lines[at]!)
     const read = marker && readMarker(marker[2]!)
     const opening = read && OPENING.exec(lines[at - 1]!)
     if (!marker || !read || !opening) continue
     const fence = opening[2]!
-    let end = at + 1
-    while (end < lines.length && lines[end]!.replace(/^[ \t>]*/, '') !== fence) end += 1
-    if (end === lines.length) continue
+    const ends = closings.get(fence) ?? []
+    let next = passed.get(fence) ?? 0
+    while (next < ends.length && ends[next]! <= at) next += 1
+    passed.set(fence, next)
+    const end = ends[next]
+    if (end === undefined) continue
     found.push({ ...read, lines: [at - 1, end + 1], prefix: opening[1]!, indent: marker[1]! })
     at = end
   }
