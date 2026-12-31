@@ -341,10 +341,12 @@ The checks of the preview list, for each space, who will be able to open it, how
 many pages go into it, how many are held back and how many are restricted. After
 the import they list who can open it. Administrators of the wiki can open every
 team space, listed or not. The list also names those whom Confluence let in who
-are not members here, and members whom Confluence did not let in, and counts the
-pages of other spaces that show content of this one: whoever cannot open a space
-does not see that part there. The question before the import repeats who will
-open each space.
+are not members here, everybody who was signed in there among them, and members
+who match nobody whom Confluence let in. It also counts the pages of other spaces
+that show content of this one: whoever cannot open a space does not see that part
+there. The question before the import repeats who will open each space. The
+checks also name the pages that show content written on another page and so
+follow an edit of it.
 
 When applying a job changes the members of a space that is there already, the
 list shows the members it will have and those it has until then, and the job can
