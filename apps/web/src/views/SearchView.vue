@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Api, type LabelCount, type SearchFileType, type SearchHit, type SearchResultType, type SpaceView } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { pageStatuses, statusLabel } from '@/lib/labels'
+import { localDay } from '@/lib/localDay'
 import { useListNavigation, useSearch, type SearchFilters } from '@/composables/useSearch'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import Skeleton from '@/components/Skeleton.vue'
@@ -50,7 +51,7 @@ const dateEnd = (value: string): number | undefined => {
 
 const dateInput = (value: unknown): string => {
   const ms = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN
-  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : ''
+  return Number.isFinite(ms) ? localDay(ms) : ''
 }
 
 const cleanString = (value: unknown): string => typeof value === 'string' ? value : ''
@@ -293,15 +294,15 @@ onMounted(async () => {
       <p v-if="search.shortQueryHint.value">{{ t('searchHintShort') }}</p>
     </div>
 
-    <p v-if="search.error.value" class="mb-4 text-sm text-red-700 dark:text-red-400">{{ search.error.value }}</p>
+    <p v-if="search.error.value" class="mb-4 text-sm text-red-700 dark:text-red-400" role="alert">{{ search.error.value }}</p>
     <Skeleton v-if="search.loading.value && !search.hits.value.length" :label="t('searching')" :lines="4" />
-    <p v-else-if="search.q.value && !search.hits.value.length" class="mb-3 text-[var(--c-text-muted)]">{{ t('noResults', { query: search.q.value }) }}</p>
+    <p v-else-if="search.nothingFor.value" class="mb-3 text-[var(--c-text-muted)]">{{ t('noResults', { query: search.nothingFor.value }) }}</p>
     <AiSearchPanel
       :query="search.q.value"
       :space-key="spaceKey"
       :path-prefix="pathPrefix"
       :meaning-offered="meaningOffered"
-      :prominent="Boolean(search.q.value) && !search.loading.value && !search.hits.value.length"
+      :prominent="Boolean(search.nothingFor.value)"
     />
     <p v-if="resultSummary" class="mb-3 text-sm text-[var(--c-text-muted)]">{{ resultSummary }}</p>
 
