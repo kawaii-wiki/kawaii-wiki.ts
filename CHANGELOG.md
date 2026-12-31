@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-31
+
 ### Added
 
 - A calendar and a timeline let those who may edit a row move it by dragging,
