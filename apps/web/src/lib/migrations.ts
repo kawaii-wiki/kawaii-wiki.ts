@@ -411,6 +411,7 @@ const found: Texts = {
   'deleted-after-import': 'migrationFoundDeletedAfterImport',
   'gone-from-source': 'migrationFoundGoneFromSource',
   'left-out': 'migrationFoundLeftOut',
+  'restricted-left-out': 'migrationFoundRestrictedLeftOut',
   'link-anchor': 'migrationFoundLinkAnchor',
   simplified: 'migrationFoundSimplified',
   unsupported: 'migrationFoundUnsupported',
@@ -492,9 +493,14 @@ export const migrationResultLabel = (result: MigrationItemView['result']): strin
 
 export const migrationStateLabel = ({ phase, status, outcome, actions }: Pick<MigrationJobView, 'phase' | 'status' | 'outcome' | 'actions'>): string => {
   if (phase === 'source' && !actions.includes('check')) return t('migrationWaitingForFile')
+  // Read, and nothing in it can be imported.
+  if (phase === 'preflight' && status === 'waiting' && !actions.includes('prepare')) return t('migrationStateUnusable')
   const state = `${phase}-${status}`
   return textFrom(states, `${state}-${outcome}`) ?? textFrom(states, state) ?? state
 }
+
+/** Remarks about one link, which the server names by its words where it has some. */
+const LINK_REMARKS: ReadonlySet<string> = new Set(['broken-link', 'link-restricted', 'link-failed', 'link-excluded', 'link-removed', 'link-anchor'])
 
 /** A remark in the interface language, or as the server wrote it when its code is new. */
 export const migrationRemark = ({ code, message, position }: {
@@ -509,9 +515,18 @@ export const migrationRemark = ({ code, message, position }: {
       : code === 'base-rows-held' ? BASE_ROWS_HELD.exec(message ?? '')?.groups : undefined
   const named = { name: namedIn(message ?? ''), detail, ...parts, ...(parts?.listed === undefined ? {} : { columns: columnsIn(parts.listed) }) }
   const text = textFrom(remarks, code ?? '', named) ?? textFrom(steps, code ?? '') ?? (message ? localizeServerError(message) ?? message : code ?? '')
+  // The words are what somebody looks for in the page. An address of the source may be that of the page itself.
+  const words = LINK_REMARKS.has(code ?? '') ? /“(.*)”$/s.exec(message ?? '')?.[1] : undefined
+  if (words) return text.includes(words) ? text : `${text} (${t('migrationQuoted', { text: words })})`
   return position && !text.includes(position) ? `${text} (${position})` : text
 }
 
+/** Those that read differently before anything is written, or after it. */
+const foundAt: Readonly<Record<'plan' | 'result', Texts>> = {
+  plan: { 'file-missing': 'migrationFoundFileMissingPlan', 'broken-link': 'migrationFoundBrokenLinkPlan' },
+  result: { 'needs-review': 'migrationFoundNeedsReviewResult' },
+}
+
 /** A finding of the checks. Those of the check of the source are named after its remarks. */
-export const migrationFindingText = ({ code, message }: { readonly code: string; readonly message: string }): string =>
-  textFrom(found, code) ?? migrationRemark({ code: code.replace(/^source-/, ''), message })
+export const migrationFindingText = ({ code, message }: { readonly code: string; readonly message: string }, stage?: 'plan' | 'result'): string =>
+  (stage ? textFrom(foundAt[stage], code) : null) ?? textFrom(found, code) ?? migrationRemark({ code: code.replace(/^source-/, ''), message })

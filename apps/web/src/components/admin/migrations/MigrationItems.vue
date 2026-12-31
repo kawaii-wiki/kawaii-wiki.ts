@@ -24,6 +24,8 @@ const props = defineProps<{
   review: boolean
   /** Pages that differ on both sides. */
   conflicts: number
+  /** Everything goes into the space for restricted content, which need not be said of each. */
+  allApart?: boolean
 }>()
 const emit = defineEmits<{ decided: [] }>()
 const { t } = useI18n()
@@ -81,6 +83,11 @@ function show(next: number): void {
 
 watch(() => props.version, () => void load(), { immediate: true })
 
+function turn(next: number): void {
+  show(next)
+  heading.value?.scrollIntoView?.({ block: 'start' })
+}
+
 /** For what points here from above, such as a check that waits for decisions. */
 function showConflicts(): void {
   filter.value = 'conflicts'
@@ -92,16 +99,20 @@ defineExpose({ showConflicts })
 
 const remarksOf = ({ reason, message, issues }: MigrationItemView): string[] => [
   // The result already says that nothing changed.
-  ...((reason || message) && reason !== 'unchanged' ? [migrationRemark({ code: reason, message })] : []),
+  ...((reason || message) && reason !== 'unchanged' && !(props.allApart && reason === 'restricted-staging') ? [migrationRemark({ code: reason, message })] : []),
   ...issues.map(migrationRemark),
 ]
 const webAddress = ({ url }: MigrationItemView): string | undefined => (url && /^https?:\/\//i.test(url) ? url : undefined)
 // A database stands on a page, so its path leads there.
-const isInWiki = ({ kind, state, path }: MigrationItemView): boolean => (kind === 'page' || kind === 'base') && Boolean(path) && (state === 'applied' || state === 'kept')
+// What a newer job left as it was is here as much as what it wrote.
+const isInWiki = ({ kind, state, path, result }: MigrationItemView): boolean =>
+  (kind === 'page' || kind === 'base') && Boolean(path) && (state === 'applied' || state === 'kept' || result === 'unchanged')
 const canDecide = (item: MigrationItemView): boolean => props.editable && item.state === 'staged'
 /** A page that is written without a conflict: its text can be read before that. A conflict is compared where it is decided. */
-const canCompare = (item: MigrationItemView): boolean =>
-  Boolean(props.planned) && item.kind === 'page' && (item.action === 'update' || item.action === 'create') && choiceOf(item) === null
+const canCompare = (item: MigrationItemView): boolean => item.kind === 'page' && (props.planned
+  ? (item.action === 'update' || item.action === 'create') && choiceOf(item) === null
+  // After writing, a conflict that was left as it was.
+  : item.reason === 'changed-here' || item.reason === 'path-taken')
 const comparingTitle = computed(() => (comparing.value
   ? t(comparing.value.action === 'create' ? 'migrationReadItem' : 'migrationCompareItem', { name: comparing.value.title }) : ''))
 
@@ -264,8 +275,8 @@ async function decideAll(resolution: 'source' | 'target'): Promise<void> {
     </ul>
     <div v-if="offset > 0 || hasMore" class="flex flex-wrap items-center justify-end gap-2">
       <p v-if="items.length" class="mr-auto text-sm text-[var(--c-text-muted)]">{{ t('migrationItemsRange', { from: offset + 1, to: offset + items.length }) }}</p>
-      <button class="btn-ghost" type="button" :disabled="loading || offset === 0" @click="show(offset - LIMIT)">{{ t('previous') }}</button>
-      <button class="btn-ghost" type="button" :disabled="loading || !hasMore" @click="show(offset + LIMIT)">{{ t('next') }}</button>
+      <button class="btn-ghost" type="button" :disabled="loading || offset === 0" @click="turn(offset - LIMIT)">{{ t('previous') }}</button>
+      <button class="btn-ghost" type="button" :disabled="loading || !hasMore" @click="turn(offset + LIMIT)">{{ t('next') }}</button>
     </div>
 
     <ModalDialog :open="comparing !== null" :title="comparingTitle" panel-class="card max-h-full w-full max-w-3xl overflow-y-auto p-4" @close="comparing = null">

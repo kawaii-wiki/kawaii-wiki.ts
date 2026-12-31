@@ -111,7 +111,7 @@ describe('what the source has', () => {
       { type: 'blogpost', read: 1, present: 1 }, { type: 'page', read: 5, present: 3 }, { type: 'whiteboard', read: 1, present: 1 },
     ])
     expect(findingsOf(checks)).toEqual([
-      'blocker space-readers-wider 1', 'warning left-out 2', 'warning simplified 1', 'warning unsupported 1',
+      'blocker space-readers-wider 1', 'warning restricted-left-out 2', 'warning simplified 1', 'warning unsupported 1',
       'warning source-space-permissions 1', 'info people-unconnected 2', 'info groups-unconnected 2',
     ])
     expect(checks.verdict).toBe('blocked')

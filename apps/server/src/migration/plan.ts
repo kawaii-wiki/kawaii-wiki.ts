@@ -531,11 +531,11 @@ export const createPlanner = (
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
     const issues = parseJson<MigrationIssue[]>(item.issues).filter(({ code }) => !LINK_CODES.has(code))
-    const remark = (code: string, message: string, { fallback }: MigrationReference): void => {
-      const position = fallback.slice(0, 300)
+    const remark = (code: string, message: string, reference: MigrationReference): void => {
+      const position = reference.fallback.slice(0, 300)
       // Somebody reading this finds the link by its words. An address of the source may be that of the page itself.
-      const words = linkTextOf(page.content, fallback)
-      issues.push({ severity: 'lossy', code, position, message: `${message}: ${words === fallback ? position : `“${words.slice(0, 200)}”`}` })
+      const words = linkTextOf(page.content, reference)
+      issues.push({ severity: 'lossy', code, position, message: `${message}: ${words ? `“${words.slice(0, 200)}”` : position}` })
     }
     for (const reference of anchoredReferencesIn(page.content)) {
       const found = addresses.get(`${reference.kind}:${reference.externalId}`)

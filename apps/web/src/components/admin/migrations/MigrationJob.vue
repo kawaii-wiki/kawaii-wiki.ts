@@ -36,7 +36,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   open: [id: string]
-  renew: [job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file' | 'untested']
+  renew: [job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file' | 'untested' | 'unrelated']
 }>()
 const { formatLocalDateTime, t } = useI18n()
 const dialogs = useDialogs()
@@ -141,8 +141,16 @@ const UNREADABLE: ReadonlySet<string> = new Set([
 ])
 const canResume = computed(() => can('resume') && !(needsOtherFile.value && UNREADABLE.has(job.value?.reason ?? '')))
 /** A version that the adapter was not made for can still be read, where somebody says so. */
-const canReadUntested = computed(() => job.value?.reason === 'version-unsupported'
+const canReadUntested = computed(() => (job.value?.reason === 'version-unsupported'
+  // Of an archive, the check of the source says so among what it found.
+  || (needsOtherFile.value && Boolean(job.value?.inventory?.findings.some(({ code }) => code === 'version-unsupported'))))
   && (adapter.value?.fields.some(({ name }) => name === 'allowUntested') ?? false))
+/** Taken for a newer version of an import of which it holds nothing: the wrong one was chosen. */
+const isUnrelated = computed(() => {
+  const pages = job.value?.summary?.pages
+  return isPlan.value && !isActive.value && Boolean(job.value?.continues) && Boolean(pages?.created)
+    && !pages!.updated && !pages!.unchanged && !pages!.conflicts
+})
 /** The same source was imported before, and this job was not told that it is a newer version of it. */
 const isRepeat = computed(() => isPlan.value && !job.value?.continues && Boolean(job.value?.sameAs.length))
 
@@ -253,7 +261,9 @@ async function cancel(): Promise<void> {
 const rollBackText = ({ pages, files, databases, kept, unpublished }: RollBackForecast): string => [
   // What the newer job left alone is still this one's, and goes.
   ...(job.value?.newer ? [t('migrationRollBackNewer', { name: job.value.newer.name }), ''] : []),
-  t('migrationRollBackPages', pages),
+  ...(pages.removed || !pages.restored ? [t('migrationRollBackPages', { count: pages.removed })] : []),
+  ...(pages.restored ? [t('migrationRollBackRestored', { count: pages.restored })] : []),
+  ...(job.value?.phase === 'apply' && changedRowCount(checks.value) ? [t('migrationRollBackRows', { count: changedRowCount(checks.value) })] : []),
   ...(unpublished.count ? [t('migrationRollBackUnpublished', {
     count: unpublished.count, names: unpublished.examples.map(({ title }) => title).join(t('listSeparator')),
   })] : []),
@@ -390,18 +400,19 @@ const applyCounts = computed(() => {
   ]
   return [...counts, ['migrationRowsChanging', changedRowCount(checks.value)] as const].filter(([, count]) => count > 0)
 })
+/** Nobody said who may read what an export does not tell, so all of it goes where only administrators read. */
+const isAllApart = computed(() => Boolean(job.value?.target.restrictedSpace) && job.value?.options.allPagesOpen === false)
 /** Where it goes and who reads it there, which cannot be seen from the counts. */
 const applyNotes = computed(() => {
   const current = job.value
   if (!current) return []
   const { pathPrefix, restrictedSpace } = current.target
-  const isAllApart = Boolean(restrictedSpace) && current.options.allPagesOpen === false
   const drafts = countOf(checks.value, 'drafts')
   const blockers = checks.value ? blockerCount(checks.value) : 0
   return [
-    isAllApart ? t('migrationApplyAllIntoSpace', { name: restrictedSpace! })
+    isAllApart.value ? t('migrationApplyAllIntoSpace', { name: restrictedSpace! })
       : t('migrationApplyInto', { path: pathPrefix ? `/${pathPrefix}` : t('migrationTopLevel') }),
-    ...(restrictedSpace && !isAllApart ? [t('migrationApplyRestrictedIntoSpace', { name: restrictedSpace })] : []),
+    ...(restrictedSpace && !isAllApart.value ? [t('migrationApplyRestrictedIntoSpace', { name: restrictedSpace })] : []),
     ...(current.options.allPagesOpen === true ? [t('migrationApplyReadOpen')] : []),
     ...(drafts ? [t('migrationApplyDrafts', { count: drafts })] : []),
     ...(blockers ? [t('migrationApplyBlockers', { count: blockers })] : []),
@@ -478,7 +489,7 @@ onBeforeUnmount(() => {
         {{ t('migrationContinuesNote', { name: job.continues.name ?? t('migrationImportedUnnamed'), date: formatLocalDateTime(job.continues.importedAt) }) }}
       </p>
       <p v-if="job?.newer" class="max-w-3xl break-words text-sm font-semibold">
-        {{ t('migrationNewerJob', { name: job.newer.name }) }}
+        {{ t('migrationNewerJob', { name: job.newer.name, date: formatLocalDateTime(job.newer.createdAt) }) }}
         <button class="quiet-link ml-1" type="button" @click="emit('open', job.newer.id)">{{ t('migrationOpenNewer') }}</button>
       </p>
       <p v-if="job?.sameAs.length && job.phase !== 'apply' && job.phase !== 'rollback'" class="max-w-3xl break-words text-sm">
@@ -499,7 +510,9 @@ onBeforeUnmount(() => {
           <p v-if="job.cleanedAt" class="text-sm">{{ t('migrationCleaned', { date: formatLocalDateTime(job.cleanedAt) }) }}</p>
           <p v-if="isPlan && !isActive" class="max-w-3xl text-sm">{{ t('migrationPlanHint') }}</p>
           <p v-if="emptyText" class="max-w-3xl font-semibold">{{ emptyText }}</p>
-          <p v-else-if="checks" class="max-w-3xl font-semibold">{{ verdictText(checks) }}</p>
+          <!-- A newer job has taken over: what stands here is how it was, not what is left to do. -->
+          <p v-else-if="checks && !job.newer" class="max-w-3xl font-semibold">{{ verdictText(checks) }}</p>
+          <p v-if="isUnrelated" class="max-w-3xl font-semibold">{{ t('migrationUnrelated', { name: job.continues!.name ?? t('migrationImportedUnnamed') }) }}</p>
           <p v-if="publishing" class="text-sm">{{ t('migrationPublishing', publishing) }}</p>
           <p v-else-if="notice" class="text-sm">{{ notice }}</p>
         </div>
@@ -509,9 +522,10 @@ onBeforeUnmount(() => {
         </div>
         <MigrationUpload v-if="can('upload')" :job="job" :given="file" @changed="job = $event" @sending="sending = $event" @uploaded="step('check')" />
         <div class="flex flex-wrap gap-2">
+          <button v-if="isUnrelated" class="btn-primary" type="button" :disabled="busy" @click="emit('renew', job, 'unrelated')">{{ t('migrationCreateUnrelated') }}</button>
           <button v-if="isRepeat" class="btn-primary" type="button" :disabled="busy" @click="renewRepeat">{{ t('migrationRenewRepeat') }}</button>
           <button
-            v-if="can('apply') && !isEmptyPlan && !isStillLooking" :class="isRepeat ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'"
+            v-if="can('apply') && !isEmptyPlan && !isStillLooking" :class="isRepeat || isUnrelated ? 'btn-ghost border border-[var(--c-border)]' : 'btn-primary'"
             type="button" :disabled="busy" @click="openApply"
           >{{ t('migrationApply') }}</button>
           <button v-if="isHeld" class="btn-primary" type="button" :disabled="busy" @click="emit('renew', job, 'again')">{{ t('migrationCreateAgain') }}</button>
@@ -525,7 +539,7 @@ onBeforeUnmount(() => {
       </div>
 
       <MigrationContents v-if="(job.summary || job.inventory) && !isReading" :job="job" :checks="checks" :connected="isConnected">
-        <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="`${itemsVersion},${decisions}`" :checks="checks" />
+        <MigrationDatabases v-if="job.summary?.bases?.total && !job.cleanedAt" :job-id="job.id" :version="`${itemsVersion},${decisions}`" :checks="checks" :all-apart="isAllApart && job.adapter === 'notion-export'" />
         <!-- Before the contents are read, what the check of the source found. Afterwards it is among the checks. -->
         <ul v-if="!job.summary && job.inventory?.findings.length" class="grid max-w-3xl gap-1.5 text-sm">
           <!-- A file that cannot be imported is turned down once, not once for every thing wrong with it. -->
@@ -537,16 +551,16 @@ onBeforeUnmount(() => {
 
       <!-- What was rolled back is not going to be released. -->
       <MigrationChecks
-        v-if="hasChecks"
-        :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
+        v-if="hasChecks && !job.newer"
+        :nothing="isEmptyPlan" :checks="checks" :running="checking" :error="checksError" :written="job.phase === 'apply'" :can-resume="can('resume')"
         :busy="busy || publishing !== null" :can-compare-files="job.phase === 'apply' && !isSmall" :restricted-space="job.target.restrictedSpace"
         :publishing="publishing" :stopped="job.status === 'cancelled'" :holds-conflicts="job.target.conflicts === 'review'"
-        @publish="publish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="emit('renew', job!, 'newer')"
+        @publish="publish" @stop="stopPublishing" @resume="step('resume')" @decide="items?.showConflicts()" @renew="(mode) => emit('renew', job!, mode)"
         @compare="(itemId, title) => comparing = { itemId, title }" @run="runChecks"
       />
 
       <section class="grid grid-cols-1 gap-3" aria-labelledby="migration-after-heading">
-        <h3 id="migration-after-heading" class="font-semibold">{{ t('migrationAfter') }}</h3>
+        <h3 id="migration-after-heading" class="font-semibold">{{ t(job.phase === 'apply' || job.phase === 'rollback' ? 'migrationAfter' : 'migrationAfterUnwritten') }}</h3>
         <div class="flex flex-wrap gap-2">
           <template v-if="job.summary">
             <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="downloadTeamReport('html')">{{ t('migrationReportHtml') }}</button>
@@ -582,7 +596,7 @@ onBeforeUnmount(() => {
       <MigrationItems
         v-if="job.summary && !job.cleanedAt && !isReading" ref="items" :job-id="job.id" :version="itemsVersion" :editable="can('apply')" :planned="isPlan"
         :with-databases="Boolean(job.summary.bases?.total)" :review="job.target.conflicts === 'review'"
-        :conflicts="job.summary.pages.conflicts" @decided="decided"
+        :conflicts="job.summary.pages.conflicts" :all-apart="isAllApart" @decided="decided"
       />
     </div>
 

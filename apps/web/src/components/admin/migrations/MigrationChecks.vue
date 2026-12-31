@@ -26,6 +26,8 @@ const props = defineProps<{
   publishing?: { readonly done: number; readonly total: number } | null
   /** Somebody stopped the job before it had written everything. */
   stopped?: boolean
+  /** Applying would write nothing. */
+  nothing?: boolean
   /** Nothing is published while a conflict waits to be decided. */
   holdsConflicts?: boolean
 }>()
@@ -34,7 +36,7 @@ const emit = defineEmits<{
   stop: []
   resume: []
   decide: []
-  renew: []
+  renew: [mode: 'again' | 'newer']
   compare: [itemId: string, title: string]
   run: [compareFiles: boolean]
 }>()
@@ -56,6 +58,9 @@ const toggle = (code: string, event: Event): void => {
   if ((event.target as HTMLDetailsElement).open) opened.value = new Set([...opened.value, code])
 }
 const keyOf = ({ code, message }: MigrationCheck): string => `${code} ${message}`
+/** What can be looked at side by side: what applying replaces, and after writing what was left as it was. */
+const isCompared = ({ code }: MigrationCheck): boolean => code === 'overwrites-changed'
+  || (props.written && (code === 'conflict' || code === 'needs-review' || code === 'kept-by-decision'))
 /** Files and things of the source have no page to name, so their titles stand for them. */
 const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => path ?? title
 </script>
@@ -78,14 +83,14 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
           <ul class="grid divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]" :aria-label="t(key === 'notes' ? 'migrationNote' : 'migrationChecksFindings')">
             <li v-for="finding in findings" :key="keyOf(finding)" class="grid gap-1.5 py-3">
               <p>
-                <strong class="font-semibold" :class="finding.severity === 'blocker' ? 'text-red-700 dark:text-red-400' : ''">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding) }} ({{ finding.count }})
+                <strong class="font-semibold" :class="finding.severity === 'blocker' ? 'text-red-700 dark:text-red-400' : ''">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding, checks.stage) }} ({{ finding.count }})
               </p>
               <ul v-if="finding.examples.length" class="grid gap-1 break-all text-[var(--c-text-muted)]">
                 <li v-for="(example, index) in finding.examples.slice(0, SHORT)" :key="index">
                   <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ nameOf(example) }}</RouterLink>
                   <span v-else>{{ nameOf(example) }}</span>
                   <button
-                    v-if="finding.code === 'overwrites-changed' && example.itemId" class="quiet-link ml-2" type="button"
+                    v-if="isCompared(finding) && example.itemId" class="quiet-link ml-2" type="button"
                     :aria-label="t('migrationCompareItem', { name: example.title })" @click="emit('compare', example.itemId, example.title)"
                   >{{ t('migrationCompare') }}</button>
                   <p v-for="(remark, at) in exampleRemarks(example)" :key="at" class="pl-4">{{ remark }}</p>
@@ -98,19 +103,19 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
                     <RouterLink v-if="example.isInWiki" class="quiet-link" :to="`/${example.path}`" target="_blank">{{ nameOf(example) }}</RouterLink>
                     <span v-else>{{ nameOf(example) }}</span>
                     <button
-                      v-if="finding.code === 'overwrites-changed' && example.itemId" class="quiet-link ml-2" type="button"
+                      v-if="isCompared(finding) && example.itemId" class="quiet-link ml-2" type="button"
                       :aria-label="t('migrationCompareItem', { name: example.title })" @click="emit('compare', example.itemId, example.title)"
                     >{{ t('migrationCompare') }}</button>
                     <p v-for="(remark, at) in exampleRemarks(example)" :key="at" class="pl-4">{{ remark }}</p>
                   </li>
                 </ul>
-                <p v-if="finding.count > finding.examples.length && finding.code !== 'drafts'">{{ t('migrationChecksRest', { count: finding.count - finding.examples.length }) }}</p>
+                <p v-if="finding.count > finding.examples.length">{{ t('migrationChecksRest', { count: finding.count - finding.examples.length }) }}</p>
               </details>
 
               <p v-if="finding.code === 'file-missing'" class="text-[var(--c-text-muted)]">{{ t('migrationFileMissingHint') }}</p>
 
               <template v-if="finding.code === 'drafts'">
-                <p v-if="!written" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsLater') }}</p>
+                <p v-if="!written" v-show="!nothing" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsLater') }}</p>
                 <p v-else-if="publishing" class="flex flex-wrap items-center gap-3">
                   <span role="status">{{ t('migrationPublishing', publishing) }}</span>
                   <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('stop')">{{ t('migrationPublishStop') }}</button>
@@ -123,12 +128,15 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
                   <p v-if="finding.count > checks.publishable" class="text-[var(--c-text-muted)]">{{ t('migrationDraftsKept', { count: finding.count - checks.publishable }) }}</p>
                 </template>
               </template>
+              <p v-else-if="finding.code === 'restricted-left-out'">
+                <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', written ? 'newer' : 'again')">{{ t('migrationChooseRestricted') }}</button>
+              </p>
               <p v-else-if="finding.code === 'conflict' && !written">
                 <button class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('decide')">{{ t('migrationDecideConflicts') }}</button>
               </p>
               <p v-else-if="finding.code === 'needs-review'">
                 <button v-if="!written" class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('decide')">{{ t('migrationDecideConflicts') }}</button>
-                <button v-else class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew')">{{ t('migrationRenew') }}</button>
+                <button v-else class="btn-ghost border border-[var(--c-border)]" type="button" @click="emit('renew', 'newer')">{{ t('migrationRenew') }}</button>
               </p>
               <p v-else-if="canResume && RETRIED.includes(finding.code)">
                 <button class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="busy" @click="emit('resume')">{{ t('migrationResume') }}</button>
@@ -147,7 +155,8 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
       </template>
     </template>
     <div class="flex flex-wrap gap-2">
-      <button class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', false)">{{ t('migrationChecksRun') }}</button>
+      <!-- Before anything is written, updating the preview checks again as well. -->
+      <button v-if="written || error" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', false)">{{ t('migrationChecksRun') }}</button>
       <button v-if="canCompareFiles" class="btn-ghost border border-[var(--c-border)]" type="button" :disabled="running" @click="emit('run', true)">{{ t('migrationChecksCompareFiles') }}</button>
     </div>
   </section>

@@ -30,8 +30,9 @@ const labels: Readonly<Record<ContentRow['of'], MessageKey>> = {
   versions: 'migrationChecksVersions', restrictions: 'migrationChecksRestrictions', people: 'migrationChecksPeople', groups: 'migrationChecksGroups',
 }
 
-const breakdown = (totals: Summary['pages']): string => results.filter((result) => totals[result] > 0)
-  .map((result) => t('migrationCountOf', { what: migrationResultLabel(result), count: totals[result] }))
+const breakdown = (totals: Summary['pages'], isPlan: boolean): string => results.filter((result) => totals[result] > 0)
+  // Nothing has failed before anything is written: it will not come.
+  .map((result) => t('migrationCountOf', { what: isPlan && result === 'failed' ? t('migrationWillNotCome') : migrationResultLabel(result), count: totals[result] }))
   .concat(totals.lossy > 0 ? [t('migrationCountOf', { what: t('migrationLossy'), count: totals.lossy })] : [])
   .join(t('listSeparator'))
 
@@ -65,7 +66,7 @@ export const contentRows = (
       label: t(labels[of]),
       source: source === null ? t('migrationCountUnknown') : String(source),
       here: row && row.present !== null ? String(row.present) : '—',
-      detail: [totals ? breakdown(totals) : '', rowsChanged ? changedRowsText(checks!, rowsChanged) : ''].filter(Boolean).join(t('listSeparator')),
+      detail: [totals ? breakdown(totals, checks?.stage === 'plan') : '', rowsChanged ? changedRowsText(checks!, rowsChanged) : ''].filter(Boolean).join(t('listSeparator')),
       isShort: row?.status === 'short',
     }]
   })
@@ -81,7 +82,8 @@ export const contentRows = (
     const isPrincipal = row.of === 'people' || row.of === 'groups'
     const detail = row.status === 'not-imported' ? t('migrationChecksNotImported')
       : row.status === 'unknown' ? t('migrationChecksUnknown')
-        : isShort ? t(isPrincipal ? 'migrationChecksUnconnected' : 'migrationChecksShort') : t('migrationChecksMatched')
+        : isShort && isPrincipal ? t('migrationChecksUnconnected', { count: (row.expected ?? 0) - (row.present ?? 0) })
+          : isShort ? t('migrationChecksShort') : t('migrationChecksMatched')
     rows.push({ of: row.of, label: t(labels[row.of]), source: amount(row.expected), here: amount(row.present), detail, isShort: isShort && !isPrincipal })
   }
   return rows
@@ -92,14 +94,29 @@ export const blockerCount = ({ findings }: MigrationChecks): number =>
   findings.reduce((sum, { severity, count }) => sum + (severity === 'blocker' ? count : 0), 0)
 
 export const verdictText = (checks: MigrationChecks): string => {
-  if (checks.verdict === 'clear') return t('migrationChecksClear')
-  if (checks.verdict === 'warnings') return t('migrationChecksWarnings', { count: checks.findings.filter(({ severity }) => severity === 'warning').length })
+  // Pages that only editors can read have not been switched over, whatever else is in order.
+  const drafts = checks.stage === 'result' && checks.publishable ? checks.publishable : 0
+  // Nor is it all there where pages that only some could read were left out.
+  const restricted = countOf(checks, 'restricted-left-out')
+  const withDrafts = (text: string): string => [
+    text,
+    ...(drafts ? [t('migrationVerdictDrafts', { count: drafts })] : []),
+    ...(restricted ? [t('migrationVerdictRestricted', { count: restricted })] : []),
+  ].join(' ')
+  // Until all is written there is nothing to judge, and the rest of the list is about what is still to come.
+  const unwritten = countOf(checks, 'not-written')
+  if (unwritten) return t('migrationChecksUnwritten', { count: unwritten })
+  if (checks.verdict === 'clear') return withDrafts(t('migrationChecksClear'))
+  if (checks.verdict === 'warnings') {
+    return withDrafts(t('migrationChecksWarnings', { count: checks.findings.filter(({ severity }) => severity === 'warning').length }))
+  }
   const count = blockerCount(checks)
   // Before anything is written there is nothing to put right yet.
-  if (checks.stage === 'plan') return t('migrationChecksWillBlock', { count })
+  if (checks.stage === 'plan') return withDrafts(t('migrationChecksWillBlock', { count }))
   // Nothing done here brings a file that the export does not hold, so the question is whether to do without.
   const isFilesOnly = checks.findings.every(({ severity, code }) => severity !== 'blocker' || code === 'file-missing')
-  return t(isFilesOnly ? 'migrationChecksOnlyFiles' : 'migrationChecksBlocked', { count })
+  if (isFilesOnly && drafts) return withDrafts(t('migrationChecksFilesMissing', { count }))
+  return withDrafts(t(isFilesOnly ? 'migrationChecksOnlyFiles' : 'migrationChecksBlocked', { count }))
 }
 
 /**
@@ -111,7 +128,7 @@ export const readableChecks = (checks: MigrationChecks, { target, options }: Pic
   const isAnswered = Boolean(target.restrictedSpace) || options.allPagesOpen === true
   const findings = checks.findings.filter(({ code }) =>
     !(isFilesListed && (code === 'source-files-missing' || code === 'source-notion-files-missing'))
-    && !(isAnswered && code === 'source-notion-restrictions-unavailable'))
+    && !(isAnswered && (code === 'source-notion-restrictions-unavailable' || code === 'source-notion-restrictions-assumed-open')))
   if (findings.length === checks.findings.length) return checks
   const worst = findings.some(({ severity }) => severity === 'blocker') ? 'blocked'
     : findings.some(({ severity }) => severity === 'warning') ? 'warnings' : 'clear'
@@ -160,7 +177,7 @@ export const teamTable = ({ items, checks }: MigrationJsonReport, origin: string
     item.severity ? severityLabel({ severity: item.severity }) : '',
     (item.checks ?? []).flatMap((code) => {
       const finding = findings.get(code)
-      return finding ? [migrationFindingText(finding)] : []
+      return finding ? [migrationFindingText(finding, checks.stage)] : []
     }).join('\n'),
     remarksOfItem(item).join('\n'),
   ])
@@ -205,7 +222,7 @@ export const teamReport = ({ job, items, checks }: MigrationJsonReport, origin: 
     }).join('')
     const rest = finding.count > finding.examples.length && finding.examples.length
       ? `<li>${escape(t('migrationReportMore', { count: finding.count - finding.examples.length }))}</li>` : ''
-    return `<li><strong>${escape(severityLabel(finding))}</strong>${escape(t('labelSeparator'))}${escape(migrationFindingText(finding))}`
+    return `<li><strong>${escape(severityLabel(finding))}</strong>${escape(t('labelSeparator'))}${escape(migrationFindingText(finding, checks.stage))}`
       + ` (${finding.count})${named ? `<ul>${named}${rest}</ul>` : ''}</li>`
   }).join('')
   const others = items.filter((item) => NOT_AS_PLANNED.has(item.result))

@@ -37,8 +37,10 @@ instead.
    Confluence), choose **Who may read the imported pages**. Name, folder, what
    happens to a page that exists already and the status of new pages are only
    there to open when you want them otherwise: the job takes the name of the file,
-   and when an export was [imported before](#import-the-same-source-again), the
-   latest of those imports is chosen as **Newer version of**.
+   and when an export was [imported before](#import-the-same-source-again), that
+   import is chosen as **Newer version of**. Where there are several, you choose
+   one of them or none. The preview says so when not one page of the file is in
+   the chosen import.
 2. **The check and the preview run on their own.** The wiki checks the source,
    reads everything into a space of its own and shows what would happen, counted
    and item by item. A connection that breaks during the upload does not matter:
@@ -181,7 +183,7 @@ source cannot see is not counted, and a source that does not tell a number gets
 | Severity | What it says |
 | --- | --- |
 | Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `restriction-pending` (the same, until the job is applied, which restricts them), `space-readers-wider` (only some could view the space, and here it is open), `reading-incomplete` (the source was not read to the end), `details-removed` (the content of the job was deleted, so the other checks cannot tell), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `database-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
-| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, and warnings of the check of the source, as `source-…` |
+| Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `restricted-left-out` (not imported because only some people could read it in the source), `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, and warnings of the check of the source, as `source-…` |
 | Note | `kept-by-decision`, `changed-after-import`, `people-unconnected`, `groups-unconnected` |
 
 The checks look at the wiki as it is when they run: a restriction that

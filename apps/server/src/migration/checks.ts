@@ -12,7 +12,6 @@ import type {
 import type { PageRecord } from '../repositories/pages.ts'
 import { isCovered } from './access.ts'
 import { cellsChangedHere, isRowChangedInSource } from './bases.ts'
-import { linkTextOf } from './references.ts'
 import type { MigrationAdapter, MigrationInventory, MigrationIssue } from './adapter.ts'
 import { createPlanner, KEPT_BY_REVIEW, REPLACED_BY_REVIEW, RESTRICTION_MAPPED, STAGED_RESTRICTED } from './plan.ts'
 import {
@@ -58,6 +57,7 @@ export const CHECKS = {
   'deleted-here': ['warning', 'Deleted here, and not brought back.', 'このWikiで削除したため、戻していない項目。'],
   'deleted-after-import': ['warning', 'Imported, and not in the wiki any more.', 'インポートしたあと、Wikiからなくなった項目。'],
   'gone-from-source': ['warning', 'Imported earlier and not given by the source this time. They stay here.', '以前にインポートして、今回は移行元が返さなかった項目。このWikiには残ります。'],
+  'restricted-left-out': ['warning', 'Not imported, because only some people could read them in the source.', '移行元では一部の人しか読めないため、取り込まない項目。'],
   'left-out': ['warning', 'Held back or excluded from the import.', '保留した項目と、対象から外した項目。'],
   'link-anchor': ['warning', 'Links to sections that are not there.', '存在しない節へのリンク。'],
   simplified: ['warning', 'Came in part only.', '一部だけを取り込んだ項目。'],
@@ -137,6 +137,8 @@ export interface MigrationChecks {
    * Their pages may be unchanged, so the counts of pages do not say this.
    */
   readonly changedRows: Readonly<Record<string, number>>
+  /** Some of those rows, to open. */
+  readonly changedRowPages: Readonly<Record<string, ReadonlyArray<{ readonly title: string; readonly path: string }>>>
   readonly delta: { readonly pages: MigrationDelta; readonly files: MigrationDelta; readonly deletedInSource: number }
   readonly findings: readonly MigrationCheck[]
 }
@@ -251,6 +253,7 @@ export const createInspection = (
   let isRemoved = false
   let publishable = 0
   const changedRows = new Map<string, number>()
+  const changedRowPages = new Map<string, Array<{ title: string; path: string }>>()
 
   const countDelta = (kind: 'pages' | 'files', result: MigrationResult, reason: string | null): void => {
     if (result === 'created') delta[kind].new += 1
@@ -348,7 +351,8 @@ export const createInspection = (
     const isHere = Boolean(there) || (!isResult && item.action !== 'none')
     if (isHere && remarks.some(({ code }) => code === 'link-anchor')) add('link-anchor')
     if (isHere && broken.length) {
-      add('broken-link', { links: broken.slice(0, DETAILS).map(({ position = '' }) => linkTextOf(data.content, position)).filter(Boolean) })
+      // By the words of the link where the remark has them, and else by where it went.
+      add('broken-link', { links: broken.slice(0, DETAILS).map(({ message, position = '' }) => /“(.*)”$/s.exec(message)?.[1] ?? position).filter(Boolean) })
     }
 
     if (isPresent) {
@@ -367,6 +371,8 @@ export const createInspection = (
       if (data.row && (isResult ? data.rowChange && !data.rowChange.added && Object.keys(data.rowChange.after).length
         : existing && await isRowChangedInSource(origins, source, item.externalId, existing.id, data.row.values))) {
         changedRows.set(data.row.base, (changedRows.get(data.row.base) ?? 0) + 1)
+        const named = changedRowPages.get(data.row.base) ?? []
+        if (existing && named.length < EXAMPLES) changedRowPages.set(data.row.base, [...named, { title: existing.title, path: existing.path }])
       }
     }
 
@@ -543,7 +549,7 @@ export const createInspection = (
     }
     // A cell that was changed here stays, and cannot be decided apart from its page.
     if (issues.some(({ code }) => code === 'cell-changed-here')) add('conflict')
-    if (result === 'leftOut') add('left-out')
+    if (result === 'leftOut') add(item.reason === 'restricted' ? 'restricted-left-out' : 'left-out')
     const simplified = issues.filter(({ severity, code }) => severity === 'lossy' && !NOT_SIMPLIFIED.has(code))
     if (result !== 'leftOut' && result !== 'failed' && simplified.length) add('simplified', { issues: simplified.slice(0, DETAILS) })
     const unsupported = issues.filter(({ severity }) => severity === 'unsupported')
@@ -658,6 +664,7 @@ export const createInspection = (
         spaces: spaces.size,
         publishable,
         changedRows: Object.fromEntries(changedRows),
+        changedRowPages: Object.fromEntries(changedRowPages),
         delta: { ...delta, deletedInSource: gone.length },
         findings,
       }

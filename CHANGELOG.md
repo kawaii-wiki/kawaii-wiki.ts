@@ -43,9 +43,14 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ### Changed
 
+- The page of an import job names pages left out because only some people could
+  read them apart from other things left out, says so beside the verdict, and
+  counts draft pages that are not published yet. Where a source was imported
+  from more than one place, which of them a new file continues is chosen, not
+  guessed, and the preview says when the chosen one holds nothing of the file.
 - A new import job asks who may read pages of a source that cannot say so,
   instead of holding every page back when nothing is ticked. It takes the file
-  in the same step, chooses the latest earlier import of an export, and checks
+  in the same step, chooses the earlier import of an export, and checks
   and previews without being asked.
 - Cancelling an import job asks first.
 - The import question says where the pages go and who reads them there.

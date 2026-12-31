@@ -46,7 +46,7 @@ const item = (id: string, more: Partial<MigrationItemView> = {}): MigrationItemV
 })
 
 const checked = (more: Partial<MigrationChecks> = {}): MigrationChecks => ({
-  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, expectations: [], findings: [], changedRows: {}, ...more,
+  generatedAt: 1, stage: 'plan', verdict: 'clear', types: [], spaces: 0, delta: {} as MigrationChecks['delta'], publishable: 0, expectations: [], findings: [], changedRows: {}, changedRowPages: {}, ...more,
 })
 const finding = (code: string, more: Partial<MigrationChecks['findings'][number]> = {}): MigrationChecks['findings'][number] =>
   ({ code, severity: 'warning', message: 'x', count: 1, examples: [], ...more })
@@ -180,10 +180,27 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.find('[role="alert"]').exists()).toBe(false)
   })
 
-  test('takes the latest earlier import of a Notion export, asks who may read, and sends the file by itself', async () => {
+  test('takes no earlier import for somebody where there are several', async () => {
     const earlier = { ...handbook, id: 'n1', adapter: 'notion-export', allPagesOpen: true }
-    // One whose job is gone has no name, and is not chosen for anybody.
-    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [{ ...earlier, id: 'gone', name: null }, earlier, { ...earlier, id: 'n0' }] })
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [{ ...earlier, id: 'gone', name: null }, earlier] })
+    const panel = await mountPanel()
+    await press(panel, 'New import job')
+    await panel.get('#migration-source').setValue('notion-export')
+    const chosen = () => (panel.get('#migration-continues').element as HTMLSelectElement).value
+    expect(chosen()).toBe('?')
+    expect(panel.get('#migration-continues').text()).toContain('Choose an earlier import')
+    await chooseFile(panel, 'export.zip')
+    await panel.get('input[value="open"]').setValue()
+    await submit(panel)
+    expect(panel.text()).toContain('Choose which earlier import this is a newer version of, or that it is none.')
+    expect(api.adminCreateMigration).not.toHaveBeenCalled()
+    await panel.get('#migration-continues').setValue('')
+    expect(chosen()).toBe('')
+  })
+
+  test('takes the one earlier import of a Notion export, asks who may read, and sends the file by itself', async () => {
+    const earlier = { ...handbook, id: 'n1', adapter: 'notion-export', allPagesOpen: true }
+    api.adminMigrationSources.mockResolvedValue({ sources: [notion], imported: [earlier] })
     const panel = await mountPanel()
     await press(panel, 'New import job')
     await panel.get('#migration-source').setValue('notion-export')
@@ -216,7 +233,7 @@ describe('AdminMigrationsPanel', () => {
     expect(api.adminCreateMigration).not.toHaveBeenCalled()
     // With no space for administrators only, that way is closed, and the screen says where to make one.
     expect(panel.get('input[value="space"]').attributes('disabled')).toBeDefined()
-    expect(panel.get('a[href="/_admin#spaces"]').text()).toBe('Spaces')
+    expect(panel.get('a[href="/_spaces"]').text()).toBe('Spaces')
   })
 
   test('offers the spaces that could hold restricted content, for sources that have restrictions', async () => {
@@ -391,7 +408,7 @@ describe('AdminMigrationsPanel', () => {
     ]) expect(text).toContain(expected)
     // One line for each kind of thing that the source has, and nothing that scrolls out of sight.
     expect(panel.findAll('table[aria-label="Changes to the wiki"] tbody tr th').map((head) => head.element.parentElement!.textContent))
-      .toEqual(['Pages32New 2, Conflict, left alone 1, With simplified content 1'])
+      .toEqual(['Pages32New 2, Conflict, left alone 1, With remarks 1'])
     const rows = panel.findAll('ul[aria-label="Pages and files"] > li')
     expect(rows.map((row) => row.text())).toEqual([
       'a — Newnotes/aThe target of a link does not come with this import. (gone.md)Read the textChange',
@@ -482,7 +499,7 @@ describe('AdminMigrationsPanel', () => {
     expect(panel.get('[role="status"]').text()).toContain('30 things have to be put right before a cut-over.')
     expect(panel.findAll('h3').map((heading) => heading.text()).slice(0, 2)).toEqual(['Result', 'Checks before a cut-over'])
     expect(panel.findAll('table[aria-label="Result"] tbody tr th').map((head) => head.element.parentElement!.textContent)).toEqual([
-      'Pages54New 2, Conflict, left alone 1, With simplified content 1', 'People connected to an account20Not connected',
+      'Pages54New 2, Conflict, left alone 1, With remarks 1', 'People connected to an account202 not connected',
     ])
     const section = panel.get('section[aria-labelledby="migration-checks-heading"]')
     expect(section.findAll('ul[aria-label="What was found"] > li > p:first-child').map((line) => line.text())).toEqual([
@@ -679,7 +696,7 @@ describe('AdminMigrationsPanel', () => {
     })
     await press(panel, 'Roll back import')
     expect(dialogs.active.value?.message.split('\n')).toEqual([
-      'Pages removed: 2. Pages put back as they were before: 1.',
+      'Pages removed: 2.', 'Pages put back as they were before: 1.',
       'Pages that become drafts again, read only by those who can edit them: 1 (Guide).', 'Files removed: 4.', '', 'These stay as they are:',
       '• Pages edited since the import: 2 (Plan, Rules)', '• Databases whose rows or columns changed since, here or by a later import: 1',
     ])
@@ -699,5 +716,56 @@ describe('AdminMigrationsPanel', () => {
     dialogs.settle(true)
     await flushPromises()
     expect(panel.get('h2').text()).toBe('Import jobs')
+  })
+
+  test('turns a job back that holds nothing of the import it is to be a newer version of', async () => {
+    const panel = await openJob(planned({
+      continues: { name: 'Handbook', importedAt: 1 }, summary: { ...summary, pages: { ...totals, total: 3, created: 3 } },
+    }))
+    expect(panel.text()).toContain('This is to be imported as a newer version of “Handbook”, and not one page of this file is in it.')
+    await press(panel, 'Create again, not as a newer version')
+    expect((panel.get('#migration-name').element as HTMLInputElement).value).toBe('')
+  })
+
+  test('does not judge what a newer job has taken over, and judges nothing until all is written', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      stage: 'result', verdict: 'blocked', findings: [finding('not-written', { severity: 'blocker', count: 5 })],
+    }))
+    const stopped = await openJob(job({ phase: 'apply', status: 'cancelled', actions: ['resume', 'roll-back', 'delete'], summary }))
+    expect(stopped.get('[role="status"]').text()).toContain('5 items are not written yet.')
+    stopped.unmount()
+
+    const older = await openJob(job({
+      phase: 'apply', status: 'done', outcome: 'lossy', actions: ['roll-back', 'delete'], summary, newer: { id: 'j2', name: 'Again', createdAt: 2 },
+    }))
+    expect(older.text()).toContain('This source was imported again after this, by “Again”')
+    expect(older.find('#migration-checks-heading').exists()).toBe(false)
+  })
+
+  test('says beside the verdict that restricted pages are not there, and opens what was left as it was', async () => {
+    api.adminMigrationChecks.mockResolvedValue(checked({
+      stage: 'result', verdict: 'warnings', findings: [
+        finding('restricted-left-out', { count: 2 }),
+        finding('conflict', { examples: [{ title: 'Plan', path: 'plan', itemId: 'i1' }] }),
+      ],
+    }))
+    const panel = await openJob(
+      job({ phase: 'apply', status: 'done', outcome: 'partial', actions: ['roll-back', 'delete'], summary }),
+      [item('Rules', { action: 'none', state: 'skipped', result: 'conflicts', reason: 'changed-here' })],
+    )
+    expect(panel.get('[role="status"]').text()).toContain('Restricted items that are not imported: 2.')
+    expect(panel.find('button[aria-label="Compare Plan"]').exists()).toBe(true)
+    expect(panel.find('button[aria-label="Compare Rules"]').exists()).toBe(true)
+  })
+
+  test('offers to read a version that the adapter was not made for, also of an archive', async () => {
+    const xml: MigrationAdapterView = { id: 'confluence-xml', version: 1, input: 'archive', fields: [{ name: 'allowUntested', kind: 'flag' }], capabilities: [] }
+    api.adminMigrationSources.mockResolvedValue({ sources: [xml], imported: [] })
+    const panel = await openJob(job({
+      adapter: 'confluence-xml', phase: 'preflight', actions: ['check', 'delete'], sourceSize: 4,
+      inventory: { pages: 0, assets: 0, bytes: 0, unsupported: 0, findings: [{ severity: 'blocker', code: 'version-unsupported', message: 'x' }] },
+    }))
+    await press(panel, 'Start again and read this version anyway')
+    expect((panel.get('form input[type="checkbox"]').element as HTMLInputElement).checked).toBe(true)
   })
 })

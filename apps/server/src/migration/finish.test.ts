@@ -144,6 +144,23 @@ describe('publishing the drafts of an import', () => {
       .toContain('The target of a link did not come with this import: “the old rules”')
   }, TIMEOUT_MS)
 
+  test('names the link that lost its file, not another file of the same page', async () => {
+    const server = await setup()
+    const id = ID.home.replaceAll('-', '')
+    const files = {
+      [`Costs ${id}.md`]: '# Costs\n\n[The form](Costs/form.pdf) and [how to scan](Costs/guide.pdf).',
+      'Costs/form.pdf': '%PDF-1.4 form',
+    }
+    const job = valueOf(await server.service.create({ adapter: 'notion-export', options: { allPagesOpen: true } }, server.wiki.admin))
+    valueOf(await server.service.upload(job.id, 0, markdownExport(files)))
+    await run(server, job.id, 'check')
+    await run(server, job.id, 'prepare')
+    const linksOf = async () => (await checksOf(server, job.id)).findings.find(({ code }) => code === 'broken-link')?.examples[0]?.links
+    expect(await linksOf()).toEqual(['how to scan'])
+    await run(server, job.id, 'apply')
+    expect(await linksOf()).toEqual(['how to scan'])
+  }, TIMEOUT_MS)
+
   test('publishes nothing while a conflict waits to be decided, when the job was told to wait', async () => {
     const server = await setup()
     const { admin } = server.wiki
@@ -164,7 +181,7 @@ describe('publishing the drafts of an import', () => {
     const second = await imported(server, { 'a.md': 'A, newer', 'b.md': 'B' }, {}, await lastImport(server))
     await publishAll(server, second.id)
     expect((await page(server, 'a')).status).toBe('verified')
-    expect(valueOf(await server.service.get(first.id)).newer).toEqual({ id: second.id, name: second.name })
+    expect(valueOf(await server.service.get(first.id)).newer).toEqual({ id: second.id, name: second.name, createdAt: second.createdAt })
     expect(valueOf(await server.service.get(second.id)).newer).toBeNull()
 
     const forecast = valueOf(await server.service.forecastRollBack(second.id))

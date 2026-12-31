@@ -21,6 +21,9 @@ const { formatLocalDateTime, t } = useI18n()
 /** Sources whose pages have the same ids in every export, so that an earlier import of one is the usual thing to update. */
 const KNOWN_BY_ID: readonly string[] = ['notion-export', 'confluence-xml', 'confluence-html']
 
+/** Stands in the choice until somebody makes it: which of several earlier imports this is cannot be told from here. */
+const UNCHOSEN = '?'
+
 const defaults = () => ({
   continues: '',
   pathPrefix: '',
@@ -62,9 +65,15 @@ onMounted(() => {
 })
 
 const source = computed(() => props.sources.find(({ id }) => id === form.adapter))
+/** What the job is called where nobody names it. */
+const fileName = computed(() => file.value?.name.replace(/\.zip$/i, '') ?? '')
 const isArchive = computed(() => source.value?.input === 'archive')
 /** Only for an archive. What is behind a connection is known by its address. */
 const earlier = computed(() => (isArchive.value ? props.imported.filter(({ adapter }) => adapter === form.adapter) : []))
+const describeImport = (item: MigrationImportedView): string => t('migrationImported', {
+  name: item.name ?? t('migrationImportedUnnamed'), date: formatLocalDateTime(item.importedAt), count: item.pages,
+})
+const chosenImport = computed(() => earlier.value.find(({ id }) => id === form.continues))
 const asksAccess = computed(() => source.value?.fields.some(({ name }) => name === 'allPagesOpen') ?? false)
 /** A field that the chosen way of signing in does not use is not asked for. */
 const isUsed = (name: string): boolean => !(name === 'email' && values.value.auth === 'bearer')
@@ -107,7 +116,7 @@ watch(source, (next, previous) => {
   const given = previous === undefined ? props.prefill : null
   if (!given) {
     // An import whose job is gone has no name to tell what it was, so it is not chosen for anybody.
-    if (next && KNOWN_BY_ID.includes(next.id)) form.continues = earlier.value.find((item) => item.name)?.id ?? ''
+    if (next && KNOWN_BY_ID.includes(next.id)) form.continues = earlier.value.length > 1 ? UNCHOSEN : earlier.value.find((item) => item.name)?.id ?? ''
     return
   }
   const { options = {}, continues = '', name = '', pathPrefix = '', conflicts, defaultStatus, restrictedSpace = '', mapRestrictions = false } = given
@@ -134,13 +143,17 @@ async function create(): Promise<void> {
     failure.value = { message: t('migrationAccessRequired'), field: 'access' }
     return await showFailure()
   }
+  if (form.continues === UNCHOSEN) {
+    failure.value = { message: t('migrationContinuesRequired'), field: 'continues' }
+    return await showFailure()
+  }
   saving.value = true
   try {
     const { adapter, continues, name, pathPrefix, conflicts, defaultStatus, restrictedSpace, mapRestrictions } = form
     const space = asksAccess.value ? (access.value === 'space' ? restrictedSpace : '') : hasRestrictions.value ? restrictedSpace : ''
     const job = await Api.adminCreateMigration({
       adapter,
-      name: name || file.value?.name.replace(/\.zip$/i, '') || migrationSourceLabel(adapter),
+      name: name || fileName.value || migrationSourceLabel(adapter),
       target: {
         pathPrefix, conflicts, defaultStatus,
         ...(space ? { restrictedSpace: space } : {}),
@@ -214,7 +227,7 @@ async function create(): Promise<void> {
         </label>
         <p v-if="!privateSpaces.length" class="pl-6 text-[var(--c-text-muted)]">
           {{ t('migrationAccessNoSpace') }}
-          <a class="quiet-link" href="/_admin#spaces" target="_blank">{{ t('spaces') }}</a>
+          <a class="quiet-link" href="/_spaces" target="_blank">{{ t('spaces') }}</a>
         </p>
         <p v-if="access === 'space' && form.adapter === 'notion-export'" class="pl-6 text-[var(--c-text-muted)]">{{ t('migrationAccessSpaceNote') }}</p>
         <select v-if="access === 'space'" v-model="form.restrictedSpace" class="input" :aria-label="t('migrationRestrictedSpace')" required>
@@ -225,11 +238,14 @@ async function create(): Promise<void> {
       </fieldset>
       <FormField v-if="earlier.length" :label="t('migrationContinues')" for-id="migration-continues" :hint="t('migrationContinuesHint')" :error="errorFor('continues')">
         <select id="migration-continues" v-model="form.continues" class="input">
+          <option v-if="form.continues === UNCHOSEN" :value="UNCHOSEN" disabled>{{ t('migrationChooseContinues') }}</option>
           <option value="">{{ t('migrationContinuesNothing') }}</option>
           <option v-for="item in earlier" :key="item.id" :value="item.id">
-            {{ t('migrationImported', { name: item.name ?? t('migrationImportedUnnamed'), date: formatLocalDateTime(item.importedAt), count: item.pages }) }}
+            {{ describeImport(item) }}
           </option>
         </select>
+        <!-- A narrow list cuts off what tells the imports apart. -->
+        <p v-if="chosenImport" class="mt-1 break-words text-sm sm:hidden">{{ describeImport(chosenImport) }}</p>
       </FormField>
       <div v-if="carriesRestrictions" class="grid gap-1.5">
         <label class="flex items-start gap-2 text-sm">
@@ -251,10 +267,14 @@ async function create(): Promise<void> {
         </select>
       </FormField>
       <details v-if="source" class="text-sm" :open="errorFor('pathPrefix') !== null || undefined">
-        <summary class="cursor-pointer font-medium">{{ t('migrationMoreSettings') }}</summary>
+        <!-- Where the pages go and what they are there, without opening this. -->
+        <summary class="cursor-pointer font-medium">
+          {{ t('migrationMoreSettings') }}
+          <span class="font-normal text-[var(--c-text-muted)]">{{ t('migrationSettingsNow', { place: form.pathPrefix ? `/${form.pathPrefix}` : t('migrationTopLevel'), status: statusLabel(form.defaultStatus) }) }}</span>
+        </summary>
         <div class="mt-3 grid gap-4">
           <FormField :label="t('name')" for-id="migration-name">
-            <input id="migration-name" v-model.trim="form.name" class="input" maxlength="200" :placeholder="migrationSourceLabel(form.adapter)" />
+            <input id="migration-name" v-model.trim="form.name" class="input" maxlength="200" :placeholder="fileName || migrationSourceLabel(form.adapter)" />
           </FormField>
           <FormField :label="t('migrationFolder')" for-id="migration-folder" :hint="t('migrationFolderHint')" :error="errorFor('pathPrefix')">
             <input id="migration-folder" v-model.trim="form.pathPrefix" class="input" maxlength="200" />

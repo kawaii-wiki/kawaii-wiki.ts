@@ -38,10 +38,16 @@ const ANCHORED = /kwref:([A-Za-z0-9_-]+)~#([^\s)\]|"'<>]+)/g
 
 const MARKDOWN_LINK = /\[([^\]\n]*)\]\(\s*(kwref:[A-Za-z0-9_-]+~)[^)]*\)/g
 
-/** The words of the link that would have gone to `fallback`, or the address where it has none. */
-export const linkTextOf = (text: string, fallback: string): string => {
-  const link = [...text.matchAll(MARKDOWN_LINK)].find(([, , placeholder = '']) => referencesIn(placeholder)[0]?.fallback.startsWith(fallback))
-  return link?.[1]?.trim() || fallback
+/**
+ * The words of the link to what `wanted` names, or null where it has none. Not by address: several files
+ * of one page can go by the address of that page.
+ */
+export const linkTextOf = (text: string, wanted: Pick<MigrationReference, 'kind' | 'externalId'>): string | null => {
+  const link = [...text.matchAll(MARKDOWN_LINK)].find(([, , placeholder = '']) => {
+    const found = referencesIn(placeholder)[0]
+    return found?.kind === wanted.kind && found.externalId === wanted.externalId
+  })
+  return link?.[1]?.trim() || null
 }
 
 /** Links to a section: the reference, and the anchor that stands after it in the text. */

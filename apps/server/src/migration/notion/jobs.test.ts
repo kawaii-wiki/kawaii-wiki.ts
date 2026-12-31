@@ -783,12 +783,14 @@ describe('a database beside the checks and decisions of a newer import', () => {
     const changedRows = async () => {
       let report = ''
       for await (const part of valueOf(await server.service.report(id, 'json', 'en', { section: 'checks' })).parts) report += part
-      return Object.values((JSON.parse(report) as { checks: MigrationChecks }).checks.changedRows)
+      const { checks } = JSON.parse(report) as { checks: MigrationChecks }
+      // Counted, and the row named so that somebody can open it.
+      return [...Object.values(checks.changedRows), ...Object.values(checks.changedRowPages).map((pages) => pages.length)]
     }
     expect((await itemOf(server, id, ID.first)).result).toBe('unchanged')
-    expect(await changedRows()).toEqual([1])
+    expect(await changedRows()).toEqual([1, 1])
     expect((await run(server, id, 'apply')).status).toBe('done')
-    expect(await changedRows()).toEqual([1])
+    expect(await changedRows()).toEqual([1, 1])
   }, TIMEOUT_MS)
 
   for (const resolution of ['source', 'target'] as const) {

@@ -2,7 +2,7 @@
 import { nextTick, onActivated, ref } from 'vue'
 import { Api, type MigrationAdapterView, type MigrationImportedView, type MigrationJobDetails, type MigrationJobView } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
-import { migrationSourceLabel, migrationStateLabel, type MigrationPrefill } from '@/lib/migrations'
+import { migrationRemark, migrationSourceLabel, migrationStateLabel, type MigrationPrefill } from '@/lib/migrations'
 import { useAsyncData } from '@/composables/useAsyncData'
 import Skeleton from '@/components/Skeleton.vue'
 import AdminAsyncState from './AdminAsyncState.vue'
@@ -54,7 +54,7 @@ function open(id: string): void {
 }
 
 /** A new job from an earlier one: the same source once more, a newer version of what it brought, or another file in its place. */
-async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file' | 'untested'): Promise<void> {
+async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-file' | 'untested' | 'unrelated'): Promise<void> {
   openId.value = null
   creating.value = false
   // What that job brought is listed once it has written something.
@@ -64,12 +64,13 @@ async function renew(job: MigrationJobDetails, mode: 'again' | 'newer' | 'other-
     adapter,
     options: mode === 'untested' ? { ...options, allowUntested: true } : options,
     ...(mode === 'again' ? { name } : {}),
-    pathPrefix: target.pathPrefix,
+    // Taken for a newer version of something else, its folder was that of the other.
+    pathPrefix: mode === 'unrelated' ? '' : target.pathPrefix,
     conflicts: target.conflicts,
     defaultStatus: target.defaultStatus,
     restrictedSpace: target.restrictedSpace,
     mapRestrictions: target.mapRestrictions,
-    continues: (mode === 'newer' ? importedId : imported.value.find((item) => item.importedAt === continues?.importedAt)?.id) ?? '',
+    continues: mode === 'unrelated' ? '' : (mode === 'newer' ? importedId : imported.value.find((item) => item.importedAt === continues?.importedAt)?.id) ?? '',
   }
   creating.value = true
 }
@@ -102,7 +103,7 @@ onActivated(() => {
     <Skeleton v-if="loading && !result.jobs.length" :label="t('loadingMigrations')" :lines="3" />
     <p v-else-if="!result.jobs.length" class="text-sm text-[var(--c-text-muted)]">{{ t('noMigrations') }}</p>
     <div v-else class="card overflow-x-auto" role="region" tabindex="0" :aria-label="t('adminMigrations')">
-      <table class="w-full text-sm">
+      <table class="compact-table text-sm">
         <thead class="border-b border-[var(--c-border)] text-left text-[var(--c-text-muted)]">
           <tr>
             <th class="p-3 font-medium" scope="col">{{ t('name') }}</th>
@@ -117,6 +118,7 @@ onActivated(() => {
               <button class="quiet-link text-left font-medium" type="button" @click="open(job.id)">{{ job.name }}</button>
               <!-- A narrow screen has no room for a column of its own. -->
               <p class="break-words sm:hidden">{{ migrationStateLabel(job) }}</p>
+              <p v-if="job.status === 'failed' && job.reason" class="line-clamp-2 break-words text-[var(--c-text-muted)]">{{ migrationRemark({ code: job.reason, message: job.message }) }}</p>
             </td>
             <td class="hidden p-3 sm:table-cell sm:min-w-32">{{ migrationStateLabel(job) }}</td>
             <td class="hidden min-w-32 p-3 text-[var(--c-text-muted)] sm:table-cell">{{ migrationSourceLabel(job.adapter) }}</td>
