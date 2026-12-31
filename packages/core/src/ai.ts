@@ -58,11 +58,28 @@ const pageRenderers = (): ReturnType<typeof createRenderer>[] =>
   (made ??= [reading(), reading({ math: true, emoji: true })])
 
 // What can stand before a fence on its line, once the text is somewhere in a page:
-// indentation, quote and list marks, and the labels of footnotes.
-const BEFORE_FENCE = /(?:[ \t>]|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\][^\s]+\]:)*/y
+// indentation, quote and list marks, and the labels of footnotes. Any kind of space, since
+// a callout or a tab takes the blanks off its text before rendering it.
+const BEFORE_FENCE = /(?:[\s>]|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\][^\s]+\]:)*/y
 const FENCE_MARKER = /`{3,}|~{3,}/y
 
 const languageOf = (info: string): string => info.trim().split(/[\s{]/)[0] ?? ''
+
+// Boxes and tabs only arrange text of the page, and what stands in them is read line by line
+// like the rest. One inside another is rendered once for each level, which takes seconds for
+// thousands of them, so a text that opens very many is not given this leave.
+const isBox = (language: string): boolean => ['callout', 'tabs'].includes(language.toLowerCase())
+const MOST_BOXES = 100
+
+/** The fence that this line could open, wherever it comes to stand. */
+const openerOf = (line: string): { readonly info: string } | null => {
+  BEFORE_FENCE.lastIndex = 0
+  FENCE_MARKER.lastIndex = BEFORE_FENCE.exec(line)![0].length
+  const marker = FENCE_MARKER.exec(line)?.[0]
+  if (!marker) return null
+  const info = line.slice(FENCE_MARKER.lastIndex)
+  return marker.startsWith('`') && info.includes('`') ? null : { info }
+}
 
 interface Fence {
   readonly line: number
@@ -89,7 +106,7 @@ const drawnBy = (markdown: string): Set<string> => {
 }
 
 /**
- * Turns every fence that could do more than show its text into a text fence, unless the
+ * Turns every fence that could do more than show words into a text fence, unless the
  * source already has the very same block. Where the text will stand in a page is not known,
  * and the marks before it there can make a fence of what is none here, so every line that
  * could open one is changed, not only those that open one here.
@@ -97,26 +114,23 @@ const drawnBy = (markdown: string): Set<string> => {
 const calmBlocks = (output: string, source: string): string => {
   const drawn = drawnBy(source)
   const lines = output.split('\n')
+  const openers = lines.map(openerOf)
+  const boxes = openers.filter((opener) => opener && isBox(languageOf(opener.info))).length
+  const onlyShowsWords = (language: string): boolean => isPlainCodeFence(language) || (boxes <= MOST_BOXES && isBox(language))
   const kept = new Set<number>()
   for (const { line, end, info, block } of fencesOf(output)) {
-    const shows = isPlainCodeFence(languageOf(info)) || drawn.has(block)
+    const shows = onlyShowsWords(languageOf(info)) || drawn.has(block)
     if (!shows || !source.includes(lines.slice(line, end).join('\n'))) continue
     for (let index = line; index < end; index += 1) kept.add(index)
   }
   for (const [index, line] of lines.entries()) {
-    if (kept.has(index)) continue
-    BEFORE_FENCE.lastIndex = 0
-    FENCE_MARKER.lastIndex = BEFORE_FENCE.exec(line)![0].length
-    const marker = FENCE_MARKER.exec(line)?.[0]
-    if (!marker) continue
-    const info = line.slice(FENCE_MARKER.lastIndex)
-    if (marker.startsWith('`') && info.includes('`')) continue
-    if (!isPlainCodeFence(languageOf(info))) lines[index] = `${line.slice(0, line.length - info.length)}text`
+    const info = kept.has(index) ? undefined : openers[index]?.info
+    if (info !== undefined && !onlyShowsWords(languageOf(info))) lines[index] = `${line.slice(0, line.length - info.length)}text`
   }
   // And whatever a renderer still draws, however it is written.
   for (const renderer of pageRenderers()) {
     for (const { line, info, block } of fencesOf(lines.join('\n'), renderer)) {
-      if (isPlainCodeFence(languageOf(info)) || drawn.has(block)) continue
+      if (onlyShowsWords(languageOf(info)) || drawn.has(block)) continue
       lines[line] = `${lines[line]!.slice(0, lines[line]!.length - info.length)}text`
     }
   }
@@ -465,11 +479,17 @@ export const confineAiMarkdown = (output: string, given: string): ConfinedMarkdo
   const plain = output.replace(/\r\n?/g, '\n').replace(/(?<=\S)\t+(?=\S)/g, ' ')
   const written = new Set(writtenIn(source))
   const calmed = calmAddresses(calmMentions(calmBlocks(plain, source), source), written)
-  const known = addressesOf(shown(readings(source)), written)
+  const was = shown(readings(source))
+  const known = addressesOf(was, written)
+  const had = fetchedBy(was)
   // Read as the pages read it, also after the source, whose labels and marks it can lean on.
-  const isQuiet = (markdown: string): boolean =>
-    [...liveAddresses(shown([...readings(markdown), `${source}\n\n${markdown}\n\n${usesOfLabels(markdown)}`]))]
-      .every((address) => known.has(address))
+  // And nothing may be drawn or listed from elsewhere that the source did not draw or list.
+  const isQuiet = (markdown: string): boolean => {
+    const is = shown(readings(markdown))
+    const after = shown([`${source}\n\n${markdown}\n\n${usesOfLabels(markdown)}`])
+    return [...liveAddresses(is + after)].every((address) => known.has(address))
+      && [...fetchedBy(is).keys()].every((thing) => had.has(thing))
+  }
   if (isQuiet(calmed.markdown)) return calmed
   const flat = flattened(calmed.markdown)
   return { markdown: isQuiet(flat) ? flat : '', removed: calmed.removed }

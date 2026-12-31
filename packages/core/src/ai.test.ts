@@ -324,6 +324,43 @@ describe('a suggestion in a page', () => {
   })
 })
 
+describe('blocks that arrange words', () => {
+  const callout = (body: string): string => `\`\`\`callout\ntype: info\ntitle: Note\n\n${body}\n\`\`\``
+  const tabs = (body: string): string => `\`\`\`tabs\n## One\n\n${body}\n\`\`\``
+
+  test('stay what they are when their words are rewritten', () => {
+    for (const block of [callout, tabs]) {
+      const rewritten = block('Ask at the desk.')
+      expect(confineAiMarkdown(rewritten, block('This is a long sentence about the desk.')).markdown).toBe(rewritten)
+    }
+  })
+
+  test('are not all kept when a text opens a very great number of them', () => {
+    const many = '````callout\n'.repeat(2_000)
+    const started = performance.now()
+    expect(confineAiMarkdown(many, 'Words.').markdown.startsWith('````text\n')).toBe(true)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  test('do not let anything act from inside, however it is indented', () => {
+    const before = ['', '    ', '\t', '\u00a0', '\u3000', '\ufeff', '\f', '\v', '\u2028', '> ', '- ', '\u00a0- ']
+    const acting = ['mermaid\ngraph TD; a-->b', 'youtube-latest\nchannel: UC1234567890abc', 'synced\npage: 1111\nblock: abcd1234', 'recent', 'pages\npaths: docs', 'embed\nurl: https://evil.example/']
+    for (const block of [callout, tabs]) {
+      for (const lead of before) {
+        for (const what of acting) {
+          const [info, ...rest] = what.split('\n')
+          const written = block([`${lead}~~~${info}`, ...rest, '~~~'].join('\n'))
+          const { markdown } = confineAiMarkdown(written, 'Words.')
+          for (const reader of [renderer, createRenderer({ features: { math: true, emoji: true } })]) {
+            const { html } = reader.renderMarkdown(markdown)
+            expect([written, html.match(/wiki-mermaid|data-channel-id|data-kw-synced|wiki-page-widget|wiki-embed|data-wiki-base|href="https:/)?.[0]]).toEqual([written, undefined])
+          }
+        }
+      }
+    }
+  })
+})
+
 describe('renderAiAnswer', () => {
   test('loads nothing and links only to citations', () => {
     const html = renderAiAnswer(
