@@ -19,14 +19,6 @@ Versioning; API compatibility details are in `docs/API.md`.
   able to open each space before anything is written, and whom the source let in
   who will not. Pages of a space that cannot be given exactly that are held
   back. No real Confluence or Notion was available to test either.
-
-### Changed
-
-- A Notion synced block whose original is on another page is no longer copied,
-  also when everyone may read the imported pages: the original's page has to be
-  imported, and otherwise a link stands there.
-- The Confluence converter has version 4. A later import of the same source
-  writes pages again whose text it now converts differently.
 - A calendar and a timeline tell the status and the person of each row, mark
   what is overdue and not finished, and read their rows by date unless the view
   sorts otherwise. In the calendar a row of several days is one bar. A timeline
@@ -39,6 +31,36 @@ Versioning; API compatibility details are in `docs/API.md`.
   after naming the rows, any of which can be kept back, and can be undone.
 - API: a Base has `rowLayout`, and `PATCH /api/bases/:id` saves it, with
   `expectedRowLayout` against writing over another change.
+- A property of a Base can be limited to people and groups: whoever manages the
+  space chooses **Who can see this…** in the menu of the column. To everyone
+  else the Base behaves as if it did not have the property, also in formulas and
+  rollups that read it, filters, sorts and totals, CSV files, backups,
+  templates, automations, the search, AI and MCP. Audit entries and webhooks say
+  that it changed and not what it holds. Without a limit nothing changes. See
+  `docs/BASES.md`.
+- API: `access` on properties, `limited` on those that only some see, `canLimit`
+  on a Base, `partial` on a view that is shown without a part of it, and
+  `GET /api/bases/:id/properties/:propertyId/access`.
+- Whoever runs the wiki can see what is slow or failing. With
+  `KAWAII_WIKI_METRICS_TOKEN`, `GET /api/metrics` gives request counts and
+  durations by route, and counts of warnings and errors by kind, in the
+  Prometheus format. With `KAWAII_WIKI_TRACING_ENDPOINT`, each request and its
+  database calls are sent as OTLP traces. Both are off by default, neither names a
+  page, a path or a person, and no package was added. See
+  `docs/CONFIGURATION.md`.
+- A webhook that was not delivered, mail that was not sent and a search index that
+  could not be updated are now written to the log.
+
+### Changed
+
+- A Notion synced block whose original is on another page is no longer copied,
+  also when everyone may read the imported pages: the original's page has to be
+  imported, and otherwise a link stands there.
+- The Confluence converter has version 4. A later import of the same source
+  writes pages again whose text it now converts differently.
+- Moving a page to another space, restoring a Base, taking a row out of one and
+  deleting one are refused to someone who cannot see a limited column that the
+  change would destroy, replace or hand to others.
 
 ### Fixed
 

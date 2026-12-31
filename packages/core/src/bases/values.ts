@@ -17,7 +17,9 @@ import {
   OPTION_COLORS,
   RELATION_ROLES,
   STATUS_GROUPS,
+  canLimit,
   isEditableType,
+  readAccess,
 } from './model.ts'
 import type { StoredFormula } from './formula/formula.ts'
 import type { FormulaType } from './formula/types.ts'
@@ -295,6 +297,8 @@ export const parseConfig = (property: Omit<BaseProperty, 'config'>, input: unkno
     if (!button) return invalid(property, 'settings')
     config.button = button
   }
+  // Kept whatever else the settings say: a change of type or a restore must not show a limited column.
+  if (input.access !== undefined && input.access !== null && canLimit(property)) config.access = readAccess(input.access)
   if (!isEmptyInput(input.default) && isEditableType(type)) {
     const value = parseValue({ ...property, config }, input.default)
     if (!value.ok) return value

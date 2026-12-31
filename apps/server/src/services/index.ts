@@ -8,6 +8,7 @@ import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
 import { createPageService, type PageService } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
+import { movesUnseenColumns } from './base-access.ts'
 import { createBaseSearch } from './base-search.ts'
 import { createUserService, isUserActive, type UserService } from './users.ts'
 import { createAssetService, defaultAssetUrl, type AssetService } from './assets.ts'
@@ -235,6 +236,7 @@ export const createServiceLayer = (
     hides: authz.hides,
     policy: authz.policy,
     partedRows: (moves) => rowsPartedBy(repositories.bases, moves),
+    movesUnseenColumns: (principal, moves, parted) => movesUnseenColumns(principal, moves, parted, repositories.bases),
     // Names that imported versions of a page were written under, where no account here is that person.
     importedAuthors: async (pageId) => new Map((await repositories.importedContent.listByPage(pageId))
       .flatMap(({ kind, refId, authorName }) => (kind === 'revision' && authorName ? [[refId, authorName] as const] : []))),
@@ -336,6 +338,7 @@ export const createServiceLayer = (
     access: pageAccess,
     assets,
     users: () => repositories.admin.listUsers(),
+    groups: () => repositories.authz.listGroups(),
     timeZone: () => settings.public().timezone,
     onChange: options.onBaseChange,
     onRowWritten: (written) => baseAutomations.rowWritten(written),

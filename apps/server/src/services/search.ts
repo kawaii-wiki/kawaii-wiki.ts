@@ -84,6 +84,8 @@ export type SearchAccess =
   | ((path: string) => boolean)
   | {
       readonly readablePaths: readonly string[]
+      /** Who searches, for limited columns of Bases. Without them, no limited column is searched. */
+      readonly reader?: Principal | null
       readonly canRead?: (path: string) => boolean
       /** Of these paths, the ones whose comments the reader may not see. */
       readonly commentsHiddenAt?: readonly string[]
@@ -234,7 +236,7 @@ export const createSearchService = (indexer: SearchIndexer, attachments?: Attach
     // Without an access to hold them to, no values are searched.
     const searchesValues = !onlyAttachments && options.values !== false && (request.scope === 'all' || request.scope === 'page')
     const rows = bases && access && searchesValues
-      ? await bases.find(query, request.filters, (path) => canReadSearchPath(access, path))
+      ? await bases.find(query, request.filters, (path) => canReadSearchPath(access, path), typeof access === 'object' ? access.reader ?? null : null)
       : noRows()
     if (!onlyAttachments && files.length === 0 && rows.hits.length === 0 && rows.ruledOut.size === 0) return await searchPages(query, request, access)
 

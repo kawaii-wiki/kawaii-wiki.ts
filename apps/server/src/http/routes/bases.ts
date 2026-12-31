@@ -29,7 +29,7 @@ const template = {
 }
 const kind = t.Union([t.Literal('page'), t.Literal('inline')])
 const after = t.Optional(t.Union([t.String(), t.Null()]))
-const property = { name: t.String(), type: t.String(), config: t.Optional(t.Unknown()) }
+const property = { name: t.String(), type: t.String(), config: t.Optional(t.Unknown()), access: t.Optional(t.Unknown()) }
 /** Filters, sort orders and settings are checked against the properties of the Base, with a message that names what is wrong. */
 const checkedLater = t.Optional(t.Unknown())
 
@@ -76,6 +76,8 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
     })
     .delete('/api/bases/:id', async ({ params, services, principal }) => unwrap(await services.bases.remove(principal, params.id)), { params: baseId })
 
+    .get('/api/bases/:id/properties/:propertyId/access', async ({ params, services, principal }) =>
+      unwrap(await services.bases.audience(principal, params.id, params.propertyId)), { params: propertyId })
     .post('/api/bases/:id/properties', async ({ params, body, services, principal }) =>
       unwrap(await services.bases.addProperty(principal, params.id, body)), {
       params: baseId,
@@ -88,6 +90,7 @@ export const createBaseRoutes = ({ logger, pageWriteEffects, enforceBaseLimit }:
         name: t.Optional(t.String()),
         type: t.Optional(t.String()),
         config: checkedLater,
+        access: checkedLater,
         after,
         expectedVersion: t.Number(),
         dryRun: t.Optional(t.Boolean()),

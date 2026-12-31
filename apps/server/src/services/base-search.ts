@@ -8,12 +8,14 @@
  * the server answers others, so a large Base makes a search slow without making the wiki stop.
  *
  * A value is shown to whoever may see both the row and the page of its Base, and a title in it, of a
- * linked page or row, only to whoever may see that too. The search asks the same before it counts a
- * match, so hits, excerpts and totals say nothing about what a reader may not see.
+ * linked page or row, only to whoever may see that too. A value of a limited column is shown to whom it
+ * is limited to and to no one else. The search asks the same before it counts a match, so hits, excerpts
+ * and totals say nothing about what a reader may not see.
  */
-import { type BaseProperty, type Json, optionsOf } from '@kawaii-wiki/core'
+import { type BaseProperty, type Json, type Principal, optionsOf } from '@kawaii-wiki/core'
 import type { BaseSearchRepository, SearchedRow } from '../repositories/base-search.ts'
 import type { BaseCell, BaseRepository } from '../repositories/bases.ts'
+import { type LimitSource, limitedProperties } from './base-access.ts'
 import { toProperty } from './base-compute.ts'
 import { containsCjk, parseSearchQuery } from './search-query.ts'
 import { bestTextWindow, escapeHtml, finalScorer, matchesFilters } from './search-support.ts'
@@ -133,8 +135,11 @@ export interface FoundRows {
 }
 
 export interface BaseSearch {
-  /** `canRead` says whether the reader may see the page at a path, which is not in the trash. */
-  find(query: string, filters: SearchFilters, canRead: (path: string) => boolean): Promise<FoundRows>
+  /**
+   * `canRead` says whether the reader may see the page at a path, which is not in the trash. `reader` is
+   * who they are, for limited columns: without one, no limited column is searched.
+   */
+  find(query: string, filters: SearchFilters, canRead: (path: string) => boolean, reader?: Principal | null): Promise<FoundRows>
 }
 
 export interface BaseSearchOptions {
@@ -147,7 +152,7 @@ export const noRows = (): FoundRows => ({ hits: [], ruledOut: new Set(), addSnip
 
 export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions): BaseSearch => {
   /** What one search needs to know about the Bases before it reads any value. */
-  const open = async (canRead: (path: string) => boolean) => {
+  const open = async (canRead: (path: string) => boolean, reader: Principal | null) => {
     const records = await repository.properties(SEARCHED_TYPES)
     // Access comes first: nothing is read from a Base whose page the reader may not see.
     const all = records.length ? await bases.list() : []
@@ -156,7 +161,22 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
       const home = homes.get(pageId)
       return home?.lifecycle === 'active' && canRead(home.path)
     }).map(({ id }) => id))
-    const properties: Column[] = records.filter(({ baseId }) => seen.has(baseId))
+    // Then the limits of columns: what the reader is not to see is not read, so it can neither be found nor rule out.
+    const source: LimitSource = {
+      listProperties: async (id) => records.filter(({ baseId }) => baseId === id),
+      find: async (id) => all.find((base) => base.id === id),
+      findPages: async (ids) => ids.flatMap((id) => homes.get(id) ?? []),
+    }
+    const limited = new Set<string>()
+    for (const baseId of new Set(records.filter(({ config }) => config.includes('"access"')).flatMap(({ baseId, config }) => {
+      // The other side of a relation is closed with it, and it belongs to another Base.
+      const other = (JSON.parse(config) as BaseProperty['config']).relation?.base
+      return other ? [baseId, other] : [baseId]
+    }))) {
+      const own = records.filter((record) => record.baseId === baseId).map(toProperty)
+      for (const id of await limitedProperties(reader, baseId, own, source)) limited.add(id)
+    }
+    const properties: Column[] = records.filter(({ baseId, id }) => seen.has(baseId) && !limited.has(id))
       .map((record) => ({ ...toProperty(record), baseId: record.baseId, position: record.position }))
     const byId = new Map(properties.map((property) => [property.id, property]))
     const ofTypes = (types: readonly string[]): Column[] => properties.filter(({ type }) => types.includes(type))
@@ -394,11 +414,11 @@ export const createBaseSearch = ({ repository, bases, users }: BaseSearchOptions
   }
 
   return {
-    async find(query, filters, canRead) {
+    async find(query, filters, canRead, reader = null) {
       const parsed = parseSearchQuery(query)
       const wanted = [...new Set([...parsed.positive, ...parsed.phrases])].slice(0, MAX_TERMS)
       if (!wanted.length) return noRows()
-      const values = await open(canRead)
+      const values = await open(canRead, reader)
       if (!values.any) return noRows()
 
       const terms: Term[] = [...wanted, ...[...new Set(parsed.negative)].slice(0, MAX_TERMS)]

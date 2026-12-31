@@ -42,7 +42,8 @@ reader can see.
 | Taking a row out | Whoever may edit both pages |
 | Changes to the values of a row | Whoever may see the Base and edit the page of the row |
 
-There are no other permissions. Whoever may edit the Base or one of its rows can
+A column can also be [limited](#limiting-a-property) to people and groups. There
+are no other permissions. Whoever may edit the Base or one of its rows can
 look for people to put into cells. Rows that a reader may not see are left out
 before anything is filtered, counted, grouped or added up, so that no number,
 no group and no event tells that they exist. A value that refers to a page, a
@@ -57,6 +58,56 @@ change it, or link to it through a two-way relation.
 
 Trying out a filter, an order or a group changes nothing for others until an
 editor saves the view. A link to a view carries settings that are not saved.
+
+## Limiting a property
+
+A salary or a private note can stay in the Base and be for some people only.
+Whoever manages the space of the Base's page opens the menu of the column,
+chooses **Who can see this…** and picks people and groups. They always see it
+themselves. Without a limit, a property is for everyone who may open the page.
+Only they set, change or lift a limit; the others who see the property can look
+up who does. A property that shows when or by whom a page was made or changed
+cannot be limited, and neither can one of files: files are also listed with the
+attachments of the page.
+
+Those who see a limited property change it as they change any other. To
+everybody else the Base behaves as if it did not have the property:
+
+- It is left out of the properties, of views and of rows. A view that filters,
+  sorts or groups by it shows them its rows without that part, and says so.
+  Asking for a filter, sort, group or total on it is refused. When they save a
+  view, what it says about the property stays.
+- What is built on it is limited with it, however far: formulas and rollups that
+  read it, the other side of a two-way relation, and buttons that write it.
+- The search of the wiki, its MCP tool and questions to the AI do not match its
+  values, so that neither a hit nor a missing one tells what a row holds.
+- A CSV file, a template and a backup made by them do not have it. An
+  automation about it is not listed for them.
+- Audit entries and webhooks say that it changed. What it holds, what a view
+  filters it by and what an automation sets it to read `[restricted]`.
+- What would destroy or move values that they cannot see is refused: deleting
+  the Base, taking a row out of it, moving its page to another space, and
+  restoring a file over it.
+- Its name stays taken, so that nobody types the same things into a second
+  property of that name.
+
+A new row gets the default and the template values of a limited property, also
+when the person who adds it cannot see that property.
+
+A [form](#forms) can ask about a limited property: whoever fills it in writes
+it, as long as the person behind the form sees it. Otherwise the form closes. An
+automation that watches a limited property stops when the person behind it no
+longer sees it.
+
+A file that those who see the property export holds it without the limit. A
+restore never takes a limit off, also with a file from before the limit was set.
+A backup of the whole site has all properties with their limits. On another
+installation, where the people and groups are not the same, only those who
+manage the space see a limited property until it is set again.
+
+The limit is about what a property holds. That a row changed, and when and by
+whom, is told to everyone who may see the row, and the audit log and a refused
+duplicate name tell that a property of that name exists.
 
 ## Finding rows in the search
 
@@ -683,8 +734,9 @@ views, options and rows never change; the id of a row is the id of its page.
 | `POST /api/bases` | Make a Base on a page: `{page, name?, properties?}` |
 | `GET`, `PATCH`, `DELETE /api/bases/:id` | Read, rename, archive, lock (`locked`), choose the default template (`defaultTemplate`), arrange [the pages of rows](#the-page-of-a-row) (`rowLayout`) or delete one |
 | `GET /api/page/bases?path=` | The Bases of a page, and its values if it is a row |
-| `POST /api/bases/:id/properties` | Add a property |
-| `PATCH`, `DELETE /api/bases/:id/properties/:propertyId` | Change or delete one. `dryRun` reports what a new type would lose; `acceptLoss` goes through with it |
+| `POST /api/bases/:id/properties` | Add a property. `access` limits it: `{users: [ids], groups: [keys]}` |
+| `PATCH`, `DELETE /api/bases/:id/properties/:propertyId` | Change or delete one. `dryRun` reports what a new type would lose; `acceptLoss` goes through with it. `access: null` lifts a limit; without `access` it stays. Only whoever manages the space changes `access` |
+| `GET /api/bases/:id/properties/:propertyId/access` | For those who see the property: who else does, and for whoever manages the space, who can be chosen |
 | `POST /api/bases/:id/views` | Add a view, or copy one with `copyOf` |
 | `GET`, `PATCH`, `DELETE /api/base-views/:viewId` | Read, change or delete one |
 | `POST /api/bases/:id/query` | Read rows: `{view?, filter?, sorts?, groupBy?, aggregates?, search?, cursor?, limit?, count?, timeZone?, groupDates?, range?}`. `range` is `{property, end?, from, to}`: the rows whose dates touch those days |

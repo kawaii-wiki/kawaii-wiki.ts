@@ -15,6 +15,7 @@ import {
   conflict,
   err,
   isEditableType,
+  keepUnseen,
   isPropertyType,
   notFound,
   ok,
@@ -24,15 +25,17 @@ import {
   parseValue,
   positionsAfter,
   readRowLayout,
+  readViewConfig,
   savedRowLayout,
-  validationError,
+  validationError, managesSpaceAt,
 } from '@kawaii-wiki/core'
 import type { BaseAutomationRecord, BaseFlowRepository } from '../repositories/base-flows.ts'
 import type { BaseCell, BaseKind, BaseLifecycle, BaseLink, BaseRepository, BaseRowWrite, BaseTemplateRecord } from '../repositories/bases.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import { limitedProperties, withAccess } from './base-access.ts'
 import { toProperty } from './base-compute.ts'
 import { valuesByRow } from './base-query.ts'
-import { areSides, canBeRowOf, everyRow, shownProperties } from './base-rows.ts'
+import { areSides, canBeRowOf, everyRow, visibleProperties } from './base-rows.ts'
 import { TEMPLATE_LIMITS, canFill, keepUnread, namesPages } from './base-templates.ts'
 import type { BaseChange } from './bases.ts'
 import type { AssetService } from './assets.ts'
@@ -168,7 +171,12 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
         const page = paths.get(base.pageId)
         if (page === undefined) continue
         // Whoever exports takes along what they are told of, and what the pages of the file tell anyway.
-        const properties = await shownProperties(reader, (await repository.listProperties(base.id)).map(toProperty), { repository, access }, (id) => paths.has(id))
+        // Limited columns only go along where they may see them, except into a backup of the whole site.
+        const all = (await repository.listProperties(base.id)).map(toProperty)
+        const { properties, limited } = await visibleProperties(reader, base.id, all, { repository, access, everything: wholeSite }, (id) => paths.has(id))
+        const unlimited = all.filter(({ id }) => !limited.has(id))
+        /** Whether these settings say something about a column that stays out of the file. */
+        const tells = (settings: string): boolean => [...limited].some((id) => settings.includes(id))
         const values = valuesByRow(await repository.cellsOfProperties(properties.map(({ id }) => id)))
         // Links are written as the values of their rows. Formulas and rollups have none: they are worked out again.
         const links = await repository.listLinks(properties.filter(storesLinks).map(({ id }) => id))
@@ -188,7 +196,7 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
         const automations: BackedUpAutomation[] = []
         for (const { id, name, enabled, config } of takesTemplates ? await flows.listAutomations(base.id) : []) {
           const parsed = JSON.parse(config) as AutomationConfig
-          if (wholeSite || await seesTargets(reader, parsed)) automations.push({ id, name, enabled, config: parsed })
+          if (wholeSite || (!tells(config) && await seesTargets(reader, parsed))) automations.push({ id, name, enabled, config: parsed })
         }
         const templates = stored.map((template) => ({ ...template, values: JSON.parse(template.cells) as Record<string, Json> }))
         const paged = properties.filter(namesPages)
@@ -212,7 +220,10 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
           properties,
           views: (await repository.listViews(base.id))
             .filter(({ pageId }) => pageId === null || paths.has(pageId))
-            .map(({ id, name, type, config, pageId }) => ({ id, name, type, config: JSON.parse(config) as Json, page: pageId === null ? null : paths.get(pageId)! })),
+            .map(({ id, name, type, config, pageId }) => ({
+              id, name, type, config: (tells(config) ? readViewConfig(JSON.parse(config), unlimited) : JSON.parse(config)) as Json,
+              page: pageId === null ? null : paths.get(pageId)!,
+            })),
           rows: (await everyRow(repository, base.id)).flatMap(({ id }) => paths.has(id) ? [{ page: paths.get(id)!, values: values.get(id) ?? {} }] : []),
         })
       }
@@ -273,6 +284,15 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
       const schemaVersion = (existing?.schemaVersion ?? 0) + 1
 
       const current = existing ? (await repository.listProperties(backup.id)).map(toProperty) : []
+      // What one does not see, one does not replace.
+      if (!everything && (await limitedProperties(principal, backup.id, current, repository)).size) {
+        return err(conflict('Properties of this Base that you cannot see would be replaced; ask whoever manages this space to restore it'))
+      }
+      // A limited column that the file does not have may be one that its maker could not see: it stays, with what
+      // it holds. A backup of the whole site has every column.
+      const limited = everything ? new Set<string>() : await limitedProperties(null, backup.id, current, repository)
+      const stay = current.filter(({ id }) => limited.has(id) && !properties.some((property) => property.id === id))
+      const staying = new Set(stay.map(({ id }) => id))
       const together = new Set([backup.id, ...scope.bases.map(({ id }) => id)])
       /** The properties of the Base that a relation leads to: as the file has them if it is restored too. */
       const sidesIn = async (baseId: string): Promise<BaseProperty[]> => {
@@ -331,6 +351,17 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
       for (const property of current) {
         if (property.type === 'button' && !restoredProperties.some(({ id }) => id === property.id) && !await mayLeadTo(property)) restoredProperties.push(property)
       }
+      restoredProperties.push(...stay.filter(({ id }) => !restoredProperties.some((other) => other.id === id)))
+      // A restore never takes a limit off: a file from before it must not show what has been limited since.
+      // And only whoever manages the space decides who sees a property that is there: a file is no way around that.
+      const decides = everything || managesSpaceAt(principal, backup.page)
+      for (const [index, property] of restoredProperties.entries()) {
+        const present = current.find(({ id }) => id === property.id)
+        const limit = present?.config.access
+        if (present && (!decides || (limit && !property.config.access))) {
+          restoredProperties[index] = { ...property, config: withAccess(property.config, limit) }
+        }
+      }
 
       /** The cells of relations that lose some of what the file links, by property and row. */
       const cut = new Set<string>()
@@ -365,7 +396,11 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
       const restoredIds = new Set(usable.map(({ id }) => id))
       const later = existing ? (await everyRow(repository, backup.id)).filter(({ id }) => !restoredIds.has(id) && id !== home) : []
       const theirValues = valuesByRow(await repository.cellsOfRows(later.map(({ id }) => id)))
-      const all = [...usable, ...later.map(({ id }) => ({ id, values: theirValues.get(id) ?? {} }))]
+      const stayingValues = valuesByRow(staying.size ? await repository.cellsOfProperties([...staying]) : [])
+      const all = [
+        ...usable.map(({ id, values }) => ({ id, values: { ...values, ...stayingValues.get(id) } })),
+        ...later.map(({ id }) => ({ id, values: theirValues.get(id) ?? {} })),
+      ]
       const places = positionsAfter(null, all.length)
       const rows: BaseRowWrite[] = []
       for (const [index, { id, values }] of all.entries()) {
@@ -455,8 +490,11 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
       const viewPlaces = positionsAfter(null, backup.views.length)
       const views = (await Promise.all(backup.views.map(async ({ id, name, type, config, page }, index) => {
         const pageId = page === null ? null : await pageAt(page)
-        const settings = { ...(config ?? {}) as Record<string, unknown> }
+        let settings = { ...(config ?? {}) as Record<string, unknown> }
         if (settings.filter !== undefined) settings.filter = await movedFilter(settings.filter)
+        // Nor does the file say anything about what a view does with a column that it does not have.
+        const stored = staying.size ? (await repository.listViews(backup.id)).find((view) => view.id === id) : undefined
+        if (stored) settings = { ...keepUnseen(readViewConfig(JSON.parse(stored.config), current), readViewConfig(settings, restoredProperties), staying) }
         return page !== null && pageId === null ? [] : [{
           id, baseId: backup.id, pageId, name, type, config: JSON.stringify(settings), position: viewPlaces[index]!, version: 1, createdBy: userId, createdAt: now, updatedAt: now,
         }]
@@ -472,7 +510,7 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
 
       // ── Templates ──
       const before = await repository.listTemplates(backup.id)
-      const shownNow = await shownProperties(principal, current, { repository, access })
+      const { properties: shownNow } = await visibleProperties(principal, backup.id, current, { repository, access, everything })
       /** What whoever restores is shown of a template that is there now: the rest of it stays. */
       const readOf = async (values: Readonly<Record<string, Json>>): Promise<Record<string, Json>> => {
         const read: Record<string, Json> = {}
@@ -503,6 +541,10 @@ export const createBaseBackupService = ({ repository, flows, pages, access, asse
           else if (parsed.value !== null) cells[propertyId] = parsed.value
         }
         const stored = before.find((template) => template.id === id)
+        if (stored && staying.size) {
+          const held = JSON.parse(stored.cells) as Record<string, Json>
+          cells = { ...cells, ...Object.fromEntries(Object.entries(held).filter(([propertyId]) => staying.has(propertyId))) }
+        }
         if (stored && !everything) {
           const held = JSON.parse(stored.cells) as Record<string, Json>
           cells = keepUnread(held, await readOf(held), cells, current, shownNow)

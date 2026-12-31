@@ -34,6 +34,7 @@ import type {
   BaseRowView,
   BaseSummary,
   BaseView,
+  PropertyAudience,
   PropertyChange,
   PageReviewView,
   ReviewerView,
@@ -92,6 +93,7 @@ import type {
   SettingsPatch,
   SiteSettings,
   SyncedRef,
+  PropertyAccess,
 } from '@kawaii-wiki/core'
 import { API_BASE_URL } from './url'
 import { dropAssetSession, syncAssetSession } from './assetSession'
@@ -558,10 +560,22 @@ export interface PageBases {
   bases: BaseOfPage[]
   row: (BaseRowAnswer & { base: BaseDetail }) | null
 }
+export type { PropertyAudience }
+/** A person or group that a property can be limited to. */
+export interface AccessCandidate {
+  type: 'user' | 'group'
+  /** The id of a user, or the key of a group. */
+  id: string
+  name: string
+  disabled?: boolean
+  members?: number
+}
 export interface PropertyBody {
   name: string
   type: string
   config?: unknown
+  /** Who may see the property. `null` in a change lifts the limit; left out, it stays as it is. */
+  access?: PropertyAccess | null
 }
 export interface PropertyPatchBody extends Partial<PropertyBody> {
   after?: string | null
@@ -1609,6 +1623,7 @@ export const Api = {
       call<{ base: BaseDetail }>(client().api.bases({ id }).patch(body)).then((d) => d.base),
     remove: (id: string) => call<{ id: string }>(client().api.bases({ id }).delete()),
 
+    audience: (id: string, propertyId: string) => call<PropertyAudience>(client().api.bases({ id }).properties({ propertyId }).access.get()),
     addProperty: (id: string, body: PropertyBody & { after?: string | null; expectedVersion: number }) =>
       call<PropertyChange>(client().api.bases({ id }).properties.post(body)),
     updateProperty: (id: string, propertyId: string, body: PropertyPatchBody) =>

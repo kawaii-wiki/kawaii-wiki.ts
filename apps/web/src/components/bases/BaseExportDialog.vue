@@ -26,6 +26,7 @@ const namesOf = (loss: ReturnType<typeof csvLoss>): string =>
   props.properties.filter(({ type }) => csvLoss(type) === loss).map(({ name }) => name).join(t('listSeparator'))
 const byName = computed(() => namesOf('name-only'))
 const notRead = computed(() => namesOf('not-read'))
+const limited = computed(() => props.properties.filter((property) => property.limited).map(({ name }) => name).join(t('listSeparator')))
 
 const save = async (): Promise<void> => {
   busy.value = true
@@ -55,6 +56,7 @@ const save = async (): Promise<void> => {
           <li>{{ t('baseExportLossPages') }}</li>
         </ul>
       </div>
+      <p v-if="limited" class="text-amber-800 dark:text-amber-200">{{ t('baseAccessExport', { names: limited }) }}</p>
       <p v-if="error" class="text-red-700 dark:text-red-400" role="alert">{{ error }}</p>
       <div class="flex justify-end gap-2">
         <button class="btn-ghost" type="button" @click="emit('close')">{{ t('cancel') }}</button>
