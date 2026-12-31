@@ -573,7 +573,9 @@ const blockMarkdown = (node: Element): string => {
 
   if (node instanceof HTMLElement && node.dataset.mdBlock === 'callout') {
     const type = node.dataset.calloutType || 'info'
-    const title = markdownText(node.querySelector('[data-callout-title="true"]') ?? node)
+    // Typing over a selection that reaches into a callout takes its title away. What is left is not the title.
+    const titled = node.querySelector('[data-callout-title="true"]')
+    const title = titled ? markdownText(titled) : ''
     const body = node.querySelector('[data-callout-body="true"]')
     const bodyMarkdown = body ? childrenMarkdown(body).trim() : ''
     const id = node.dataset.calloutId

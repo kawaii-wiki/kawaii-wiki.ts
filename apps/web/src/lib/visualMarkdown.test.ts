@@ -43,6 +43,14 @@ describe('visual Markdown conversion', () => {
     expect(roundTrip(markdown)).toBe(markdown)
   })
 
+  test('takes no title from the text of a callout whose title was typed over', () => {
+    const root = document.createElement('div')
+    root.innerHTML = markdownToEditableHtml('```callout\ntype: info\ntitle: Notice\n\nFirst\n\nSecond\n```\n')
+    root.querySelector('[data-callout-title]')!.remove()
+    root.querySelector('[data-callout-body] p')!.remove()
+    expect(editableDomToMarkdown(root)).toBe('```callout\ntype: info\ntitle: \n\nSecond\n```\n')
+  })
+
   test('keeps a sentence in a callout that begins like an id', () => {
     const sentence = 'id: the employee number is required'
     expect(roundTrip(`\`\`\`callout\ntype: info\n${sentence}\n\`\`\`\n`)).toBe(`\`\`\`callout\ntype: info\ntitle: info\n\n${sentence}\n\`\`\`\n`)

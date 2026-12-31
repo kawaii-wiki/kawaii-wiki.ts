@@ -140,12 +140,52 @@ const lineAt = ([parent, offset]: Place): Place => {
   return [line, 0]
 }
 
+const CELL = 'td, th'
+
+/**
+ * Takes out what lies between two places. A table that is taken only in part
+ * keeps its rows and columns: what is selected of its cells is emptied, since
+ * taking a cell away would move the ones after it.
+ */
+const emptyBetween = (root: HTMLElement, start: Place, end: Place): void => {
+  const first = closestIn(root, start[0], 'table')
+  const last = closestIn(root, end[0], 'table')
+  const cell = closestIn(root, start[0], CELL)
+  const range = between(start, end)
+  if ((!first && !last) || (cell && cell === closestIn(root, end[0], CELL))) {
+    range.deleteContents()
+    return
+  }
+  const cellsOf = (table: Element | null) => [...table?.querySelectorAll(CELL) ?? []]
+    .filter((held) => range.intersectsNode(held))
+    .map((held) => {
+      const part = document.createRange()
+      part.selectNodeContents(held)
+      if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(...start)
+      if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(...end)
+      return { held, part }
+    })
+  const leading = cellsOf(first)
+  const trailing = first === last ? [] : cellsOf(last)
+  const outside = first === last ? null : between(
+    first ? [first.parentNode!, indexOf(first) + 1] : start,
+    last ? [last.parentNode!, indexOf(last)] : end,
+  )
+  // From the end backwards, so that the places before stay where they are.
+  for (const { part } of [...trailing].reverse()) part.deleteContents()
+  outside?.deleteContents()
+  for (const { part } of [...leading].reverse()) part.deleteContents()
+  for (const { held } of [...leading, ...trailing]) {
+    if (!held.textContent && !held.querySelector(`br, ${WHOLE}`)) held.append(document.createElement('br'))
+  }
+}
+
 /**
  * Takes out what lies between two places without joining what is left on either
  * side, and returns where the cursor goes.
  */
 const takeOut = (root: HTMLElement, start: Place, end: Place): Place => {
-  between(start, end).deleteContents()
+  emptyBetween(root, start, end)
   // What was selected of the node at the end is gone from in front of the place.
   const behind: Place = end[0] === start[0] ? start : [end[0], 0]
   for (const [node] of [start, behind]) {
@@ -292,7 +332,11 @@ export const keepLinesApart = (root: HTMLElement, selection: Selection, forward:
 export const clearForBlocks = (root: HTMLElement, selection: Selection): void => {
   if (!selection.rangeCount || selection.isCollapsed) return
   const touched = [...root.querySelectorAll<HTMLElement>(`${LINE}, ul, ol`)].filter((line) => selection.getRangeAt(0).intersectsNode(line))
-  if (!keepAtBlockEdges(root, selection, true)) selection.getRangeAt(0).deleteContents()
+  if (!keepAtBlockEdges(root, selection, true)) {
+    const [start, end] = endsOf(selection)
+    emptyBetween(root, start, end)
+    selection.collapse(...start)
+  }
   const range = selection.getRangeAt(0)
   for (const line of touched.reverse()) {
     if (line.isConnected && isBare(line) && !line.contains(range.startContainer)) line.remove()

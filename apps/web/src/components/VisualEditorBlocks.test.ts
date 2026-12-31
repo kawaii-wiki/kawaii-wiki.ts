@@ -590,6 +590,40 @@ describe('synced blocks in the visual editor', () => {
     expect(markdown()).toBe('Before\n\n## Contacts\n\n- 4120\n\nAfter\n')
   })
 
+  const select = async (from: Node, fromOffset: number, to: Node, toOffset: number): Promise<void> => {
+    document.getSelection()!.setBaseAndExtent(from, fromOffset, to, toOffset)
+    document.dispatchEvent(new Event('selectionchange'))
+    await flushPromises()
+  }
+  const WIDE = '| a | b |\n| --- | --- |\n| c | d |\n| e | f |\n'
+  const cell = (editor: Element, text: string): Node => [...editor.querySelectorAll('th, td')].find((held) => held.textContent === text)!.firstChild!
+
+  test.each([
+    ['text that offers no block', ''],
+    ['text that offers one', '\n<!-- kw:synced v=1 id=abcd1234 -->\n\nOffered\n\n<!-- /kw:synced -->\n'],
+  ])('empties the cells that pasted blocks replace, and moves none, in %s', async (_, offered) => {
+    const { editor, markdown } = await untouched(`Before\n\n${WIDE}\nAfter\n${offered}`)
+    await select(lines(editor.element)[0]!.firstChild!, 3, cell(editor.element, 'c'), 1)
+    await transfer(editor.element, 'paste', '<h2>New</h2>')
+    expect(markdown()).toBe(`Bef\n\n## New\n\n|  |  |\n| --- | --- |\n|  | d |\n| e | f |\n\nAfter\n${offered}`)
+  })
+
+  test('empties the cells from the one that a selection starts in, and takes the text after the table', async () => {
+    vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([])
+    const { editor, markdown } = await untouched(`${WIDE}\nAfter the table\n`)
+    await select(cell(editor.element, 'd'), 0, lines(editor.element)[0]!.firstChild!, 6)
+    await transfer(editor.element, 'paste', '', REFERENCE)
+    expect(markdown()).toBe(`| a | b |\n| --- | --- |\n| c |  |\n|  |  |\n\n${REFERENCE}\n\nthe table\n`)
+  })
+
+  test('empties cells when a selection from inside a block reaches into a table', async () => {
+    const { editor, markdown } = await untouched(`<!-- kw:synced v=1 id=abcd1234 -->\n\nOffered\n\nMore\n\n<!-- /kw:synced -->\n\n${WIDE}`)
+    await select(editor.element.querySelector('.kw-synced-source p:last-child')!.firstChild!, 2, cell(editor.element, 'c'), 1)
+    await transfer(editor.element, 'paste', '<h2>New</h2>')
+    expect(markdown()).toContain('|  |  |\n| --- | --- |\n|  | d |\n| e | f |\n')
+    expect(markdown()).toContain('Offered\n\nMo\n\n## New\n\n<!-- /kw:synced -->')
+  })
+
   test('selects a shown block before Backspace takes it away', async () => {
     vi.spyOn(Api.syncedBlocks, 'resolve').mockResolvedValue([])
     const { editor, markdown, caretIn, press } = await untouched(`${REFERENCE}\n\nAfter\n`)
