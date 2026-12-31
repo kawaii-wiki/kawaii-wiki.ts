@@ -81,10 +81,12 @@ const trimDatabases = (root: XmlElement, context: PageFileContext): void => {
       if (child.name === 'table') {
         const rows = rowsIn(child)
         if (hasClass(child, 'collection-content') || rows.some((cells) => cells.some((cell) => hasClass(cell, 'cell-title')))) {
-          context.note('lossy', 'notion-database', 'A database became a page that lists its rows; its views, filters and property types are not kept.')
-          // On the page of the database itself, the rows are listed from the table that the export holds beside it.
+          // On the page of the database itself, the Base stands for the table.
           if (context.rowsListed) child = elementOf('div', child, [])
-          else if (!context.computed) child = namesOf(child, rows, context)
+          else {
+            context.note('lossy', 'notion-database-view', 'A view of a database that stood in a page became a plain table.')
+            if (!context.computed) child = namesOf(child, rows, context)
+          }
           children[index] = child
         }
       }
@@ -348,8 +350,9 @@ const createReader = (context: PageFileContext) => {
 
   const blocks = (nodes: readonly XmlNode[]): Block[] => merged(toBlocks(nodes.flatMap(nodesOf)))
 
-  const properties = (table: XmlElement): PageProperty[] => {
+  const properties = (table: XmlElement): { readonly found: PageProperty[]; readonly omitted: string[] } => {
     const found: PageProperty[] = []
+    const omitted: string[] = []
     const rows = elementsOf(childOf(table, 'tbody') ?? table, 'tr')
     for (const row of rows) {
       const header = childOf(row, 'th')
@@ -359,6 +362,7 @@ const createReader = (context: PageFileContext) => {
       const name = squeezed(textIn(header)).trim()
       if (COMPUTED.has(type) && !context.computed) {
         note('lossy', 'notion-computed-omitted', 'Formulas and rollups are computed from other pages, so their values are not copied.')
+        omitted.push(name)
         continue
       }
       const box = find(data, (candidate) => hasClass(candidate, 'checkbox'))
@@ -368,7 +372,7 @@ const createReader = (context: PageFileContext) => {
         : tags.length ? [textOf(tags.map((tag) => squeezed(textIn(tag)).trim()).join(', '))] : inlines(data.children)
       if (value.some((part) => part.t !== 'text' || part.v.trim())) found.push({ name, value })
     }
-    return found
+    return { found, omitted }
   }
 
   return { inlines, blocks, properties }
@@ -392,6 +396,7 @@ export const parseHtmlPage = (source: string, context: PageFileContext): PageFil
   const emoji = icon && icon.name !== 'img' ? textIn(icon).trim() : ''
   const table = find(article, (element) => element.name === 'table' && hasClass(element, 'properties'))
   const description = byClass('page-description')
+  const read = table ? reader.properties(table) : { found: [], omitted: [] }
 
   const position = coverImage ? /object-position:center([\d.]+)%/.exec(styleOf(coverImage))?.[1] : undefined
   const content = body ?? article
@@ -412,6 +417,7 @@ export const parseHtmlPage = (source: string, context: PageFileContext): PageFil
       // Without a body of its own, the parts of the head are not read a second time.
       ...reader.blocks(content.children.filter((child) => body || !isElement(child) || !['header'].includes(child.name))),
     ],
-    properties: table ? reader.properties(table) : [],
+    properties: read.found,
+    omitted: read.omitted,
   }
 }

@@ -31,6 +31,7 @@ import {
   type JobOptions,
   SHARED_COPY,
   type StagedAsset,
+  type StagedBase,
   type StagedPage,
 } from './staged.ts'
 import type { MigrationTarget } from './target.ts'
@@ -96,6 +97,7 @@ export interface Planner {
   place(item: MigrationItemRecord): Promise<MigrationItemChanges>
   decidePage(item: MigrationItemRecord): Promise<PageDecision>
   decideAsset(item: MigrationItemRecord): Promise<MigrationItemChanges>
+  decideBase(item: MigrationItemRecord): Promise<MigrationItemChanges>
   /** The page as it would be written, with all links resolved. */
   /**
    * `isForecast`: what the page will say once the job is applied, for the checks of a preview, where a file that
@@ -131,7 +133,7 @@ export interface PlannerDeps {
   readonly target: Pick<
     MigrationTarget,
     'pageById' | 'pageByPath' | 'isPageId' | 'hides' | 'accepts' | 'isPrivateSpace' | 'isPrivatePlace' | 'assetById' | 'trashedAssetById' | 'assetUrl' | 'storageNameFor'
-    | 'isAccount' | 'isGroup' | 'restrictionsHolding' | 'isReadableByViewers'
+    | 'isAccount' | 'isGroup' | 'restrictionsHolding' | 'bases' | 'isReadableByViewers'
   >
 }
 
@@ -513,7 +515,8 @@ export const createPlanner = (
       metadata: _metadata, reviews: _reviews, path: _path, restricted: _restricted, parent: _parent,
       provenance: _provenance, comments: _comments, times: _times, revisions: _revisions,
       chosenPath: _chosenPath, brought: _brought, restrictions: _restrictions, spaceReaders: _spaceReaders,
-      includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, ...page
+      includedByAdmin: _includedByAdmin, restrictionChange: _restrictionChange, resolution: _resolution, row: _row, rowDone: _rowDone,
+      rowChange: _rowChange, rowCells: _rowCells, ...page
     } = staged
     const references = referencesIn(`${page.content}\n${page.coverUrl ?? ''}`)
     const addresses = await addressesOf(references, await filesComing(staged, references), item.externalId, isForecast)
@@ -673,8 +676,49 @@ export const createPlanner = (
     return origin.sourceHash === item.sourceHash ? { targetId: kept.id, targetPath: kept.storageName } : null
   }
 
+  /** A database follows its page: it is made only on a page that this source brings. */
+  /**
+   * Whether another import has made a table of this database on the page: a new
+   * import that does not continue it would add a second one and split the rows.
+   */
+  const holdsTableOfAnotherImport = async (pageId: string, externalId: string): Promise<boolean> => {
+    const ids = (await origins.listByTargets([pageId]))
+      .filter((origin) => origin.kind === 'page' && origin.source !== source)
+      .map((origin) => originIdOf(origin.source, externalId))
+    for (const origin of await origins.find(ids)) {
+      if (origin.kind === 'base' && (await target.bases.schema(origin.targetId))?.pageId === pageId) return true
+    }
+    return false
+  }
+
+  const decideBase = async (item: MigrationItemRecord): Promise<MigrationItemChanges> => {
+    if (!item.included) return leave('excluded')
+    const { pageExternalId } = parseJson<StagedBase>(item.data)
+    const origin = await originOf(item.externalId)
+    if (origin?.kind === 'base') {
+      const found = await target.bases.schema(origin.targetId)
+      const known = { targetId: origin.targetId }
+      // Deleted here: it stays deleted. Archived: it stays as it is.
+      if (!found) return { ...leave('target-deleted'), ...known }
+      if (found.archived) return { ...leave('changed-here', 'The Base is archived here.'), ...known }
+      if (origin.sourceHash === item.sourceHash) return { ...leave('unchanged'), ...known }
+      return { action: 'update', reason: null, message: null, ...known }
+    }
+    const holder = await jobs.findItem(itemIdOf(job.id, pageExternalId))
+    const there = holder?.kind === 'page' && holder.targetPath ? await target.pageByPath(holder.targetPath) : null
+    if (there && await holdsTableOfAnotherImport(there.id, item.externalId)) return leave('base-already-here')
+    // A page that was kept by decision may be one at the path that no import brought, which gets no Base.
+    const isKept = holder?.reason === KEPT_BY_REVIEW && (await originOf(pageExternalId))?.targetId === holder.targetId
+    const isComing = holder?.kind === 'page' && holder.state !== 'failed' && (holder.state === 'applied'
+      || (holder.included && (holder.action !== 'none' || holder.reason === 'unchanged' || holder.reason === 'changed-here' || isKept)))
+    if (!isComing) return leave(holder?.reason?.startsWith('restricted') ? 'restricted' : 'base-page-missing')
+    const taken = await target.bases.schema(item.targetId)
+    return { action: 'create', reason: null, message: null, targetPath: holder.targetPath, ...(taken ? { targetId: crypto.randomUUID() } : {}) }
+  }
+
   return {
     contentOf,
+    decideBase,
     mapsRestrictions: mapRestrictions,
     accessOf,
     restrictedHolderOf: (item) => restrictedHolderOf(item),
@@ -693,7 +737,11 @@ export const createPlanner = (
       const addresses = await addressesOf(references, new Set(shown.map(({ externalId }) => externalId)))
       return texts.map((text) => resolved(text, addresses, () => undefined))
     },
-    place: (item) => (item.kind === 'page' ? placePage(item) : placeAsset(item)),
+    // A Base has no place of its own: it is on its page.
+    place: async (item) => {
+      if (item.kind === 'base') return {}
+      return await (item.kind === 'page' ? placePage(item) : placeAsset(item))
+    },
 
     async decidePage(item) {
       const staged = parseJson<StagedPage>(item.data)

@@ -16,6 +16,36 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Schema: tables for the search index, the chats and the usage of AI. They are
   added at start.
 
+## [1.18.0] - 2026-12-31
+
+### Added
+
+- Imports from Notion make a Base of each database: its properties, rows with
+  their values, relations, formulas and rollups that can be written here, and,
+  through the API, the saved views that have a counterpart. Values come only to
+  rows whose pages are imported, a later import does not undo changes made here,
+  and a rollback takes back what nobody changed. The report names what has no
+  counterpart and what is not restored, and the JSON report maps every property
+  and view of the source to its ID here. The page of the job lists the
+  databases first: before the import how many rows each has and what kind each
+  column becomes, after it a link to each and the rows it holds. An
+  export does not say what kind a property is: numbers, checkboxes, days,
+  addresses and relations are recognized, and, where everyone may see every
+  page, a few repeating values become a selection. A page that holds the table
+  of a database from one import gets no second one from an import that does not
+  continue it. The checks before a cut-over count databases apart from pages and
+  files, and a decision for the source's version of a row's page takes its cells
+  too. A cell changed after that decision, or between two attempts of a job,
+  stays. See `docs/NOTION.md`.
+- API: import jobs can have items of kind `base`, and their summaries and
+  inventories count them as `bases`.
+
+### Changed
+
+- The page that a Notion database becomes no longer holds a table of its rows,
+  and the rows of an imported database hold their values in the cells of the
+  Base in place of a list at the top of the page.
+
 ## [1.17.0] - 2026-12-31
 
 ### Added

@@ -23,7 +23,8 @@ const { formatDateTime, t } = useI18n()
 const SHORT = 3
 const severities = { blocker: 'migrationChecksStops', warning: 'migrationWarning', info: 'migrationNote' } as const
 const kinds = {
-  pages: 'pages', files: 'migrationFiles', bytes: 'migrationChecksSize', comments: 'comments', versions: 'migrationChecksVersions',
+  pages: 'pages', files: 'migrationFiles', bytes: 'migrationChecksSize', databases: 'migrationDatabases', comments: 'comments',
+  versions: 'migrationChecksVersions',
   restrictions: 'migrationChecksRestrictions', people: 'migrationChecksPeople', groups: 'migrationChecksGroups',
 } as const
 const statuses = {

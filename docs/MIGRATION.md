@@ -160,26 +160,29 @@ in the wiki, or will be once the plan is applied, and lists what to see to. It
 writes nothing, so run it as often as you like: on the preview, after the import,
 and in the weeks after a [cut-over](MIGRATION_CUTOVER.md).
 
-The counts are of pages, files and their size, comments, earlier versions,
-restricted pages, and the people and groups that the source names. Each says
-**Matched**, **Fewer**, **Unknown** or **Not imported**. There is no overall
-percentage: what the account that read the source cannot see is not counted, and
-a source that does not tell a number gets **Unknown**, never **Matched**.
+The counts are of pages, files and their size, databases where the source has
+them, comments, earlier versions, restricted pages, and the people and groups
+that the source names. Each says **Matched**, **Fewer**, **Unknown** or **Not
+imported**. There is no overall percentage: what the account that read the
+source cannot see is not counted, and a source that does not tell a number gets
+**Unknown**, never **Matched**.
 
 | Severity | What it says |
 | --- | --- |
-| Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `restriction-pending` (the same, until the job is applied, which restricts them), `space-readers-wider` (only some could view the space, and here it is open), `reading-incomplete` (the source was not read to the end), `details-removed` (the content of the job was deleted, so the other checks cannot tell), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
+| Stops the release | `readable-by-more` (restricted in the source and readable by more people here), `restriction-pending` (the same, until the job is applied, which restricts them), `space-readers-wider` (only some could view the space, and here it is open), `reading-incomplete` (the source was not read to the end), `details-removed` (the content of the job was deleted, so the other checks cannot tell), `file-missing` (not imported, or not in the wiki as it came), `page-failed`, `database-failed`, `not-written`, `broken-link` (a link that leads nowhere, also one that was broken in the source and is text now), `needs-review` (a conflict that waits for a decision), and blockers of the check of the source |
 | Warning | `drafts` (only those who can edit them can read them), `overwrites-changed` (applying replaces what was changed here), `conflict`, `deleted-here`, `deleted-after-import`, `gone-from-source`, `left-out`, `link-anchor`, `simplified`, `unsupported`, `space-readers-check` (compare the members of the space with those who could view it), `restriction-unverified`, and warnings of the check of the source, as `source-…` |
 | Note | `kept-by-decision`, `changed-after-import`, `people-unconnected`, `groups-unconnected` |
 
-The checks look at the wiki as it is when they run: a restriction that somebody
-takes off later shows as `readable-by-more` the next time, and a broken link that
-somebody takes out of its page is gone. A link that had no target in the source
-became text, so it counts until somebody edits the page. A conflict is decided in
-a preview: once a job is applied, decide it in the preview of a newer import that
-continues that job. With **Also read every imported file back
-and compare it**, each file is read from the storage and compared with the
-SHA-256 of what came from the source; without it, only its size is.
+The checks look at the wiki as it is when they run: a restriction that
+somebody takes off later shows as `readable-by-more` the next time, and a
+broken link that somebody takes out of its page is gone. A link that had no
+target in the source became text, so it counts until somebody edits the page.
+Only pages are decided: an archived database, and a cell of a database that
+was changed here, show as `conflict`. A conflict is decided in a preview: once
+a job is applied, decide it in the preview of a newer import that continues
+that job. With **Also read every imported file back and compare it**, each
+file is read from the storage and compared with the SHA-256 of what came from
+the source; without it, only its size is.
 
 The reports hold the same. JSON has `checks` after `items`, and each item its
 `severity`, the codes in `checks`, the `links` of a page and the `sha256` of a
@@ -205,6 +208,8 @@ A rollback takes back what the job brought, and nothing else.
 | Updated a page | Restores what it was before, as a new revision |
 | Added a file | Moves it to the trash of the files |
 | Added earlier versions and comments | Removes them; a version that a review is about, and a comment that someone edited or answered, stay |
+| Made a [Base](BASES.md) | Removes it when nobody changed it and it has no rows, templates, automations or relations of other Bases left |
+| Added rows and values to a Base | Takes back the values that nobody changed since. Properties and views that it added to an older Base stay |
 | Set or tightened a page restriction | Puts back what stood there. It stays when somebody changed it here, or while something that it protects is left |
 
 It leaves these alone and names them in the report:
@@ -428,6 +433,7 @@ other system or of the export format.
 | --- | --- |
 | `page` | Title, path, Markdown, and optional details such as labels and status |
 | `asset` | A file; `load(maxBytes)` fetches its content |
+| `base` | A database: its properties and views, to become a [Base](BASES.md) on a page. The values of a row come with its `page` as `row` |
 | `unsupported` | Something the wiki has no place for, such as a whiteboard |
 | `unreadable` | A page or file that is damaged or protected, while the rest is fine |
 

@@ -47,7 +47,8 @@ async function* entries(context: Context, cursor: string | null): AsyncGenerator
   for await (const { page, cursor: next } of walk(reader, roots, decodeCursor(cursor), state, context.signal)) {
     const items = pageItems(page, settings)
     const [first] = items
-    yield { items: () => items, size: first?.kind === 'page' ? first.content.length : 0, cursor: next }
+    const size = first?.kind === 'page' ? first.content.length + (first.row ? JSON.stringify(first.row).length : 0) : 0
+    yield { items: () => items, size, cursor: next }
   }
 }
 
@@ -60,11 +61,12 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
   const { options, limits, signal } = context
   const { found, roots, reader, workspace, workspaceName } = await open(context)
   const state: Walk = { seen: new Set(), trashed: 0 }
-  const counted = { pages: 0, assets: 0, bytes: 0 }
+  const counted = { pages: 0, assets: 0, bases: 0, bytes: 0 }
   let unreadable = 0
   for await (const { page } of walk(reader, roots, null, state, signal)) {
     counted.pages += 1
     counted.assets += page.files.length
+    counted.bases += page.bases?.length ?? 0
     if (page.problem) unreadable += 1
     if (isTooMany(counted, limits)) break
   }
@@ -72,7 +74,7 @@ const preflight = async (context: Context): Promise<MigrationInventory> => {
   const findings: MigrationFinding[] = [
     {
       severity: 'info', code: 'notion-api-limits',
-      message: 'The Notion API gives no permissions, no history, no resolved comments and no comments on single blocks, and views and filters of databases are not read.',
+      message: 'The Notion API gives no permissions, no history, no resolved comments, no comments on single blocks and no automations of databases. Templates and forms of databases are not imported.',
     },
     ...countFinding('warning', 'notion-pages-not-reached', 'Notion finds pages that do not stand on any page that was read. Add their addresses to import them.', missed),
     ...countFinding('warning', 'notion-pages-unreadable', 'Some pages or databases cannot be read and are reported as failed.', unreadable),

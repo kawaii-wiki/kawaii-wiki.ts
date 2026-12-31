@@ -1,8 +1,8 @@
 /** What a job stores as JSON between its phases, and how its ids are made. */
-import { spaceKeyOf, type PageStatus } from '@kawaii-wiki/core'
+import { spaceKeyOf, type Json, type PageStatus } from '@kawaii-wiki/core'
 import type { ContentOriginRecord, MigrationFidelity } from '../repositories/migrations.ts'
 import type { RestrictionChange } from './access.ts'
-import type { MigrationIssue, SourceAsset, SourceItem, SourcePage } from './adapter.ts'
+import type { MigrationIssue, SourceAsset, SourceBase, SourceCell, SourceItem, SourcePage, SourcePerson } from './adapter.ts'
 import { sha256Hex } from './files.ts'
 
 /**
@@ -15,6 +15,8 @@ export type ConflictPolicy = 'keep' | 'replace' | 'review'
 export interface ConflictResolution {
   readonly take: 'source' | 'target'
   readonly version: number
+  /** Where the page is a row, what its cells held then, as hashes by property id. */
+  readonly cells?: Readonly<Record<string, string>>
 }
 
 /** Choices that every job has, whatever its source is. */
@@ -70,6 +72,40 @@ export type StagedPage = Omit<SourcePage, 'kind' | 'externalId' | 'title' | 'url
   readonly includedByAdmin?: boolean
   /** What the job put at the path of the page. */
   readonly restrictionChange?: RestrictionChange
+  /** The job has dealt with the values of its row. */
+  readonly rowDone?: boolean
+  /** The cells of its row that the job has dealt with. */
+  readonly rowCells?: readonly string[]
+  /** What the job wrote into the row, noted before it wrote it, for a rollback. */
+  readonly rowChange?: RowChange
+}
+
+/** Values by property id, as cells and relations of this wiki hold them. `null`: empty. */
+export type RowValues = Readonly<Record<string, Json>>
+
+export interface RowChange {
+  readonly baseId: string
+  /** The page became a row. */
+  readonly added: boolean
+  /** Of the properties that the job writes, what they held before. */
+  readonly before: RowValues
+  /** And what it wrote. */
+  readonly after: RowValues
+  /** What earlier imports noted of the row, to note it again when this job is taken back. */
+  readonly origin: ContentOriginRecord | null
+}
+
+export type StagedBase = Omit<SourceBase, 'kind' | 'externalId' | 'title' | 'url' | 'issues'> & {
+  /** What the Base became, for the report: the ids by the keys of the source, and how many rows it has. */
+  readonly imported?: {
+    readonly properties: Readonly<Record<string, string>>
+    readonly views: Readonly<Record<string, string>>
+    readonly rows: number
+  }
+  /** The job added properties, options or views to a Base that it may not have made. */
+  readonly added?: boolean
+  /** Other sides of relations that the job put into Bases which it did not make. */
+  readonly related?: readonly { readonly baseId: string; readonly propertyId: string }[]
 }
 export type StagedAsset = Pick<SourceAsset, 'filename' | 'metadata' | 'restricted' | 'pageExternalId'> & {
   readonly folder: string
@@ -180,6 +216,16 @@ export const sourceTime = (value: string | undefined, now: number): number | und
 
 export const itemIdOf = (jobId: string, externalId: string): string => sha256Hex(`${jobId}\n${externalId}`)
 export const originIdOf = (source: string, externalId: string): string => sha256Hex(`${source}\n${externalId}`)
+
+const isPerson = (value: unknown): value is SourcePerson =>
+  typeof value === 'object' && value !== null && typeof (value as SourcePerson).key === 'string'
+
+/** The people in the cells of a row. */
+export const peopleInCells = (values: Readonly<Record<string, SourceCell | null>> = {}): SourcePerson[] =>
+  Object.values(values).flatMap((value) => (Array.isArray(value) ? (value as readonly unknown[]).filter(isPerson) : []))
+
+/** What the external id of a row is known by, apart from that of its page. */
+export const rowExternalId = (pageExternalId: string): string => `row:${pageExternalId}`
 
 /** JSON with sorted keys, so that the same values always give the same text. */
 export const stableJson = (value: unknown): string =>

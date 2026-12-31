@@ -5,7 +5,7 @@
  * everything that comes from Notion.
  */
 import type { PageStatus } from '@kawaii-wiki/core'
-import type { MigrationIssue, MigrationSeverity, SourceComment, SourceProvenance } from '../adapter.ts'
+import type { MigrationIssue, MigrationSeverity, SourceBase, SourceComment, SourceProvenance, SourceRow } from '../adapter.ts'
 import type { Block, Inline } from '../confluence/ir.ts'
 import { migrationReference } from '../references.ts'
 import { externalIdOf, notionAddress } from './ids.ts'
@@ -51,7 +51,13 @@ export interface NotionPage {
   readonly metadata?: Readonly<Record<string, string | number | boolean | null>>
   /** Why the page could not be read. */
   readonly problem?: Problem
+  /** The databases that stand on this page. */
+  readonly bases?: readonly NotionBase[]
+  /** The page is a row of one of the databases. */
+  readonly row?: SourceRow
 }
+
+export type NotionBase = Omit<SourceBase, 'kind' | 'pageExternalId' | 'restricted'>
 
 export type Note = (severity: MigrationSeverity, code: string, message: string, position?: string) => void
 
