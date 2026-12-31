@@ -173,10 +173,15 @@ export const createMigrationTarget = ({
     async memberNames(members) {
       const groups = await services.authz.listGroups(await services.authz.systemPrincipal(READER.id))
       const groupNames = new Map(groups.ok ? groups.value.map(({ key, name }) => [key, name]) : [])
+      const users = new Map<string, Promise<string | null>>()
+      const userName = (id: string): Promise<string | null> => {
+        let name = users.get(id)
+        if (!name) users.set(id, name = services.users.findById(id).then((user) => user?.name ?? null))
+        return name
+      }
       return await Promise.all(members.map(async ({ subjectType, subjectId }) => {
         if (subjectId === null) return null
-        if (subjectType === 'group') return groupNames.get(subjectId) ?? subjectId
-        return (await services.users.findById(subjectId))?.name ?? null
+        return subjectType === 'group' ? groupNames.get(subjectId) ?? subjectId : await userName(subjectId)
       }))
     },
     pageIdsIn: (key) => services.assets.pageIdsIn(key),

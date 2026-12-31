@@ -650,7 +650,7 @@ export const createInspection = (
   }
 
   const spaceAccess = async (): Promise<SpaceAccess[]> => {
-    const listed: SpaceAccess[] = []
+    const found: Array<Omit<SpaceAccess, 'members'> & { members: NonNullable<SpaceDecision['write']>['members'] }> = []
     for (const [sourceKey, { record, pages, held }] of sourceSpaces) {
       const decision = pages || held ? await spaceDecisionOf(sourceKey, record) : null
       if (!decision) continue
@@ -658,18 +658,23 @@ export const createInspection = (
       // Before the space is written, the members that it is to get, and afterwards those that it has.
       const planned = !decision.why && (!isResult || !space) ? decision.write?.members : undefined
       const members = pages ? planned ?? (space?.isClosed ? space.members : undefined) : undefined
-      const names = await target.memberNames(members ?? [])
-      listed.push({
+      found.push({
         key: decision.key,
         name: decision.name ?? decision.key,
         pages,
         held,
         readers: !pages ? 'none' : members ? 'members' : 'open',
-        members: (members ?? []).map(({ subjectType, role }, index) => ({ type: subjectType, name: names[index]!, role })),
+        members,
         remarks: decision.report.filter(({ code }) => code !== 'space-members' && code !== 'space-members-none'),
       })
     }
-    return listed.sort((a, b) => a.key.localeCompare(b.key))
+    // Asked for in one go: a site has many spaces, and mostly the same people and groups in them.
+    const everybody = found.flatMap(({ members = [] }) => members)
+    const names = await target.memberNames(everybody)
+    let at = 0
+    return found.map(({ members = [], ...space }) => ({
+      ...space, members: members.map(({ subjectType, role }) => ({ type: subjectType, name: names[at++]!, role })),
+    })).sort((a, b) => a.key.localeCompare(b.key))
   }
 
   const expectationsOf = async (inventory: MigrationInventory | null): Promise<MigrationExpectation[]> => {

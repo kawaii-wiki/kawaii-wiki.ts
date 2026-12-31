@@ -150,11 +150,14 @@ const connect = async (server: Setup, names: ReadonlyArray<'ren' | 'sam' | 'mia'
 }
 
 /** Plans, connects, plans again and imports, as a newer version of what was imported before. */
-const imported = async (server: Setup, archive = exportOf(), who?: Parameters<typeof connect>[1], input = MAPPING) => {
+const imported = async (
+  server: Setup, archive = exportOf(), who?: Parameters<typeof connect>[1], input = MAPPING, planned?: (jobId: string) => Promise<void>,
+) => {
   const [earlier] = await server.service.imported()
   const { id: jobId } = await plan(server, archive, { ...input, ...(earlier ? { continues: earlier.id } : {}) })
   await connect(server, who)
   await run(server, jobId, 'prepare')
+  await planned?.(jobId)
   return await run(server, jobId, 'apply')
 }
 
@@ -623,9 +626,15 @@ describe('whatever is done in whatever order', () => {
         done.push(`import ${next} ${Object.keys(allowed).join(' ')}`)
         const there = await space(server)
         const before = new Set((await server.wiki.services.pages.list()).map(({ path }) => path))
-        const job = await imported(server, exportOf(allowed, pages), ['ren', 'mia'])
+        let foretold: string[] = []
+        const job = await imported(server, exportOf(allowed, pages), ['ren', 'mia'], MAPPING, async (jobId) => {
+          foretold = (await opening(server, jobId)).spaces
+        })
         expect(job.status).toBe('done')
         applied.push(job.id)
+        // Whom the preview named for a space that takes pages is who can open it afterwards.
+        const told = (await opening(server, job.id)).spaces
+        if (foretold[0]?.includes(' members')) expect({ seed, done, told: told[0]?.split(' members')[1] }).toEqual({ seed, done, told: foretold[0].split(' members')[1] })
         const brought = (await server.wiki.services.pages.list()).map(({ path }) => path).filter((path) => !before.has(path))
         // Nothing comes into a space that is open.
         if (there && !there.isClosed) expect({ seed, done, brought }).toEqual({ seed, done, brought: [] })
