@@ -16,7 +16,7 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Schema: tables for the search index, the chats and the usage of AI. They are
   added at start.
 
-### Security
+### Fixed
 
 - Webhooks, link previews and imports no longer reuse a kept-alive connection,
   which could lead to another address than the one that was just checked.
