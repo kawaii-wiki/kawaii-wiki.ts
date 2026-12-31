@@ -30,6 +30,8 @@ export interface BaseAppDeps {
     status: number,
     principal?: Principal | null,
     error?: string,
+    /** The pattern the request matched. Unlike its path, this names nothing in the wiki. */
+    route?: string,
   ) => void
   readonly logUnhandledError: (error: unknown) => void
   readonly markRequestStarted: (request: Request) => void
@@ -76,15 +78,15 @@ export const createBaseApp = ({
       enforcePrivateAnonymousReadLimit(request, server, principal)
       requireAdminRoute(request, principal)
     })
-    .onAfterHandle(({ request, server, set, principal }) => {
-      const status = typeof set.status === 'number' ? set.status : 200
-      logRequest(request, server, status, principal)
+    .onAfterHandle(({ request, server, set, principal, route, response }) => {
+      const status = response instanceof Response ? response.status : typeof set.status === 'number' ? set.status : 200
+      logRequest(request, server, status, principal, undefined, route)
     })
-    .onError(({ error, set, request, server }) => {
+    .onError(({ error, set, request, server, route }) => {
       const { status, body } = toErrorResponse(error)
       set.status = status
       if (status >= 500) logUnhandledError(error)
-      logRequest(request, server, status, null, body.error.kind)
+      logRequest(request, server, status, null, body.error.kind, route)
       return body
     })
 

@@ -1,8 +1,10 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { t } from 'elysia'
 import type { Principal, PublicSettings } from '@kawaii-wiki/core'
 import type { Env } from '../../env.ts'
 import type { Services } from '../../services/index.ts'
 import { APP_VERSION } from '../../version.ts'
+import type { Metrics } from '../../observability/metrics.ts'
 import type { PageSummary, RecentChange } from '../../services/pages.ts'
 import type { BaseApp } from '../base.ts'
 import type { RequestIpServer } from '../rate-limit.ts'
@@ -17,6 +19,12 @@ const xmlEscape = (value: string): string =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
+
+/** Compared as hashes, so that the time it takes says nothing about the secret or its length. */
+const sameSecret = (given: string, expected: string): boolean => {
+  const hash = (value: string): Buffer => createHash('sha256').update(value).digest()
+  return timingSafeEqual(hash(given), hash(expected))
+}
 
 const atomDate = (ms: number): string => new Date(ms).toISOString()
 
@@ -96,6 +104,7 @@ export interface SystemRoutesContext {
     server: RequestIpServer | null | undefined,
     principal: Principal | null,
   ) => void
+  readonly metrics: Metrics
 }
 
 export const createSystemRoutes = ({
@@ -104,6 +113,7 @@ export const createSystemRoutes = ({
   publicSettings,
   feedCache,
   enforceUnfurlLimit,
+  metrics,
 }: SystemRoutesContext) => (app: BaseApp) => {
   const feedResponse = async (principal: Principal | null): Promise<Response> => {
     unwrap(await services.pageAccess.requireRead(principal))
@@ -157,6 +167,16 @@ export const createSystemRoutes = ({
     .get('/api/health', async () => {
       await services.ping()
       return { ok: true as const, name: 'kawaii-wiki.ts', version: APP_VERSION }
+    })
+    .get('/api/metrics', ({ request }) => {
+      const token = env.observability?.metricsToken
+      if (!token) return new Response('Not found', { status: 404 })
+      if (!sameSecret(request.headers.get('authorization') ?? '', `Bearer ${token}`)) {
+        return new Response('Unauthorized', { status: 401, headers: { 'www-authenticate': 'Bearer' } })
+      }
+      return new Response(metrics.render({ version: APP_VERSION }), {
+        headers: { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' },
+      })
     })
     .get('/api/settings/public', () => publicSettings())
     .get(
