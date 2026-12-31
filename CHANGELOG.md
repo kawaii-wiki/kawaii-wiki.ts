@@ -16,6 +16,12 @@ Versioning; API compatibility details are in `docs/API.md`.
 - Schema: tables for the search index, the chats and the usage of AI. They are
   added at start.
 
+### Fixed
+
+- A page with a very long line in a code block no longer holds up the server
+  and the browser for many seconds. Code with a line over 2,000 characters is
+  shown without colours.
+
 ## [1.15.2] - 2026-12-31
 
 ### Fixed
