@@ -8,16 +8,21 @@ import {
   RICH_COLORS,
   searchEmoji,
   statusMarkdown,
+  syncedReferenceMarkdown,
   updateEmbedMarkdown,
   type RichColor,
+  type SyncedRef,
 } from '@kawaii-wiki/core'
 import ModalDialog from './ModalDialog.vue'
+import SyncedInsertDialog from './SyncedInsertDialog.vue'
+import { useSyncedEditing } from '@/composables/useSyncedEditing'
 import type { RichRequest } from '@/composables/useRichBlocks'
 import { Api } from '@/lib/api'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { linkPreviewToEmbedFence } from '@/lib/linkPreview'
 
 const DiagramDialog = defineAsyncComponent(() => import('./DiagramDialog.vue'))
+const synced = useSyncedEditing()
 
 const props = defineProps<{ request: RichRequest | null; folder?: string; drawioUrl: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -67,6 +72,10 @@ async function finish(apply: (value: string) => void, value: string): Promise<vo
   apply(value)
 }
 
+function chooseSynced(block: SyncedRef): void {
+  if (props.request?.kind === 'synced') void finish(props.request.apply, syncedReferenceMarkdown({ page: block.page, block: block.block }))
+}
+
 /** A card without a title takes what the other page says about itself. */
 async function cardMarkdown(source: string): Promise<string> {
   const input = { ...card, url: card.url.trim() }
@@ -103,6 +112,12 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
+  <SyncedInsertDialog
+    :open="request?.kind === 'synced'"
+    :page-id="synced?.pageId()"
+    @close="emit('close')"
+    @choose="chooseSynced"
+  />
   <DiagramDialog
     v-if="request?.kind === 'diagram'"
     :request="request"
@@ -112,7 +127,7 @@ async function submit(): Promise<void> {
   />
   <ModalDialog
     v-else
-    :open="request !== null"
+    :open="request !== null && request.kind !== 'synced'"
     :title="title"
     panel-class="card w-full max-w-lg max-h-full overflow-auto p-4"
     @close="emit('close')"

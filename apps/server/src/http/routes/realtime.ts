@@ -1,5 +1,5 @@
 import { t } from 'elysia'
-import { type Principal, can, unauthorized } from '@kawaii-wiki/core'
+import { type Principal, can, offersSyncedBlocks, unauthorized } from '@kawaii-wiki/core'
 import type { Services } from '../../services/index.ts'
 import { isPublished } from '../../services/page-access.ts'
 import type { BaseEvent, EventBus, PageEvent, WikiEvent } from '../../realtime/bus.ts'
@@ -57,10 +57,11 @@ export const createRealtimeRoutes = ({
   }
 
   // The page is found by many spellings of its path, and the rules know only one.
-  // So a room is the path as the page has it, and nothing else.
+  // So a room is the path as the page has it, and nothing else. A page that offers a
+  // synced block has no room: a shared session saves what is typed, half typed too.
   const canEdit = async (principal: Principal, room: string): Promise<boolean> => {
     const found = await services.pages.getByPath(room)
-    return found.ok && found.value.path === room && can(principal, 'page:update', { path: room })
+    return found.ok && found.value.path === room && !offersSyncedBlocks(found.value.content) && can(principal, 'page:update', { path: room })
   }
 
   // Connections outlive a request, so somebody who loses access is sent away.

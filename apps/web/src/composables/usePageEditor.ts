@@ -32,6 +32,8 @@ export const usePageEditor = () => {
   const title = ref('')
   const path = ref('')
   const originalPath = ref('')
+  /** The id of the saved page that is being edited. */
+  const pageId = ref('')
   const originalUpdatedAt = ref<number | null>(null)
   const content = ref('')
   const icon = ref('')
@@ -64,6 +66,10 @@ export const usePageEditor = () => {
 
   const savedDraft = ref<PageEditorDraft>(captureDraft())
   const dirty = computed(() => JSON.stringify(captureDraft()) !== JSON.stringify(savedDraft.value))
+  /** The text as it was loaded or last saved. */
+  const savedContent = computed(() => savedDraft.value.content)
+  /** Whether something other than the text is not saved. */
+  const dirtyBesideText = computed(() => JSON.stringify({ ...captureDraft(), content: '' }) !== JSON.stringify({ ...savedDraft.value, content: '' }))
 
   const applyDraft = (draft: PageEditorDraft): void => {
     title.value = draft.title
@@ -85,6 +91,7 @@ export const usePageEditor = () => {
     title.value = page.title
     path.value = page.path
     originalPath.value = page.path
+    pageId.value = page.id
     originalUpdatedAt.value = page.updatedAt
     content.value = page.content
     icon.value = page.icon
@@ -141,6 +148,7 @@ export const usePageEditor = () => {
     title,
     path,
     originalPath,
+    pageId,
     originalUpdatedAt,
     content,
     icon,
@@ -155,6 +163,8 @@ export const usePageEditor = () => {
     pinned,
     conflictDraft,
     dirty,
+    savedContent,
+    dirtyBesideText,
     captureDraft,
     applyDraft,
     applyPage,

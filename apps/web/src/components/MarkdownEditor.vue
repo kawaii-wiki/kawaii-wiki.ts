@@ -139,7 +139,7 @@ onMounted(() => {
         },
         extra: [commentMarks((threadId) => emit('openThread', threadId)), EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString())
-        })],
+        }), ...rich.syncedExtensions()],
       }),
     }),
   })
@@ -197,6 +197,7 @@ onBeforeUnmount(() => view?.destroy())
         ref="previewElement"
         class="prose dark:prose-invert h-[calc(100dvh-18rem)] min-h-[24rem] max-w-none overflow-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 lg:block lg:h-auto"
         :class="mode === 'preview' ? 'block' : 'hidden'"
+        data-kw-editable
         v-markdown-enhance="markdownFeatures"
         v-html="preview"
       ></div>

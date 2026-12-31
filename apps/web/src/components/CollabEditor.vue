@@ -23,7 +23,15 @@ import { useImageUpload } from '@/composables/useImageUpload'
 import { markdownEditorExtensions, useCodeMirrorCommands, useCodeMirrorRichBlocks } from '@/composables/useCodeMirrorEditor'
 import RichBlockDialogs from '@/components/RichBlockDialogs.vue'
 
-const props = defineProps<{ room: string; modelValue: string; assetFolder?: string; mentionPath?: string; comments?: EditorCommentMarks }>()
+const props = defineProps<{
+  room: string
+  modelValue: string
+  assetFolder?: string
+  mentionPath?: string
+  comments?: EditorCommentMarks
+  /** Sharing stops and the editor stays as it is: what is typed from now on stays here until it is saved. */
+  alone?: boolean
+}>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
   /** The page version that contains everything shared so far. */
@@ -88,6 +96,15 @@ function detach(): void {
   emit('session', null)
   emit('detached')
 }
+
+/** Leaves the others without leaving the editor, so that the cursor stays where it is. */
+watch(() => props.alone, (alone) => {
+  if (!alone) return
+  clearTimeout(joinTimer)
+  provider?.disconnect()
+  synced.value = false
+  emit('session', null)
+})
 
 /** Replace only the part that differs, so that other people's cursors stay in place. */
 function replaceSharedText(ytext: Y.Text, next: string): void {
@@ -174,6 +191,7 @@ onMounted(async () => {
   // A ticket works once, so every new connection needs a fresh one. The session id
   // lets the server refuse us when our document would no longer merge with its own.
   provider.on('connection-close', () => {
+    if (props.alone) return
     void Api.realtimeTicket().then((next) => {
       const session = meta.get('room')
       if (provider) provider.params = { ticket: next.ticket, ...(typeof session === 'string' ? { session } : {}) }
@@ -218,7 +236,11 @@ onMounted(async () => {
             insertPendingLinkPreview(url)
             return true
         },
-        extra: [collabExtensions(ytext, provider.awareness), commentMarks((threadId) => emit('openThread', threadId))],
+        extra: [
+          collabExtensions(ytext, provider.awareness),
+          commentMarks((threadId) => emit('openThread', threadId)),
+          ...rich.syncedExtensions(),
+        ],
       }),
     }),
   })
@@ -237,7 +259,8 @@ onBeforeUnmount(() => {
 <template>
   <div>
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-      <div class="flex items-center gap-1.5 text-xs" :class="synced ? 'text-green-700 dark:text-green-400' : 'text-[var(--c-text-muted)]'">
+      <!-- Alone, there is no connection to report. -->
+      <div v-if="!alone" class="flex items-center gap-1.5 text-xs" :class="synced ? 'text-green-700 dark:text-green-400' : 'text-[var(--c-text-muted)]'">
         <span class="w-2 h-2 rounded-full" :class="synced ? 'bg-green-500' : 'bg-gray-400'"></span>
         {{ synced ? t('collabLive') : t('collabConnecting') }}
       </div>
@@ -277,6 +300,7 @@ onBeforeUnmount(() => {
         ref="previewElement"
         class="prose dark:prose-invert h-[calc(100dvh-18rem)] min-h-[24rem] max-w-none overflow-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 lg:block lg:h-auto"
         :class="mode === 'preview' ? 'block' : 'hidden'"
+        data-kw-editable
         v-markdown-enhance="markdownFeatures"
         v-html="preview"
       ></div>

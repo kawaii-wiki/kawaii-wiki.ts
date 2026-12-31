@@ -5,6 +5,7 @@
 import type { Directive } from 'vue'
 import { normalizePath } from '@kawaii-wiki/core'
 import { Api } from './api'
+import { localizeBlocks } from './blockText'
 
 export interface SharedContent {
   readonly html: string
@@ -56,6 +57,8 @@ const render = (element: HTMLElement, content: SharedContent): void => {
   template.innerHTML = content.html
   adapt(template.content, content)
   element.replaceChildren(template.content)
+  // The words that the wiki writes around what is shown, in the language of the reader.
+  localizeBlocks(element)
 }
 
 export const vSharedContent: Directive<HTMLElement, SharedContent> = {

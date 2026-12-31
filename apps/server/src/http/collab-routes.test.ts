@@ -191,3 +191,36 @@ test('a room is only the path of a page as the page has it', async () => {
   const editor = await edit(app, 'team/a', admin.token)
   expect(editor.text()).toBe('for the team')
 }, 30_000)
+
+// A shared session saves what is typed, half typed too, and a block is shown on other pages.
+test('a page that offers a synced block is published by saving, not by shared editing', async () => {
+  open.dir = mkdtempSync(join(tmpdir(), 'collab-routes-'))
+  open.db = createDb(':memory:')
+  const app = startServer()
+  const { token } = (await call(app, 'POST', '/api/auth/register', { email: 'a@example.com', name: 'A', password: 'password' })).json
+  const stored = async (path: string): Promise<string> => (await call(app, 'GET', `/api/page?path=${path}`, undefined, token)).json.page.content
+  const block = '<!-- kw:synced v=1 id=abcd1234 -->\n\nCall 4120\n\n<!-- /kw:synced -->\n'
+
+  // A page that has one has no session to join.
+  await call(app, 'POST', '/api/pages', { path: 'docs/offering', title: 'Offering', content: block }, token)
+  const { ticket } = (await call(app, 'POST', '/api/realtime/ticket', {}, token)).json
+  const url = new URL(`/api/collab/${encodeURIComponent('docs/offering')}?ticket=${encodeURIComponent(ticket)}`, app.server!.url)
+  const socket = new WebSocket(url.href.replace(/^http/, 'ws'))
+  open.sockets.push(socket)
+  expect(await new Promise<number>((resolve) => { socket.onclose = ({ code }) => resolve(code) })).toBe(4403)
+
+  // A session in which one is made ends without saving it.
+  await call(app, 'POST', '/api/pages', { path: 'docs/plain', title: 'Plain', content: 'text' }, token)
+  const editor = await edit(app, 'docs/plain', token)
+  editor.type(`\n\n${block}`)
+  await eventually(() => editor.meta('stale') === true)
+  expect(await stored('docs/plain')).toBe('text')
+
+  // A block that was saved by hand is not written over by what a session still holds.
+  await call(app, 'POST', '/api/pages', { path: 'docs/later', title: 'Later', content: 'text' }, token)
+  const late = await edit(app, 'docs/later', token)
+  expect((await call(app, 'PUT', '/api/page?path=docs/later', { content: block }, token)).status).toBe(200)
+  late.type(' more')
+  await eventually(() => late.meta('stale') === true)
+  expect(await stored('docs/later')).toBe(block)
+}, 30_000)

@@ -25,15 +25,21 @@ vi.mock('@codemirror/view', () => ({
   EditorView: class {
     static lineWrapping = []
     static domEventHandlers = vi.fn(() => [])
+    static updateListener = { of: vi.fn(() => []) }
+    static decorations = { from: vi.fn(() => []) }
     constructor() {}
     destroy() {}
     focus() {}
   },
   keymap: { of: vi.fn(() => []) },
+  WidgetType: class {},
+  Decoration: { none: [] },
 }))
 
 vi.mock('@codemirror/state', () => ({
-  EditorState: { create: vi.fn(() => ({})), transactionExtender: { of: vi.fn(() => []) } },
+  Annotation: { define: vi.fn(() => ({ of: vi.fn() })) },
+  EditorState: { create: vi.fn(() => ({})), transactionExtender: { of: vi.fn(() => []) }, transactionFilter: { of: vi.fn(() => []) } },
+  RangeSetBuilder: class {},
   Prec: { high: vi.fn((extension: unknown) => extension) },
   StateEffect: { define: vi.fn(() => ({})) },
   StateField: { define: vi.fn(() => ({})) },
@@ -156,6 +162,21 @@ describe('CollabEditor', () => {
     provider.fire('closed')
     expect(wrapper.emitted('detached')).toHaveLength(1)
     expect(provider.disconnect).toHaveBeenCalled()
+  })
+
+  test('leaves the others, and keeps passing its own text up, when it is to go on alone', async () => {
+    const { wrapper, provider } = await mountEditor()
+    provider.doc.getMap('meta').set('room', 'session-1')
+    provider.fire('sync', true)
+    await wrapper.setProps({ alone: true })
+    expect(provider.disconnect).toHaveBeenCalled()
+    expect(wrapper.emitted('session')!.at(-1)).toEqual([null])
+    expect(wrapper.emitted('detached')).toBeUndefined()
+
+    provider.doc.getText('content').insert(0, 'typed alone')
+    expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['typed alone'])
+    provider.fire('connection-close')
+    expect(Api.realtimeTicket).toHaveBeenCalledTimes(1)
   })
 
   test('hands over when no ticket can be had', async () => {
