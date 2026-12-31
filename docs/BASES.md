@@ -58,6 +58,36 @@ change it, or link to it through a two-way relation.
 Trying out a filter, an order or a group changes nothing for others until an
 editor saves the view. A link to a view carries settings that are not saved.
 
+## Finding rows in the search
+
+The search of the wiki also finds a row by what stands in its values. The result
+says which value holds the word, for example `Status: Blocked`. The words of a
+query may be spread over the title, the text and the values, and a word after a
+minus rules a row out wherever it stands.
+
+| Found by | Not found by |
+| --- | --- |
+| Text, number, URL, email and phone | Formulas and rollups |
+| The names of selected options and statuses | Names of files in values |
+| Dates, as `2027-03-14` or `2027-03-14 09:30` | Check marks |
+| The names of people | Created and edited times and people |
+| The titles of linked pages and rows | |
+
+A word in a value is found from its start: `block` finds `Blocked`, `lock` does
+not. Japanese and other writing without spaces is found anywhere. Searching in
+titles only leaves the values out.
+
+A value is found by whoever may read it: the page of the Base **and** the page of
+the row. A linked title, or a relation to another Base, is found only by whoever
+may read that too. What somebody may not read adds nothing to their results,
+excerpts or totals, and does not rule out a row for them.
+
+Values are not copied into the search index. They are read from the database when
+somebody searches, with every search backend, so nothing has to be rebuilt and
+nothing can fall behind a change, a restore or a new restriction. The price is a
+read of the values for each search: on a laptop with SQLite, a search of a Base
+of 10,000 rows with 6 values each takes about 0.1 seconds.
+
 ## Properties
 
 | Type | Value in the API |

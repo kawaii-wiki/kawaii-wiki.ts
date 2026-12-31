@@ -8,6 +8,7 @@ import type { StructuredLogger } from '../observability/logging.ts'
 import { createPageAccessService, type PageAccessService } from './page-access.ts'
 import { createPageService, type PageService } from './pages.ts'
 import { createSearchService, type SearchIndexer, type SearchService } from './search.ts'
+import { createBaseSearch } from './base-search.ts'
 import { createUserService, isUserActive, type UserService } from './users.ts'
 import { createAssetService, defaultAssetUrl, type AssetService } from './assets.ts'
 import { createAttachmentSearch } from './attachment-search.ts'
@@ -401,7 +402,7 @@ export const createServiceLayer = (
     search: createSearchService(searchIndexer, createAttachmentSearch(repositories.attachmentSearch, {
       urlForStorageName: options.assetUrl ?? defaultAssetUrl,
       searchText: readsAttachments,
-    })),
+    }), createBaseSearch({ repository: repositories.baseSearch, bases: repositories.bases, users: () => repositories.admin.listUsers() })),
     users,
     assets,
     attachmentTexts: createAttachmentTextService(repositories.assetTexts, readsAttachments),

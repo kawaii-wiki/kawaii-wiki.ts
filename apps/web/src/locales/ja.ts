@@ -363,6 +363,7 @@ export const ja = {
   searchResultType: '結果の種類',
   inAssets: 'アセット内',
   inComments: 'コメント内',
+  inProperties: 'プロパティの値',
   keyboardShortcuts: 'キーボードショートカット',
   linkedFrom: 'リンク元',
   loading: '読み込み中...',

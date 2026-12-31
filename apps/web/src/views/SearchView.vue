@@ -316,7 +316,7 @@ onMounted(async () => {
               <span class="accent-text min-w-0 break-words font-semibold">{{ h.attachment?.filename ?? h.title }}</span>
               <span v-if="h.attachment" class="text-sm text-[var(--c-text-muted)]">{{ t('attachmentOfPage', { title: h.title }) }}</span>
               <span v-else-if="h.kind !== 'page'" class="rounded-full bg-[var(--c-surface-muted)] px-2 py-0.5 text-xs text-[var(--c-text-muted)]">
-                {{ h.kind === 'comment' ? t('inComments') : t('inAssets') }}
+                {{ h.kind === 'comment' ? t('inComments') : h.kind === 'property' ? t('inProperties') : t('inAssets') }}
               </span>
             </div>
             <div class="mb-1 font-mono text-xs text-[var(--c-text-muted)]">/{{ h.path }}</div>

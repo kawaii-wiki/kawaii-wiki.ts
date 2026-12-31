@@ -5,6 +5,17 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- The search of the wiki finds rows of Bases by their values: text, numbers,
+  dates, addresses, the names of options and people, and the titles of linked
+  pages and rows. The result says which value holds the word. Only those who may
+  read both the row and the page of its Base find it, and what they may not read
+  changes neither their results nor their totals. This holds with every database
+  and search backend, and through MCP. No index has to be rebuilt. See
+  `docs/BASES.md`.
+- API: search hits can have `kind: "property"`.
+
 ## [1.18.0] - 2026-12-31
 
 ### Added

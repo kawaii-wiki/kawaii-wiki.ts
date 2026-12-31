@@ -7,10 +7,12 @@ import {
 } from '@kawaii-wiki/core'
 import type { PageRecord } from '../repositories/pages.ts'
 import type { AttachmentSearch } from './attachment-search.ts'
+import type { BaseSearch } from './base-search.ts'
 import { emptyResponse, sortHits } from './search-support.ts'
 export { buildMatchQuery, containsCjk } from './search-query.ts'
 
-export type SearchHitKind = 'page' | 'comment' | 'asset'
+/** `property`: the match is in a value that the page has as a row of a Base. */
+export type SearchHitKind = 'page' | 'comment' | 'asset' | 'property'
 /** `all` covers comments and file names too, `page` only what the page itself says. */
 export type SearchScope = 'all' | 'uncommented' | 'title' | 'page'
 export type SearchSort = 'relevance' | 'recent'
@@ -183,7 +185,14 @@ const normalizeRequest = (options: SearchRequest): Required<SearchRequest> => ({
 const mayOpenAttachments = (access: SearchAccess | undefined): boolean =>
   typeof access === 'object' && access.attachments === true
 
-export const createSearchService = (indexer: SearchIndexer, attachments?: AttachmentSearch): SearchService => {
+/** The same access, to all pages but these. */
+const without = (access: SearchAccess, paths: ReadonlySet<string>): SearchAccess => {
+  if (!paths.size) return access
+  if (typeof access === 'function') return (path) => !paths.has(path) && access(path)
+  return { ...access, readablePaths: access.readablePaths.filter((path) => !paths.has(path)) }
+}
+
+export const createSearchService = (indexer: SearchIndexer, attachments?: AttachmentSearch, bases?: BaseSearch): SearchService => {
   /** Hidden comments must not even show in the number of hits, so the pages with them are asked for apart. */
   const searchPages = async (query: string, request: Required<SearchRequest>, access?: SearchAccess): Promise<SearchResponse> => {
     if (typeof access !== 'object' || !access.commentsHiddenAt?.length || request.scope !== 'all') {
@@ -220,14 +229,20 @@ export const createSearchService = (indexer: SearchIndexer, attachments?: Attach
           inNames: onlyAttachments,
         }, (path) => canReadSearchPath(access, path))
       : []
-    if (!onlyAttachments && files.length === 0) return await searchPages(query, request, access)
+    // Without an access to hold them to, no values are searched.
+    const rows = bases && access && !onlyAttachments && (request.scope === 'all' || request.scope === 'page')
+      ? await bases.find(query, request.filters, (path) => canReadSearchPath(access, path))
+      : { hits: [], ruledOut: new Set<string>() }
+    if (!onlyAttachments && files.length === 0 && rows.hits.length === 0 && rows.ruledOut.size === 0) return await searchPages(query, request, access)
 
     const end = request.offset + request.limit
+    // A row that was found by its values is not asked of the pages again, so that it is listed and counted once.
+    const others = access ? without(access, new Set([...rows.ruledOut, ...rows.hits.map((hit) => hit.path)])) : access
     const pages = onlyAttachments
       ? emptyResponse(query, request)
-      : await searchPages(query, { ...request, offset: 0, limit: end }, access)
-    const hits = sortHits([...pages.hits, ...files], request.sort).slice(request.offset, end)
-    const total = pages.total + files.length
+      : await searchPages(query, { ...request, offset: 0, limit: end }, others)
+    const hits = sortHits([...pages.hits, ...rows.hits, ...files], request.sort).slice(request.offset, end)
+    const total = pages.total + rows.hits.length + files.length
     return {
       ...pages,
       hits: await attachments?.addSnippets(query, hits) ?? hits,

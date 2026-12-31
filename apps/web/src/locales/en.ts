@@ -364,6 +364,7 @@ export const en = {
   searchResultType: 'Kind of result',
   inAssets: 'in assets',
   inComments: 'in comments',
+  inProperties: 'in property values',
   keyboardShortcuts: 'Keyboard shortcuts',
   linkedFrom: 'Linked from',
   loading: 'Loading...',

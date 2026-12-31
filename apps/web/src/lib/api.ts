@@ -518,7 +518,8 @@ export interface SearchHit {
   coverPosition: string
   snippet: string
   rank: number
-  kind: 'page' | 'comment' | 'asset'
+  /** `property`: the match is in a value that the page has as a row of a Base. */
+  kind: 'page' | 'comment' | 'asset' | 'property'
   anchor?: string
   updatedAt: number
   /** Set when the match is in the text or name of a file. The other fields describe a page that uses it. */

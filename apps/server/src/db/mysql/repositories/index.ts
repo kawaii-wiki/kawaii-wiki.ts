@@ -27,6 +27,7 @@ import { createMysqlAssetTextRepository } from './asset-texts.ts'
 import { createMysqlAttachmentSearchRepository } from './attachment-search.ts'
 import { createMysqlSettingsRepository } from './settings.ts'
 import { createMysqlPageTemplateRepository } from './page-templates.ts'
+import { createMysqlBaseSearchRepository } from './base-search.ts'
 import { createMysqlBaseRepository } from './bases.ts'
 import { createMysqlBaseFlowRepository } from './base-flows.ts'
 import { createMysqlPageReadRepository } from './pages.ts'
@@ -66,6 +67,7 @@ export const createMysqlDatabaseRepositories = (db: MysqlDb): ServiceRepositorie
   settings: createMysqlSettingsRepository(db),
   pageReads: createMysqlPageReadRepository(db),
   bases: createMysqlBaseRepository(db),
+  baseSearch: createMysqlBaseSearchRepository(db),
   baseFlows: createMysqlBaseFlowRepository(db),
   reviews: createMysqlReviewRepository(db),
   spaces: createMysqlSpaceRepository(db),

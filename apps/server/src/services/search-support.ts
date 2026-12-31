@@ -11,6 +11,7 @@
 import { toPlainText } from '@kawaii-wiki/core'
 import { containsCjk, parseSearchQuery } from './search-query.ts'
 import type {
+  SearchFilters,
   SearchHit,
   SearchHitKind,
   SearchRequest,
@@ -196,3 +197,31 @@ export const sortHits = (hits: SearchHit[], sort: SearchSort): SearchHit[] =>
     if (sort === 'recent') return b.updatedAt - a.updatedAt || a.rank - b.rank || a.path.localeCompare(b.path)
     return a.rank - b.rank || b.updatedAt - a.updatedAt || a.path.localeCompare(b.path)
   })
+
+/** Whether a page passes the filters of a search, for what is not found by the index of the pages. */
+export const matchesFilters = (
+  use: {
+    readonly path: string
+    readonly labels: string
+    readonly status: string
+    readonly spaceKey: string
+    readonly locale: string
+    readonly authorId: string | null
+    readonly authorName: string | null
+    readonly updatedAt: number
+  },
+  filters: SearchFilters,
+): boolean => {
+  const label = filters.label?.trim()
+  const author = filters.author?.trim().toLowerCase()
+  const is = (wanted: string | undefined, value: string): boolean => !wanted?.trim() || wanted.trim() === value
+  return use.path.startsWith(filters.pathPrefix?.trim() ?? '')
+    && (!label || use.labels.includes(JSON.stringify(label)))
+    && is(filters.status, use.status)
+    && is(filters.spaceKey, use.spaceKey)
+    && is(filters.locale, use.locale)
+    && (!author || use.authorId === filters.author?.trim()
+      || Boolean(use.authorName?.toLowerCase().includes(author)))
+    && use.updatedAt >= (filters.updatedAfter ?? -Infinity)
+    && use.updatedAt <= (filters.updatedBefore ?? Infinity)
+}
