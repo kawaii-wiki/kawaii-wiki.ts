@@ -716,7 +716,7 @@ describe('a page that somebody restricted here', () => {
   ].join(''))
   /** The address of the file in the new comment of a page. */
   const namedIn = async ({ wiki }: Setup, path: string): Promise<string | undefined> => {
-    const text = JSON.stringify(valueOf(await wiki.services.comments.list(path, wiki.admin)))
+    const text = JSON.stringify(valueOf(await wiki.services.comments.list(path)))
     expect(text).toContain('other.png')
     return /\/assets\/[^)"]*other\.png/.exec(text)?.[0]
   }
