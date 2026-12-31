@@ -199,6 +199,62 @@ and grants, each restriction that holds with the role it gives them, and the
 public links that open the page. The same is available from
 `GET /api/page/access/explain`.
 
+## Files in the browser
+
+Pictures, attachments and other files under `/assets/` follow the access rules of
+the pages that use them. Scripts and API clients say who they are with the
+`Authorization` header. A picture or a download link cannot send that header, so
+the web app also asks for a cookie, after each way of signing in and each time it
+is opened. Somebody who was signed in before an upgrade gets it on the next load.
+
+What the cookie can do:
+
+- It signs in `GET` and `HEAD` of `/assets/*` and no other request. No API route
+  reads it, so nothing can be changed with it.
+- It is not the session token. It names the session, is signed with a key derived
+  from `JWT_SECRET`, and is good for nothing else.
+- `kawaii_asset` is `HttpOnly`, `SameSite=Strict`, `Path=/assets`, and `Secure`
+  over HTTPS. It only counts together with `kawaii_asset_live`, a random value
+  that is worth nothing alone. The web app deletes that one the moment somebody
+  signs out, and it cannot be made again from the first.
+- A page of another origin cannot show or read a file with it, a neighbouring
+  subdomain included. Following a link from there to a file does open it.
+- A neighbouring subdomain can plant cookies of the same names in a browser. It
+  reads and changes nothing with them. The worst it does is that private pictures
+  fail to load: the reader's requests are then refused, or, with cookies of an
+  account of its own here, answered with only what that account may open.
+- API keys get no cookie. Send them in the header.
+
+It stops with the session. Signing out stops it at once, also when the server
+cannot be reached. A changed or reset password, ended sessions, a deactivated
+account and the end of the session (`KAWAII_WIKI_JWT_TTL_SECONDS`) refuse it with
+the next request. Signing in as somebody else replaces it. A change of a role, a
+space or a restriction holds with the next request.
+
+Files that a signed-in reader gets are marked `Cache-Control: private, no-store`.
+Do not let a proxy or CDN keep `/assets/*` in spite of that. Every file is sent
+with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline';
+sandbox`, so one that is opened by itself runs nothing and cannot act as the
+reader. For a signed-in reader the policy also has `frame-ancestors 'self'`: a
+page of another origin cannot put the file in a frame.
+
+What to check in a deployment:
+
+- A reverse proxy passes `Cookie` and `Set-Cookie` through for `/assets/*` and
+  `/api/auth/asset-session`.
+- When the web app is served from another origin than the API (`VITE_API_URL`),
+  the addresses of pictures lead to the web app's origin. Forward `/assets/*` and
+  `/api/auth/asset-session` there to the API. Without that, files that need a
+  sign-in do not show.
+- With `ASSET_PUBLIC_BASE_URL`, that host serves the files and asks nobody who
+  they are. The access rules do not apply there.
+- A file opened from a link on another site, in webmail for example, opens as
+  signed out, because of `SameSite=Strict`.
+- Two wikis on one host name, on different ports, share the cookie names and
+  replace one another's. Give each its own host name.
+- In a private wiki, a logo or background that is an uploaded file does not show
+  on the sign-in page, where nobody is signed in yet.
+
 ## API
 
 | Request | What it does |

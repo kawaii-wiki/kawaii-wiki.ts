@@ -100,6 +100,13 @@ Webhookと自動化ルールには、`page.review_submitted`、`page.review_appr
 
 Webhookと自動化ルールには、`space.created`、`space.updated`、`space.archived`、`space.unarchived`、`space.deleted`、`space.restored`、`space.purged` が届きます。個人スペースとそのページについては、何も届きません。
 
+## ブラウザーでのファイル
+
+セッショントークンを付けて `POST /api/auth/asset-session` を送ると `204` を返し、
+ヘッダーなしで `/assets/*` を読める Cookie を設定します。Web アプリはサインインの後に
+この Cookie を受け取ります。`DELETE /api/auth/asset-session` で削除します。詳しくは
+[ブラウザーでのファイル](PAGE_ACCESS.ja.md#ブラウザーでのファイル)を参照してください。
+
 ## ページの制限と公開リンク
 
 `/api/page/access`、`/api/page/share`、`/api/shared/{token}` の各ルートと、制限した
