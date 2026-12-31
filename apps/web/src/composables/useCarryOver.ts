@@ -34,7 +34,7 @@ export interface CarryOver extends CarryPlan {
   readonly total: number
   /** The rows that are in the new sprint because of this, and can be taken back. */
   readonly moved: readonly CarriedRow[]
-  /** How many were written in the last run. */
+  /** How many are in the new sprint after carrying, or were put back by the last undo. */
   readonly written: number
   /** Rows that were left as they are, because they changed meanwhile or may not be changed. */
   readonly left: number
@@ -91,17 +91,31 @@ export const useCarryOver = ({ hold }: CarryOverHost) => {
     return { written, left, untried: rows.length - tried, reason }
   }
 
+  /** Writes what is left of a plan, after what of it was moved and left before. */
+  const run = async (plan: CarryPlan, rows: readonly CarriedRow[], moved: readonly CarriedRow[], leftBefore: number): Promise<void> => {
+    const job: CarryOver = { ...plan, rows: plan.rows, phase: 'carrying', done: 0, total: rows.length, moved: [], written: 0, left: 0, untried: 0, reason: '' }
+    current.value = job
+    const result = await write(job, rows, (row) => Api.bases.updateRow(plan.baseId, row.id, {
+      values: { [plan.property]: row.after }, expected: { [plan.property]: row.before, ...row.unfinished },
+    }))
+    const all = [...moved, ...result.written]
+    current.value = {
+      ...job, phase: 'carried', done: rows.length - result.untried, moved: all, written: all.length,
+      left: leftBefore + result.left, untried: result.untried, reason: result.reason,
+    }
+  }
+
   return {
     current,
     /** Carries the rows over. Nothing happens while another run is going. */
     async carry(plan: CarryPlan): Promise<void> {
-      if (running || !plan.rows.length) return
-      const job: CarryOver = { ...plan, phase: 'carrying', done: 0, total: plan.rows.length, moved: [], written: 0, left: 0, untried: 0, reason: '' }
-      current.value = job
-      const { written, left, untried, reason } = await write(job, plan.rows, (row) => Api.bases.updateRow(plan.baseId, row.id, {
-        values: { [plan.property]: row.after }, expected: { [plan.property]: row.before, ...row.unfinished },
-      }))
-      current.value = { ...job, phase: 'carried', done: plan.rows.length - untried, moved: written, written: written.length, left, untried, reason }
+      if (!running && plan.rows.length) await run(plan, plan.rows, [], 0)
+    },
+    /** Goes on with the rows that a stopped or interrupted run did not reach. */
+    async resume(): Promise<void> {
+      const before = current.value
+      if (running || before?.phase !== 'carried' || !before.untried) return
+      await run(before, before.rows.slice(before.rows.length - before.untried), before.moved, before.left)
     },
     /** Puts back the rows that are still as the carry-over left them. */
     async undo(): Promise<void> {

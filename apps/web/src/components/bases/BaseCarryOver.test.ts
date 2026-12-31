@@ -6,7 +6,7 @@ import type { BaseProperty, Json, ViewConfig } from '@kawaii-wiki/core'
 import { Api, ApiClientError, type BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { useCarryOver } from '@/composables/useCarryOver'
-import { carriedValue, likelySprint, shownSprint, sprintProperties, unfinishedIn } from '@/lib/carryOver'
+import { carriedValue, likelySprint, obviousSprint, shownSprint, sprintProperties, unfinishedIn } from '@/lib/carryOver'
 import BaseCarryOverDialog from './BaseCarryOverDialog.vue'
 import BaseCarryOverNotice from './BaseCarryOverNotice.vue'
 
@@ -61,7 +61,9 @@ const stateOf = (config: ViewConfig = {}) => {
   const base = { id: 'b', name: 'Tasks', properties: [sprint, state], canEdit: true, rowLayout: [] }
   const held = { count: 0 }
   const carryOver = useCarryOver({ hold: () => { held.count += 1; return () => { held.count -= 1 } } })
-  return { base: ref(base), config: shallowRef(config), carryOver, held, rows: computed(() => []) } as unknown as BaseState & { held: { count: number } }
+  return {
+    base: ref(base), config: shallowRef(config), carryOver, held, rows: computed(() => []), references: ref({ users: {}, pages: {}, files: {} }), keepReferences: () => {},
+  } as unknown as BaseState & { held: { count: number } }
 }
 
 const open = async (found: BaseState) => {
@@ -72,7 +74,7 @@ const open = async (found: BaseState) => {
   await flushPromises()
   return { wrapper, body: new DOMWrapper(document.body), shown }
 }
-const choose = async (body: DOMWrapper<HTMLElement>, which: 'from' | 'to' | 'sprint', value: string): Promise<void> => {
+const choose = async (body: DOMWrapper<HTMLElement>, which: 'from' | 'to', value: string): Promise<void> => {
   await body.get(`[data-carry-${which}]`).setValue(value)
   await flushPromises()
 }
@@ -97,8 +99,8 @@ describe('carrying a sprint over', () => {
     ])
     const found = stateOf()
     const { body } = await open(found)
-    // The sprint is told by the property of that name; nothing moves before the sprints are chosen.
-    expect((body.get('[data-carry-sprint]').element as HTMLSelectElement).value).toBe('sprint')
+    // There is only one property that can tell the sprint, so it is not asked for. Nothing moves before the sprints are chosen.
+    expect(body.find('[data-carry-sprint]').exists()).toBe(false)
     expect(button(body, 'Move rows').attributes('disabled')).toBeDefined()
     expect(bases.query).not.toHaveBeenCalled()
     await choose(body, 'from', 's1')
@@ -127,10 +129,38 @@ describe('carrying a sprint over', () => {
     // The sprint that the view is narrowed to is the one that ends.
     expect((body.get('[data-carry-from]').element as HTMLSelectElement).value).toBe('s2')
     expect(body.text()).toContain('450 unfinished rows move:')
-    expect(body.text()).toContain('and 430 more rows')
+    expect(body.findAll('input[type="checkbox"]')).toHaveLength(450)
     await submit(body)
     expect([...server.values()].every((row) => row.sprint === 's3')).toBe(true)
     expect(bases.updateRow).toHaveBeenCalledTimes(450)
+  })
+
+  test('leaves the rows that are unchecked where they are', async () => {
+    server = new Map(['a', 'b', 'c'].map((id) => [id, { sprint: 's1', state: 'todo', canEdit: true }]))
+    const { body } = await open(stateOf())
+    await choose(body, 'from', 's1')
+    const boxes = body.findAll<HTMLInputElement>('input[type="checkbox"]')
+    expect(boxes.map((box) => box.element.checked)).toEqual([true, true, true])
+    for (const box of boxes) await box.setValue(false)
+    expect(body.text()).toContain('No row is checked.')
+    expect(button(body, 'Move rows').attributes('disabled')).toBeDefined()
+    await boxes[0]!.setValue(true)
+    await boxes[2]!.setValue(true)
+    expect(body.text()).toContain('2 unfinished rows move:')
+    await submit(body)
+    expect(sprints()).toEqual(['a:s2', 'b:s1', 'c:s2'])
+    expect(bases.updateRow).toHaveBeenCalledTimes(2)
+  })
+
+  test('says that nothing moved where every row changed meanwhile', async () => {
+    server = new Map(['a', 'b'].map((id) => [id, { sprint: 's1', state: 'todo', canEdit: true }]))
+    const { body } = await open(stateOf())
+    await choose(body, 'from', 's1')
+    for (const row of server.values()) row.state = 'done'
+    await submit(body)
+    expect(notice(body).text()).toContain('No row was moved.')
+    expect(notice(body).text()).toContain('2 rows were left as they are.')
+    expect(button(body, 'Undo carry-over')).toBeUndefined()
   })
 
   test('writes over nothing that changed after it was looked at', async () => {
@@ -160,23 +190,22 @@ describe('carrying a sprint over', () => {
     await submit(first.body)
     expect(sprints()).toEqual(['a:s2', 'b:s2', 'c:s1', 'd:s1'])
     expect(notice(first.body).text()).toContain('2 rows were not moved yet.')
-    first.wrapper.unmount()
 
-    const second = await open(found)
-    await choose(second.body, 'from', 's1')
-    expect(second.body.text()).toContain('2 unfinished rows move:')
-    await submit(second.body)
+    // The others move with one press, and count with those that moved before.
+    await button(first.body, 'Move the other 2 rows').trigger('click')
+    await flushPromises()
     expect(sprints()).toEqual(['a:s2', 'b:s2', 'c:s2', 'd:s2'])
+    expect(notice(first.body).text()).toContain('Moved 4 rows from')
 
-    // An undo that is interrupted can be asked for again.
+    // An undo takes back all of them, and one that is interrupted can be asked for again.
     refuse.set('d', 500)
-    await button(second.body, 'Undo carry-over').trigger('click')
+    await button(first.body, 'Undo carry-over').trigger('click')
     await flushPromises()
-    expect(sprints()).toEqual(['a:s2', 'b:s2', 'c:s1', 'd:s2'])
-    expect(notice(second.body).text()).toContain('1 row was not moved back yet.')
-    await button(second.body, 'Undo carry-over').trigger('click')
+    expect(sprints()).toEqual(['a:s1', 'b:s1', 'c:s1', 'd:s2'])
+    expect(notice(first.body).text()).toContain('1 row was not moved back yet.')
+    await button(first.body, 'Undo carry-over').trigger('click')
     await flushPromises()
-    expect(sprints()).toEqual(['a:s2', 'b:s2', 'c:s1', 'd:s1'])
+    expect(sprints()).toEqual(['a:s1', 'b:s1', 'c:s1', 'd:s1'])
   })
 
   test('can be stopped while it runs, and starts no second run meanwhile', async () => {
@@ -217,6 +246,14 @@ describe('carrying a sprint over', () => {
       // What it says it moved is what is now in the new sprint, and each row is accounted for.
       expect(job.moved.map(({ id }) => id), `round ${round}`).toEqual([...server].filter(([, row]) => row.sprint === 's2').map(([id]) => id))
       expect(job.written + job.left + job.untried, `round ${round}`).toBe(rows.length)
+      while (carryOver.current.value!.untried) {
+        refuse = new Map()
+        for (const id of server.keys()) if (random(10) === 0) refuse.set(id, 503)
+        await carryOver.resume()
+        const after = carryOver.current.value!
+        expect(after.moved.map(({ id }) => id), `round ${round}`).toEqual([...server].filter(([, row]) => row.sprint === 's2').map(([id]) => id))
+        expect(after.written + after.left + after.untried, `round ${round}`).toBe(rows.length)
+      }
       while (carryOver.current.value!.moved.length) {
         refuse = new Map()
         for (const id of server.keys()) if (random(10) === 0) refuse.set(id, 503)
@@ -243,5 +280,8 @@ describe('carrying a sprint over', () => {
     expect(sprintProperties([property('t', 'text'), many, subitems, link]).map(({ id }) => id)).toEqual(['m', 'l'])
     expect(likelySprint([property('a', 'select', {}, 'Priority'), property('b', 'select', {}, 'スプリント')])?.id).toBe('b')
     expect(likelySprint([property('a', 'select', {}, 'Priority'), property('b', 'select', {}, 'Area')])).toBeUndefined()
+    expect(obviousSprint([property('a', 'select', {}, 'Priority'), property('b', 'select', {}, 'Sprint')])).toBe(true)
+    expect(obviousSprint([property('a', 'select', {}, 'Sprint'), property('b', 'select', {}, 'Milestone')])).toBe(false)
+    expect(obviousSprint([property('a', 'select', {}, 'Priority'), property('b', 'select', {}, 'Area')])).toBe(false)
   })
 })

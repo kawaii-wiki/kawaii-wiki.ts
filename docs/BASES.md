@@ -137,7 +137,7 @@ settings (`config`):
 | `list` | One row below the other, with sub-items indented | |
 | `gallery` | Cards | `cover`: a file property whose first picture is shown |
 | `calendar` | A month, with one bar over the days that a row lasts. A narrow window lists the days that have rows | `date`: a date, created or edited property |
-| `timeline` | Bars over a month, a quarter or a year, with today marked and what each row waits for | `date`, and `endDate` if a row lasts to another property |
+| `timeline` | Bars over five weeks, a quarter or a year, with today marked and what each row waits for | `date`, and `endDate` if a row lasts to another property |
 | `chart` | One number for each group, as bars or a line, and written out | `chart` (`bar`, `column` or `line`), `groupBy`, and the first of `aggregates`; without one, the rows are counted |
 | `form` | Questions whose answers become rows; see [Forms](#forms) | `form` |
 
@@ -145,7 +145,9 @@ settings (`config`):
 that begins on Monday, a `month` or a `year`. A calendar and a timeline ask for
 the rows that touch their days (`range` in the query), 200 at a time.
 
-The month, the quarter or the year that is shown is not part of the view.
+The month of a calendar and the period of a timeline are not part of the view.
+At its closest a timeline shows five weeks from the Monday of the week before,
+so that what has just passed and what comes next are both there.
 
 A calendar and a timeline read their rows by date, the earliest first, unless the
 view sorts by something else. Each row tells its status and its person: the first
@@ -153,6 +155,11 @@ property of the type status (or a select called status) and the first of the typ
 person, in the order of [the page of a row](#the-page-of-a-row). Where seven days
 do not fit side by side, the calendar names each row once, under its first day in
 the month, or under today while it is under way.
+
+With a status property, a row whose last day has passed and whose status is not
+one of the finished ones is marked **Overdue**, and a finished row steps back:
+its title is grey, and its bar in the timeline is faint. A select does not say
+which of its options finish a row, so nothing is marked then.
 
 ### Moving dates in a calendar and a timeline
 
@@ -205,21 +212,23 @@ their places.
 
 ## Carrying unfinished rows to the next sprint
 
-When a sprint ends, **Carry over unfinished rows** in the menu of the Base moves
-what is left in one step. Choose the property that tells the sprint (a select, a
-multi-select or a relation), the sprint that ends and the one that follows. The
-dialog names the rows before anything is written: all rows of that sprint in the
-whole Base, whatever the view shows, that are not in a finished status (or whose
-checkbox is not checked, in a Base without a status). Rows that you may not edit
-stay, and rows that you cannot see are neither moved nor counted. A row that is
-in several sprints keeps the others.
+When a sprint ends, **Carry unfinished rows to the next sprint** in the menu of
+the Base moves what is left in one step. Choose the sprint that ends and the one
+that follows. (The property that tells the sprint, a select, a multi-select or a
+relation, is asked for only where the names leave it open.) The dialog names the
+rows before anything is written: all rows of that sprint in the whole Base,
+whatever the view shows, that are not in a finished status (or whose checkbox is
+not checked, in a Base without a status). Uncheck those that are to stay. Rows
+that you may not edit stay, and rows that you cannot see are neither moved nor
+counted. A row that is in several sprints keeps the others. Only the sprint
+changes; dates stay as they are.
 
 The rows are written one by one, as if each were changed by hand, so automations
 and webhooks run for them. A row that was finished or moved in the meantime is
 left as it is. **Undo carry-over** puts back the rows that are still in the new
-sprint, until you leave the Base or reload the page. After **Stop**, a lost
-connection or a closed tab, the rows that were not reached are still in the old
-sprint: carry over again.
+sprint, until you close the message, leave the Base or reload the page. After
+**Stop** or a lost connection, one button moves the rows that were not reached.
+After a closed tab they are still in the old sprint: carry over again.
 
 It runs when somebody asks for it: there is no trigger by date.
 

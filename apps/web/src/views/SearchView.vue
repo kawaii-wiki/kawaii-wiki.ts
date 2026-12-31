@@ -260,8 +260,8 @@ onMounted(async () => {
             <option v-for="item in pageStatuses" :key="item" :value="item">{{ statusLabel(item) }}</option>
           </select>
           <input v-model.trim="author" class="input text-sm" :placeholder="t('author')" :aria-label="t('author')" @input="onInput" />
-          <input v-model="updatedAfter" class="input text-sm" type="date" :aria-label="t('updatedAfter')" @change="runNow" />
-          <input v-model="updatedBefore" class="input text-sm" type="date" :aria-label="t('updatedBefore')" @change="runNow" />
+          <label class="grid gap-1 text-sm">{{ t('updatedAfter') }}<input v-model="updatedAfter" class="input text-sm" type="date" :aria-label="t('updatedAfter')" @change="runNow" /></label>
+          <label class="grid gap-1 text-sm">{{ t('updatedBefore') }}<input v-model="updatedBefore" class="input text-sm" type="date" :aria-label="t('updatedBefore')" @change="runNow" /></label>
         </div>
         <div v-if="labels.length" class="mt-3 flex flex-wrap gap-2">
           <button
@@ -294,7 +294,11 @@ onMounted(async () => {
       <p v-if="search.shortQueryHint.value">{{ t('searchHintShort') }}</p>
     </div>
 
-    <p v-if="search.error.value" class="mb-4 text-sm text-red-700 dark:text-red-400" role="alert">{{ search.error.value }}</p>
+    <div v-if="search.error.value" class="mb-4 flex flex-wrap items-center gap-2">
+      <p class="text-sm text-red-700 dark:text-red-400" role="alert">{{ search.error.value }}</p>
+      <!-- A failed "load more" keeps its own button. -->
+      <button v-if="!search.hits.value.length" class="btn-ghost" type="button" @click="runNow">{{ t('retry') }}</button>
+    </div>
     <Skeleton v-if="search.loading.value && !search.hits.value.length" :label="t('searching')" :lines="4" />
     <p v-else-if="search.nothingFor.value" class="mb-3 text-[var(--c-text-muted)]">{{ t('noResults', { query: search.nothingFor.value }) }}</p>
     <AiSearchPanel

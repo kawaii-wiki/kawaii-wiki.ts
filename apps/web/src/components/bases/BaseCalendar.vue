@@ -13,7 +13,7 @@ import type { BaseState } from '@/composables/useBase'
 import { useDayDrag } from '@/composables/useDayDrag'
 import { useMovableDates } from '@/composables/useMovableDates'
 import { movedDates } from '@/lib/baseDates'
-import { type DayRange, type WeekBar, browserTimeZone, daysBetween, daysText, forwardProperties, glanceProperties, keyDays, layoutDate, monthWeeks, rowDays, today, weekBars } from '@/lib/baseLayouts'
+import { type DayRange, type WeekBar, browserTimeZone, daysBetween, daysText, forwardProperties, glanceProperties, isFinished, isLate, keyDays, layoutDate, monthWeeks, rowDays, shortDays, today, weekBars } from '@/lib/baseLayouts'
 import { activeLocale, useI18n } from '@/lib/i18n'
 import BaseDateDialog from './BaseDateDialog.vue'
 import BaseGlance from './BaseGlance.vue'
@@ -193,11 +193,16 @@ const press = (event: PointerEvent, bar: WeekBar<BaseRowView>, first: string): v
   drag.press(event, { row: bar.item, day: addDays(first, Math.min(bar.length - 1, Math.max(0, column - bar.column))) })
 }
 
+const daysOf = (row: BaseRowView): DayRange | null => date.value ? rowDays(row, date.value, undefined, zone) : null
 /** The days of a row that lasts several, to be told beside its title. */
-const lasting = (days: DayRange): string => days.from !== days.to ? daysText(days) : ''
 const daysOfBar = (row: BaseRowView): string => {
-  const days = date.value && rowDays(row, date.value, undefined, zone)
-  return days ? lasting(days) : ''
+  const days = daysOf(row)
+  return days && days.from !== days.to ? daysText(days) : ''
+}
+const finished = (row: BaseRowView): boolean => isFinished(row, glance.value.status)
+const late = (row: BaseRowView): boolean => {
+  const days = daysOf(row)
+  return Boolean(days && isLate(row, days, glance.value.status, now))
 }
 
 /** "Today" also scrolls to the day, which can be far down the month. */
@@ -209,7 +214,9 @@ const scrollToToday = (): void => {
     .find((element) => element.offsetParent)
   if (!day) return
   seeking = false
-  day.scrollIntoView({ block: day.dataset.cell ? 'center' : 'start' })
+  // Of the grid the whole week, so that the number of the day and the rows of the week are in view.
+  const week = day.closest('[data-week]') ?? day
+  week.scrollIntoView({ block: 'start' })
 }
 const goToday = async (): Promise<void> => {
   // Coming from another month, the rows of this one are waited for, which change where the day is.
@@ -237,12 +244,13 @@ watch(() => props.state.answer.value, scrollToToday, { flush: 'post' })
       <span class="hidden [@media(pointer:coarse)]:inline">{{ t('baseTouchDragHint') }}</span>
     </p>
     <div class="hidden border-l border-t border-[var(--c-border)] @xl:block" role="group" :aria-label="monthName">
-      <div class="grid grid-cols-7" aria-hidden="true">
+      <!-- Stays below the header of the site while the weeks are scrolled through. -->
+      <div class="sticky top-14 z-20 grid grid-cols-7 bg-[var(--c-bg)]" aria-hidden="true">
         <span v-for="name in weekdays" :key="name" class="border-b border-r border-[var(--c-border)] p-1 font-medium">{{ name }}</span>
       </div>
       <!-- The days lie below, over the whole height of the week, and the bars over them. -->
       <div
-        v-for="week in grid" :key="week.days[0]" class="grid min-h-24 grid-cols-7 gap-y-1" :data-week="week.days[0]"
+        v-for="week in grid" :key="week.days[0]" class="grid min-h-24 scroll-mt-24 grid-cols-7 gap-y-1" :data-week="week.days[0]"
         :style="{ gridTemplateRows: `auto ${week.lines ? `repeat(${week.lines}, auto) ` : ''}minmax(0, 1fr)` }"
       >
         <div
@@ -252,8 +260,8 @@ watch(() => props.state.answer.value, scrollToToday, { flush: 'post' })
         ></div>
         <template v-for="(day, column) in week.days" :key="day">
           <span
-            class="pointer-events-none relative justify-self-start px-1 pt-1" :data-number="day"
-            :class="[day.startsWith(month) ? '' : 'text-[var(--c-text-muted)]', day === now ? 'font-bold underline' : '']"
+            class="pointer-events-none relative m-0.5 min-w-6 justify-self-start rounded-full px-1 text-center" :data-number="day"
+            :class="day === now ? 'bg-[var(--c-accent-text)] font-bold text-[var(--c-surface)]' : day.startsWith(month) ? '' : 'text-[var(--c-text-muted)]'"
             :style="{ gridColumn: column + 1, gridRow: 1 }"
           ><span aria-hidden="true">{{ Number(day.slice(8)) }}</span><span class="sr-only">{{ format(day, { month: 'long', day: 'numeric', weekday: 'long' }) }}<template v-if="day === now">, {{ t('baseToday') }}</template></span></span>
           <a
@@ -269,8 +277,9 @@ watch(() => props.state.answer.value, scrollToToday, { flush: 'post' })
             @click.exact.prevent="emit('open', bar.item)" @keydown="onRowKey($event, bar.item, day)"
             @pointerdown="press($event, bar, day)" @touchmove="drag.holdStill" @contextmenu="drag.noMenu"
           >
-            <span class="line-clamp-2 break-words">{{ bar.item.title }}</span>
-            <BaseGlance :row="bar.item" :status="glance.status" :person="glance.person" :references="state.references.value" />
+            <!-- What is finished takes less room and steps back: the rest is what may have to move. -->
+            <span class="break-words" :class="finished(bar.item) ? 'line-clamp-1 text-[var(--c-text-muted)]' : 'line-clamp-2'">{{ bar.item.title }}</span>
+            <BaseGlance :row="bar.item" :status="glance.status" :person="glance.person" :references="state.references.value" :late="late(bar.item)" />
             <span v-if="daysOfBar(bar.item)" class="sr-only">{{ daysOfBar(bar.item) }}</span>
           </a>
         </template>
@@ -289,13 +298,14 @@ watch(() => props.state.answer.value, scrollToToday, { flush: 'post' })
         </h4>
         <p v-if="!byDay.has(day)" class="pl-3 text-[var(--c-text-muted)]">{{ t('baseNothingOnDay') }}</p>
         <ul v-else class="grid gap-1 pl-3">
-          <li v-for="{ row, days } in byDay.get(day)" :key="row.id" class="flex flex-wrap items-baseline justify-between gap-x-3 [@media(pointer:coarse)]:py-2">
-            <span class="min-w-0 break-words">
-              <a class="quiet-link" :href="`/${row.path}`" :data-row="row.id" :data-day="days.from" @click.exact.prevent="emit('open', row)" @keydown="onRowKey($event, row, days.from)">{{ row.title }}</a>
-              <span v-if="lasting(days)" class="ml-2 text-sm text-[var(--c-text-muted)]">{{ lasting(days) }}</span>
-              <BaseGlance :row="row" :status="glance.status" :person="glance.person" :references="state.references.value" />
+          <li v-for="{ row, days } in byDay.get(day)" :key="row.id" class="min-w-0 break-words [@media(pointer:coarse)]:py-2">
+            <a class="quiet-link" :class="finished(row) ? '!text-[var(--c-text-muted)]' : ''" :href="`/${row.path}`" :data-row="row.id" :data-day="days.from" @click.exact.prevent="emit('open', row)" @keydown="onRowKey($event, row, days.from)">{{ row.title }}</a>
+            <span class="flex flex-wrap items-center gap-x-2">
+              <BaseGlance :row="row" :status="glance.status" :person="glance.person" :references="state.references.value" :late="late(row)" />
+              <!-- The days are what changes them; a row of one day, which the heading names, says what the button does. -->
+              <button v-if="movable(row)" class="base-date-button" type="button" :data-dates="row.id" :title="daysText(days)" @click="dated = row">{{ days.from !== days.to ? shortDays(days, now) : t('baseChangeDate') }}<span class="sr-only">: {{ row.title }}</span></button>
+              <span v-else-if="days.from !== days.to" class="text-sm text-[var(--c-text-muted)]">{{ shortDays(days, now) }}</span>
             </span>
-            <button v-if="movable(row)" class="base-date-button" type="button" :data-dates="row.id" @click="dated = row">{{ t('baseChangeDate') }}<span class="sr-only">: {{ row.title }}</span></button>
           </li>
         </ul>
       </li>

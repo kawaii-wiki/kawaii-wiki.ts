@@ -23,16 +23,20 @@ const running = computed(() => job.value?.phase === 'carrying' || job.value?.pha
         <p class="text-[var(--c-text-muted)]">{{ t('baseCarryProgress', { done: job.done, total: job.total }) }}</p>
       </template>
       <template v-else>
-        <p>{{ t(job.phase === 'carried' ? 'baseCarried' : 'baseCarryUndone', { count: job.written, from: job.from, to: job.to }) }}</p>
+        <p v-if="job.written">{{ t(job.phase === 'carried' ? 'baseCarried' : 'baseCarryUndone', { count: job.written, from: job.from, to: job.to }) }}</p>
+        <p v-else>{{ t(job.phase === 'carried' ? 'baseCarriedNone' : 'baseCarryUndoneNone') }}</p>
         <p v-if="job.left" class="text-red-700 dark:text-red-400">{{ t('baseCarryLeft', { count: job.left, reason: job.reason }) }}</p>
-        <p v-if="job.untried" class="text-red-700 dark:text-red-400">
+        <!-- A run that was stopped on purpose has no reason, and is not told as a failure. -->
+        <p v-if="job.untried" :class="job.reason ? 'text-red-700 dark:text-red-400' : ''">
           {{ t(job.phase === 'carried' ? 'baseCarryStopped' : 'baseCarryUndoStopped', { count: job.untried }) }}
           <template v-if="!job.left && job.reason">{{ job.reason }}</template>
         </p>
+        <p v-if="job.moved.length" class="text-[var(--c-text-muted)]">{{ t('baseCarryUndoUntil') }}</p>
       </template>
     </div>
     <button v-if="running" class="btn-ghost" type="button" @click="state.carryOver.stop()">{{ t('baseCarryStop') }}</button>
     <template v-else>
+      <button v-if="job.phase === 'carried' && job.untried" class="btn-primary" type="button" @click="state.carryOver.resume()">{{ t('baseCarryRest', { count: job.untried }) }}</button>
       <button v-if="job.moved.length" class="btn-ghost" type="button" @click="state.carryOver.undo()">{{ t('baseCarryUndo') }}</button>
       <button class="btn-ghost" type="button" @click="state.carryOver.dismiss()">{{ t('close') }}</button>
     </template>

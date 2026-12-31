@@ -5,11 +5,12 @@
  */
 import { computed, ref, shallowRef, watch } from 'vue'
 import { type BaseProperty, optionsOf, orderRowProperties } from '@kawaii-wiki/core'
+import BaseGlance from './BaseGlance.vue'
 import ModalDialog from '@/components/ModalDialog.vue'
 import { Api, type BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
-import { browserTimeZone } from '@/lib/baseLayouts'
-import { carriedValue, doneProperties, likelySprint, shownSprint, sprintProperties, unfinishedIn } from '@/lib/carryOver'
+import { browserTimeZone, forwardProperties, glanceProperties } from '@/lib/baseLayouts'
+import { carriedValue, doneProperties, likelySprint, obviousSprint, shownSprint, sprintProperties, unfinishedIn } from '@/lib/carryOver'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { useI18n } from '@/lib/i18n'
 
@@ -17,12 +18,13 @@ const props = defineProps<{ state: BaseState }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
-/** How many of the rows are named before the rest is only counted. */
-const NAMED = 20
 const base = props.state.base.value!
 const properties = orderRowProperties(base.properties, base.rowLayout ?? []).map(({ property }) => property)
 const sprints = sprintProperties(properties)
 const marks = doneProperties(properties)
+/** Which property tells the sprint is only asked where the Base does not show it. */
+const told = obviousSprint(sprints)
+const glance = glanceProperties(forwardProperties(base.properties, props.state.config.value, base.rowLayout))
 
 const sprintId = ref(likelySprint(sprints)?.id ?? '')
 const sprint = computed<BaseProperty | undefined>(() => sprints.find(({ id }) => id === sprintId.value))
@@ -46,6 +48,7 @@ const everyRow = async (baseId: string, filter?: unknown): Promise<BaseRowView[]
   let cursor: string | null = null
   do {
     const answer = await Api.bases.query(baseId, { ...(filter ? { filter } : {}), cursor, limit: 200, timeZone: browserTimeZone() })
+    if (baseId === base.id) props.state.keepReferences(answer.references)
     rows.push(...answer.rows)
     cursor = answer.cursor
   } while (cursor)
@@ -66,6 +69,7 @@ const ready = computed(() => Boolean(sprint.value && from.value && to.value && f
 const look = async (): Promise<void> => {
   const mine = ++looked
   found.value = null
+  keptBack.value = new Set()
   failed.value = null
   looking.value = ready.value
   if (!ready.value) return
@@ -105,8 +109,17 @@ watch(sprint, async (property) => {
   }
 }, { immediate: true })
 
-const movable = computed(() => (found.value ?? []).filter(({ canEdit }) => canEdit))
-const kept = computed(() => (found.value?.length ?? 0) - movable.value.length)
+const editable = computed(() => (found.value ?? []).filter(({ canEdit }) => canEdit))
+const kept = computed(() => (found.value?.length ?? 0) - editable.value.length)
+/** Rows that were unchecked: they stay where they are. */
+const keptBack = shallowRef<ReadonlySet<string>>(new Set())
+const movable = computed(() => editable.value.filter(({ id }) => !keptBack.value.has(id)))
+const choose = (id: string, moves: boolean): void => {
+  const next = new Set(keptBack.value)
+  if (moves) next.delete(id)
+  else next.add(id)
+  keptBack.value = next
+}
 const nameOf = (id: string): string => choices.value.find((choice) => choice.id === id)?.name ?? ''
 
 const carry = (): void => {
@@ -127,7 +140,7 @@ const carry = (): void => {
   <ModalDialog :open="true" :title="t('baseCarryOver')" panel-class="card grid max-h-full w-full max-w-lg grid-cols-1 overflow-y-auto p-4" @close="emit('close')">
     <form class="grid grid-cols-1 gap-3 text-sm" @submit.prevent="carry">
       <h2 class="text-lg font-semibold">{{ t('baseCarryOver') }}</h2>
-      <label class="grid grid-cols-1 gap-1">
+      <label v-if="!told" class="grid grid-cols-1 gap-1">
         <span>{{ t('baseCarrySprint') }}</span>
         <select v-model="sprintId" class="input min-w-0" data-carry-sprint>
           <option value="" disabled>{{ t('baseChooseValue') }}</option>
@@ -160,11 +173,18 @@ const carry = (): void => {
       <div class="grid grid-cols-1 gap-1" aria-live="polite">
         <p v-if="looking">{{ t('loading') }}</p>
         <template v-else-if="found">
-          <p class="font-medium">{{ movable.length ? t('baseCarryFound', { count: movable.length }) : t('baseCarryNothing') }}</p>
-          <ul v-if="movable.length" class="max-h-48 list-disc overflow-y-auto pl-5">
-            <li v-for="row in movable.slice(0, NAMED)" :key="row.id" class="break-words">{{ row.title }}</li>
+          <p class="font-medium">{{ movable.length ? t('baseCarryFound', { count: movable.length }) : editable.length ? t('baseCarryNoneChosen') : t('baseCarryNothing') }}</p>
+          <ul v-if="editable.length" class="grid max-h-60 grid-cols-1 gap-1 overflow-y-auto">
+            <li v-for="row in editable" :key="row.id">
+              <label class="flex items-start gap-2">
+                <input type="checkbox" class="mt-1 shrink-0" :checked="!keptBack.has(row.id)" @change="choose(row.id, ($event.target as HTMLInputElement).checked)" />
+                <span class="min-w-0">
+                  <span class="block break-words">{{ row.title }}</span>
+                  <BaseGlance :row="row" :status="glance.status" :person="glance.person" :references="state.references.value" />
+                </span>
+              </label>
+            </li>
           </ul>
-          <p v-if="movable.length > NAMED" class="text-[var(--c-text-muted)]">{{ t('baseCarryMore', { count: movable.length - NAMED }) }}</p>
           <p v-if="kept" class="text-[var(--c-text-muted)]">{{ t('baseCarryNotYours', { count: kept }) }}</p>
         </template>
       </div>

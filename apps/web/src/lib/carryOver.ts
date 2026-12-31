@@ -18,6 +18,10 @@ export const doneProperties = (properties: readonly BaseProperty[]): BasePropert
 export const likelySprint = (candidates: readonly BaseProperty[]): BaseProperty | undefined =>
   candidates.find(({ name }) => SPRINT.test(name)) ?? (candidates.length === 1 ? candidates[0] : undefined)
 
+/** Whether there is no doubt which property tells the sprint: there is one, or one is named like it. */
+export const obviousSprint = (candidates: readonly BaseProperty[]): boolean =>
+  candidates.length === 1 || candidates.filter(({ name }) => SPRINT.test(name)).length === 1
+
 const doneOptions = (property: BaseProperty): string[] => optionsOf(property).filter(({ group }) => group === 'done').map(({ id }) => id)
 
 /** The rows of a sprint that are not finished. A row without a status, or with an unchecked box, is not. */

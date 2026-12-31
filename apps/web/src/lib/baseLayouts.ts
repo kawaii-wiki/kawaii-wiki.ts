@@ -6,6 +6,7 @@ import {
   type RowLayoutEntry,
   type ViewConfig,
   type ViewType,
+  optionsOf,
   orderRowProperties,
   addDays,
   addMonths,
@@ -66,10 +67,17 @@ export type TimelineSpan = 'month' | 'quarter' | 'year'
 const SPAN_MONTHS: Readonly<Record<TimelineSpan, number>> = { month: 1, quarter: 3, year: 12 }
 export const timelineStep = (span: TimelineSpan): number => SPAN_MONTHS[span]
 
+/** The weeks that a timeline shows at its closest. */
+const TIMELINE_WEEKS = 5
+
+/** At its closest, from the week before that of the day: what is overdue and what comes next are both there. */
 export const timelineRange = (day: string, span: TimelineSpan): DayRange => {
+  if (span === 'month') {
+    const from = addDays(day, -weekdayOf(day) - 7)
+    return { from, to: addDays(from, TIMELINE_WEEKS * 7 - 1) }
+  }
   const month = Number(day.slice(5, 7))
-  const first = span === 'month' ? monthStart(day)
-    : span === 'quarter' ? `${day.slice(0, 4)}-${String(month - ((month - 1) % 3)).padStart(2, '0')}-01`
+  const first = span === 'quarter' ? `${day.slice(0, 4)}-${String(month - ((month - 1) % 3)).padStart(2, '0')}-01`
     : `${day.slice(0, 4)}-01-01`
   return { from: first, to: addDays(addMonths(first, SPAN_MONTHS[span]), -1) }
 }
@@ -143,6 +151,22 @@ export const weekBars = <T>(items: readonly { readonly item: T; readonly days: D
     return { ...bar, lane: taken }
   })
 }
+
+/** Days without the year, as long as they are near enough to today for it to be clear. */
+export const shortDays = ({ from, to }: DayRange, now: string): string => {
+  const format = (day: string): string => new Intl.DateTimeFormat(activeLocale(), {
+    month: 'numeric', day: 'numeric', ...(Math.abs(daysBetween(now, day)) > 180 ? { year: 'numeric' as const } : {}), timeZone: 'UTC',
+  }).format(new Date(`${day}T00:00:00Z`))
+  return from === to ? format(from) : `${format(from)} – ${format(to)}`
+}
+
+/** Whether the status of a row is one of those that finish it. */
+export const isFinished = (row: BaseRowView, status: BaseProperty | undefined): boolean =>
+  status?.type === 'status' && optionsOf(status).some(({ id, group }) => group === 'done' && id === row.values[status.id])
+
+/** Past its last day and not finished. Only a status property tells what is finished. */
+export const isLate = (row: BaseRowView, days: DayRange, status: BaseProperty | undefined, now: string): boolean =>
+  status?.type === 'status' && days.to < now && !isFinished(row, status)
 
 /** The properties that a view puts first, in its order of them: its columns, or else as the page of a row shows them. */
 export const forwardProperties = (properties: readonly BaseProperty[], config: ViewConfig, layout: readonly RowLayoutEntry[] = []): BaseProperty[] =>

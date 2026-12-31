@@ -49,8 +49,9 @@ const focus = async (selector: string): Promise<void> => {
   await nextTick()
   root.value?.querySelector<HTMLElement>(selector)?.focus()
 }
+const current = (): { property: string; hidden: boolean }[] => ordered.value.map(({ property, hidden }) => ({ property: property.id, hidden }))
 const reset = (): void => {
-  from.value = ordered.value.map(({ property, hidden }) => ({ property: property.id, hidden }))
+  from.value = current()
   draft.value = from.value.map((entry) => ({ ...entry }))
 }
 const begin = (): void => {
@@ -78,9 +79,10 @@ const keep = async (): Promise<void> => {
   refusal.value = await props.arrange(entries.value, from.value)
   saving.value = false
   if (refusal.value === null) return leave()
-  // What is there now is arranged anew: saving again must not write over what somebody else chose unseen.
+  // Where somebody else arranged them meanwhile, that is arranged anew: saving again must not write over
+  // it unseen. A save that failed for another reason keeps what was chosen, to be sent once more.
   await nextTick()
-  if (draft.value) reset()
+  if (draft.value && JSON.stringify(current()) !== JSON.stringify(from.value)) reset()
 }
 </script>
 

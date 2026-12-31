@@ -6,7 +6,7 @@ import { addDays, type BaseProperty, type ViewConfig } from '@kawaii-wiki/core'
 import type { BaseQueryAnswer, BaseRowView } from '@/lib/api'
 import type { BaseState } from '@/composables/useBase'
 import { useDateMoves } from '@/composables/useDateMoves'
-import { calendarRange, glanceProperties, monthWeeks, nestRows, rowDays, timelineRange, weekBars } from '@/lib/baseLayouts'
+import { calendarRange, glanceProperties, isFinished, isLate, monthWeeks, nestRows, rowDays, shortDays, timelineRange, weekBars } from '@/lib/baseLayouts'
 import BaseButton from './BaseButton.vue'
 import BaseCalendar from './BaseCalendar.vue'
 import BaseCards from './BaseCards.vue'
@@ -50,7 +50,8 @@ describe('layouts', () => {
     const weeks = monthWeeks('2027-02-14')
     expect([weeks.length, weeks[0]![0], weeks.at(-1)![6]]).toEqual([4, '2027-02-01', '2027-02-28'])
     expect(calendarRange('2026-12-15')).toEqual({ from: '2026-11-30', to: '2027-01-03' })
-    expect(timelineRange('2026-12-15', 'month')).toEqual({ from: '2026-12-01', to: '2026-12-31' })
+    // Five weeks from the Monday of the week before: what is past and what comes next are both there.
+    expect(timelineRange('2026-12-15', 'month')).toEqual({ from: '2026-12-07', to: '2027-01-10' })
     expect(timelineRange('2026-08-15', 'quarter')).toEqual({ from: '2026-07-01', to: '2026-09-30' })
     expect(timelineRange('2026-08-15', 'year')).toEqual({ from: '2026-01-01', to: '2026-12-31' })
   })
@@ -109,6 +110,20 @@ describe('layouts', () => {
     expect(wrapper.emitted('open')).toHaveLength(1)
   })
 
+  test('a row is overdue past its last day unless its status finishes it', () => {
+    const status = { id: 'state', name: 'State', type: 'status', config: { options: [{ id: 'open', name: 'Open', color: 'gray', group: 'todo' }, { id: 'done', name: 'Done', color: 'green', group: 'done' }] } } as unknown as BaseProperty
+    const past = { from: '2026-12-01', to: '2026-12-15' }
+    const of = (values: Record<string, unknown>) => ({ id: 'r', values }) as never
+    expect([of({ state: 'open' }), of({}), of({ state: 'done' })].map((item) => isLate(item, past, status, '2026-12-16'))).toEqual([true, true, false])
+    expect(isFinished(of({ state: 'done' }), status)).toBe(true)
+    // Not on its last day, and not where nothing tells what is finished.
+    expect(isLate(of({ state: 'open' }), past, status, '2026-12-15')).toBe(false)
+    expect(isLate(of({}), past, undefined, '2026-12-16')).toBe(false)
+    expect(isLate(of({}), past, { ...status, type: 'select' } as BaseProperty, '2026-12-16')).toBe(false)
+    expect(shortDays({ from: '2026-12-28', to: '2027-01-04' }, '2026-12-31')).toBe('12/28 – 1/4')
+    expect(shortDays({ from: '2024-12-28', to: '2024-12-28' }, '2026-12-31')).toBe('12/28/2024')
+  })
+
   test('a timeline marks today and tells the state and the person of a row', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-16T12:00:00Z'))
@@ -121,8 +136,9 @@ describe('layouts', () => {
       const design = wrapper.findAll('li').find((item) => item.find('a[href="/plan/design"]').exists())!
       expect(design.text()).toContain('Done')
       expect(design.text()).toContain('Aki, Sora')
-      // The middle of the 16th of 31 days.
-      expect(wrapper.findAll('[data-today]').map((line) => line.attributes('style'))).toEqual(['left: 50%;', 'left: 50%;'])
+      // The middle of the 16th, the tenth of the 35 days from the 7th.
+      const middle = `left: ${9.5 / 35 * 100}%;`
+      expect(wrapper.findAll('[data-today]').map((line) => line.attributes('style'))).toEqual([middle, middle])
       expect(wrapper.get('[data-today-label]').text()).toBe('Today')
     } finally {
       vi.useRealTimers()

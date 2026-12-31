@@ -28,11 +28,11 @@ describe('the properties of a row', () => {
     // What the arrangement does not name comes after what it does.
     expect(names(wrapper)).toEqual(['Due', 'State', 'Note'])
     expect(button(wrapper, 'Arrange properties')).toBeUndefined()
-    const more = button(wrapper, 'Show 1 more')
+    const more = button(wrapper, 'Show hidden properties (1)')
     expect(more.attributes('aria-expanded')).toBe('false')
     await more.trigger('click')
     expect(names(wrapper)).toEqual(['Due', 'State', 'Note', 'Who'])
-    await button(wrapper, 'Show fewer').trigger('click')
+    await button(wrapper, 'Hide them again').trigger('click')
     expect(names(wrapper)).toEqual(['Due', 'State', 'Note'])
   })
 
@@ -91,5 +91,17 @@ describe('the properties of a row', () => {
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Changed meanwhile.')
     expect(arranged(wrapper)).toEqual(['Note', 'State', 'Who', 'Due'])
+  })
+
+  test('keep what was chosen where the save failed and nobody else arranged them', async () => {
+    const arrange = vi.fn(async () => 'Cannot reach the server.')
+    const wrapper = open({ arrange })
+    await button(wrapper, 'Arrange properties').trigger('click')
+    await button(wrapper, 'Move Due up').trigger('click')
+    await wrapper.findAll('[data-arrange] input')[0]!.setValue(false)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Cannot reach the server.')
+    expect(arranged(wrapper)).toEqual(['(State)', 'Due', 'Who', 'Note'])
   })
 })
