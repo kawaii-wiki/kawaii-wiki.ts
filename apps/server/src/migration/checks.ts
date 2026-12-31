@@ -4,12 +4,13 @@
  * at one item at a time and writes nothing, so it can run as often as wanted,
  * before a job is applied, after it, and in the weeks after the cut-over.
  */
-import { spaceKeyOf, type SpaceRole, type SpaceSubjectType } from '@kawaii-wiki/core'
+import { spaceKeyOf, type SpaceMember, type SpaceRole, type SpaceSubjectType } from '@kawaii-wiki/core'
 import type { ImportedContentRepository } from '../repositories/imported-content.ts'
 import type {
   ContentOriginRepository, MigrationItemRecord, MigrationItemSummary, MigrationJobRecord, MigrationRepository,
 } from '../repositories/migrations.ts'
 import type { PageRecord } from '../repositories/pages.ts'
+import { findSyncedPlaces } from './synced.ts'
 import { isCovered } from './access.ts'
 import { cellsChangedHere, isRowChangedInSource } from './bases.ts'
 import type { MigrationAdapter, MigrationInventory, MigrationIssue } from './adapter.ts'
@@ -64,6 +65,8 @@ export const CHECKS = {
   'link-anchor': ['warning', 'Links to sections that are not there.', '存在しない節へのリンク。'],
   simplified: ['warning', 'Came in part only.', '一部だけを取り込んだ項目。'],
   unsupported: ['warning', 'Content that this wiki has no place for.', 'このWikiに対応する機能がない内容。'],
+  'space-members-missing': ['warning', 'Spaces that some whom the source let in are not members of. They are named in the list of spaces above.', '移行元で開けた相手の一部が、メンバーになっていないスペース。上のスペースの一覧に名前があります。'],
+  'space-members-extra': ['warning', 'Spaces with members whom the source did not let in. They are named in the list of spaces above.', '移行元で開けなかった相手がメンバーにいるスペース。上のスペースの一覧に名前があります。'],
   'space-readers-check': ['warning', 'Spaces for members only: compare the members with those who could view them in the source.', 'メンバー限定のスペース。移行元で閲覧できた人とメンバーを見比べてください。'],
   'restriction-unverified': ['warning', 'Restricted here, but whether as in the source cannot be told.', 'このWikiでも制限されていますが、移行元と同じ制限かは確かめられません。'],
   'kept-by-decision': ['info', 'An administrator chose to keep the page of this wiki.', '管理者がこのWikiのページを残すと決めた項目。'],
@@ -122,6 +125,12 @@ export interface MigrationDelta {
   readonly deletedHere: number
 }
 
+export interface SpaceAccessMember {
+  readonly type: SpaceSubjectType
+  readonly name: string | null
+  readonly role: SpaceRole
+}
+
 /** Who will be able to open a space of the source here, or can, when space permissions are carried over. */
 export interface SpaceAccess {
   readonly key: string
@@ -131,7 +140,25 @@ export interface SpaceAccess {
   readonly held: number
   /** `members`: those listed. `open`: pages of it go where no space is closed. `none`: nothing of it comes. */
   readonly readers: 'members' | 'open' | 'none'
-  readonly members: ReadonlyArray<{ readonly type: SpaceSubjectType; readonly name: string | null; readonly role: SpaceRole }>
+  /**
+   * Its members: after the job is applied, or as they are once it has been. Without the group of
+   * administrators of the wiki, who can open every team space anyway.
+   */
+  readonly members: readonly SpaceAccessMember[]
+  /** For a space that is there and whose members applying the job changes: those that it has until then. */
+  readonly current?: readonly SpaceAccessMember[]
+  /** Those whom the source let in who are not members of it: not connected, or not added to it. */
+  readonly missing: ReadonlyArray<{ readonly name: string; readonly isConnected: boolean }>
+  /** Members of it whom the source did not let in. */
+  readonly extra: ReadonlyArray<{ readonly type: SpaceSubjectType; readonly name: string | null }>
+  /** Pages of it that only some of its members can read. */
+  readonly restricted: number
+  /** Pages of other spaces that show content of this one, which not everybody here can open. */
+  readonly shownElsewhere: number
+  /** There is a space of this key now. */
+  readonly exists: boolean
+  /** Why nothing more goes into it is among the remarks. */
+  readonly isHeld: boolean
   /** What is not as the source had it. */
   readonly remarks: readonly MigrationIssue[]
 }
@@ -284,7 +311,10 @@ export const createInspection = (
     return isOpen
   }
   /** By the key of a space in the source: one page of it, to ask the plan about, and how many come or wait. */
-  const sourceSpaces = new Map<string, { record: MigrationItemRecord; pages: number; held: number }>()
+  const sourceSpaces = new Map<string, { record: MigrationItemRecord; pages: number; held: number; restricted: number }>()
+  /** By the external id of a page, the space that it is in, and the pages of which others show content. */
+  const spaceOfPage = new Map<string, string>()
+  const shown: Array<{ from: string; pages: readonly string[] }> = []
   const spaceDecisions = new Map<string, Promise<SpaceDecision | null>>()
   const spaceDecisionOf = (sourceKey: string, record: MigrationItemRecord): Promise<SpaceDecision | null> => {
     let decision = spaceDecisions.get(sourceKey)
@@ -604,7 +634,8 @@ export const createInspection = (
     if (result === 'leftOut') {
       const blocks = issues.filter(({ code }) => SPACE_BLOCK_CODES.has(code))
       if (item.reason !== 'restricted') add('left-out')
-      else if (blocks.length) add('space-left-out', { issues: blocks })
+      // Why is said once for each space, in the list of spaces.
+      else if (blocks.length) add('space-left-out')
       else add('restricted-left-out')
     }
     const simplified = issues.filter(({ severity, code }) => severity === 'lossy' && !NOT_SIMPLIFIED.has(code))
@@ -626,10 +657,16 @@ export const createInspection = (
     else if (item.kind === 'page') {
       const data = parseJson<StagedPage>(record.data)
       if (planner.mapsSpaces && data.space) {
-        const counted = sourceSpaces.get(data.space.key) ?? { record, pages: 0, held: 0 }
+        const counted = sourceSpaces.get(data.space.key) ?? { record, pages: 0, held: 0, restricted: 0 }
         sourceSpaces.set(data.space.key, counted)
+        spaceOfPage.set(item.externalId, data.space.key)
         if (item.reason === 'restricted' && issues.some(({ code }) => SPACE_BLOCK_CODES.has(code))) counted.held += 1
-        else if (result !== 'leftOut' && result !== 'failed') counted.pages += 1
+        else if (result !== 'leftOut' && result !== 'failed') {
+          counted.pages += 1
+          if (item.reason === RESTRICTION_MAPPED) counted.restricted += 1
+          const pages = typeof data.content === 'string' ? findSyncedPlaces(data.content).map(({ page }) => page) : []
+          if (pages.length) shown.push({ from: data.space.key, pages })
+        }
       }
       if (typeof data.content === 'string') {
         const remarks = await remarksOf(item, record, issues)
@@ -650,31 +687,87 @@ export const createInspection = (
   }
 
   const spaceAccess = async (): Promise<SpaceAccess[]> => {
-    const found: Array<Omit<SpaceAccess, 'members'> & { members: NonNullable<SpaceDecision['write']>['members'] }> = []
-    for (const [sourceKey, { record, pages, held }] of sourceSpaces) {
+    type Member = NonNullable<SpaceDecision['write']>['base'][number]
+    type Subject = Pick<SpaceMember, 'subjectType' | 'subjectId'>
+    const subjectOf = ({ subjectType, subjectId }: Subject): string => `${subjectType}:${subjectId ?? ''}`
+    /** Administrators of the wiki can open every team space, listed or not. */
+    const listed = (members: readonly Member[]): Member[] => members.filter((member) => subjectOf(member) !== 'group:admins')
+    const notAdministrators = async <T extends Subject>(members: readonly T[]): Promise<T[]> => {
+      const found: T[] = []
+      for (const member of members) if (!await target.isAdministrator(member)) found.push(member)
+      return found
+    }
+    const elsewhere = new Map<string, number>()
+    for (const { from, pages } of shown) {
+      for (const to of new Set(pages.map((page) => spaceOfPage.get(page)))) {
+        if (to !== undefined && to !== from) elsewhere.set(to, (elsewhere.get(to) ?? 0) + 1)
+      }
+    }
+    const found: Array<Omit<SpaceAccess, 'members' | 'current' | 'missing' | 'extra'> & {
+      members: readonly Member[]; current: readonly Member[] | undefined
+      absent: readonly Subject[]; unconnected: readonly string[]; others: readonly Subject[]
+    }> = []
+    for (const [sourceKey, { record, pages, held, restricted }] of sourceSpaces) {
       const decision = pages || held ? await spaceDecisionOf(sourceKey, record) : null
       if (!decision) continue
       const { space } = await target.spaces.look(decision.key)
       // Before the space is written, the members that it is to get, and afterwards those that it has.
       const planned = !decision.why && (!isResult || !space) ? decision.write?.members : undefined
       const members = pages ? planned ?? (space?.isClosed ? space.members : undefined) : undefined
+      const present = new Set((members ?? []).map(subjectOf))
+      const isForAll = present.has('everyone:')
+      const codes = new Set(decision.report.map(({ code }) => code))
+      // A source that does not say whom it let in leaves nothing to compare with.
+      const isKnown = !codes.has('space-members-unknown')
+      // For a space that takes nothing, everybody of the source is somebody to make a member by hand.
+      const absent = isKnown && !isForAll && (members || !pages)
+        ? await notAdministrators(decision.meant.filter((member) => !present.has(subjectOf(member)))) : []
+      const unconnected = isKnown && !isForAll && (members || !pages) ? decision.unconnected : []
+      const meant = new Set(decision.meant.map(subjectOf))
+      const others = !members ? decision.extra ?? []
+        : isKnown && !decision.isForEverybody ? await notAdministrators(listed(members).filter((member) => !meant.has(subjectOf(member)))) : []
       found.push({
         key: decision.key,
         name: decision.name ?? decision.key,
         pages,
         held,
+        restricted,
+        shownElsewhere: members && !isForAll ? elsewhere.get(sourceKey) ?? 0 : 0,
+        exists: Boolean(space),
+        isHeld: Boolean(decision.why),
         readers: !pages ? 'none' : members ? 'members' : 'open',
-        members,
-        remarks: decision.report.filter(({ code }) => code !== 'space-members' && code !== 'space-members-none'),
+        members: listed(members ?? []),
+        current: planned && space && pages ? listed(space.members) : undefined,
+        absent,
+        unconnected,
+        others,
+        // What the columns say already is left out, and what the members have since made untrue.
+        remarks: decision.report.filter(({ code }) => !(
+          code === 'space-members' || code === 'space-members-none' || code === 'space-members-left-out'
+          || (code === 'space-members-narrowed' && (absent.length || codes.has('space-members-existing')))
+          || (code === 'space-members-anonymous' && isForAll)
+          || (code === 'space-members-signed-in' && (isForAll || codes.has('space-members-anonymous'))))),
       })
     }
     // Asked for in one go: a site has many spaces, and mostly the same people and groups in them.
-    const everybody = found.flatMap(({ members = [] }) => members)
-    const names = await target.memberNames(everybody)
+    const names = await target.memberNames(found.flatMap(({ members, current = [], absent, others }) => [...members, ...current, ...absent, ...others]))
     let at = 0
-    return found.map(({ members = [], ...space }) => ({
-      ...space, members: members.map(({ subjectType, role }) => ({ type: subjectType, name: names[at++]!, role })),
-    })).sort((a, b) => a.key.localeCompare(b.key))
+    const named = (): string | null => names[at++]!
+    const shownAs = ({ subjectType, role }: Member): SpaceAccessMember => ({ type: subjectType, name: named(), role })
+    return found.map(({ members, current, absent, unconnected, others, ...space }) => {
+      const after = members.map(shownAs)
+      const before = current?.map(shownAs)
+      return {
+        ...space,
+        members: after,
+        ...(before ? { current: before } : {}),
+        missing: [
+          ...absent.map(() => ({ name: named() ?? '', isConnected: true })),
+          ...unconnected.map((name) => ({ name, isConnected: false })),
+        ],
+        extra: others.map(({ subjectType }) => ({ type: subjectType, name: named() })),
+      }
+    }).sort((a, b) => a.key.localeCompare(b.key))
   }
 
   const expectationsOf = async (inventory: MigrationInventory | null): Promise<MigrationExpectation[]> => {
@@ -734,6 +827,12 @@ export const createInspection = (
       if (!isRead) note('reading-incomplete')
       if (isRemoved) note('details-removed')
       const expectations = await expectationsOf(inventory)
+      const access = planner.mapsSpaces ? await spaceAccess() : undefined
+      for (const { key, name, readers, missing, extra } of access ?? []) {
+        if (readers !== 'members') continue
+        if (missing.length) note('space-members-missing', { title: name, path: key })
+        if (extra.length) note('space-members-extra', { title: name, path: key })
+      }
       // Which of the examples can be opened: in a preview, not every path has a page yet.
       for (const entry of found.values()) {
         entry.examples = await Promise.all(entry.examples.map(async (example) =>
@@ -754,7 +853,7 @@ export const createInspection = (
         expectations,
         types: [...types].map(([type, counts]) => ({ type, ...counts })).sort((a, b) => a.type.localeCompare(b.type)),
         spaces: spaces.size,
-        ...(planner.mapsSpaces ? { spaceAccess: await spaceAccess() } : {}),
+        ...(access ? { spaceAccess: access } : {}),
         publishable,
         changedDrafts,
         changedRows: Object.fromEntries(changedRows),

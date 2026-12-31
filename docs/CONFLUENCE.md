@@ -338,8 +338,18 @@ Import jobs**, then preview again and import. Connecting a group lets everyone
 in it in.
 
 The checks of the preview list, for each space, who will be able to open it, how
-many pages go into it and how many are held back. After the import they list who
-can open it. Administrators of the wiki can open every team space, listed or not.
+many pages go into it, how many are held back and how many are restricted. After
+the import they list who can open it. Administrators of the wiki can open every
+team space, listed or not. The list also names those whom Confluence let in who
+are not members here, and members whom Confluence did not let in, and counts the
+pages of other spaces that show content of this one: whoever cannot open a space
+does not see that part there. The question before the import repeats who will
+open each space.
+
+When applying a job changes the members of a space that is there already, the
+list shows the members it will have and those it has until then, and the job can
+be applied although no page changes. Connecting somebody after an import does not
+add them by itself: import a newer version, or add them to the space.
 
 | In the Confluence space | Role here |
 | --- | --- |

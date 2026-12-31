@@ -207,7 +207,7 @@ export interface SourcePage extends SourceItem {
    * mapped, and `restricted` decides alone. Empty when nothing is restricted.
    */
   readonly restrictions?: readonly SourceRestriction[]
-  /** Who views the whole space, on its home page and only for the report: space permissions are not carried over. */
+  /** Who views the whole space, on its home page and only for the report: what is carried over is in `space.rights`. */
   readonly spaceReaders?: readonly SourcePrincipal[]
   readonly space?: SourceSpaceRef
   /**

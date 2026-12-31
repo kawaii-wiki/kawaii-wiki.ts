@@ -11,7 +11,7 @@ import { downloadBlob } from '@/lib/download'
 import { friendlyError } from '@/lib/friendlyErrors'
 import { activeLocale, useI18n, type MessageKey } from '@/lib/i18n'
 import {
-  blockerCount, changedRowCount, countOf, readableChecks, severityLabel, teamReport, teamTable, verdictText, type MigrationJsonReport,
+  blockerCount, changedRowCount, countOf, readableChecks, severityLabel, teamReport, teamTable, verdictText, type MigrationJsonReport, spaceOpeningLines,
 } from '@/lib/migrationOutcome'
 import { migrationRemark, migrationSourceLabel, migrationStateLabel } from '@/lib/migrations'
 import { useDialogs } from '@/composables/useDialogs'
@@ -119,7 +119,9 @@ watch(() => (hasChecks.value ? `${itemsVersion.value},${decisions.value}` : ''),
 
 /** Applying would change something here. Rows can get other values where no page changes. */
 const hasWork = computed(() => sumOf('created') + sumOf('updated') > 0
-  || countOf(checks.value, 'restriction-pending') > 0 || changedRowCount(checks.value) > 0)
+  || countOf(checks.value, 'restriction-pending') > 0 || changedRowCount(checks.value) > 0
+  // The members of a space can be what changes, and nothing else.
+  || (checks.value?.spaceAccess?.some(({ current }) => current) ?? false))
 /** Until the checks are read, nothing says that no value of a row changes. */
 const isEmptyPlan = computed(() => isPlan.value && job.value?.status === 'waiting' && Boolean(job.value.summary) && Boolean(checks.value) && !hasWork.value)
 const isStillLooking = computed(() => isPlan.value && checking.value && !checks.value && sumOf('created') + sumOf('updated') === 0)
@@ -339,7 +341,7 @@ const publishNotes = computed(() => {
   return [
     ...(count ? [t('migrationPublishConfirm', { count })] : []),
     // Pages that all went into the space for administrators are read by nobody else.
-    ...(props.guestsRead && !isAllApart.value ? [t('migrationGuestsRead')] : []),
+    ...(props.guestsRead && !isReadByMembers.value ? [t('migrationGuestsRead')] : []),
     ...(space ? [t('migrationPublishRestricted', { name: space })] : []),
     ...(kept > 0 ? [t('migrationDraftsKept', { count: kept })] : []),
     ...(blockers ? [t('migrationPublishBlocked', { count: blockers })] : []),
@@ -438,6 +440,14 @@ const applyCounts = computed(() => {
 })
 /** Nobody said who may read what an export does not tell, so all of it goes where only administrators read. */
 const isAllApart = computed(() => Boolean(job.value?.target.restrictedSpace) && job.value?.options.allPagesOpen === false)
+/** Nothing that comes is read by whoever reads the wiki: it is all apart, or in spaces for their members. */
+const isReadByMembers = computed(() => isAllApart.value
+  || Boolean(checks.value?.spaceAccess?.length && checks.value.spaceAccess.every(({ readers }) => readers !== 'open')))
+/** How many spaces the question before writing names. The rest are in the list of the checks. */
+const NAMED_SPACES = 8
+/** Each space that takes pages, with who opens it. */
+const applySpaces = computed(() => (checks.value?.spaceAccess ?? []).filter(({ readers }) => readers !== 'none')
+  .map((space) => ({ key: space.key, name: space.name, lines: spaceOpeningLines(space, false).filter(({ tone }) => tone !== 'note') })))
 /** Where it goes and who reads it there, which cannot be seen from the counts. */
 const applyNotes = computed(() => {
   const current = job.value
@@ -450,7 +460,7 @@ const applyNotes = computed(() => {
       : t('migrationApplyInto', { path: pathPrefix ? `/${pathPrefix}` : t('migrationTopLevel') }),
     ...(restrictedSpace && !isAllApart.value ? [t('migrationApplyRestrictedIntoSpace', { name: restrictedSpace })] : []),
     ...(current.options.allPagesOpen === true ? [t(drafts ? 'migrationApplyReadOpenLater' : 'migrationApplyReadOpen')] : []),
-    ...(props.guestsRead && !isAllApart.value ? [t('migrationGuestsRead')] : []),
+    ...(props.guestsRead && !isReadByMembers.value ? [t('migrationGuestsRead')] : []),
     ...(drafts ? [t('migrationApplyDrafts', { count: drafts })] : []),
     ...(blockers ? [t('migrationApplyBlockers', { count: blockers })] : []),
   ]
@@ -458,7 +468,8 @@ const applyNotes = computed(() => {
 /** What is to be connected before anything is written. */
 const mappingNote = computed(() => {
   const current = job.value
-  if (!current || current.phase === 'apply' || current.phase === 'rollback') return null
+  // Until the changes are listed there is nothing below to connect anybody in.
+  if (!current?.summary || current.status === 'failed' || current.phase === 'apply' || current.phase === 'rollback') return null
   const { mapRestrictions, mapSpacePermissions } = current.target
   if (mapRestrictions && mapSpacePermissions) return 'migrationMapBothNote'
   return mapRestrictions ? 'migrationMapRestrictionsNote' : mapSpacePermissions ? 'migrationMapSpacePermissionsNote' : null
@@ -466,9 +477,18 @@ const mappingNote = computed(() => {
 const applying = ref(false)
 const hasBackup = ref(false)
 
-function openApply(): void {
-  hasBackup.value = false
-  applying.value = true
+const isOpening = ref(false)
+async function openApply(): Promise<void> {
+  if (isOpening.value) return
+  isOpening.value = true
+  try {
+    // Who is connected may have changed since the list was made, and with that who reads what comes.
+    await runChecks()
+    hasBackup.value = false
+    applying.value = true
+  } finally {
+    isOpening.value = false
+  }
 }
 
 async function apply(): Promise<void> {
@@ -694,6 +714,18 @@ onBeforeUnmount(() => {
         <ul class="grid gap-1 text-sm">
           <li v-for="note in applyNotes" :key="note" class="break-words">{{ note }}</li>
         </ul>
+        <div v-if="applySpaces.length" class="grid gap-1 text-sm">
+          <h3 class="font-semibold">{{ t('migrationSpaceAccess') }}</h3>
+          <ul class="grid gap-1">
+            <li v-for="space in applySpaces.slice(0, NAMED_SPACES)" :key="space.key" class="[overflow-wrap:anywhere]">
+              <span class="font-semibold">{{ space.name }}</span>
+              <p v-for="(line, index) in space.lines" :key="index" :class="line.tone === 'alert' ? 'text-red-700 dark:text-red-400' : ''">{{ line.text }}</p>
+            </li>
+          </ul>
+          <p v-if="applySpaces.length > NAMED_SPACES" class="text-[var(--c-text-muted)]">
+            {{ t('migrationApplySpacesMore', { count: applySpaces.length - NAMED_SPACES }) }}
+          </p>
+        </div>
         <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
           <template v-for="[label, count] in applyCounts" :key="label"><dt>{{ t(label) }}</dt><dd>{{ count }}</dd></template>
         </dl>

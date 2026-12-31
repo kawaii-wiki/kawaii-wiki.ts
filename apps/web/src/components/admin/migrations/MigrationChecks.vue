@@ -49,14 +49,18 @@ const SHORT = 3
 // A file that is missing may be missing in the source, which no further attempt writes.
 const RETRIED: readonly string[] = ['page-failed', 'database-failed']
 
+// Where rights are carried over, whom nobody connects cannot read, and who reads what is told below depends on it.
+const isFirst = ({ code }: MigrationCheck): boolean => Boolean(props.mapping) && (code === 'people-unconnected' || code === 'groups-unconnected')
+const connects = computed(() => props.checks?.findings.filter(isFirst) ?? [])
 /** What stops the release and what to look at are to be worked through; notes are only there to read. */
-// Where restrictions are carried over, whom nobody connects cannot read, so connecting them is work and no side note.
-const isTask = ({ code, severity }: MigrationCheck): boolean =>
-  severity !== 'info' || (Boolean(props.mapping) && (code === 'people-unconnected' || code === 'groups-unconnected'))
-const tasks = computed(() => props.checks?.findings.filter(isTask) ?? [])
-const notes = computed(() => props.checks?.findings.filter((finding) => !isTask(finding)) ?? [])
+const tasks = computed(() => props.checks?.findings.filter((finding) => finding.severity !== 'info') ?? [])
+const notes = computed(() => props.checks?.findings.filter((finding) => finding.severity === 'info' && !isFirst(finding)) ?? [])
 const isHeld = computed(() => Boolean(props.holdsConflicts) && (props.checks?.findings.some(({ code }) => code === 'needs-review') ?? false))
-const lists = computed(() => [{ key: 'tasks', findings: tasks.value }, { key: 'notes', findings: notes.value }])
+const lists = computed(() => [
+  { key: 'connect', label: 'migrationChecksConnect' as const, findings: connects.value },
+  { key: 'tasks', label: 'migrationChecksFindings' as const, findings: tasks.value },
+  { key: 'notes', label: 'migrationNote' as const, findings: notes.value },
+])
 
 /** The people and groups to connect are only read once somebody opens them. */
 const opened = ref(new Set<string>())
@@ -82,12 +86,12 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
         {{ t('migrationRestrictedReaders', { name: restrictedSpace }) }}
         <RouterLink class="quiet-link" :to="`/_spaces/${restrictedSpace}`" target="_blank">{{ t('migrationOpenSpace') }}</RouterLink>
       </p>
-      <MigrationSpaceAccess v-if="checks.spaceAccess?.length" :spaces="checks.spaceAccess" />
-      <p v-if="!tasks.length" class="text-sm">{{ t('migrationChecksNothing') }}</p>
-      <template v-for="{ key, findings } in lists" :key="key">
+      <p v-if="!tasks.length && !connects.length" class="text-sm">{{ t('migrationChecksNothing') }}</p>
+      <template v-for="{ key, label, findings } in lists" :key="key">
+        <MigrationSpaceAccess v-if="key === 'tasks' && checks.spaceAccess?.length" :spaces="checks.spaceAccess" :written="written" />
         <component :is="key === 'notes' ? 'details' : 'div'" v-if="findings.length" class="max-w-3xl text-sm">
           <summary v-if="key === 'notes'" class="cursor-pointer text-[var(--c-text-muted)]">{{ t('migrationChecksNotes', { count: findings.length }) }}</summary>
-          <ul class="grid divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]" :aria-label="t(key === 'notes' ? 'migrationNote' : 'migrationChecksFindings')">
+          <ul class="grid divide-y divide-[var(--c-border)] border-y border-[var(--c-border)]" :aria-label="t(label)">
             <li v-for="finding in findings" :key="keyOf(finding)" class="grid gap-1.5 py-3">
               <p>
                 <strong class="font-semibold" :class="finding.severity === 'blocker' ? 'text-red-700 dark:text-red-400' : ''">{{ severityLabel(finding) }}</strong>{{ t('labelSeparator') }}{{ migrationFindingText(finding, checks.stage) }} ({{ finding.count }})
@@ -162,11 +166,11 @@ const nameOf = ({ path, title }: MigrationCheck['examples'][number]): string => 
               </p>
               <details v-else-if="finding.code === 'people-unconnected'" @toggle="toggle(finding.code, $event)">
                 <summary class="quiet-link cursor-pointer">{{ t('migrationConnectPeople') }}</summary>
-                <MigrationIdentities v-if="opened.has(finding.code)" />
+                <MigrationIdentities v-if="opened.has(finding.code)" @changed="emit('run', false)" />
               </details>
               <details v-else-if="finding.code === 'groups-unconnected'" @toggle="toggle(finding.code, $event)">
                 <summary class="quiet-link cursor-pointer">{{ t('migrationConnectGroups') }}</summary>
-                <MigrationGroups v-if="opened.has(finding.code)" />
+                <MigrationGroups v-if="opened.has(finding.code)" @changed="emit('run', false)" />
               </details>
             </li>
           </ul>

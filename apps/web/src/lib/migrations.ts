@@ -434,6 +434,8 @@ const found: Texts = {
   'left-out': 'migrationFoundLeftOut',
   'restricted-left-out': 'migrationFoundRestrictedLeftOut',
   'space-left-out': 'migrationFoundSpaceLeftOut',
+  'space-members-missing': 'migrationFoundSpaceMembersMissing',
+  'space-members-extra': 'migrationFoundSpaceMembersExtra',
   'link-anchor': 'migrationFoundLinkAnchor',
   simplified: 'migrationFoundSimplified',
   unsupported: 'migrationFoundUnsupported',

@@ -184,6 +184,7 @@ const opening = async (server: TestProcess, jobId: string) => {
   return {
     spaces: spaceAccess.map(({ key, name, pages, held, readers, members: found }) =>
       `${key} ${name} ${pages}+${held} ${readers} ${found.map((member) => `${member.name ?? member.type}:${member.role}`).sort().join(' ')}`.trim()),
+    missing: spaceAccess.flatMap(({ missing }) => missing.map(({ name, isConnected }) => `${name}${isConnected ? '' : '?'}`)).sort(),
     findings: findings.filter(({ code }) => code.includes('space')).map(({ code, count }) => `${code} ${count}`),
   }
 }
@@ -349,10 +350,13 @@ describe('an import that carries space permissions over', () => {
   test('tells who will be able to open each space, before anything is written and after', async () => {
     const server = await setup()
     const { id: jobId } = await plan(server)
-    expect(await opening(server, jobId)).toEqual({ spaces: ['docs Documentation 3+0 members Admins:full'], findings: [] })
+    // Nobody is connected yet: the administrators have it, and those whom the source let in are named.
+    expect(await opening(server, jobId)).toEqual({
+      spaces: ['docs Documentation 3+0 members'], missing: ['Ren?', 'Sam?', 'hr?'], findings: ['space-members-missing 1'],
+    })
     await connect(server)
     await run(server, jobId, 'prepare')
-    const expected = { spaces: ['docs Documentation 3+0 members HR team:viewer ren:editor sam:full'], findings: [] }
+    const expected = { spaces: ['docs Documentation 3+0 members HR team:viewer ren:editor sam:full'], missing: [], findings: [] }
     expect(await opening(server, jobId)).toEqual(expected)
     await run(server, jobId, 'apply')
     expect(await opening(server, jobId)).toEqual(expected)
@@ -362,11 +366,84 @@ describe('an import that carries space permissions over', () => {
     expect((await opening(server, jobId)).spaces[0]).toContain('eve:viewer')
   }, TIMEOUT_MS)
 
+  test('names whom the source let in and who is not a member, after a late connection and in a space that was there', async () => {
+    // Connecting somebody after the import adds nobody to the space, and that is said until a newer version does.
+    const late = await setup()
+    const job = await imported(late, exportOf(), [])
+    await connect(late)
+    expect(await opening(late, job.id)).toEqual({
+      spaces: ['docs Documentation 3+0 members'], missing: ['HR team', 'ren', 'sam'], findings: ['space-members-missing 1'],
+    })
+    expect(await sees(late, late.ren)).toBe(false)
+    const newer = await imported(late)
+    expect((await opening(late, newer.id)).missing).toEqual([])
+    expect(await sees(late, late.ren)).toBe(true)
+
+    // A space that was there keeps its members, so those of the source who are not among them are named.
+    const there = await setup()
+    valueOf(await there.wiki.services.spaces.create(there.wiki.admin, { key: 'docs', name: 'Ours', access: 'members' }))
+    await setMember(there, there.ren, 'viewer')
+    await plan(there)
+    await connect(there)
+    const used = await imported(there)
+    expect(await opening(there, used.id)).toEqual({
+      spaces: ['docs Documentation 3+0 members ren:viewer'], missing: ['HR team', 'sam'], findings: ['space-members-missing 1'],
+    })
+    // And one in it whom the source did not let in is named as what holds it back.
+    await setMember(there, there.eve, 'viewer')
+    const { id: heldId } = await plan(there, exportOf(), { ...MAPPING, continues: (await there.service.imported())[0]!.id })
+    expect((await checksOf(there, heldId)).spaceAccess![0]!.extra).toEqual([{ type: 'user', name: 'eve' }])
+  }, TIMEOUT_MS)
+
+  test('says who can open a space until a change of members alone is applied, and applies it', async () => {
+    const server = await setup()
+    valueOf(await server.wiki.services.authz.createGroup(server.wiki.admin, { key: 'all-staff', name: 'All staff' }))
+    const reconnect = async (groupKey: string) => {
+      const { groups } = await server.service.groups({ limit: 50, offset: 0 })
+      for (const group of groups.filter((each) => each.name === 'hr')) valueOf(await server.service.mapGroup(group.id, groupKey, server.wiki.admin))
+    }
+    const shown = (list: ReadonlyArray<{ readonly name: string | null }>) => list.map(({ name }) => name).sort()
+    const readers = async (jobId: string) => {
+      const found = (await checksOf(server, jobId)).spaceAccess![0]!
+      return { after: shown(found.members), ...(found.current ? { now: shown(found.current) } : {}), extra: shown(found.extra) }
+    }
+    await imported(server, exportOf({ 'group:hr': VIEW }))
+    // The group is connected to everybody by mistake, and a newer version with the same pages applies that.
+    const [first] = await server.service.imported()
+    const { id: mistake } = await plan(server, exportOf({ 'group:hr': VIEW }), { ...MAPPING, continues: first!.id })
+    await reconnect('all-staff')
+    expect(await readers(mistake)).toEqual({ after: ['All staff'], now: ['HR team'], extra: [] })
+    await run(server, mistake, 'apply')
+    expect(await members(server)).toEqual(['admins:full', 'all-staff:viewer'])
+    // Put right: the screen says who is in it now, and whom the source does not let in.
+    await reconnect('hr-team')
+    expect(await readers(mistake)).toEqual({ after: ['All staff'], extra: ['All staff'] })
+    expect((await checksOf(server, mistake)).findings.map(({ code }) => code)).toContain('space-members-extra')
+    const [second] = await server.service.imported()
+    const { id: fix } = await plan(server, exportOf({ 'group:hr': VIEW }), { ...MAPPING, continues: second!.id })
+    expect(await readers(fix)).toEqual({ after: ['HR team'], now: ['All staff'], extra: [] })
+    // No page changes, and the members still do.
+    expect((await run(server, fix, 'apply')).status).toBe('done')
+    expect(await members(server)).toEqual(['admins:full', 'hr-team:viewer'])
+    expect(await readers(fix)).toEqual({ after: ['HR team'], extra: [] })
+  }, TIMEOUT_MS)
+
+  test('counts the restricted pages of a space, and the pages of other spaces that show its content', async () => {
+    const server = await setup()
+    const archive = exportOf(PERMISSIONS, [...PAGES, { id: '103', title: 'Pay', onlyFor: 'hr' }])
+    const { id: jobId } = await plan(server, archive, { target: { ...MAPPING.target, mapRestrictions: true } })
+    await connect(server)
+    await run(server, jobId, 'prepare')
+    expect((await checksOf(server, jobId)).spaceAccess).toMatchObject([{ pages: 4, restricted: 1, shownElsewhere: 0 }])
+  }, TIMEOUT_MS)
+
   test('tells apart what is held back for its space from what is restricted', async () => {
     const server = await setup()
     valueOf(await server.wiki.services.spaces.create(server.wiki.admin, { key: 'docs', name: 'Ours' }))
     const { id: jobId } = await plan(server)
-    expect(await opening(server, jobId)).toEqual({ spaces: ['docs Documentation 0+3 none'], findings: ['space-left-out 4'] })
+    // Whom the source let in is named, to make the space by hand.
+    expect(await opening(server, jobId))
+      .toEqual({ spaces: ['docs Documentation 0+3 none'], missing: ['Ren?', 'Sam?', 'hr?'], findings: ['space-left-out 4'] })
     // The file says why, as its page does.
     expect(await codes(server, jobId, 'attachment:101/chart.png')).toContain('space-other-members')
     // A page that an administrator takes all the same is read by whoever reads where it goes, which is said and not published.
@@ -379,7 +456,9 @@ describe('an import that carries space permissions over', () => {
     valueOf(await server.wiki.services.spaces.update(server.wiki.admin, 'docs', { access: 'members' }))
     await run(server, jobId, 'prepare')
     expect(await codes(server, jobId, 'attachment:101/chart.png')).not.toContain('space-other-members')
-    expect(await opening(server, jobId)).toEqual({ spaces: ['docs Documentation 3+0 members'], findings: [] })
+    expect(await opening(server, jobId)).toEqual({
+      spaces: ['docs Documentation 3+0 members'], missing: ['Ren?', 'Sam?', 'hr?'], findings: ['space-members-missing 1'],
+    })
   }, TIMEOUT_MS)
 
   test('does not close a space around pages that are not of this source, or the space of the home page', async () => {

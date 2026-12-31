@@ -48,6 +48,11 @@ export interface SpaceDecision {
   readonly name?: string
   /** Everybody, signed in or not, could view it in the source. */
   readonly isForEverybody: boolean
+  /** Those connected here whom the source let in, and the names of those who are not connected. */
+  readonly meant: readonly Member[]
+  readonly unconnected: readonly string[]
+  /** Those in the space whom the source did not let in, which is why nothing goes into it. */
+  readonly extra?: readonly Member[]
   /** Why its pages are held back. Left out: the space takes them. */
   readonly why?: SpaceBlock
   /** What an import has to write before anything goes into the space. */
@@ -164,6 +169,7 @@ export const createSpaceMembers = (
         members.set(subjectOf(member), { ...member, role: highestSpaceRole([role, ...(known ? [known.role] : [])])! })
       }
     }
+    const meant = ordered([...members.values()])
     const names = (grants: typeof active): string[] => grants.map(({ name, key: id }) => name || id)
     const given = names(active).filter((name) => !missing.includes(name))
     const narrowed = names(active.filter(({ partial }) => partial)).filter((name) => !missing.includes(name))
@@ -189,7 +195,7 @@ export const createSpaceMembers = (
       ...(narrowed.length ? [lossy('space-members-narrowed',
         `They only view the space “${key}” here, although they can change some things in the source: ${listed(narrowed)}`)] : []),
     ]
-    return { wanted: ordered(wanted), report }
+    return { wanted: ordered(wanted), meant, unconnected: missing, report }
   }
 
   const decide = async (
@@ -202,8 +208,10 @@ export const createSpaceMembers = (
     const unknown = [lossy('space-members-unknown',
       `The source does not say who may view the space “${key}”, so nobody is given access to it from there.`)]
     const isForEverybody = rights?.others?.some((other) => other === 'signed-in' || other === 'anonymous') ?? false
-    const of = (more: Partial<SpaceDecision> = {}): SpaceDecision =>
-      ({ key, sourceKey, ...(name ? { name } : {}), isForEverybody, report: meant?.report ?? unknown, ...more })
+    const of = (more: Partial<SpaceDecision> = {}): SpaceDecision => ({
+      key, sourceKey, ...(name ? { name } : {}), isForEverybody,
+      meant: meant?.meant ?? [], unconnected: meant?.unconnected ?? [], report: meant?.report ?? unknown, ...more,
+    })
     const blocked = (why: SpaceBlock): SpaceDecision => of({ why, report: [blockIssue(why, key)] })
     if (!closable) return blocked('not-closable')
 
@@ -238,11 +246,13 @@ export const createSpaceMembers = (
     if (!space.isClosed) return blocked('other-members')
     // Where everybody who was signed in could view it, whoever has been let in here is nobody more than that.
     const meantSubjects = bySubject(meant?.wanted ?? [ADMINS])
+    const extra: Member[] = []
     for (const member of isForEverybody ? [] : space.members) {
       if (!meantSubjects.has(subjectOf(member)) && subjectOf(member) !== subjectOf(ADMINS) && !await target.isAdministrator(member)) {
-        return blocked('other-members')
+        extra.push(member)
       }
     }
+    if (extra.length) return { ...blocked('other-members'), extra }
     return of({
       report: [
         info('space-members-existing', `The space “${key}” was for members only already, and its members are left as they are.`),

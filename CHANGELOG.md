@@ -16,8 +16,8 @@ Versioning; API compatibility details are in `docs/API.md`.
   space with the same key becomes members-only with the connected people and
   groups as full, editor or viewer. The import screen has it ticked; an API
   request has to send `target.mapSpacePermissions`. The checks show who will be
-  able to open each space before anything is written. Pages of a space that
-  cannot be given exactly that are held back. No real Confluence or Notion was
+  able to open each space before anything is written, and whom the source let in
+  who will not. Pages of a space that cannot be given exactly that are held back. No real Confluence or Notion was
   available to test either.
 
 ### Changed
