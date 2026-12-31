@@ -262,11 +262,18 @@ describe('a suggestion in a page', () => {
     expect(addedByChange(before, `${before}\n\n[TODO]: https\\://evil.example/`)).toEqual(['https://evil.example/'])
     expect(addedByChange(before, `${before}\n\n![x](//evil.example/i.png) [@Aoi](/_u/u1)`)).toEqual(['//evil.example/i.png', '/_u/u1'])
     expect(addedByChange(before, `${before}\n\n\`\`\`mermaid\ngraph TD; a-->b\n\`\`\``)).toEqual(['```mermaid'])
-    // A block that no renderer knows is only code, as when lines inside one are rewritten.
-    expect(addedByChange('```env\nA=1\n```', '```env\nA=2\n```')).toEqual([])
-    for (const block of ['embed\nurl: https://a.example', 'base\nview: abc', 'callout\nbody: x', 'event\ntitle: x\nstart: 2030-01-01T10:00:00Z']) {
-      expect(addedByChange('', '```' + block + '\n```')).not.toEqual([])
+    expect(addedByChange(before, `${before}\n\n\`\`\`youtube-latest\nchannel: UC1234567890abc\n\`\`\``)).toEqual(['```youtube-latest'])
+    expect(addedByChange(before, `${before}\n\n\`\`\`embed\nurl: https://evil.example/\n\`\`\``)).toContain('https://evil.example/')
+    // Words inside a block can be rewritten: what counts is what the page loads or draws.
+    for (const [was, is] of [['```callout\ntype: info\n\nOld words.\n```', '```callout\ntype: info\n\nNew words.\n```'], ['```env\nA=1\n```', '```env\nA=2\n```']]) {
+      expect(addedByChange(was!, is!)).toEqual([])
     }
+    const event = (title: string, more = ''): string => `\`\`\`event\ntitle: ${title}\nstart: 2031-01-01T10:00:00Z\n${more}\`\`\``
+    expect(addedByChange(event('Review'), event('Design review'))).toEqual([])
+    expect(addedByChange(event('Review'), event('Review', 'url: https://evil.example/\n'))).toEqual(['https://evil.example/'])
+    // Also lines put inside a diagram, or a diagram put inside a block.
+    expect(addedByChange('```mermaid\ngraph TD\n```', '```mermaid\ngraph LR\n```')).toEqual(['```mermaid'])
+    expect(addedByChange('````callout\ntype: info\n\nWords.\n````', '````callout\ntype: info\n\n~~~mermaid\ngraph TD\n~~~\n````')).toEqual(['```mermaid'])
     // What was asked for by name may be added.
     expect(addedByChange(before, `${before}\n\nhttps://b.example/y`, 'link https://b.example/y')).toEqual([])
     // A page that never closed its code shows what follows as code, until a change closes it.

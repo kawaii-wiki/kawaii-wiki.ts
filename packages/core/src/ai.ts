@@ -56,25 +56,14 @@ interface Fence {
   readonly info: string
   /** What tells this block from another. */
   readonly block: string
-  /** A page shows it as more than code: a diagram, a card, a list. */
-  readonly draws: () => boolean
 }
 
 /** The fences that a page renderer finds. */
 const fencesOf = (markdown: string, renderer = pageRenderers()[0]!): Fence[] => {
   const tokens: ReturnType<MarkdownIt['parse']> = []
   renderer.markdown.block.parse(markdown, renderer.markdown, {}, tokens)
-  const md = renderer.markdown
-  // A fence that a renderer does not know is shown as code, whatever it is named.
-  const draws = (at: number): boolean => {
-    try {
-      return !/^<pre(?:\s+(?:data-[\w-]+="[^"]*"|class="hljs"))*><code[\s>]/.test(md.renderer.rules.fence!(tokens, at, md.options, {}, md.renderer))
-    } catch {
-      return true
-    }
-  }
-  return tokens.flatMap((token, at) => (token.type === 'fence' && token.map
-    ? [{ line: token.map[0], end: token.map[1], info: token.info, block: `${token.info}\n${token.content}`, draws: () => draws(at) }]
+  return tokens.flatMap((token) => (token.type === 'fence' && token.map
+    ? [{ line: token.map[0], end: token.map[1], info: token.info, block: `${token.info}\n${token.content}` }]
     : []))
 }
 
@@ -364,10 +353,13 @@ const htmlOf = (renderer: ReturnType<typeof createRenderer>, markdown: string): 
   }
 }
 
-/** Every address that a page would open or load, showing one of these, however it is set. */
-const liveAddresses = (documents: readonly string[]): Set<string> => {
+/** The HTML of pages that show these, however they are set. */
+const shown = (documents: readonly string[]): string =>
+  pageRenderers().flatMap((renderer) => documents.map((document) => htmlOf(renderer, document))).join('')
+
+/** Every address that such a page would open or load. */
+const liveAddresses = (html: string): Set<string> => {
   const live = new Set<string>()
-  const html = pageRenderers().flatMap((renderer) => documents.map((document) => htmlOf(renderer, document))).join('')
   for (const [tag] of html.matchAll(/<[a-z][^>]*>/gi)) {
     for (const [, name, raw] of tag.matchAll(/\s([a-z][\w:-]*)="([^"]*)"/gi)) {
       const value = slashed(decodeEntities(raw!))
@@ -399,9 +391,9 @@ const AS_WRITTEN = /^[\w\-.~:/?#@!$&'()*+,;=]*$/
  * The addresses that a page has and may keep: those it shows, and what the ones `written`
  * in it lead to, as a page writes that. One in code is also known where it is written out.
  */
-const addressesOf = (page: string, written: ReadonlySet<string>): Set<string> => {
+const addressesOf = (html: string, written: ReadonlySet<string>): Set<string> => {
   const { normalizeLink } = pageRenderers()[0]!.markdown
-  const known = liveAddresses(readings(page))
+  const known = liveAddresses(html)
   for (const address of written) {
     for (const one of address.includes('@') ? [address, `mailto:${address}`] : [address]) {
       known.add(slashed(AS_WRITTEN.test(one) ? one : normalizeLink(one)))
@@ -411,18 +403,34 @@ const addressesOf = (page: string, written: ReadonlySet<string>): Set<string> =>
   return known
 }
 
+// What a page fetches or draws that its HTML holds no address of: what a diagram is drawn from,
+// which can name pictures elsewhere, and the channel whose videos are listed.
+const DIAGRAM = /<pre\b[^>]*\bwiki-mermaid\b[^>]*><code>([\s\S]*?)<\/code>/g
+const CHANNEL = /\bdata-channel-id="([^"]*)"/g
+
+// The links that an event card makes out of its own words, to put the event in a calendar.
+const CALENDAR_LINKS = /(<div class="wiki-event-actions">\s*)<a href="https:\/\/calendar\.google\.com\/[^>]*>[^<]*<\/a>\s*<a href="data:text\/calendar[^>]*>[^<]*<\/a>/g
+
+/** Each such thing in the HTML, with the name of the block that makes it. */
+const fetchedBy = (html: string): Map<string, string> => new Map([
+  ...[...html.matchAll(DIAGRAM)].map(([, drawing]) => [`mermaid ${drawing}`, '```mermaid'] as const),
+  ...[...html.matchAll(CHANNEL)].map(([, channel]) => [`channel ${channel}`, '```youtube-latest'] as const),
+])
+
 /**
  * What a changed page would open, load or draw that the page before did not, and that was not
  * written in `asked`. This reads the page as it will be, so the editor can tell what a
  * suggestion does where it is put.
  */
 export const addedByChange = (before: string, after: string, asked = ''): string[] => {
-  const known = addressesOf(before, new Set(writtenIn(`${before}\n\n${asked}`)))
-  const drawn = drawnBy(before)
-  const blocks = pageRenderers().flatMap((renderer) => fencesOf(after, renderer))
-    .filter(({ block, draws }) => !drawn.has(block) && draws())
-    .map(({ info }) => `\`\`\`${languageOf(info)}`)
-  return [...new Set([...[...liveAddresses([after])].filter((address) => !known.has(address)), ...blocks])]
+  const was = shown(readings(before))
+  const known = addressesOf(was, new Set(writtenIn(`${before}\n\n${asked}`)))
+  const had = fetchedBy(was)
+  const will = shown([after]).replace(CALENDAR_LINKS, '$1')
+  return [...new Set([
+    ...[...liveAddresses(will)].filter((address) => !known.has(address)),
+    ...[...fetchedBy(will)].flatMap(([thing, block]) => (had.has(thing) ? [] : [block])),
+  ])]
 }
 
 /** Breaks every construct that could be a link, for text that stayed live after all. */
@@ -447,10 +455,11 @@ export const confineAiMarkdown = (output: string, given: string): ConfinedMarkdo
   const plain = output.replace(/\r\n?/g, '\n').replace(/(?<=\S)\t+(?=\S)/g, ' ')
   const written = new Set(writtenIn(source))
   const calmed = calmAddresses(calmMentions(calmBlocks(plain, source), source), written)
-  const known = addressesOf(source, written)
+  const known = addressesOf(shown(readings(source)), written)
   // Read as the pages read it, also after the source, whose labels and marks it can lean on.
-  const isQuiet = (markdown: string): boolean => [...liveAddresses([...readings(markdown), `${source}\n\n${markdown}\n\n${usesOfLabels(markdown)}`])]
-    .every((address) => known.has(address))
+  const isQuiet = (markdown: string): boolean =>
+    [...liveAddresses(shown([...readings(markdown), `${source}\n\n${markdown}\n\n${usesOfLabels(markdown)}`]))]
+      .every((address) => known.has(address))
   if (isQuiet(calmed.markdown)) return calmed
   const flat = flattened(calmed.markdown)
   return { markdown: isQuiet(flat) ? flat : '', removed: calmed.removed }
