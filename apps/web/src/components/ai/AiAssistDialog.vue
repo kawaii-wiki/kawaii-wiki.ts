@@ -285,8 +285,9 @@ defineExpose({ holding: computed(() => busy.value || Boolean(result.value)) })
           </ul>
         </div>
         <p v-if="result.unused && !asking" class="text-sm text-amber-700 dark:text-amber-400">{{ t('aiSelectionUnused') }}</p>
-        <!-- Stays in sight while a long suggestion is read, where the window is tall enough to spare the room. -->
-        <div class="-mx-4 -mb-4 grid gap-2 border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3 [@media(min-height:600px)]:sticky [@media(min-height:600px)]:-bottom-4">
+        <!-- Stays in sight while a long suggestion is read, where the window has room to spare for it,
+             counted in the size of the text that the person has set. -->
+        <div class="-mx-4 -mb-4 grid gap-2 border-t border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-3 [@media(min-height:40em)_and_(min-width:30em)]:sticky [@media(min-height:40em)_and_(min-width:30em)]:-bottom-4">
           <p v-if="stale" class="text-sm text-amber-700 dark:text-amber-400" role="alert">{{ t(result.target.whole ? 'aiPageChanged' : 'aiPartChanged') }}</p>
           <p v-if="problem" class="text-sm text-red-700 dark:text-red-400" role="alert">{{ problem }}</p>
           <div class="flex flex-wrap gap-2">
