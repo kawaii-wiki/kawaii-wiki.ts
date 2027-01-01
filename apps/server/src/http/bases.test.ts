@@ -382,3 +382,65 @@ test('templates, the lock and buttons over HTTP, and in a backup', async () => {
   await must(admin.send('DELETE', `${bases}/templates/${template.id}`))
   expect((await must(admin.send('GET', `${bases}/templates`))).templates).toEqual([])
 }, TIMEOUT_MS)
+
+test('a space for members only keeps its Base from everybody else, on every path', async () => {
+  const context = await start()
+  const { admin, request, register, must } = context
+  const member = await register('member')
+  const outsider = await register('outsider')
+  await must(admin.send('POST', '/api/spaces', { key: 'team', name: 'Team', access: 'members' }))
+  await must(admin.send('PUT', '/api/spaces/team/members', { subjectType: 'user', subjectId: member.id, role: 'viewer' }))
+  const make = async (path: string, name: string) => {
+    await must(admin.send('POST', '/api/pages', { path, title: name, content: 'x', status: 'verified' }))
+    const { base } = await must(admin.send('POST', '/api/bases', { page: path, name, properties: [{ name: 'Note', type: 'text' }, { name: 'Link', type: 'page' }] }))
+    return { id: base.id as string, view: base.views[0].id as string, note: base.properties[0].id as string, link: base.properties[1].id as string }
+  }
+  const closed = await make('team/plans', 'Plans')
+  const open = await make('board', 'Board')
+  const { row } = await must(admin.send('POST', `/api/bases/${closed.id}/rows`, { title: 'Quokka merger', values: { [closed.note]: 'wombat budget' } }))
+  // A row that everybody sees points into the space, and a page that everybody sees shows its view.
+  const { row: pointer } = await must(admin.send('POST', `/api/bases/${open.id}/rows`, { title: 'See the plans', values: { [open.link]: [row.id] } }))
+  await must(admin.send('PUT', '/api/page?path=board', { content: `\`\`\`base\nview: ${closed.view}\n\`\`\`` }))
+
+  const hidden = ['Quokka', 'wombat', 'team/plans/quokka']
+  // An answer may repeat what was asked, which tells nobody anything.
+  const echoed = ['"query":"Quokka"', '"query":"wombat"', `No page at \\"${row.path}\\"`]
+  // Read as text, since an export is a file and not JSON.
+  const reads = async (token: string): Promise<Array<{ asked: string; status: number; text: string }>> => {
+    const asked: Array<[string, string, unknown?]> = [
+      ['GET', '/api/bases'], ['GET', `/api/bases/${closed.id}`], ['GET', `/api/base-views/${closed.view}`],
+      ['POST', `/api/bases/${closed.id}/query`, { count: true }], ['GET', `/api/bases/${closed.id}/rows/${row.id}`],
+      ['GET', `/api/bases/${closed.id}/pages?q=Quokka`], ['POST', `/api/bases/${closed.id}/export`, {}], ['GET', '/api/page/bases?path=team/plans'],
+      ['GET', `/api/page?path=${row.path}`], ['GET', '/api/pages'], ['GET', '/api/search?q=Quokka'], ['GET', '/api/search?q=wombat'],
+      ['POST', `/api/bases/${open.id}/query`, {}], ['GET', `/api/bases/${open.id}/rows/${pointer.id}`], ['GET', `/api/bases/${open.id}/pages?q=Quokka`],
+      ['GET', '/api/page/bases?path=board'], ['GET', '/api/spaces/team/export'],
+    ]
+    return await Promise.all(asked.map(async ([method, path, body]) => {
+      const response = await request(token, method, path, body)
+      return { asked: `${method} ${path}`, status: response.status, text: echoed.reduce((text, echo) => text.replace(echo, ''), await response.text()) }
+    }))
+  }
+  const telling = (answers: Awaited<ReturnType<typeof reads>>): string[] => answers.filter(({ text }) => hidden.some((word) => text.includes(word))).map(({ asked }) => asked)
+
+  // A member is told, so the questions are ones that would show it.
+  const told = telling(await reads(member.token))
+  expect(told).toEqual(expect.arrayContaining([
+    `POST /api/bases/${closed.id}/query`, `GET /api/bases/${closed.id}/rows/${row.id}`, 'GET /api/search?q=Quokka', 'GET /api/search?q=wombat', `POST /api/bases/${open.id}/query`,
+  ]))
+
+  const answers = await reads(outsider.token)
+  expect(telling(answers)).toEqual([])
+  for (const { asked, status } of answers.filter(({ asked }) => asked.includes(closed.id) || asked.includes(closed.view))) expect([asked, status]).toEqual([asked, 404])
+  // Of the Base itself: not its name, and not that it is there.
+  expect(answers.map(({ text }) => text).join('')).not.toContain('Plans')
+
+  // Realtime: the first thing that the others hear of is the change that they may see.
+  const stream = await request(outsider.token, 'GET', '/api/events')
+  const events = stream.body!.getReader()
+  await events.read()
+  await must(admin.send('PATCH', `/api/bases/${closed.id}/rows/${row.id}`, { values: { [closed.note]: 'wombat cut' } }))
+  await must(admin.send('PATCH', `/api/bases/${open.id}/rows/${pointer.id}`, { values: { [open.note]: 'seen' } }))
+  const { value } = await events.read()
+  await events.cancel()
+  expect(JSON.parse(new TextDecoder().decode(value).replace('data: ', ''))).toEqual({ type: 'base:changed', base: open.id, row: pointer.id })
+}, TIMEOUT_MS)

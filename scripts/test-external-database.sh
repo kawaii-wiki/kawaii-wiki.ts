@@ -51,3 +51,6 @@ run_contract apps/server/src/db/repositories/pages.test.ts "$base_port"
 run_contract apps/server/src/db/cross-driver-contract.test.ts "$((base_port + 1))"
 run_contract apps/server/src/db/repositories/attachment-text.test.ts "$((base_port + 2))"
 run_contract apps/server/src/db/repositories/migrations.test.ts "$((base_port + 3))"
+# Bases: their repositories, and people writing to one Base at once.
+run_contract apps/server/src/db/repositories/bases.test.ts "$((base_port + 4))"
+run_contract apps/server/src/http/base-concurrency.test.ts "$((base_port + 5))"

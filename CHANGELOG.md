@@ -5,6 +5,19 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The server starts on MariaDB, and rows of a Base can be changed there. It
+  stopped at startup (`Function 'ngram' is not defined`).
+- On PostgreSQL and MySQL, changes made to a Base at the same moment are no
+  longer lost: a change could be answered as saved without being written, and
+  the lock of a Base could be undone by another setting. Writers of different
+  cells of one row are no longer turned away under load.
+- Writing no longer becomes slower as the audit log fills up; an import of
+  10,000 rows into a Base takes about a third of the time.
+- On SQLite and libSQL, adding a row to a large Base no longer reads every row.
+- Screen readers hear the values of a multi-select cell as separate words.
+
 ## [1.23.0] - 2027-01-01
 
 ### Added
