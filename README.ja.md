@@ -46,6 +46,10 @@ docker compose up -d
 詳細なインストール、設定、バックアップ、復元、Railway、Gitミラー、API、管理、開発ガイドは
 [公式ドキュメント](https://kawaii-wiki.github.io/kawaii-wiki.ts-doc/) にあります。
 
+## 無料で公開する
+
+カードの登録なしで、Render・Neon・Tigris を使って公開できます: [docs/DEPLOY_FREE.ja.md](docs/DEPLOY_FREE.ja.md)
+
 ## 開発
 
 ```bash

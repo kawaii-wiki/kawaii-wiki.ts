@@ -5,6 +5,11 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `render.yaml` publishes a wiki on Render's free plan with Neon and Tigris,
+  without a card. The steps are in `docs/DEPLOY_FREE.md`.
+
 ## [1.24.0] - 2027-01-01
 
 ### Added

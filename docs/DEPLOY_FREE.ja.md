@@ -1,11 +1,45 @@
 <!-- i18n: language-switcher -->
 [English](DEPLOY_FREE.md) | [日本語](DEPLOY_FREE.ja.md)
 
-# Render Free + Turso + R2 デプロイメント
+# 無料で公開する (Render + Neon + Tigris)
 
-これは issue #44 のゼロコストデプロイメントパスです。
+3 つともカードの登録が要らないので、請求は発生しません。代わりに待ち時間があります。15 分アクセスがないとサーバーが休止し、次に開くときに起きるまで待たされます。
 
-## 現在のサポート状況
+| 役割 | サービス | 無料の範囲 |
+| --- | --- | --- |
+| サーバー | [Render](https://render.com/docs/free) の Free web service | 月 750 時間、512MB、ディスクなし |
+| データベース | [Neon](https://neon.com/pricing) (Postgres) | 1GB、月 100 compute 時間 |
+| 添付ファイル | [Tigris](https://www.tigrisdata.com/pricing/) (オブジェクトストレージ) | 5GB |
+
+## 手順
+
+1. Neon で、リージョンを Singapore にしてプロジェクトを作ります (`render.yaml` のサーバーも Singapore です。読む人が別の地域なら両方変えます)。接続文字列は **Connection pooling を切って**コピーします。
+2. Tigris で、非公開のバケットと、そのバケットを読み書きできるアクセスキーを作ります。
+3. [Deploy to Render](https://render.com/deploy?repo=https://github.com/kawaii-wiki/kawaii-wiki.ts) を開き、次を入力します。
+
+   | 名前 | 値 |
+   | --- | --- |
+   | `DATABASE_URL` | Neon の接続文字列 |
+   | `R2_ENDPOINT` | `https://<バケット名>.t3.storage.dev` |
+   | `R2_BUCKET` | `<バケット名>` |
+   | `R2_ACCESS_KEY_ID` | Tigris のアクセスキー ID |
+   | `R2_SECRET_ACCESS_KEY` | Tigris のシークレットアクセスキー |
+
+4. **サイトが開いたら、すぐに自分のアカウントを登録してください。** 最初に登録した人が、誰であっても管理者になります。
+5. Environment に `KAWAII_WIKI_PUBLIC_ORIGIN` を足し、Render に表示されたアドレス (`https://….onrender.com`) を入れます。パスキー、シングルサインオン、メール内のリンクに必要です。
+
+## 知っておくこと
+
+- `R2_ENDPOINT` にバケット名を含めるのは、Tigris の新しいバケットがホスト名の形でしかアクセスできないためです。ファイルはバケットの中の `<バケット名>/` の下に保存されます。
+- Render か Neon の無料の範囲を使い切ると、その部分は翌月まで止まります。
+- Render の無料サービスは、ポート 25・465・587 でメールを送れません。
+- 更新するには、サービスの画面から最新のイメージをもう一度デプロイします。`:1` タグは互換性のある 1.x に追従します。
+
+## ほかのサービスを使う
+
+Neon と Tigris の代わりに、Turso と Cloudflare R2 も使えます。R2 は支払い方法の登録が必要です。Turso への接続は libSQL の組み込みレプリカで、ここでは手元の libSQL でだけテストしていて、Turso Cloud では確かめていません。
+
+### 現在のサポート状況
 
 | サーフェス | ステータス |
 | --- | --- |
@@ -17,7 +51,7 @@
 | PostgreSQL | `DATABASE_DRIVER=postgres` と `DATABASE_URL` でサポート。スキーマは起動時にマイグレーションされます。 |
 | MySQL | `DATABASE_DRIVER=mysql` と `DATABASE_URL` でサポート。スキーマは起動時にマイグレーションされます。 |
 
-## Render Free の形態
+### Turso と R2
 
 Render Free のウェブサービスは耐久性のあるローカルディスクを提供しません。データベースには Turso を、アップロードされたアセットには R2 を使用してください：
 
@@ -41,7 +75,7 @@ R2_BUCKET=kawaii-wiki.ts-assets
 
 レプリカファイルは Render Free 上で一時的なものかもしれません。耐久性のある側はリモートの Turso データベースです。`db:reset` はローカルのレプリカファイルのみを削除し、リモートの Turso データベースは決して削除しません。
 
-## ローカル libSQL
+### ローカル libSQL
 
 Turso の認証情報なしで libSQL パスをテストするにはこちらを使います：
 
@@ -52,7 +86,7 @@ LIBSQL_URL=file:./data/kawaii-wiki.ts-libsql.db
 
 同じマイグレーション、FTS5 検索、ページ書き込み、コメント、権限、Webhook、パスキー認証チャレンジのストレージが libSQL 互換の生クライアントを通じて動作します。
 
-## R2 アセット
+### R2 アセット
 
 R2 は SQLite または libSQL のどちらでも使用可能です：
 
@@ -74,13 +108,3 @@ R2_BUCKET=kawaii-wiki.ts-assets
 - `KAWAII_WIKI_PUBLIC_ORIGIN` はユーザーが開く HTTPS URL に設定したままにしてください。パスキーや OIDC リダイレクトはこれに依存します。
 - 公開オリジンのホスト名が WebAuthn のリライイングパーティ ID と異なる場合を除き、`PASSKEY_RP_ID` は設定しないでください。
 - マルチインスタンスのリアルタイム同期には `KAWAII_WIKI_EVENT_BUS=db` を維持してください。ページ変更イベントは共有データベースに保存されます。
-
-## 残る本番運用の証明
-
-コードパスは実装済みでローカル libSQL 統合テストでカバーされています。特定のホスティングされたデプロイメントを本番対応と呼ぶ前に、実際の Turso と R2 の認証情報を使ってスモークテストを実行してください：
-
-1. `db:migrate` と `db:seed` を実行。
-2. ローカル認証、TOTP、パスキーで登録・ログイン。
-3. ページの作成、更新、移動、検索、アーカイブ、復元。
-4. R2 を通じたアセットのアップロードと削除。
-5. Webhook を作成し、署名付き配信を確認。

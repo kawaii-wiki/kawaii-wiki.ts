@@ -56,6 +56,10 @@ API, administration, and development guides live in the
 Their Markdown source is maintained in
 [`kawaii-wiki/kawaii-wiki.ts-doc`](https://github.com/kawaii-wiki/kawaii-wiki.ts-doc).
 
+## Publish for Free
+
+Without a card, on Render with Neon and Tigris: [docs/DEPLOY_FREE.md](docs/DEPLOY_FREE.md).
+
 ## Develop
 
 ```bash

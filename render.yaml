@@ -1,0 +1,35 @@
+# Render's free plan, with Neon (Postgres) for the database and Tigris (S3-compatible)
+# for attachments. The steps are in docs/DEPLOY_FREE.md.
+services:
+  - type: web
+    name: kawaii-wiki
+    runtime: image
+    image:
+      url: ghcr.io/kawaii-wiki/kawaii-wiki.ts:1
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_DRIVER
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      # One instance: no need to poll the database for events, so Neon can sleep.
+      - key: KAWAII_WIKI_EVENT_BUS
+        value: memory
+      - key: ASSET_STORAGE
+        value: r2
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
