@@ -171,6 +171,9 @@ const MARKUP = /<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)|<(\/?)([A
 const ATTRIBUTE = /([\w:.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g
 
 /** The path under which a site is served, without its last slash. */
+/** Endings that say what a file is. Anything else after a dot, such as a family name, is a part of the word. */
+const EXTENSION = /\.(?:png|jpe?g|gif|svg|webp|bmp|tiff?|pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|txt|md|rtf|xml|html?|json|zip|mp3|mp4|mov|webm|drawio)$/i
+
 const contextOf = (root: string | undefined): string => (root ? new URL(root).pathname.replace(/\/+$/, '') : '')
 
 export const createSanitiser = ({ roots, canonical }: SanitiserOptions) => {
@@ -187,7 +190,7 @@ export const createSanitiser = ({ roots, canonical }: SanitiserOptions) => {
       : /^att\d+$/.test(original) ? `att${1_000_000 + next}`
         : /^[A-Z][A-Z0-9]+-\d+$/.test(original) ? `JIRA-${next}`
           : /^[^\s@]+@[^\s@]+$/.test(original) ? `person${next}@example.com`
-            : `w${next}${/\.[A-Za-z0-9]{1,5}$/.exec(original)?.[0].toLowerCase() ?? ''}`
+            : `w${next}${EXTENSION.exec(original)?.[0].toLowerCase() ?? ''}`
     names.set(original, made)
     return made
   }

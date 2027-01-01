@@ -133,6 +133,13 @@ describe('sanitising', () => {
     for (const word of ['Payroll', 'Kim', '555', '給与', 'Keys', 'key']) expect(body).not.toContain(word)
   })
 
+  test('keeps the ending of a file name, and no other part of a word that has a dot', () => {
+    const made = sanitiser()
+    for (const word of ['john.smith', 'jane.doe', 'project.zeus']) expect(made.name(word)).toMatch(/^w\d+$/)
+    expect(made.name('Minutes of Aoi.PDF')).toMatch(/^w\d+\.pdf$/)
+    expect(made.address('https://acme.atlassian.net/wiki/people/mary.jones')).not.toContain('jones')
+  })
+
   test('keeps a link pointing into a site that is served under a path', () => {
     const made = createSanitiser({ roots: ['https://intra.acme.test/kb'], canonical: 'https://wiki.example.org/confluence' })
     expect(made.markup('<a href="/kb/pages/viewpage.action?pageId=42">x</a>')).toContain('href="/confluence/pages/viewpage.action?pageId=1000001"')
