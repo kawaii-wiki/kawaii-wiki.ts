@@ -4,7 +4,8 @@
 # Import from Notion
 
 Two kinds of [import job](MIGRATION.md) bring pages from Notion into the wiki:
-the ZIP file that Notion's export gives, and the Notion API. Notion is only read.
+the ZIP file that Notion's export gives, and the Notion API. An import only reads
+Notion. An administrator can also [send a Base to Notion](#send-a-base-to-notion).
 
 None of this was tried against a real Notion workspace or a real export. The
 importers follow the descriptions that Notion publishes, and are tested with
@@ -274,6 +275,73 @@ report says which.
 
 An export does not say which text is synced: each page holds its own copy, and
 they can drift apart.
+
+## Send a Base to Notion
+
+An administrator can make a Notion database from a Base: open the menu of the
+Base, choose **Send to Notion…**, and give the token of an
+[integration](https://www.notion.so/my-integrations) and the address of a page.
+The integration needs to read, insert and update content, and the page has to be
+connected to it (••• → Connections).
+
+The preview lists the columns, what each becomes, and what does not carry over.
+Nothing is written to Notion before you confirm it. The wiki then makes a
+database below the page, adds the rows, and reads every row back to compare its
+title and columns. The report names rows and columns that differ.
+
+Only what the administrator who sends may read is sent: rows and columns that
+are hidden from them are left out. Restrictions do not go with the data, so
+everyone who can open the database in Notion sees all of it. The token is held
+in memory while the request or the run lasts, and is not stored.
+
+### What goes, and how
+
+| In the Base | In Notion |
+| --- | --- |
+| Row title and page text | Page title, and the text as Markdown |
+| Text, long text | Text |
+| Number, select, status, multi-select, date, checkbox, URL, email, phone | The same kind |
+| Person | Person, when everybody in the column has a Notion account with the same e-mail address (the integration has to read user information with e-mail addresses); otherwise text |
+| Relation | Relation, within the same Base, or to a Base that was sent below the same page before; otherwise text with links. Two-way relations become one-way |
+| Formula, rollup | Their values, not the formula |
+| Created and updated time and person | Columns of values; Notion records its own |
+| File, page | File names; page titles with links |
+
+Buttons, views, templates, forms and automations are not sent. Pictures and
+files in the text of a page are not uploaded. Commas in names of options become
+`，`, and text longer than Notion takes is cut, which the preview counts.
+
+### Sending again
+
+The database says in its description which Base it holds, and the column
+**kawaii-wiki ID** says which row each page is. Keep both. Sending the same Base
+below the same page again adds only the rows that are missing, and goes on where
+an interrupted run stopped, also after a restart of the server. Rows that are
+there are not changed, except that a relation that is empty in Notion is filled.
+A row that was deleted in Notion is added again. Columns added to the Base since
+are not added to the database; send below another page for a fresh copy.
+
+A run goes on in the server process that got the request, also when the dialog
+is closed. **Stop sending** ends it; what is in Notion by then stays. Where several
+processes serve one wiki, only that process knows the progress and can stop it.
+
+A Base of more than 9,999 rows cannot be sent, because Notion gives back 10,000
+rows at most. The wiki keeps to about three requests a second, so 1,000 rows take
+roughly six minutes.
+
+### Check the round trip in your workspace
+
+`scripts/verify-notion.ts` sends a sample Base from a throw-away wiki to your
+workspace, imports it back, sends it once more, imports it again, and prints
+`PASS` or `FAIL` for each step:
+
+```sh
+NOTION_TOKEN=… NOTION_PARENT_PAGE=<address of a page> bun scripts/verify-notion.ts
+```
+
+It prints no token and deletes nothing; delete the two databases it names when
+you have looked. **It has not been run against a real Notion workspace.** The
+same steps pass in the tests against a fake of Notion's API.
 
 ## Limits
 

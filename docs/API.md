@@ -232,6 +232,12 @@ the hash of the imported text, and when it was imported. `POST /api/import/site`
 accepts them, so that a newer version of the same source can still update the
 page. A page that was changed after its import is still known as changed.
 
+## Sending a Base to Notion
+
+For administrators: `GET /api/admin/bases/{id}/notion` (the run and its report),
+`POST …/notion/preview` with `token` and `parent`, and `POST …/notion/send` with
+also the `confirm` of the preview; `POST …/notion/stop` stops a run. See [NOTION.md](NOTION.md#send-a-base-to-notion).
+
 ## Comments
 
 A comment is about the whole page, about one block of it (a heading, paragraph,
