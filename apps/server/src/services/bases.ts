@@ -112,6 +112,9 @@ import type { PageAccessService } from './page-access.ts'
 import { type CsvExport, type CsvImportInput, type CsvImportResult, type ImportLookup, exportBaseCsv, importBaseCsv } from './base-csv.ts'
 import type { PageService } from './pages.ts'
 
+/** How often a write to a row looks again when another server process saved in between. */
+const ROW_WRITE_ROUNDS = 25
+
 export const BASE_LIMITS = { properties: 200, views: 100, name: 200, description: 2_000, failures: 100, people: 20 } as const
 
 export interface BaseSummary {
@@ -1636,7 +1639,14 @@ export const createBaseService = ({
           await repository.saveRowLayout(id, saved.length ? JSON.stringify(saved) : null)
         })
       }
-      if (patch.locked !== undefined || patch.defaultTemplate !== undefined) await repository.saveSettings(settings)
+      // Only what was asked for is written, so that a change of the other setting made meanwhile stays.
+      if (patch.locked !== undefined || patch.defaultTemplate !== undefined) {
+        await repository.saveSettings({
+          baseId: id,
+          ...(patch.locked === undefined ? {} : { locked: patch.locked }),
+          ...(patch.defaultTemplate === undefined ? {} : { defaultTemplate: patch.defaultTemplate }),
+        })
+      }
       await repository.update(id, { ...changes, updatedAt: Date.now() })
       const before = Object.fromEntries(Object.keys(changes).map((key) => [key, opened.base[key as keyof typeof changes]]))
       const changed = (['locked', 'defaultTemplate'] as const).filter((key) => patch[key] !== undefined)
@@ -1879,7 +1889,9 @@ export const createBaseService = ({
       return await showRow(principal, opened, page.id)
     }),
 
-    updateRow: (principal, id, rowId, patch) => attempt(async () => await takesTurns(id, async () => {
+    // Those who write to one row wait for one another here. Another server process is not waited for:
+    // what it saved in between is noticed by the version of the row, and the write looks again.
+    updateRow: (principal, id, rowId, patch) => attempt(async () => await takesTurns(id, async () => await inTurn(`row:${rowId}`, async () => {
       for (let round = 0; ; round += 1) {
         const opened = await open(principal, id)
         const entry = await openRowForEditing(principal, opened, rowId)
@@ -1913,7 +1925,13 @@ export const createBaseService = ({
         const position = patch.before !== undefined
           ? patch.before === rowId ? undefined : await positionBefore(principal, opened, patch.before, rowId)
           : patch.after === undefined ? undefined : await rowPosition(principal, opened, patch.after, rowId)
-        if (!changed.length && position === undefined) return await showRow(principal, opened, rowId)
+        if (!changed.length && position === undefined) {
+          // Nothing is written, so nothing else notices that the values were read after the version:
+          // somebody who saved in between would pass as having saved this.
+          if ((await repository.findRows([rowId]))[0]?.version === entry.version) return await showRow(principal, opened, rowId)
+          if (round < ROW_WRITE_ROUNDS) continue
+          refuse(rowChanged)
+        }
         const version = await repository.changeRow({
           rowId, base: { id, schemaVersion: opened.base.schemaVersion }, expectedVersion: entry.version, now: Date.now(), updatedBy: principal?.id ?? null,
           ...(position === undefined ? {} : { position }),
@@ -1925,7 +1943,7 @@ export const createBaseService = ({
         })
         // Someone changed the row between reading and writing it: look at it once more.
         if (version === null) {
-          if (round < 5) continue
+          if (round < ROW_WRITE_ROUNDS) continue
           refuse(rowChanged)
         }
         await report(principal, opened, 'base.row.update', {
@@ -1941,7 +1959,7 @@ export const createBaseService = ({
         }
         return await showRow(principal, opened, rowId)
       }
-    })),
+    }))),
 
     releaseRow: (principal, id, rowId) => attempt(async () => {
       const opened = await openForEditing(principal, id)
@@ -1994,7 +2012,6 @@ export const createBaseService = ({
       const opened = await openForEditing(principal, id)
       const found = (await repository.listTemplates(id)).find((record) => record.id === templateId) ?? refuse(notFound('Template not found'))
       await repository.removeTemplate(templateId)
-      if (opened.settings.defaultTemplate === templateId) await repository.saveSettings({ ...opened.settings, defaultTemplate: null })
       await report(principal, opened, 'base.template.delete', { templateId, name: found.name })
       return { id: templateId }
     }),

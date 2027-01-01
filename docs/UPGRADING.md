@@ -97,7 +97,8 @@ created the backup.
 
 For remote libSQL/Turso, use the provider's backup, point-in-time recovery, or
 export facility. `LIBSQL_REPLICA_PATH` and its `.bus-reader` file are caches,
-not authoritative backups.
+not authoritative backups. After restoring the server, delete both on every
+instance before starting it, since they are ahead of the restored data.
 
 ### PostgreSQL
 
@@ -111,6 +112,11 @@ recovery record.
 Use a managed snapshot or `mysqldump --single-transaction --routines --triggers`
 with credentials supplied by `--defaults-extra-file` or the platform secret
 store. Test the dump by restoring it into a separate empty database.
+
+MariaDB works from the version after 1.23.0. Up to 1.23.0 the server stops while
+starting on it (`Function 'ngram' is not defined`). MariaDB has no `ngram`
+parser, so text without spaces, such as Japanese, is found there by the slower
+substring search.
 
 ### Local assets and R2
 
@@ -182,6 +188,19 @@ Application rollback is **restore-based**: stop the new image, restore the
 pre-upgrade database and assets, then start the previous immutable image tag.
 Do not point an older image at a database already migrated by a newer major or
 minor release unless that changelog explicitly says it is supported.
+
+CI takes this way back on SQLite, a libSQL server, PostgreSQL, MySQL and MariaDB
+with every change: the previous release fills a wiki, the new code upgrades it,
+the backup is restored, and the previous release has to answer as before and take
+new writes. To run it yourself (Docker is needed for all but SQLite):
+
+```bash
+git fetch --tags
+bun scripts/test-upgrade.ts postgres
+```
+
+It uses a database of its own, never yours. On MariaDB it compares the new code
+with itself until there is a release that starts there.
 
 Keep the old image and backup until the upgraded wiki has passed normal traffic
 and a fresh post-upgrade backup has completed.

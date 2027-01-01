@@ -208,7 +208,7 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     return db.select().from(baseSettings).where(eq(baseSettings.baseId, baseId)).get()
   },
   async saveSettings(settings) {
-    db.insert(baseSettings).values(settings).onConflictDoUpdate({ target: baseSettings.baseId, set: settings }).run()
+    db.insert(baseSettings).values({ locked: false, defaultTemplate: null, ...settings }).onConflictDoUpdate({ target: baseSettings.baseId, set: settings }).run()
     await db.$syncAfterWrite?.()
   },
   async findRowLayout(baseId) {
@@ -227,7 +227,10 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
     await db.$syncAfterWrite?.()
   },
   async removeTemplate(id) {
-    db.delete(baseTemplates).where(eq(baseTemplates.id, id)).run()
+    db.transaction((tx) => {
+      tx.delete(baseTemplates).where(eq(baseTemplates.id, id)).run()
+      tx.update(baseSettings).set({ defaultTemplate: null }).where(eq(baseSettings.defaultTemplate, id)).run()
+    })
     await db.$syncAfterWrite?.()
   },
 
@@ -280,7 +283,7 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
   },
   async lastPosition(baseId) {
     const row = db.select({ position: baseRows.position }).from(baseRows)
-      .where(eq(baseRows.baseId, baseId)).orderBy(desc(baseRows.position)).get()
+      .where(eq(baseRows.baseId, baseId)).orderBy(desc(baseRows.position)).limit(1).get()
     return row?.position ?? null
   },
   async cellsOfRows(rowIds) {
@@ -313,6 +316,7 @@ export const createSqliteBaseRepository = (db: DB): BaseRepository => ({
         or(lt(baseRows.position, place.position), and(eq(baseRows.position, place.position), lt(baseRows.pageId, place.id))),
       ))
       .orderBy(desc(baseRows.position), desc(baseRows.pageId))
+      .limit(1)
       .get()
     return row ?? null
   },

@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { docxFile, pdfFile } from '../apps/server/src/attachments/test-support.ts'
 import { PNG, zipOf } from '../apps/server/src/migration/test-support.ts'
 
@@ -413,6 +413,207 @@ test('a Base is made in the text of a page and filled in with the keyboard', asy
   expect(await violations(page, ['wcag2a', 'wcag2aa', 'wcag21aa'], 'main')).toEqual([])
 })
 
+test('every screen of a Base passes the accessibility checks, light and dark', async ({ page }) => {
+  test.setTimeout(240_000)
+  // A control that is gone or renamed fails here, and not after the whole time of the test.
+  page.setDefaultTimeout(15_000)
+  await page.goto('/_login')
+  await page.getByLabel('Email').fill('owner@example.com')
+  await page.getByLabel('Password').fill('correct horse battery staple')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).not.toHaveURL(/_login/)
+  const headers = { authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('token'))}` }
+  const send = async (method: 'post' | 'put' | 'patch' | 'get', url: string, data?: unknown): Promise<any> => {
+    const answer = await page.request[method](url, { headers, ...(data === undefined ? {} : { data }) })
+    expect(answer.ok(), `${method} ${url} ${await answer.text()}`).toBe(true)
+    return await answer.json()
+  }
+
+  // A Base with one property of each kind that has a look of its own, and one view of each layout.
+  await send('post', '/api/pages', { path: 'catalogue', title: 'Catalogue', content: 'Everything we keep.\n', status: 'verified' })
+  const colours = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']
+  const options = colours.map((color) => ({ id: color, name: `The ${color} one`, color }))
+  const { base } = await send('post', '/api/bases', {
+    page: 'catalogue', name: 'Things',
+    properties: [
+      { name: 'Status', type: 'status', config: { options: options.map((option, index) => ({ ...option, group: ['todo', 'in_progress', 'done'][index % 3] })) } },
+      { name: 'Colour', type: 'select', config: { options } },
+      { name: 'Colours', type: 'multi_select', config: { options } },
+      { name: 'Due', type: 'date' },
+      { name: 'Count', type: 'number' },
+      { name: 'Note', type: 'text' },
+      { name: 'Story', type: 'long_text' },
+      { name: 'Done', type: 'checkbox' },
+      { name: 'Site', type: 'url' },
+      { name: 'Mail', type: 'email' },
+      { name: 'Phone', type: 'phone' },
+      { name: 'Keeper', type: 'person' },
+      { name: 'See also', type: 'page' },
+      { name: 'Made', type: 'created_at' },
+    ],
+  })
+  const { property: double } = await send('post', `/api/bases/${base.id}/properties`, { name: 'Double', type: 'formula', config: { formula: { expression: 'prop("Count") * 2' } }, expectedVersion: base.schemaVersion })
+  expect(double).toBeTruthy()
+  const id = (name: string): string => base.properties.find((property: { name: string }) => property.name === name).id
+  const today = new Date().toISOString().slice(0, 10)
+  for (const [index, color] of colours.entries()) {
+    await send('post', `/api/bases/${base.id}/rows`, {
+      title: `Thing ${index + 1}`,
+      values: {
+        [id('Status')]: color, [id('Colour')]: color, [id('Colours')]: [color, colours[(index + 1) % colours.length]],
+        [id('Due')]: { start: today }, [id('Count')]: index, [id('Note')]: 'A short note', [id('Story')]: 'A longer story', [id('Done')]: index % 2 === 0 ? true : null,
+        [id('Site')]: 'https://example.com', [id('Mail')]: 'keeper@example.com', [id('Phone')]: '+81 3 0000 0000',
+      },
+    })
+  }
+  const views: [string, string, Record<string, unknown>][] = [
+    ['Board', 'board', { groupBy: [id('Status')] }],
+    ['List', 'list', {}],
+    ['Gallery', 'gallery', {}],
+    ['Calendar', 'calendar', { date: id('Due') }],
+    ['Timeline', 'timeline', { date: id('Due') }],
+    ['Chart', 'chart', { groupBy: [id('Colour')] }],
+    ['Form', 'form', { form: { fields: ['Status', 'Colour', 'Colours', 'Due', 'Count', 'Note', 'Story', 'Done', 'Site', 'Mail', 'Phone'].map((name) => ({ property: id(name), help: `About ${name}` })) } }],
+    ['Grouped', 'table', { groupBy: [id('Colour')], aggregates: [{ property: id('Count'), function: 'sum' }] }],
+  ]
+  let formView = ''
+  for (const [name, type, config] of views) {
+    const made = await send('post', `/api/bases/${base.id}/views`, { name, type, config })
+    if (type === 'form') formView = made.view.id
+  }
+
+  const found = new Map<string, string>()
+  const scan = async (screen: string, part: string): Promise<void> => {
+    // A panel or dialog that is still fading in is not yet as it will be read. On a slow machine
+    // the fade may not even have started, so its class is waited for first.
+    await expect(page.locator('[class*="-enter-active"]')).toHaveCount(0)
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => null))))
+    for (const what of await violations(page, ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'], part)) {
+      if (!found.has(what)) found.set(what, screen)
+    }
+  }
+
+  const things = page.getByRole('region', { name: 'Things', exact: true })
+  const tabs = things.getByRole('navigation', { name: 'Views' })
+  const dialog = page.getByRole('dialog').last()
+  const close = async (): Promise<void> => {
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  const opened = async (screen: string, opener: Locator): Promise<void> => {
+    // By keyboard, as these are to work for those who have no mouse.
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeVisible()
+    await scan(screen, '[role=dialog]')
+  }
+  const show = async (name: string): Promise<void> => {
+    await tabs.getByRole('button', { name, exact: true }).click()
+    await expect(tabs.getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'true')
+    await expect(things.locator('[aria-busy=true]')).toHaveCount(0)
+  }
+
+  const everyScreen = async (theme: string): Promise<void> => {
+    await page.goto('/catalogue')
+    await expect(things.getByRole('link', { name: 'Thing 1', exact: true })).toBeVisible()
+    await scan(`${theme} table`, 'main')
+    for (const [name] of views) {
+      await show(name)
+      await scan(`${theme} ${name}`, 'main')
+    }
+    await show('Table')
+
+    for (const panel of ['Filter', 'Sort', 'Group', 'Properties']) {
+      await opened(`${theme} ${panel} panel`, things.getByRole('button', { name: new RegExp(`^${panel}([^a-z].*)?$`) }))
+      const add = dialog.getByRole('button', { name: /^Add a (condition|filter|sort)/ }).first()
+      if (await add.count()) {
+        await add.click()
+        await scan(`${theme} ${panel} panel with a choice`, '[role=dialog]')
+      }
+      await close()
+      const reset = things.getByRole('button', { name: 'Reset', exact: true })
+      if (await reset.count()) await reset.click()
+    }
+
+    const more = things.getByRole('button', { name: 'More actions for Things' })
+    await opened(`${theme} menu of the Base`, more)
+    await close()
+    for (const item of ['Export', 'Import', 'Templates', 'Automations']) {
+      await more.click()
+      await page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${item}`) }).click()
+      await expect(dialog.getByRole('heading').first()).toBeVisible()
+      await scan(`${theme} ${item}`, '[role=dialog]')
+      const add = dialog.getByRole('button', { name: /^(New template|New automation|Add a template|Add an automation)/ })
+      if (await add.count()) {
+        await add.first().click()
+        await scan(`${theme} a new one in ${item}`, '[role=dialog]')
+      }
+      await close()
+    }
+
+    await opened(`${theme} menu of a view`, tabs.getByRole('button', { name: 'Table', exact: true }))
+    await close()
+    await opened(`${theme} a new view`, tabs.getByRole('button', { name: 'Add a view' }))
+    await close()
+
+    // The header of a column: its menu, what it is, who sees it, and a new one.
+    await opened(`${theme} menu of a column`, things.getByRole('columnheader', { name: /Colour$/ }).getByRole('button').first())
+    await dialog.getByRole('button', { name: /^Edit the property/ }).click()
+    await expect(dialog.getByRole('heading').first()).toBeVisible()
+    await scan(`${theme} edit a property`, '[role=dialog]')
+    await close()
+    await things.getByRole('columnheader', { name: /Count$/ }).getByRole('button').first().click()
+    await dialog.getByRole('button', { name: /^Who can see this/ }).click()
+    await expect(dialog.getByRole('heading').first()).toBeVisible()
+    await scan(`${theme} who sees a property`, '[role=dialog]')
+    await close()
+    await opened(`${theme} a new property`, things.getByRole('button', { name: 'Add a property' }).first())
+    for (const type of ['formula', 'relation', 'rollup', 'button', 'select']) {
+      const choice = dialog.getByLabel('Type', { exact: true })
+      if (!await choice.locator(`option[value=${type}]`).count()) continue
+      await choice.selectOption(type)
+      await scan(`${theme} a new ${type} property`, '[role=dialog]')
+    }
+    await close()
+
+    // The cells that open something of their own.
+    for (const name of ['Status', 'Colours', 'Due', 'Keeper', 'See also']) {
+      await opened(`${theme} the cell of ${name}`, things.getByRole('button', { name: new RegExp(`^Edit ${name} of Thing 1:`) }).first())
+      await close()
+    }
+    await opened(`${theme} menu of a row`, things.getByRole('button', { name: 'More actions for Thing 1', exact: true }))
+    await close()
+    await things.getByRole('checkbox', { name: 'Select Thing 1' }).check()
+    await scan(`${theme} a chosen row`, 'main')
+    await opened(`${theme} set a property of chosen rows`, things.getByRole('button', { name: 'Set a property' }))
+    await close()
+    await things.getByRole('button', { name: 'Clear the selection' }).click()
+    await opened(`${theme} a row beside the table`, things.getByRole('link', { name: 'Thing 1', exact: true }))
+    await close()
+
+    await page.goto('/catalogue/thing-1')
+    await expect(page.getByRole('heading', { name: 'Thing 1', level: 1 })).toBeVisible()
+    await expect(page.getByRole('main')).toContainText('A short note')
+    await scan(`${theme} the page of a row`, 'main')
+  }
+
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+  await everyScreen('light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+  await everyScreen('dark')
+
+  // The form as whoever has its link sees it, and what it says when something is missing.
+  const { form } = await send('put', `/api/base-views/${formView}/form`, { audience: 'public' })
+  await page.goto(`/_form/${form.token}`)
+  await expect(page.getByRole('button', { name: /^(Send|Submit)/ })).toBeVisible()
+  await scan('the public form', 'main')
+  await page.getByRole('button', { name: /^(Send|Submit)/ }).click()
+  await scan('the public form with an answer missing', 'main')
+
+  expect([...found].map(([what, screen]) => `[${screen}] ${what}`)).toEqual([])
+})
+
 test('a page is submitted, approved by someone else, and no longer verified after an edit', async ({ page, request }) => {
   const send = async (method: string, path: string, token: string | null, data?: unknown) => {
     const response = await request.fetch(path, { method, data, headers: token ? { authorization: `Bearer ${token}` } : {} })
@@ -546,6 +747,14 @@ test('a space is created, gets a member, and takes pages out of the sight of oth
   await expect(admin).toHaveURL(/\/secret-plans\/launch$/)
   await expect(guest.getByRole('heading', { name: 'Launch budget', level: 1 })).toHaveCount(0)
 
+  // A Base in the space tells nothing to somebody outside, also where a page for everybody shows its view.
+  const { base } = await send('POST', '/api/bases', owner.token, { page: 'secret-plans/launch', name: 'Suppliers' })
+  await send('POST', `/api/bases/${base.id}/rows`, owner.token, { title: 'Falcon supplier' })
+  await send('POST', '/api/pages', owner.token, { path: 'suppliers', title: 'Supplier overview', content: `\`\`\`base\nview: ${base.views[0].id}\n\`\`\``, status: 'verified' })
+  await guest.goto('/suppliers')
+  await expect(guest.getByRole('main').getByText('This Base was deleted, or you do not have access to it.')).toBeVisible()
+  await expect(guest.getByRole('main')).not.toContainText('Falcon')
+
   // As a member the reader gets the space at once, on a phone too.
   await admin.goto('/_spaces/secret-plans?section=members')
   await admin.getByLabel('Person or group').selectOption({ label: 'E2E Reader' })
@@ -561,6 +770,8 @@ test('a space is created, gets a member, and takes pages out of the sight of oth
   await expect(guest.getByRole('main').getByRole('link', { name: 'Launch budget' })).toBeVisible()
   await expect(guest.getByRole('button', { name: 'Settings' })).toHaveCount(0)
   await isUsable(guest)
+  await guest.goto('/suppliers')
+  await expect(guest.getByRole('link', { name: 'Falcon supplier', exact: true })).toBeVisible()
 
   await admin.setViewportSize({ width: 320, height: 720 })
   await admin.emulateMedia({ colorScheme: 'dark' })

@@ -33,6 +33,8 @@ const href = computed(() => {
       <span v-if="item.color" class="base-option" :data-color="item.color">{{ item.text }}</span>
       <a v-else-if="links && item.href" class="quiet-link truncate" :href="item.href">{{ item.text }}</a>
       <span v-else class="truncate rounded bg-[var(--c-surface-muted)] px-1.5" :class="item.missing ? 'italic text-[var(--c-text-muted)]' : ''">{{ item.text }}</span>
+      <!-- A space that the flex row does not show: read without it, two values run into one word. -->
+      {{ ' ' }}
     </template>
   </span>
   <a v-else-if="href" class="quiet-link block truncate" :href="href" rel="noopener noreferrer" :target="property.type === 'url' ? '_blank' : undefined">{{ text }}</a>

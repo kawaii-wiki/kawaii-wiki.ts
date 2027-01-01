@@ -211,7 +211,7 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
     return settings
   },
   async saveSettings(settings) {
-    await db.insert(baseSettings).values(settings).onConflictDoUpdate({ target: baseSettings.baseId, set: settings })
+    await db.insert(baseSettings).values({ locked: false, defaultTemplate: null, ...settings }).onConflictDoUpdate({ target: baseSettings.baseId, set: settings })
   },
   async findRowLayout(baseId) {
     const [found] = await db.select().from(baseRowLayouts).where(eq(baseRowLayouts.baseId, baseId)).limit(1)
@@ -228,7 +228,10 @@ export const createPostgresBaseRepository = (db: PostgresDb): BaseRepository => 
     await db.insert(baseTemplates).values(template).onConflictDoUpdate({ target: baseTemplates.id, set: template })
   },
   async removeTemplate(id) {
-    await db.delete(baseTemplates).where(eq(baseTemplates.id, id))
+    await db.transaction(async (tx) => {
+      await tx.delete(baseTemplates).where(eq(baseTemplates.id, id))
+      await tx.update(baseSettings).set({ defaultTemplate: null }).where(eq(baseSettings.defaultTemplate, id))
+    })
   },
 
   async listViews(baseId) {

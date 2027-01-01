@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { checkBaseFlowRepository } from '../base-flow-repository-contract.ts'
 import { checkBaseRepository } from '../base-repository-contract.ts'
 import { createDb, createLibsqlDb } from '../client.ts'
@@ -17,6 +20,17 @@ const check = async (db: ReturnType<typeof createDb>): Promise<void> => {
 
 test('sqlite keeps Bases', () => check(createDb(':memory:')))
 test('libSQL keeps Bases', () => check(createLibsqlDb({ driver: 'libsql', url: ':memory:', authToken: null, replicaPath: null })))
+
+// Writes go to the server and reads come from a replica of it, which a local database cannot show.
+const external = process.env.KAWAII_WIKI_TEST_LIBSQL_URL?.trim()
+test.skipIf(!external)('a libSQL server keeps Bases', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'bases-libsql-'))
+  try {
+    await check(createLibsqlDb({ driver: 'libsql', url: external!, authToken: null, replicaPath: join(directory, 'replica.db') }))
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}, 120_000)
 
 test('an update that stopped half-way is completed at the next start', () => {
   const db = createDb(':memory:')
