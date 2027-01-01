@@ -63,3 +63,6 @@ result-*
 .codex/skills/graphify/
 .codex/hooks.json
 graphify-out/
+
+# Recordings of scripts/verify-confluence.ts
+confluence-verify/

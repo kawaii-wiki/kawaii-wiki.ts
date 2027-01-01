@@ -19,6 +19,7 @@ import { notionAddress, notionId, unsigned } from './ids.ts'
 import { createNotes, fileReference, type NotionBase, type NotionFile, type NotionPage, paragraphOf, textOf } from './model.ts'
 import { type PropertyContext, propertyValue, shownText } from './properties.ts'
 import { plainText, richText } from './rich-text.ts'
+import { MARKER } from './sent.ts'
 import { baseIdOf, type CellContext, cellOf, columnsIssue, issuesOfViews, propertyKey, schemaOf, viewOf } from './schema.ts'
 
 /** More blocks than this make one page that nothing can show. */
@@ -610,7 +611,9 @@ export const createNotionReader = (
         const parts = createPageParts(ref.id)
         if (cut) parts.notes.note('lossy', 'notion-query-cut', 'Notion gives only the first 10000 rows of a database. The others are missing.')
         if (unreadSources) parts.notes.note('lossy', 'notion-source-unreadable', 'A data source of this database could not be read.')
-        const blocks = databaseBlocks(richText(database.description, parts.notes.note))
+        // Not the line by which a database that was sent from a wiki is found again.
+        const described = listOf(database.description).filter((part) => !MARKER.test(stringOf(part.plain_text)))
+        const blocks = databaseBlocks(richText(described, parts.notes.note))
         const decoration = parts.decoration(database)
         const bases = await basesOf(ref.id, title, sources)
         return {

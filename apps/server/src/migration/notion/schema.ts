@@ -10,6 +10,7 @@ import type { MigrationIssue, SourceCell, SourceOpaque, SourceOption, SourcePers
 import { type Json, jsonOf, listOf, stringOf } from './client.ts'
 import { externalIdOf, notionId } from './ids.ts'
 import type { Note } from './model.ts'
+import { MARKER_COLUMN } from './sent.ts'
 import { plainText } from './rich-text.ts'
 
 /** What a database is called in the job: one for each of its data sources. */
@@ -36,7 +37,7 @@ const TITLE = 'title'
 const COLORS = new Set(['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'])
 const STATUS_GROUPS = ['todo', 'doing', 'done'] as const
 
-const CURRENCIES: Readonly<Record<string, string>> = {
+export const CURRENCIES: Readonly<Record<string, string>> = {
   dollar: 'USD', australian_dollar: 'AUD', canadian_dollar: 'CAD', singapore_dollar: 'SGD', hong_kong_dollar: 'HKD', new_zealand_dollar: 'NZD',
   euro: 'EUR', pound: 'GBP', yen: 'JPY', yuan: 'CNY', won: 'KRW', ruble: 'RUB', rupee: 'INR', real: 'BRL', lira: 'TRY', rupiah: 'IDR',
   franc: 'CHF', krona: 'SEK', norwegian_krone: 'NOK', danish_krone: 'DKK', mexican_peso: 'MXN', chilean_peso: 'CLP', philippine_peso: 'PHP',
@@ -143,6 +144,8 @@ export const schemaOf = (dataSource: Json, settings: { readonly allPagesOpen: bo
   const opaque: SourceOpaque[] = []
   for (const { property, name, isTitle } of named) {
     const type = stringOf(property.type)
+    // The column that says which row of this wiki a row is, in a database that was sent from here.
+    if (name === MARKER_COLUMN && type === 'rich_text') continue
     const id = stringOf(property.id)
     const key = isTitle ? TITLE : propertyKey(id)
     const config = jsonOf(property[type])

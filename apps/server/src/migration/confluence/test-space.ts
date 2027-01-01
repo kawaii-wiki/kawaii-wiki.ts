@@ -41,6 +41,8 @@ interface Written {
   readonly body: string
   readonly parent?: string
   readonly blog?: boolean
+  /** Changed in the source since the first reading. */
+  readonly edited?: boolean
 }
 
 const WRITTEN: readonly Written[] = [
@@ -51,6 +53,28 @@ const WRITTEN: readonly Written[] = [
   { id: '104', title: 'Launch', body: BLOG, blog: true },
   { id: '107', title: 'Boxed', body: BOXED, parent: '106' },
 ]
+
+/** What makes the space larger than a batch, or different from how it was read before. */
+export interface Extra {
+  /** Plain pages besides the usual ones; every fourth of them lies below the restricted page. */
+  readonly notes?: number
+  /** New texts by the id of a page. */
+  readonly edited?: Readonly<Record<string, string>>
+}
+
+/** The id of the note at this place; the first has 2000. */
+export const noteId = (index: number): string => String(2_000 + index)
+const noteParent = (index: number) => (index % 4 === 3 ? '102' : '100')
+
+const writtenWith = ({ notes = 0, edited = {} }: Extra): readonly Written[] => [
+  ...WRITTEN,
+  ...Array.from({ length: notes }, (_, index): Written => ({
+    id: noteId(index), title: `Note ${index}`, parent: noteParent(index),
+    body: `<p>Note ${index}, see <ac:link><ri:page ri:content-title="Home" /></ac:link>.</p>`,
+  })),
+].map((page) => (Object.hasOwn(edited, page.id) ? { ...page, body: edited[page.id]!, edited: true } : page))
+
+const versionOf = (page: Written): number => (page.id === '101' ? 3 : page.edited ? 2 : 1)
 
 // ---------------------------------------------------------------------------
 // XML export
@@ -70,7 +94,7 @@ const xmlPage = (page: Written, extra = '') => object(
   reference('space', 'Space', '1'),
   page.parent ? reference('parent', 'Page', page.parent) : '',
   collection('bodyContents', 'BodyContent', [`9${page.id}`]),
-  property('version', page.id === '101' ? 3 : 1),
+  property('version', versionOf(page)),
   property('creationDate', '2026-12-01 09:00:00.000'),
   property('lastModificationDate', '2026-12-02 10:30:00.000'),
   reference('creator', 'ConfluenceUserImpl', 'user-1'),
@@ -100,14 +124,14 @@ const xmlComments = () => COMMENTS.flatMap((comment) => [
   object('BodyContent', `9${comment.id}`, property('body', comment.body), reference('content', 'Comment', comment.id), property('bodyType', 2)),
 ]).join('\n')
 
-export const entitiesXml = (bodyOfGuide = GUIDE): string => `<?xml version="1.0" encoding="UTF-8"?>
+export const entitiesXml = (bodyOfGuide = GUIDE, extra: Extra = {}): string => `<?xml version="1.0" encoding="UTF-8"?>
 <hibernate-generic datetime="2026-12-30 00:00:00.000">
 ${object('Space', '1', property('key', 'DOCS'), property('name', 'Documentation'), reference('homePage', 'Page', '100'))}
-${WRITTEN.map((page) => object('BodyContent', `9${page.id}`,
+${writtenWith(extra).map((page) => object('BodyContent', `9${page.id}`,
     property('body', inCdata(page.id === '101' ? bodyOfGuide : page.body)),
     reference('content', page.blog ? 'BlogPost' : 'Page', page.id),
     property('bodyType', 2))).join('\n')}
-${WRITTEN.map((page) => xmlPage(page, page.id === '101' ? collection('labellings', 'Labelling', ['500']) : '')).join('\n')}
+${writtenWith(extra).map((page) => xmlPage(page, page.id === '101' ? collection('labellings', 'Labelling', ['500']) : '')).join('\n')}
 ${object('Folder', '106', property('title', 'Folder'), reference('space', 'Space', '1'), reference('parent', 'Page', '100'), property('contentStatus', 'current'))}
 ${xmlHistory()}
 ${object('Page', '202', property('title', 'Unfinished'), reference('space', 'Space', '1'), property('contentStatus', 'draft'))}
@@ -129,10 +153,14 @@ ${object('InternalUser', '701', property('name', 'ren'), property('lowerName', '
 </hibernate-generic>
 `
 
-export const xmlExport = (files: Readonly<Record<string, string | Uint8Array>> = {}, descriptor = 'source=server\ncreatedByVersionNumber=9.2.4\nexportType=space\nspaceKey=DOCS\n'): Uint8Array =>
+export const xmlExport = (
+  files: Readonly<Record<string, string | Uint8Array>> = {},
+  descriptor = 'source=server\ncreatedByVersionNumber=9.2.4\nexportType=space\nspaceKey=DOCS\n',
+  extra: Extra = {},
+): Uint8Array =>
   zipOf({
     'exportDescriptor.properties': descriptor,
-    'entities.xml': entitiesXml(),
+    'entities.xml': entitiesXml(GUIDE, extra),
     'attachments/101/300/1': new Uint8Array([1]),
     'attachments/101/300/2': PNG,
     ...files,
@@ -150,11 +178,17 @@ const htmlPage = (title: string, crumbs: string, body: string, after = '') => `<
 
 const crumb = (href: string) => `<li><span><a href="${href}">x</a></span></li>`
 
-export const htmlExport = (files: Readonly<Record<string, string | Uint8Array>> = {}): Uint8Array => zipOf({
+export const htmlExport = (files: Readonly<Record<string, string | Uint8Array>> = {}, extra: Extra = {}): Uint8Array => {
+  const notes = writtenWith(extra).slice(WRITTEN.length)
+  const listed = (parent: string) => notes.filter((note) => note.parent === parent)
+    .map((note) => `<ul><li><a href="Note_${note.id}.html">${note.title}</a></li></ul>`).join('')
+  // An export holds what was rendered: a link to the home page, not the element of the storage format.
+  const rendered = (note: Written) => note.body.replace(/<ac:link>.*<\/ac:link>/, '<a href="Home_100.html">Home</a>')
+  return zipOf({
   'DOCS/index.html': `<!DOCTYPE html><html><head><title>Documentation</title></head><body><div id="main-content" class="pageSection">
 <table class="confluenceTable"><tr><th>Key</th><td>DOCS</td></tr><tr><th>Name</th><td>Documentation</td></tr></table></div>
 <h2>Available Pages:</h2><ul><li><a href="Home_100.html">Home</a> <img src="images/icons/contenttypes/home_page_16.png">
-<ul><li><a href="Guide_101.html">Guide</a></li></ul><ul><li><a href="102.html">Secret</a><ul><li><a href="Inside_103.html">Inside</a></li></ul></li></ul></li></ul></body></html>`,
+<ul><li><a href="Guide_101.html">Guide</a></li></ul><ul><li><a href="102.html">Secret</a><ul><li><a href="Inside_103.html">Inside</a></li></ul>${listed('102')}</li></ul>${listed('100')}</li></ul></body></html>`,
   'DOCS/Home_100.html': htmlPage('Home', '', '<p>Welcome. See <a href="Guide_101.html">Guide</a>.</p>'),
   'DOCS/Guide_101.html': htmlPage(
     'Guide', crumb('Home_100.html'),
@@ -166,8 +200,12 @@ export const htmlExport = (files: Readonly<Record<string, string | Uint8Array>> 
   'DOCS/Inside_103.html': htmlPage('Inside', crumb('Home_100.html') + crumb('102.html'), INSIDE),
   'DOCS/attachments/101/300.png': PNG,
   'DOCS/styles/site.css': 'body {}',
+  ...Object.fromEntries(notes.map((note) => [`DOCS/Note_${note.id}.html`, htmlPage(
+    note.title, crumb('Home_100.html') + (note.parent === '102' ? crumb('102.html') : ''), rendered(note),
+  )])),
   ...files,
-})
+  })
+}
 
 // ---------------------------------------------------------------------------
 // REST APIs
@@ -205,12 +243,13 @@ const paged = (url: URL, results: readonly unknown[], size = 2) => {
   }
 }
 
-export interface CloudSpace {
+export interface CloudSpace extends Extra {
   /** Replaces answers, by path below `/wiki`. */
   readonly answers?: Readonly<Record<string, Answer>>
 }
 
-export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answering((url) => {
+export const cloudSite = ({ answers = {}, ...extra }: CloudSpace = {}): Requests => answering((url) => {
+  const all = writtenWith(extra)
   if (url.hostname === 'media.example.net') return new Response(PNG)
   const path = url.pathname.replace(/^\/ex\/confluence\/[^/]+/, '').replace(/^\/wiki/, '')
   const replaced = answers[path]
@@ -226,7 +265,7 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
     position: Number(written.id),
     authorId: 'user-1',
     createdAt: '2026-12-01T09:00:00.000Z',
-    version: { number: written.id === '101' ? 3 : 1, createdAt: '2026-12-02T10:30:00.000Z' },
+    version: { number: versionOf(written), createdAt: '2026-12-02T10:30:00.000Z' },
     _links: { webui: `/spaces/DOCS/pages/${written.id}` },
     ...(withBody ? { body: { [withBody]: { representation: withBody, value: written.body } } } : {}),
   })
@@ -236,8 +275,8 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
       ? { results: [{ id: '1', key: 'DOCS', name: 'Documentation', homepageId: '100' }], _links: {} }
       : { results: [], _links: {} }
   }
-  if (path === '/api/v2/spaces/1/pages') return paged(url, WRITTEN.filter((written) => !written.blog).map(page))
-  if (path === '/api/v2/spaces/1/blogposts') return paged(url, WRITTEN.filter((written) => written.blog).map(page))
+  if (path === '/api/v2/spaces/1/pages') return paged(url, all.filter((written) => !written.blog).map(page))
+  if (path === '/api/v2/spaces/1/blogposts') return paged(url, all.filter((written) => written.blog).map(page))
   if (path === '/api/v2/pages/100/descendants') {
     return paged(url, [
       { id: '101', type: 'page', title: 'Guide', parentId: '100', depth: 1 },
@@ -271,6 +310,19 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
   if (path === '/api/v2/inline-comments/400/versions/1') return { number: 1, authorId: 'user-2', createdAt: COMMENTS[0].at }
   const replies = /^\/api\/v2\/(?:footer|inline)-comments\/(\d+)\/children$/.exec(path)
   if (replies) return paged(url, COMMENTS.filter((comment) => 'parent' in comment && comment.parent === replies[1]).map(cloudComment))
+  const history = /^\/api\/v2\/pages\/(\d+)\/versions$/.exec(path)
+  const edited = history && all.find((written) => written.id === history[1] && written.edited)
+  // An edited page has the text it had before as its first version.
+  if (edited) {
+    const before = writtenWith({ ...extra, edited: {} }).find((written) => written.id === edited.id)!
+    return paged(url, [
+      { number: 2, authorId: 'user-1', createdAt: '2026-12-02T10:30:00.000Z', page: { id: edited.id, title: edited.title } },
+      {
+        number: 1, authorId: 'user-1', createdAt: '2026-12-01T09:00:00.000Z',
+        page: { id: edited.id, title: before.title, ...(withBody ? { body: { [withBody]: { representation: withBody, value: before.body } } } : {}) },
+      },
+    ])
+  }
   if (path === '/api/v2/pages/101/versions') {
     return paged(url, [
       { number: 3, authorId: 'user-1', createdAt: '2026-12-02T10:30:00.000Z', page: { id: '101', title: 'Guide' } },
@@ -308,13 +360,13 @@ export const cloudSite = ({ answers = {} }: CloudSpace = {}): Requests => answer
   return undefined
 })
 
-export interface DataCenterSite {
+export interface DataCenterSite extends Extra {
   readonly version?: string | null
   readonly scan?: boolean
   readonly answers?: Readonly<Record<string, Answer>>
 }
 
-export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }: DataCenterSite = {}): Requests => answering((url) => {
+export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {}, ...extra }: DataCenterSite = {}): Requests => answering((url) => {
   const path = url.pathname.replace(/^\/confluence/, '')
   const replaced = answers[path]
   if (replaced) return replaced(url)
@@ -326,11 +378,11 @@ export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }:
     status: 'current',
     title: written.title,
     extensions: { position: Number(written.id) },
-    ancestors: written.parent === '103' || written.id === '103' ? [{ id: '100' }, { id: '102' }]
+    ancestors: written.parent === '102' ? [{ id: '100' }, { id: '102' }]
       : written.parent ? [{ id: '100' }] : [],
     history: { createdDate: '2026-12-01T09:00:00.000Z', createdBy: { userKey: 'user-1', displayName: 'Aoi' } },
     version: {
-      number: written.id === '101' ? 3 : 1, when: '2026-12-02T10:30:00.000Z',
+      number: versionOf(written), when: '2026-12-02T10:30:00.000Z',
       by: written.id === '101' ? { userKey: 'user-2', displayName: 'Ren' } : { userKey: 'user-1', displayName: 'Aoi' },
     },
     metadata: { labels: { results: written.id === '101' ? [{ name: 'how-to', prefix: 'global' }] : [] } },
@@ -347,9 +399,15 @@ export const dataCenterSite = ({ version = '9.2.4', scan = true, answers = {} }:
     _links: { webui: `/display/DOCS/${written.title}` },
   })
   // A page in a folder of Cloud stands at the top here.
-  const written = WRITTEN.map((page) => (page.parent === '106' ? { ...page, parent: '100' } : page))
+  const written = writtenWith(extra).map((page) => (page.parent === '106' ? { ...page, parent: '100' } : page))
 
-  if (path === '/rest/api/server-information') return version === null ? undefined : { version, buildNumber: '9200' }
+  // Server information came with Confluence 9; every version has the manifest of application links.
+  if (path === '/rest/api/server-information') {
+    return version === null || Number.parseInt(version, 10) < 9 ? undefined : { version, buildNumber: '9200' }
+  }
+  if (path === '/rest/applinks/1.0/manifest') {
+    return version === null ? undefined : { id: 'link-1', name: 'Confluence', typeId: 'confluence', version, buildNumber: 9_200 }
+  }
   if (path === '/rest/api/space/DOCS/permissions') {
     return [{ operation: { operationKey: 'read', targetType: 'space' }, subject: { type: 'group', displayName: 'staff' } }]
   }

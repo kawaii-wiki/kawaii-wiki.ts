@@ -62,4 +62,16 @@ describe.each(drivers)('%s audit log repository contract', (_driver, create) => 
       { action: 'a5', createdAt: 5 },
     ])
   })
+
+  test('keeps exactly maxRows of entries that were written in the same millisecond', async () => {
+    const db = create()
+    databases.push(db)
+    const repo = createSqliteAuditLogRepository(db)
+
+    for (const action of ['a', 'b', 'c', 'd', 'e']) {
+      await repo.record({ action, userId: null, path: null, data: '{}', createdAt: 1 }, { retentionMs: Number.MAX_SAFE_INTEGER, maxRows: 3 })
+    }
+
+    expect(rows(db)).toHaveLength(3)
+  })
 })

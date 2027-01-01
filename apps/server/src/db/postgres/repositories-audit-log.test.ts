@@ -41,5 +41,12 @@ describe.skipIf(!testPostgresUrl)('postgres audit log repository contract', () =
       { action: 'a4', createdAt: 4 },
       { action: 'a5', createdAt: 5 },
     ])
+
+    // Entries of one millisecond: still no more than maxRows.
+    await harness.reset()
+    for (const action of ['a', 'b', 'c', 'd', 'e']) {
+      await repo.record({ action, userId: null, path: null, data: '{}', createdAt: 1 }, { retentionMs: Number.MAX_SAFE_INTEGER, maxRows: 3 })
+    }
+    expect(await actions()).toHaveLength(3)
   })
 })

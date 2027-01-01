@@ -50,9 +50,20 @@ const clientFor = ({ http, options, secrets }: Context): RestClient => {
   return createRestClient(http, options.base, auth)
 }
 
-/** Null when the server does not say; older than 9.2 it may not. */
-const serverVersion = async (client: RestClient): Promise<string | undefined> =>
-  textOr((await client.get(`${API}/server-information`, {}, [404]))?.version)?.slice(0, 40)
+/**
+ * Server information came with Confluence 9. The servers before it, 7.19 and
+ * 8.x, name their version in the manifest of application links. Undefined when
+ * neither says.
+ */
+const serverVersion = async (client: RestClient): Promise<string | undefined> => {
+  const found = await client.get(`${API}/server-information`, {}, [404])
+    // A proxy or a sign-on page may answer the manifest with something else; the version is then not known.
+    ?? await client.get('/rest/applinks/1.0/manifest', {}, [401, 403, 404]).catch((error: unknown) => {
+      if (error instanceof MigrationSourceError && !error.retryable) return null
+      throw error
+    })
+  return textOr(found?.version)?.slice(0, 40)
+}
 
 /** A list of all content of a space: by cursor where the server has it, else by position. */
 interface Listing {

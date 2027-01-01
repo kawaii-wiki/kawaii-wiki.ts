@@ -1,4 +1,4 @@
-import { desc, lte, notInArray } from 'drizzle-orm'
+import { and, desc, eq, lt, lte, or } from 'drizzle-orm'
 import type { MysqlDb } from '../client.ts'
 import { auditLog } from '../schema.ts'
 import type { AuditLogRepository } from '../../../repositories/audit-log.ts'
@@ -8,17 +8,17 @@ export const createMysqlAuditLogRepository = (db: MysqlDb): AuditLogRepository =
   async record(entry, policy) {
     await db.insert(auditLog).values(entry)
     await db.delete(auditLog).where(lte(auditLog.createdAt, entry.createdAt - policy.retentionMs))
-    // MySQL forbids referencing the delete target inside its own subquery (error
-    // 1093 "you can't specify target table for update in FROM"), so the ids to
-    // keep are materialized first and then excluded — the Postgres side can do
-    // this in a single statement.
-    const keep = await db
-      .select({ id: auditLog.id })
+    // The newest row that is one too many. Looked up from the end of the index, so that a full log
+    // does not cost a read and a sort of all of it with every entry.
+    const [over] = await db
+      .select({ id: auditLog.id, createdAt: auditLog.createdAt })
       .from(auditLog)
       .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
-      .limit(policy.maxRows)
-    if (keep.length > 0) {
-      await db.delete(auditLog).where(notInArray(auditLog.id, keep.map((row) => row.id)))
+      .limit(1)
+      .offset(policy.maxRows)
+    if (over) {
+      await db.delete(auditLog)
+        .where(or(lt(auditLog.createdAt, over.createdAt), and(eq(auditLog.createdAt, over.createdAt), lte(auditLog.id, over.id))))
     }
   },
 })

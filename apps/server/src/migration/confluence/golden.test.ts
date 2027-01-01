@@ -8,41 +8,19 @@
  * All of it is made up (`test-space.ts`); nothing is recorded from a real site.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createDb, type DB } from '../../db/client.ts'
-import { createSqliteDatabaseAdapter } from '../../http/database-adapter.ts'
 import type { WebhookFetcher } from '../../services/webhooks.ts'
-import { migrationAdapters } from '../adapters/index.ts'
-import type { MigrationChecks } from '../checks.ts'
-import {
-  createTestProcess, createTestWiki, run, valueOf, workOff, type TestProcess,
-} from '../test-support.ts'
+import { run, valueOf, workOff } from '../test-support.ts'
+import { closeSetups, setup, snapshotOf, type Setup } from './test-runs.ts'
 import {
   CLOUD, cloudSite, DATA_CENTER, dataCenterSite, EMAIL, htmlExport, TOKEN, xmlExport, type Requests,
 } from './test-space.ts'
 
 const TIMEOUT_MS = 120_000
 const GOLDEN = join(import.meta.dir, 'fixtures', 'golden')
-const open: Array<{ db: DB; dir: string }> = []
 
-type Setup = TestProcess & { readonly db: DB }
-
-const setup = async (fetcher?: WebhookFetcher): Promise<Setup> => {
-  const dir = mkdtempSync(join(tmpdir(), 'migration-golden-'))
-  const db = createDb(':memory:')
-  open.push({ db, dir })
-  const wiki = await createTestWiki(createSqliteDatabaseAdapter(db), dir)
-  return { ...createTestProcess(wiki, { adapters: migrationAdapters, fetcher }), db }
-}
-
-afterEach(() => {
-  for (const { db, dir } of open.splice(0)) {
-    db.$client.close()
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
+afterEach(closeSetups)
 
 interface Way {
   readonly adapter: string
@@ -63,44 +41,6 @@ const WAYS: Readonly<Record<string, Way>> = {
   'html-export': { adapter: 'confluence-html', options: { allPagesOpen: true }, archive: () => htmlExport() },
 }
 
-/** Ids that the wiki makes up, so that two runs compare. */
-const stable = (text: string): string =>
-  text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<id>')
-
-const rows = <Row>({ db }: Setup, sql: string): Row[] => db.$client.prepare(sql).all() as Row[]
-
-/** Everything of a finished import that a person could see, without what differs from run to run. */
-const snapshotOf = async (server: Setup, id: string) => {
-  const job = valueOf(await server.service.get(id))
-  const items = valueOf(await server.service.items(id, {}, { limit: 200, offset: 0 }))
-  let report = ''
-  for await (const part of valueOf(await server.service.report(id, 'json', 'en', { section: 'checks', hashFiles: true })).parts) report += part
-  const { checks } = JSON.parse(report) as { checks: MigrationChecks }
-  return {
-    source: {
-      version: job.inventory?.sourceVersion ?? null,
-      pages: job.inventory?.pages,
-      files: job.inventory?.assets,
-      bytes: job.inventory?.bytes,
-      findings: (job.inventory?.findings ?? []).map(({ severity, code }) => `${severity} ${code}`).sort(),
-    },
-    items: Object.fromEntries(items.map(({ externalId, result, reason, issues }) =>
-      [externalId, [result, reason, ...issues.map(({ code }) => code)].filter(Boolean).join(' ')]).sort()),
-    pages: rows<{ path: string; title: string; content: string; versions: number; comments: number }>(server, `
-      SELECT path, title, content,
-        (SELECT count(*) FROM page_revisions r WHERE r.page_id = pages.id) AS versions,
-        (SELECT count(*) FROM page_comments c WHERE c.page_id = pages.id) AS comments
-      FROM pages ORDER BY path`).map((page) => ({ ...page, content: stable(page.content) })),
-    files: rows<{ folder: string; filename: string; size: number }>(server, 'SELECT folder, filename, size FROM assets ORDER BY folder, filename')
-      .map(({ folder, filename, size }) => `${folder}/${filename} ${size}`),
-    checks: {
-      verdict: checks.verdict,
-      expectations: checks.expectations.map(({ of, expected, read, present, status }) => `${of} ${expected} ${read} ${present} ${status}`),
-      findings: checks.findings.map(({ severity, code, count }) => `${severity} ${code} ${count}`),
-    },
-  }
-}
-
 const start = async (server: Setup, { adapter, options, archive }: Way): Promise<string> => {
   const { id } = valueOf(await server.service.create({ adapter, options, ...(archive ? {} : { secrets: { token: TOKEN } }) }, server.wiki.admin))
   if (archive) valueOf(await server.service.upload(id, 0, archive()))
@@ -109,7 +49,7 @@ const start = async (server: Setup, { adapter, options, archive }: Way): Promise
 
 const imported = async (way: Way, fetcher?: WebhookFetcher) => {
   const site = way.site?.()
-  const server = await setup(fetcher ?? site?.fetcher)
+  const server = await setup({ fetcher: fetcher ?? site?.fetcher })
   const id = await start(server, way)
   await run(server, id, 'check')
   await run(server, id, 'prepare')
@@ -182,9 +122,11 @@ describe('when the source limits how fast it may be asked', () => {
     const site = cloudSite()
     /** From this many requests on, the site turns everything away for an hour. */
     let limitAt = Number.POSITIVE_INFINITY
-    const server = await setup(async (address, init) => (site.seen.length >= limitAt
-      ? new Response('', { status: 429, headers: { 'retry-after': '3600' } })
-      : await site.fetcher(address, init)))
+    const server = await setup({
+      fetcher: async (address, init) => (site.seen.length >= limitAt
+        ? new Response('', { status: 429, headers: { 'retry-after': '3600' } })
+        : await site.fetcher(address, init)),
+    })
     const id = await start(server, cloud)
     await run(server, id, 'check')
     // The limit starts in the middle of the reading.
@@ -234,7 +176,7 @@ describe('budgets', () => {
   test('a space of 500 pages is read with a few requests for each page, and no more for writing it', async () => {
     const count = 500
     const site = largeCloudSite(count)
-    const server = await setup(site.fetcher)
+    const server = await setup({ fetcher: site.fetcher })
     const id = await start(server, { ...cloud, options: { ...cloud.options, history: false } })
     const began = performance.now()
     await run(server, id, 'check')

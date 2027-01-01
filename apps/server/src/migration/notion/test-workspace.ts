@@ -8,6 +8,7 @@
  */
 import type { WebhookFetcher } from '../../services/webhooks.ts'
 import { PNG, zipOf } from '../test-support.ts'
+import { Invalid, writesOf } from './test-writes.ts'
 
 export const TOKEN = 'ntn_test/secret+token'
 export const FILES = 'https://files.example.com'
@@ -209,7 +210,7 @@ export const workspace = () => {
         { object: 'comment', id: uuid(52), discussion_id: uuid(51), created_time: '2026-02-03T00:00:00.000Z', last_edited_time: '2026-02-03T00:00:00.000Z', created_by: user, rich_text: [plain('It is.')] },
       ],
     } as Record<string, unknown[]>,
-    users: { [ID.aoi]: { object: 'user', id: ID.aoi, type: 'person', name: 'Aoi' } } as Record<string, unknown>,
+    users: { [ID.aoi]: { object: 'user', id: ID.aoi, type: 'person', name: 'Aoi', person: { email: 'aoi@example.com' } } } as Record<string, unknown>,
     files: {
       '/pic.png': PNG,
       '/cover.png': PNG,
@@ -229,6 +230,8 @@ export interface FakeOptions {
   readonly refused?: Readonly<Record<string, number>>
   /** How many addresses of one file were given out before one that still works. */
   readonly expired?: number
+  /** The page made by this request is made, and the answer is an error: what a time-out looks like. Counts from 1. */
+  readonly lost?: number
 }
 
 export interface SentRequest {
@@ -242,6 +245,8 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
   let busy = options.busy ?? 0
   const given = new Map<string, number>()
   const requests: SentRequest[] = []
+  const writes = writesOf(space)
+  let pagesMade = 0
   const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response =>
     new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } })
   const missing = () => json({ object: 'error', status: 404, code: 'object_not_found' }, 404)
@@ -257,6 +262,13 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, signed(part)]))
     return value
   }
+
+  /** A page answers with the first 25 pages of a relation. */
+  const cutRelations = <T extends { properties: any }>(page: T): T => ({
+    ...page,
+    properties: Object.fromEntries(Object.entries(page.properties as Record<string, any>).map(([name, value]) => [name,
+      value.type === 'relation' && value.relation.length > 25 ? { ...value, relation: value.relation.slice(0, 25), has_more: true } : value])),
+  })
 
   const listed = (all: readonly unknown[], start: string | null, extra: Record<string, unknown> = {}): Response => {
     const from = Number(start ?? 0)
@@ -288,6 +300,38 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
     const found = <T extends { id: string }>(list: readonly T[], id: string): T | undefined => list.find((item) => item.id === id)
     const [, kind = '', id = '', rest = ''] = path.split('/')
 
+    const written = (): Response | null => {
+      if (path === '/databases' && method === 'POST') return json(writes.createDatabase(body))
+      if (kind === 'data_sources' && !rest && method === 'PATCH') {
+        const source = writes.updateSource(dashed(id), body)
+        return source ? json(source) : missing()
+      }
+      if (path === '/pages' && method === 'POST') {
+        const page = writes.createPage(body)
+        pagesMade += 1
+        return pagesMade === options.lost ? json({ code: 'internal_server_error' }, 500) : json(page)
+      }
+      if (kind === 'pages' && method === 'PATCH') {
+        const page = writes.updatePage(dashed(id), body)
+        return page ? json(page) : missing()
+      }
+      return null
+    }
+    try {
+      const answer = written()
+      if (answer) return answer
+    } catch (error) {
+      if (!(error instanceof Invalid)) throw error
+      return json({ object: 'error', status: 400, code: 'validation_error', message: error.message }, 400)
+    }
+    if (kind === 'pages' && rest.startsWith('properties')) {
+      const item = space.pages.find((page) => page.id === dashed(id))
+      const wanted = decodeURIComponent(path.split('/')[4] ?? '')
+      const property = Object.values(item?.properties ?? {}).find((value: any) => decodeURIComponent(value.id) === wanted) as any
+      return property ? listed((property.relation ?? []).map((relation: unknown) => ({ object: 'property_item', type: 'relation', relation })), start) : missing()
+    }
+    if (path === '/users') return listed(Object.values(space.users), start)
+
     if (path === '/users/me') {
       return json({ object: 'user', type: 'bot', bot: { workspace_id: ID.workspace, workspace_name: 'Kawaii' } })
     }
@@ -298,7 +342,7 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
     if (kind === 'users') return space.users[dashed(id)] ? json(space.users[dashed(id)]) : missing()
     if (kind === 'pages' && !rest) {
       const item = found(space.pages, id) ?? found(space.pages, dashed(id))
-      return item ? json(signed(item)) : missing()
+      return item ? json(signed(cutRelations(item))) : missing()
     }
     if (kind === 'databases') {
       const item = found(space.databases, dashed(id))
@@ -323,7 +367,13 @@ export const notion = (space: Workspace = workspace(), options: FakeOptions = {}
       const schema = found(space.sources, dashed(id))?.properties ?? {}
       const known = Object.entries(schema).flatMap(([name, value]) => [name, decodeURIComponent((value as { id: string }).id)])
       if (url.searchParams.getAll('filter_properties').some((wanted) => !known.includes(wanted))) return json({ code: 'validation_error' }, 400)
-      const rows = (space.rows[dashed(id)] ?? []).flatMap((row) => found(space.pages, row) ?? [])
+      // Only the title, and what is asked for. https://developers.notion.com/guides/get-started/upgrade-guide-2026-12-01
+      const asked = url.searchParams.getAll('filter_properties')
+      const rows = (space.rows[dashed(id)] ?? []).flatMap((row) => found(space.pages, row) ?? []).map((row) => cutRelations({
+        ...row,
+        properties: Object.fromEntries(Object.entries(row.properties as Record<string, any>).filter(([name, value]) =>
+          value.type === 'title' || asked.includes(name) || asked.includes(decodeURIComponent(value.id)))),
+      }))
       return listed(rows, body.start_cursor ?? null)
     }
     if (kind === 'blocks' && rest === 'children') return listed(space.blocks[dashed(id)] ?? [], start)

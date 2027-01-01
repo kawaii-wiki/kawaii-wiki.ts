@@ -33,8 +33,9 @@ const sameCells = (one: readonly BaseCell[], other: readonly BaseCell[]): boolea
  * side, but not while the properties change or the Base is deleted.
  */
 const hasSchema = async (tx: MysqlTx, baseId: string, version: number): Promise<boolean> => {
-  const [base] = await tx.select({ version: bases.schemaVersion }).from(bases).where(eq(bases.id, baseId)).limit(1).for('share')
-  return base?.version === version
+  // Written out: MariaDB knows the shared lock only by this name, which MySQL takes too.
+  const [rows] = (await tx.execute(sql`SELECT schema_version AS version FROM ${bases} WHERE ${bases.id} = ${baseId} LOCK IN SHARE MODE`)) as unknown as [Array<{ version: number }>]
+  return Number(rows[0]?.version) === version
 }
 
 const clearLinks = async (tx: MysqlTx, clear: readonly BaseLinkClear[]): Promise<void> => {
@@ -211,7 +212,7 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     return settings
   },
   async saveSettings(settings) {
-    await db.insert(baseSettings).values(settings).onDuplicateKeyUpdate({ set: settings })
+    await db.insert(baseSettings).values({ locked: false, defaultTemplate: null, ...settings }).onDuplicateKeyUpdate({ set: settings })
   },
   async findRowLayout(baseId) {
     const [found] = await db.select().from(baseRowLayouts).where(eq(baseRowLayouts.baseId, baseId)).limit(1)
@@ -228,7 +229,10 @@ export const createMysqlBaseRepository = (db: MysqlDb): BaseRepository => ({
     await db.insert(baseTemplates).values(template).onDuplicateKeyUpdate({ set: template })
   },
   async removeTemplate(id) {
-    await db.delete(baseTemplates).where(eq(baseTemplates.id, id))
+    await db.transaction(async (tx) => {
+      await tx.delete(baseTemplates).where(eq(baseTemplates.id, id))
+      await tx.update(baseSettings).set({ defaultTemplate: null }).where(eq(baseSettings.defaultTemplate, id))
+    })
   },
 
   async listViews(baseId) {

@@ -86,6 +86,8 @@ import type { MigrationAdapter } from '../migration/adapter.ts'
 import { createMigrationPlatform } from '../migration/index.ts'
 import { createMigrationTarget } from '../migration/target.ts'
 import { createMigrationRoutes } from './routes/migrations.ts'
+import { createNotionSendService } from '../notion-send/service.ts'
+import { createNotionSendRoutes } from './routes/notion-send.ts'
 import { createTemplateRoutes } from './routes/templates.ts'
 
 export interface AppDeps {
@@ -802,6 +804,20 @@ export const createApp = ({
   migrations.runner.start()
   stopping?.addEventListener('abort', () => migrations.runner.stop(), { once: true })
 
+  const notionSend = createNotionSendService({
+    bases: services.bases,
+    access: services.pageAccess,
+    accounts: async (principal) => {
+      const found = await services.admin.listUsers(principal)
+      return found.ok ? found.value : []
+    },
+    origin: env.auth.publicOrigin,
+    logger,
+    fetcher: webhookFetcher,
+    resolver: webhookResolver,
+    signal: stopping,
+  })
+
   const commandsFor = (auditData?: Record<string, unknown>) => createPageCommands({
     services, logger, collab, emitPageChanged, pageWriteEffects, publishAutomation,
   }, auditData)
@@ -979,6 +995,7 @@ export const createApp = ({
       assetStorage,
     }))
     .use(createMigrationRoutes({ migrations: migrations.service }))
+    .use(createNotionSendRoutes({ notion: notionSend }))
     .use(createStaticRoutes({
       env,
       services,

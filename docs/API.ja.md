@@ -141,6 +141,13 @@ Webhookと自動化ルールには、`space.created`、`space.updated`、`space.
 
 `GET /api/export/site` は、ページごとの `origins` に、インポート元、そこでのID、インポートした本文のハッシュ、インポートした日時を含めます。`POST /api/import/site` はこれを受け取ります。そのため、同じインポート元の新しい版で、あとからそのページを更新できます。インポート後に変更したページは、変更済みとして扱います。
 
+## Base を Notion に送る
+
+管理者向け: `GET /api/admin/bases/{id}/notion` (送信の状態とレポート)、`token` と `parent` を渡す
+`POST …/notion/preview`、さらにプレビューの `confirm` を渡す `POST …/notion/send`、送信を止める
+`POST …/notion/stop`。
+[NOTION.ja.md](NOTION.ja.md#base-を-notion-に送る) を参照してください。
+
 ## コメント
 
 コメントの対象は、ページ全体、1つのブロック（見出し、段落、リスト項目、表、コード、埋め込み）、ブロック内の語句のいずれかです。スレッドは、コメントとその返信をまとめたものです。返信への返信はありません。

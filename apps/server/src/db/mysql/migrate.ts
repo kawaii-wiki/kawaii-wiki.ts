@@ -192,15 +192,18 @@ const compareExactly = async (pool: Pool, collation: string): Promise<void> => {
  * the ngram FULLTEXT index over it accelerates the candidate fetch (including
  * CJK, which the ngram parser tokenizes into bigrams). `page_id` is a
  * `varchar(255)` because MySQL cannot key a `TEXT` column without a prefix.
+ *
+ * `ngram` is a plugin of MySQL that MariaDB does not have. Without it the index
+ * is by words, and the LIKE backstop of the search finds the rest.
  */
-export const mysqlSearchStatements = (): string[] => [
+export const mysqlSearchStatements = (ngram = true): string[] => [
   `CREATE TABLE IF NOT EXISTS \`page_search\` (
   \`page_id\` varchar(255) NOT NULL,
   \`title\` text NOT NULL,
   \`description\` text NOT NULL,
   ${SEARCH_LONG_COLUMNS.map((name) => `\`${name}\` longtext NOT NULL`).join(',\n  ')},
   PRIMARY KEY (\`page_id\`),
-  FULLTEXT KEY \`page_search_ft\` (\`searchable\`) WITH PARSER ngram
+  FULLTEXT KEY \`page_search_ft\` (\`searchable\`)${ngram ? ' WITH PARSER ngram' : ''}
 )`,
   // The words of attachments, split by attachments/words.ts and stored with a
   // prefix, because MySQL neither indexes short words nor its stop words.
@@ -212,11 +215,16 @@ export const mysqlSearchStatements = (): string[] => [
 )`,
 ]
 
+const hasNgramParser = async (pool: Pool): Promise<boolean> => {
+  const [rows] = (await pool.query("SELECT 1 FROM information_schema.plugins WHERE plugin_name = 'ngram' AND plugin_status = 'ACTIVE'")) as [unknown[], unknown]
+  return rows.length > 0
+}
+
 /** Create the relational schema on a MySQL database. Idempotent. */
 export const runMysqlMigrations = async (pool: Pool): Promise<void> => {
   // DDL auto-commits in MySQL, so there is nothing to wrap in a transaction.
   const collation = await exactCollation(pool)
-  for (const statement of [...mysqlSchemaStatements(collation), ...mysqlSearchStatements()]) {
+  for (const statement of [...mysqlSchemaStatements(collation), ...mysqlSearchStatements(await hasNgramParser(pool))]) {
     await pool.query(statement)
   }
   await widenTextColumns(pool)

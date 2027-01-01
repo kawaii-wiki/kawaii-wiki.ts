@@ -381,6 +381,11 @@ export const ja: LocaleServerErrors = {
   'Enter the key of at least one space': 'スペースキーを 1 つ以上入力してください',
   'The address of Jira must start with http:// or https://': 'Jira のアドレスは http:// か https:// で始めてください',
   'Enter the address or ID of each Notion page or database, separated by commas': 'Notion のページやデータベースのアドレスまたは ID を、カンマ区切りで入力してください。',
+  'Enter the token of the Notion integration.': 'Notion のインテグレーションのトークンを入力してください。',
+  'Enter the address or the ID of a page in Notion.': 'Notion のページのアドレスか ID を入力してください。',
+  'A Base of more than {limit} rows cannot be sent: Notion could not give them all back.': '{limit} 行を超える Base は送れません。Notion からすべての行を読み返せないためです。',
+  'This Base is being sent to Notion already.': 'この Base は Notion に送信中です。',
+  'The Base or the page in Notion changed since the preview. Look at the preview again.': '確認した後に、Base か Notion のページが変わりました。もう一度内容を確認してください。',
 
   'A path is required': 'パスを指定してください。',
   'A personal space has no restrictions': '個人スペースのページは制限できません。入れるのは持ち主だけです。',
