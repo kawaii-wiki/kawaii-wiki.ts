@@ -1,0 +1,178 @@
+{
+"provenance": "Cloud: built from the OpenAPI description of Atlassian's REST API v2 as of December 2026, with invented content. Not captured from a real server.",
+"adapter": "confluence-cloud",
+"options": {"baseUrl":"https://example.atlassian.net","spaces":"DOCS","email":"admin@example.com","history":true},
+"exchanges": [
+{"url":"/wiki/api/v2/blogposts/104/attachments?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/blogposts/104/footer-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/blogposts/104/inline-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/blogposts/104/labels?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/blogposts/104/properties?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/blogposts/104/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/api/v2/folders/106/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/api/v2/footer-comments/403/children?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/inline-comments/400/children?limit=250&body-format=storage","status":200,"json":{"results":[{"id":"402","status":"current","version":{"number":1,"authorId":"user-1","createdAt":"2026-12-01T12:00:00.000Z"},"body":{"storage":{"representation":"storage","value":"<p>Ren knows.</p>"}}}],"_links":{}}},
+{"url":"/wiki/api/v2/inline-comments/400/versions/1","status":200,"json":{"number":1,"authorId":"user-2","createdAt":"2026-12-01T11:00:00.000Z"}},
+{"url":"/wiki/api/v2/inline-comments/402/children?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/attachments?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/descendants?depth=10&limit=250","status":200,"json":{"results":[{"id":"101","type":"page","title":"Guide","parentId":"100","depth":1},{"id":"105","type":"whiteboard","title":"Board","parentId":"100","depth":1}],"_links":{"next":"/wiki/api/v2/pages/100/descendants?cursor=2&limit=2"}}},
+{"url":"/wiki/api/v2/pages/100/descendants?depth=10&limit=250&cursor=2","status":200,"json":{"results":[{"id":"106","type":"folder","title":"Folder","parentId":"100","depth":1}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/footer-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/inline-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/labels?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/properties?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/100/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/api/v2/pages/101/attachments?limit=250","status":200,"json":{"results":[{"id":"att300","title":"diagram.png","mediaType":"image/png","fileId":"file-uuid-1","fileSize":70,"version":{"number":2,"authorId":"user-1","createdAt":"2026-12-02T10:30:00.000Z"},"webuiLink":"/pages/viewpageattachments.action?pageId=101"}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/101/footer-comments?limit=250&body-format=storage","status":200,"json":{"results":[{"id":"403","status":"current","version":{"number":1,"authorId":"user-1","createdAt":"2026-12-01T13:00:00.000Z"},"body":{"storage":{"representation":"storage","value":"<p>See <ac:link><ri:page ri:content-title=\"Secret\" /></ac:link>.</p>"}}}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/101/inline-comments?limit=250&body-format=storage","status":200,"json":{"results":[{"id":"400","status":"current","version":{"number":2,"authorId":"user-2","createdAt":"2026-12-02T08:00:00.000Z"},"body":{"storage":{"representation":"storage","value":"<p>Whom should we ask, <ac:link><ri:user ri:account-id=\"user-1\" /></ac:link>? Not @admin.</p>"}},"resolutionStatus":"open","properties":{"inlineMarkerRef":"marker-1","inlineOriginalSelection":"ask"}}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/101/labels?limit=250","status":200,"json":{"results":[{"id":"1","name":"how-to","prefix":"global"}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/101/properties?limit=250","status":200,"json":{"results":[{"key":"editor","value":"v2"}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/101/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/api/v2/pages/101/versions?body-format=storage&limit=10&sort=-modified-date","status":200,"json":{"results":[{"number":3,"authorId":"user-1","createdAt":"2026-12-02T10:30:00.000Z","page":{"id":"101","title":"Guide"}},{"number":2,"authorId":"user-2","createdAt":"2026-12-01T15:00:00.000Z","page":{"id":"101","title":"Guide","body":{"storage":{"representation":"storage","value":"<p>Second words.</p>"}}}}],"_links":{"next":"/wiki/api/v2/pages/101/versions?cursor=2&limit=2"}}},
+{"url":"/wiki/api/v2/pages/101/versions?body-format=storage&limit=10&sort=-modified-date&cursor=2","status":200,"json":{"results":[{"number":1,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","page":{"id":"101","title":"Guide draft","body":{"storage":{"representation":"storage","value":"<p>First words.</p>"}}}}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/attachments?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/footer-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/inline-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/labels?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/permissions?operation=read&limit=250","status":200,"json":{"results":[{"operation":"read","principal":{"principalType":"user","principalId":"user-2"}},{"operation":"read","principal":{"principalType":"group","principalId":"group-hr"}}],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/permissions?operation=update&limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/properties?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/102/restriction-state","status":200,"json":{"state":"VIEW_RESTRICTED"}},
+{"url":"/wiki/api/v2/pages/103/attachments?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/103/footer-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/103/inline-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/103/labels?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/103/properties?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/103/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/api/v2/pages/107/attachments?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/107/footer-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/107/inline-comments?limit=250&body-format=storage","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/107/labels?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/107/properties?limit=250","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/wiki/api/v2/pages/107/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/api/v2/spaces?keys=DOCS&limit=250","status":200,"json":{"results":[{"id":"1","key":"DOCS","name":"Documentation","homepageId":"100"}],"_links":{}}},
+{"url":"/wiki/api/v2/spaces/1/blogposts?limit=10&sort=id&body-format=storage","status":200,"json":{"results":[{"id":"104","status":"current","title":"Launch","spaceId":"1","position":104,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/104"},"body":{"storage":{"representation":"storage","value":"<p>We launched.</p>"}}}],"_links":{}}},
+{"url":"/wiki/api/v2/spaces/1/blogposts?limit=250&sort=id","status":200,"json":{"results":[{"id":"104","status":"current","title":"Launch","spaceId":"1","position":104,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/104"}}],"_links":{}}},
+{"url":"/wiki/api/v2/spaces/1/pages?limit=10&sort=id&body-format=storage","status":200,"json":{"results":[{"id":"100","status":"current","title":"Home","spaceId":"1","position":100,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/100"},"body":{"storage":{"representation":"storage","value":"<p>Welcome. See <ac:link><ri:page ri:content-title=\"Guide\" /></ac:link>.</p>"}}},{"id":"101","status":"current","title":"Guide","spaceId":"1","parentId":"100","parentType":"page","position":101,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":3,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/101"},"body":{"storage":{"representation":"storage","value":"<p>Back <ac:link><ri:page ri:content-title=\"Home\" /></ac:link>, <ac:inline-comment-marker ac:ref=\"marker-1\">ask</ac:inline-comment-marker> <ac:link><ri:user ri:account-id=\"user-1\" /></ac:link>.</p><p><ac:image><ri:attachment ri:filename=\"diagram.png\" /></ac:image></p>"}}}],"_links":{"next":"/wiki/api/v2/spaces/1/pages?cursor=2&limit=2"}}},
+{"url":"/wiki/api/v2/spaces/1/pages?limit=10&sort=id&body-format=storage&cursor=2","status":200,"json":{"results":[{"id":"102","status":"current","title":"Secret","spaceId":"1","parentId":"100","parentType":"page","position":102,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/102"},"body":{"storage":{"representation":"storage","value":"<p>Salaries.</p>"}}},{"id":"103","status":"current","title":"Inside","spaceId":"1","parentId":"102","parentType":"page","position":103,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/103"},"body":{"storage":{"representation":"storage","value":"<p>More salaries.</p>"}}}],"_links":{"next":"/wiki/api/v2/spaces/1/pages?cursor=4&limit=2"}}},
+{"url":"/wiki/api/v2/spaces/1/pages?limit=10&sort=id&body-format=storage&cursor=4","status":200,"json":{"results":[{"id":"107","status":"current","title":"Boxed","spaceId":"1","parentId":"106","parentType":"folder","position":107,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/107"},"body":{"storage":{"representation":"storage","value":"<p>In a folder.</p>"}}}],"_links":{}}},
+{"url":"/wiki/api/v2/spaces/1/pages?limit=250&sort=id","status":200,"json":{"results":[{"id":"100","status":"current","title":"Home","spaceId":"1","position":100,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/100"}},{"id":"101","status":"current","title":"Guide","spaceId":"1","parentId":"100","parentType":"page","position":101,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":3,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/101"}}],"_links":{"next":"/wiki/api/v2/spaces/1/pages?cursor=2&limit=2"}}},
+{"url":"/wiki/api/v2/spaces/1/pages?limit=250&sort=id&cursor=2","status":200,"json":{"results":[{"id":"102","status":"current","title":"Secret","spaceId":"1","parentId":"100","parentType":"page","position":102,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/102"}},{"id":"103","status":"current","title":"Inside","spaceId":"1","parentId":"102","parentType":"page","position":103,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/103"}}],"_links":{"next":"/wiki/api/v2/spaces/1/pages?cursor=4&limit=2"}}},
+{"url":"/wiki/api/v2/spaces/1/pages?limit=250&sort=id&cursor=4","status":200,"json":{"results":[{"id":"107","status":"current","title":"Boxed","spaceId":"1","parentId":"106","parentType":"folder","position":107,"authorId":"user-1","createdAt":"2026-12-01T09:00:00.000Z","version":{"number":1,"createdAt":"2026-12-02T10:30:00.000Z"},"_links":{"webui":"/spaces/DOCS/pages/107"}}],"_links":{}}},
+{"url":"/wiki/api/v2/spaces/1/permissions?limit=1","status":200,"json":{"results":[{"id":"1","principal":{"type":"group","id":"group-1"},"operation":{"key":"read","targetType":"space"}}],"_links":{}}},
+{"url":"/wiki/api/v2/spaces/1/permissions?limit=250","status":200,"json":{"results":[{"id":"1","principal":{"type":"group","id":"group-1"},"operation":{"key":"read","targetType":"space"}}],"_links":{}}},
+{"url":"/wiki/api/v2/whiteboards/105/restriction-state","status":200,"json":{"state":"OPEN"}},
+{"url":"/wiki/rest/api/content/101/child/attachment/att300/download","status":302,"location":"https://media.example.net/file?token=media-secret"},
+{"url":"/wiki/rest/api/group/by-id?id=group-1","status":200,"json":{"id":"group-1","name":"staff"}},
+{"url":"/wiki/rest/api/group/by-id?id=group-hr","status":200,"json":{"id":"group-hr","name":"hr"}},
+{"url":"/wiki/rest/api/user/bulk?accountId=user-1","status":200,"json":{"results":[{"accountId":"user-1","displayName":"Aoi"}]}},
+{"url":"/wiki/rest/api/user/bulk?accountId=user-2","status":200,"json":{"results":[{"accountId":"user-2","displayName":"Ren"}]}},
+{"url":"https://media.example.net/file?token=media-secret","status":200,"file":{"length":70,"kind":"png"}}
+],
+"expected": {
+ "source": {
+  "version": "Confluence Cloud, REST API v2",
+  "pages": 7,
+  "files": 1,
+  "bytes": 70,
+  "findings": [
+   "info api-capability",
+   "info history-capped",
+   "info restricted-pages",
+   "info space-readers",
+   "info stand-in-pages",
+   "warning space-permissions"
+  ]
+ },
+ "items": {
+  "attachment:101/diagram.png": {
+   "result": "created",
+   "issues": [
+    "attachment-versions"
+   ],
+   "title": "diagram.png"
+  },
+  "page:100": {
+   "result": "created",
+   "issues": [
+    "space-readers-unmapped"
+   ],
+   "title": "Home",
+   "path": "docs",
+   "content": "Welcome. See [Guide](/docs/guide)."
+  },
+  "page:101": {
+   "result": "created",
+   "issues": [
+    "link-restricted-source"
+   ],
+   "title": "Guide",
+   "path": "docs/guide",
+   "content": "Back [Home](/docs), ask @Aoi.\n\n![diagram.png](/assets/<id>-diagram.png)"
+  },
+  "page:102": {
+   "result": "leftOut",
+   "reason": "restricted",
+   "issues": [
+    "restriction-nobody",
+    "restriction-narrowed"
+   ],
+   "title": "Secret",
+   "path": "docs/secret",
+   "content": "Salaries."
+  },
+  "page:103": {
+   "result": "leftOut",
+   "reason": "restricted",
+   "issues": [
+    "restriction-nobody",
+    "restriction-narrowed"
+   ],
+   "title": "Inside",
+   "path": "docs/secret/inside",
+   "content": "More salaries."
+  },
+  "page:104": {
+   "result": "created",
+   "title": "Launch",
+   "path": "docs/blog/2026/12/01/launch",
+   "content": "We launched."
+  },
+  "page:107": {
+   "result": "created",
+   "title": "Boxed",
+   "path": "docs/folder/boxed",
+   "content": "In a folder."
+  },
+  "whiteboard:105": {
+   "result": "created",
+   "issues": [
+    "confluence-whiteboard"
+   ],
+   "title": "Board",
+   "path": "docs/board",
+   "content": "This was a whiteboard in Confluence. Whiteboards have no place in this wiki, so what it showed was not imported.\n\n- Type: whiteboard\n- Confluence ID: 105\n- Space: DOCS\n- Parent ID: 100"
+  }
+ },
+ "expectations": [
+  "pages 7 7 5 short",
+  "files 1 1 1 matched",
+  "bytes 70 70 70 matched",
+  "comments 3 3 3 matched",
+  "versions 2 2 2 matched",
+  "restrictions 2 2 0 short",
+  "people 2 null 0 short",
+  "groups 2 null 0 short"
+ ],
+ "findings": [
+  "blocker space-readers-wider 1",
+  "warning drafts 5",
+  "warning restricted-left-out 2",
+  "warning simplified 1",
+  "warning unsupported 1",
+  "warning source-space-permissions 1",
+  "info people-unconnected 2",
+  "info groups-unconnected 2"
+ ]
+}
+}

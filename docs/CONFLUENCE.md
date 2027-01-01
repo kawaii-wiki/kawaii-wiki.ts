@@ -111,7 +111,9 @@ The same table applies to XML exports of Data Center and Server. It follows
 as of December 2026: 9.1 reached its end of support in October 2026, the long
 term support release 9.2 reaches it on 31 March 2027, and 10.2 on 31 March 2028.
 Servers that have no list of content by cursor (before 7.18) are read by
-position.
+position. Confluence 9 and later name their version in the server information of
+the REST API; older servers in the manifest of application links
+(`/rest/applinks/1.0/manifest`), which is read for them.
 
 ## Exports
 
@@ -134,6 +136,84 @@ those above, or one that does not say what made it, stops the job unless you
 allow it. An export of Cloud is read with a warning.
 
 The limits for archives are those of [import jobs](CONFIGURATION.md#import-jobs).
+
+## Try it on your Confluence
+
+`scripts/verify-confluence.ts` runs only the check and the preview against your
+own Confluence. It sends nothing but `GET` requests, imports nothing, and needs
+no running wiki: a clone of this repository, `bun install`, and disk space for
+the attachments, which are deleted again at the end. It prints a line for each
+thing it checked, without addresses, credentials, titles or names.
+
+Give the token through the environment, so that it stays out of the shell
+history:
+
+```sh
+read -rs CONFLUENCE_TOKEN && export CONFLUENCE_TOKEN
+```
+
+Cloud, with an [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
+of an account that can see what you want to move:
+
+```sh
+CONFLUENCE_URL=https://your-site.atlassian.net CONFLUENCE_SPACES=DOCS,HR \
+CONFLUENCE_EMAIL=you@example.com bun scripts/verify-confluence.ts
+```
+
+Data Center, with a personal access token:
+
+```sh
+CONFLUENCE_URL=https://wiki.example.org/confluence CONFLUENCE_SPACES=DOCS \
+bun scripts/verify-confluence.ts
+```
+
+Run it without settings to see the others. An export is tried with
+`CONFLUENCE_EXPORT=space.zip` and `CONFLUENCE_KIND=xml` or `html`.
+
+- `FAIL`: something could not be read. Do not plan a cut-over yet.
+- `WARN`: read, but changed or left out in part. Compare those pages.
+- The recording in `confluence-verify/` holds the answers of your site with
+  names and texts replaced; kinds of things, statuses, names of macros, sizes
+  and dates stay. Read it before you give it to anyone. Put into
+  `apps/server/src/migration/confluence/fixtures/sites/`, the tests replay it.
+- A large space takes long at 5 requests a second. Raise
+  `CONFLUENCE_REQUESTS_PER_SECOND` as far as the server allows.
+
+### A Data Center in Docker
+
+For a trial away from production, restore a space of your server into a local
+one. It needs a licence: a Data Center subscription comes with a free
+[developer licence](https://www.atlassian.com/licensing/data-center) for servers
+that are not in production. Since 30 March 2026 new customers cannot get a trial
+licence; Atlassian's
+[3-hour licences for testing apps](https://developer.atlassian.com/platform/marketplace/timebomb-licenses-for-testing-server-apps/)
+are made for another purpose, so check their terms before you use one.
+
+```sh
+docker network create confluence-trial
+docker run -d --name confluence-trial-db --network confluence-trial \
+  -e POSTGRES_DB=confluence -e POSTGRES_USER=confluence -e POSTGRES_PASSWORD=change-me \
+  postgres:16
+docker run -d --name confluence-trial --network confluence-trial \
+  -p 127.0.0.1:8090:8090 -p 127.0.0.1:8091:8091 atlassian/confluence:9.2
+```
+
+1. Open `http://localhost:8090` and set it up as a single server with your
+   licence and the database `confluence` on `confluence-trial-db`, port 5432.
+   Use the image tag of the version you run, with a PostgreSQL that it supports.
+2. Restore the space with Backup & Restore in the administration, or write a few
+   pages.
+3. Create a personal access token in your profile, then:
+
+```sh
+CONFLUENCE_URL=http://localhost:8090 CONFLUENCE_SPACES=DOCS \
+KAWAII_WIKI_MIGRATION_ALLOW_PRIVATE=1 bun scripts/verify-confluence.ts
+```
+
+Afterwards: `docker rm -fv confluence-trial confluence-trial-db` and
+`docker network rm confluence-trial`.
+
+The Docker steps were not run while writing this, as no licence was available.
 
 ## What comes along
 
@@ -609,11 +689,19 @@ already, and does not bring back what was deleted here. See
 The tests import one made-up space from each kind of source and compare the
 result with files in `apps/server/src/migration/confluence/fixtures/golden/`,
 including the number of requests; a space of 500 pages has a budget of six
-requests a page. A rate limit is simulated.
+requests a page. A rate limit is simulated. A test runs dry run, staging,
+checkpoint, cancel, resume, rollback, rerun and delta for each of the four kinds
+of source, and fails on any request to a source that is not a read.
+
+`fixtures/sites/` holds, for Cloud (December 2026) and Data Center 7.19, 8.5,
+9.2 and 10.2, what a site answers and what the preview makes of it. They are
+built from Atlassian's published formats with invented content, not captured from
+a server.
 
 ## Not verified
 
-No Confluence account was available. In particular:
+No Confluence account was available. [Try it on your
+Confluence](#try-it-on-your-confluence) before you rely on it. In particular:
 
 - the REST requests were not run against a real site, and their answers in the
   tests follow Atlassian's OpenAPI descriptions

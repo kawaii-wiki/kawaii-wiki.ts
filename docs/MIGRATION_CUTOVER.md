@@ -26,6 +26,9 @@ it.
 
 ## Rehearse
 
+Before the first import, [try the source](CONFLUENCE.md#try-it-on-your-confluence):
+the check and preview alone, from a command line, with nothing written.
+
 1. Import into the members-only spaces, over the source that the cut-over will
    use. Note how long reading takes: the last run before the release reads
    everything again, so it takes about as long. Choose **Status of new pages**

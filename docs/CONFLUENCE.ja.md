@@ -82,6 +82,63 @@ Confluence で添付ファイルを含むスペースのエクスポートを作
 
 アーカイブの上限は[インポートジョブ](CONFIGURATION.ja.md#インポートジョブ)の設定と同じです。
 
+## 自分の Confluence で試す
+
+`scripts/verify-confluence.ts` は、手元の Confluence に対して確認とプレビューだけを実行します。送るのは `GET` リクエストだけで、何も取り込みません。Wiki を起動する必要はなく、このリポジトリを clone して `bun install` すれば動きます。添付ファイルを一時的に保存する空き容量が必要です（終了時に削除します）。確認した項目を1行ずつ表示し、アドレス、認証情報、タイトル、名前は表示しません。
+
+トークンは、シェルの履歴に残らないように環境変数で渡します。
+
+```sh
+read -rs CONFLUENCE_TOKEN && export CONFLUENCE_TOKEN
+```
+
+Cloud は、移したい内容を閲覧できるアカウントの [API トークン](https://id.atlassian.com/manage-profile/security/api-tokens) を使います。
+
+```sh
+CONFLUENCE_URL=https://your-site.atlassian.net CONFLUENCE_SPACES=DOCS,HR \
+CONFLUENCE_EMAIL=you@example.com bun scripts/verify-confluence.ts
+```
+
+Data Center は、個人アクセストークンを使います。
+
+```sh
+CONFLUENCE_URL=https://wiki.example.org/confluence CONFLUENCE_SPACES=DOCS \
+bun scripts/verify-confluence.ts
+```
+
+ほかの設定は、引数も設定もなしで実行すると表示します。エクスポートファイルは `CONFLUENCE_EXPORT=space.zip` と `CONFLUENCE_KIND=xml`（または `html`）で試します。
+
+- `FAIL`: 読み取れないものがあります。まだ切り替えを計画しないでください。
+- `WARN`: 読み取れますが、一部が変わるか取り込まれません。該当ページを比べてください。
+- `confluence-verify/` の記録は、サイトの応答の名前と本文を置き換えたものです。種類、状態、マクロ名、サイズ、日時は残ります。人に渡す前に中身を確認してください。`apps/server/src/migration/confluence/fixtures/sites/` に置くと、テストが再生します。
+- 大きなスペースは、毎秒5リクエストでは時間がかかります。サーバーが許す範囲で `CONFLUENCE_REQUESTS_PER_SECOND` を上げてください。
+
+### Docker の Data Center で試す
+
+本番と切り離して試すには、サーバーのスペースを手元の Confluence に復元します。ライセンスが必要です。Data Center のサブスクリプションには、本番以外のサーバー用の無料の[開発者ライセンス](https://www.atlassian.com/licensing/data-center)が付いています。2026年3月30日以降、新規の顧客は試用ライセンスを取得できません。Atlassian の[アプリのテスト用の3時間ライセンス](https://developer.atlassian.com/platform/marketplace/timebomb-licenses-for-testing-server-apps/)は目的が異なるため、使う前に利用条件を確認してください。
+
+```sh
+docker network create confluence-trial
+docker run -d --name confluence-trial-db --network confluence-trial \
+  -e POSTGRES_DB=confluence -e POSTGRES_USER=confluence -e POSTGRES_PASSWORD=change-me \
+  postgres:16
+docker run -d --name confluence-trial --network confluence-trial \
+  -p 127.0.0.1:8090:8090 -p 127.0.0.1:8091:8091 atlassian/confluence:9.2
+```
+
+1. `http://localhost:8090` を開き、ライセンスと、`confluence-trial-db`（ポート5432）のデータベース `confluence` を指定して、単一サーバーとしてセットアップします。実際に使っている版のイメージタグと、その版が対応する PostgreSQL を使ってください。
+2. 管理画面のバックアップと復元でスペースを復元するか、ページをいくつか作ります。
+3. プロフィールで個人アクセストークンを作り、次を実行します。
+
+```sh
+CONFLUENCE_URL=http://localhost:8090 CONFLUENCE_SPACES=DOCS \
+KAWAII_WIKI_MIGRATION_ALLOW_PRIVATE=1 bun scripts/verify-confluence.ts
+```
+
+終わったら `docker rm -fv confluence-trial confluence-trial-db` と `docker network rm confluence-trial` で削除します。
+
+ライセンスがないため、この Docker の手順は実行して確かめていません。
+
 ## 取り込まれる内容
 
 | 内容 | Cloud API | Data Center API | XML エクスポート | HTML エクスポート |
@@ -322,6 +379,8 @@ HTML エクスポートはこれらのマクロを示さないため、表示し
 
 「読み込む」は、その版を受け付けるという意味で、実物で試したという意味ではありません。[確認していないこと](#確認していないこと)を見てください。
 
+Confluence 9 以降は REST API のサーバー情報に版があります。それより古いサーバーは、アプリケーションリンクのマニフェスト（`/rest/applinks/1.0/manifest`）から版を読みます。
+
 取り込まないもの、一部だけのもの:
 
 - **ファイル**は最新の版だけです。
@@ -335,11 +394,13 @@ HTML エクスポートはこれらのマクロを示さないため、表示し
 
 2回目以降もインポート元をすべて読み直し、変わったものだけを書き込みます。Confluenceで削除したものは消さず、このWikiにあるコメントは変えず、このWikiで削除したものは戻しません。[同じインポート元をもう一度インポートする](MIGRATION.ja.md#同じインポート元をもう一度インポートする)を見てください。
 
-テストでは、架空の1つのスペースを各インポート元から取り込み、結果を `apps/server/src/migration/confluence/fixtures/golden/` のファイルと比べます。リクエスト数も含みます。500ページのスペースには、1ページあたり6リクエストの上限を設けています。レート制限は模擬しています。
+テストでは、架空の1つのスペースを各インポート元から取り込み、結果を `apps/server/src/migration/confluence/fixtures/golden/` のファイルと比べます。リクエスト数も含みます。500ページのスペースには、1ページあたり6リクエストの上限を設けています。レート制限は模擬しています。4種類のインポート元それぞれで、ドライラン、ステージング、チェックポイント、キャンセル、再開、ロールバック、再実行、差分取り込みを行うテストがあり、インポート元への読み取り以外のリクエストがあれば失敗します。
+
+`fixtures/sites/` には、Cloud（2026年12月時点）と Data Center 7.19、8.5、9.2、10.2 について、サイトの応答とそのプレビュー結果があります。Atlassian が公開している形式と架空の内容から作ったもので、実際のサーバーから記録したものではありません。
 
 ## 確認していないこと
 
-Confluence のアカウントを使えなかったため、次の点は確認していません。
+Confluence のアカウントを使えなかったため、次の点は確認していません。頼る前に[自分の Confluence で試して](#自分の-confluence-で試す)ください。
 
 - REST のリクエストは実際のサイトに送っていません。テストの応答は Atlassian の OpenAPI の定義に沿って作っています。
 - Atlassian は XML エクスポートの形式を公開していません。公開されている例に沿って読み取っています。

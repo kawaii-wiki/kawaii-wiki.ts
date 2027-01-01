@@ -1,0 +1,137 @@
+{
+"provenance": "Data Center 8.5.31: built from Atlassian's REST reference of that version (no server information; the application links manifest), with invented content. Not captured from a real server.",
+"adapter": "confluence-datacenter",
+"options": {"baseUrl":"https://wiki.example.org/confluence","spaces":"DOCS","history":true},
+"exchanges": [
+{"url":"/download/attachments/101/diagram.png?version=2","status":200,"file":{"length":70,"kind":"png"}},
+{"url":"/rest/api/content/100/child/attachment?expand=version%2Cmetadata%2Cextensions&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/100/child/comment?expand=body.storage%2Cversion%2Cextensions.inlineProperties%2Cextensions.resolution%2Cextensions.location%2Chistory%2Cancestors&depth=all&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/100/property?expand=version&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/101?status=historical&version=1&expand=body.storage%2Cversion","status":200,"json":{"id":"101","title":"Guide draft","version":{"number":1,"when":"2026-12-01T09:00:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"body":{"storage":{"value":"<p>First words.</p>","representation":"storage"}}}},
+{"url":"/rest/api/content/101?status=historical&version=2&expand=body.storage%2Cversion","status":200,"json":{"id":"101","title":"Guide","version":{"number":2,"when":"2026-12-01T15:00:00.000Z","by":{"userKey":"user-2","displayName":"Ren"}},"body":{"storage":{"value":"<p>Second words.</p>","representation":"storage"}}}},
+{"url":"/rest/api/content/101/child/attachment?expand=version%2Cmetadata%2Cextensions&start=0&limit=100","status":200,"json":{"results":[{"id":"att300","title":"diagram.png","version":{"number":2,"when":"2026-12-02T10:30:00.000Z"},"metadata":{"mediaType":"image/png"},"extensions":{"fileSize":70},"_links":{"download":"/download/attachments/101/diagram.png?version=2"}}],"_links":{}}},
+{"url":"/rest/api/content/101/child/comment?expand=body.storage%2Cversion%2Cextensions.inlineProperties%2Cextensions.resolution%2Cextensions.location%2Chistory%2Cancestors&depth=all&start=0&limit=100","status":200,"json":{"results":[{"id":"400","type":"comment","ancestors":[],"history":{"createdDate":"2026-12-01T11:00:00.000Z","createdBy":{"userKey":"user-2","displayName":"Ren"}},"version":{"number":1,"when":"2026-12-01T11:00:00.000Z"},"body":{"storage":{"value":"<p>Whom should we ask, <ac:link><ri:user ri:userkey=\"user-1\" /></ac:link>? Not @admin.</p>","representation":"storage"}},"extensions":{"location":"inline","inlineProperties":{"markerRef":"marker-1","originalSelection":"ask"}}},{"id":"402","type":"comment","ancestors":[{"id":"400","type":"comment"}],"history":{"createdDate":"2026-12-01T12:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-01T12:00:00.000Z"},"body":{"storage":{"value":"<p>Ren knows.</p>","representation":"storage"}},"extensions":{"location":"inline"}},{"id":"403","type":"comment","ancestors":[],"history":{"createdDate":"2026-12-01T13:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-01T13:00:00.000Z"},"body":{"storage":{"value":"<p>See <ac:link><ri:page ri:content-title=\"Secret\" /></ac:link>.</p>","representation":"storage"}},"extensions":{"location":"footer"}}],"_links":{}}},
+{"url":"/rest/api/content/101/property?expand=version&start=0&limit=100","status":200,"json":{"results":[{"key":"editor","value":"v2"}],"_links":{}}},
+{"url":"/rest/api/content/102/child/attachment?expand=version%2Cmetadata%2Cextensions&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/102/child/comment?expand=body.storage%2Cversion%2Cextensions.inlineProperties%2Cextensions.resolution%2Cextensions.location%2Chistory%2Cancestors&depth=all&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/102/property?expand=version&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/103/child/attachment?expand=version%2Cmetadata%2Cextensions&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/103/child/comment?expand=body.storage%2Cversion%2Cextensions.inlineProperties%2Cextensions.resolution%2Cextensions.location%2Chistory%2Cancestors&depth=all&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/103/property?expand=version&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/104/child/attachment?expand=version%2Cmetadata%2Cextensions&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/104/child/comment?expand=body.storage%2Cversion%2Cextensions.inlineProperties%2Cextensions.resolution%2Cextensions.location%2Chistory%2Cancestors&depth=all&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/104/property?expand=version&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/107/child/attachment?expand=version%2Cmetadata%2Cextensions&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/107/child/comment?expand=body.storage%2Cversion%2Cextensions.inlineProperties%2Cextensions.resolution%2Cextensions.location%2Chistory%2Cancestors&depth=all&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/107/property?expand=version&start=0&limit=100","status":200,"json":{"results":[],"_links":{}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&expand=ancestors%2Cextensions.position%2Chistory%2Crestrictions.read.restrictions.user%2Crestrictions.read.restrictions.group%2Crestrictions.update.restrictions.user%2Crestrictions.update.restrictions.group&limit=100&status=current","status":200,"json":{"results":[{"id":"100","type":"page","status":"current","title":"Home","extensions":{"position":100},"ancestors":[],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Home"}},{"id":"101","type":"page","status":"current","title":"Guide","extensions":{"position":101},"ancestors":[{"id":"100"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":3,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-2","displayName":"Ren"}},"metadata":{"labels":{"results":[{"name":"how-to","prefix":"global"}]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Guide"}}],"_links":{"next":"/rest/api/content/scan?cursor=2"}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&expand=ancestors%2Cextensions.position%2Chistory%2Crestrictions.read.restrictions.user%2Crestrictions.read.restrictions.group%2Crestrictions.update.restrictions.user%2Crestrictions.update.restrictions.group&limit=100&status=current&cursor=2","status":200,"json":{"results":[{"id":"102","type":"page","status":"current","title":"Secret","extensions":{"position":102},"ancestors":[{"id":"100"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[{"type":"known","userKey":"user-2","displayName":"Ren"}]},"group":{"results":[{"type":"group","name":"hr"}]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Secret"}},{"id":"103","type":"page","status":"current","title":"Inside","extensions":{"position":103},"ancestors":[{"id":"100"},{"id":"102"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Inside"}}],"_links":{"next":"/rest/api/content/scan?cursor=4"}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&expand=ancestors%2Cextensions.position%2Chistory%2Crestrictions.read.restrictions.user%2Crestrictions.read.restrictions.group%2Crestrictions.update.restrictions.user%2Crestrictions.update.restrictions.group&limit=100&status=current&cursor=4","status":200,"json":{"results":[{"id":"104","type":"blogpost","status":"current","title":"Launch","extensions":{"position":104},"ancestors":[],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Launch"}},{"id":"107","type":"page","status":"current","title":"Boxed","extensions":{"position":107},"ancestors":[{"id":"100"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Boxed"}}],"_links":{}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&expand=body.storage%2Cversion%2Chistory%2Cmetadata.labels&limit=10&status=current","status":200,"json":{"results":[{"id":"100","type":"page","status":"current","title":"Home","extensions":{"position":100},"ancestors":[],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"body":{"storage":{"value":"<p>Welcome. See <ac:link><ri:page ri:content-title=\"Guide\" /></ac:link>.</p>","representation":"storage"}},"_links":{"webui":"/display/DOCS/Home"}},{"id":"101","type":"page","status":"current","title":"Guide","extensions":{"position":101},"ancestors":[{"id":"100"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":3,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-2","displayName":"Ren"}},"metadata":{"labels":{"results":[{"name":"how-to","prefix":"global"}]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"body":{"storage":{"value":"<p>Back <ac:link><ri:page ri:content-title=\"Home\" /></ac:link>, <ac:inline-comment-marker ac:ref=\"marker-1\">ask</ac:inline-comment-marker> <ac:link><ri:user ri:userkey=\"user-1\" /></ac:link>.</p><p><ac:image><ri:attachment ri:filename=\"diagram.png\" /></ac:image></p>","representation":"storage"}},"_links":{"webui":"/display/DOCS/Guide"}}],"_links":{"next":"/rest/api/content/scan?cursor=2"}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&expand=body.storage%2Cversion%2Chistory%2Cmetadata.labels&limit=10&status=current&cursor=2","status":200,"json":{"results":[{"id":"102","type":"page","status":"current","title":"Secret","extensions":{"position":102},"ancestors":[{"id":"100"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[{"type":"known","userKey":"user-2","displayName":"Ren"}]},"group":{"results":[{"type":"group","name":"hr"}]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"body":{"storage":{"value":"<p>Salaries.</p>","representation":"storage"}},"_links":{"webui":"/display/DOCS/Secret"}},{"id":"103","type":"page","status":"current","title":"Inside","extensions":{"position":103},"ancestors":[{"id":"100"},{"id":"102"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"body":{"storage":{"value":"<p>More salaries.</p>","representation":"storage"}},"_links":{"webui":"/display/DOCS/Inside"}}],"_links":{"next":"/rest/api/content/scan?cursor=4"}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&expand=body.storage%2Cversion%2Chistory%2Cmetadata.labels&limit=10&status=current&cursor=4","status":200,"json":{"results":[{"id":"104","type":"blogpost","status":"current","title":"Launch","extensions":{"position":104},"ancestors":[],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"body":{"storage":{"value":"<p>We launched.</p>","representation":"storage"}},"_links":{"webui":"/display/DOCS/Launch"}},{"id":"107","type":"page","status":"current","title":"Boxed","extensions":{"position":107},"ancestors":[{"id":"100"}],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"body":{"storage":{"value":"<p>In a folder.</p>","representation":"storage"}},"_links":{"webui":"/display/DOCS/Boxed"}}],"_links":{}}},
+{"url":"/rest/api/content/scan?spaceKey=DOCS&limit=1","status":200,"json":{"results":[{"id":"100","type":"page","status":"current","title":"Home","extensions":{"position":100},"ancestors":[],"history":{"createdDate":"2026-12-01T09:00:00.000Z","createdBy":{"userKey":"user-1","displayName":"Aoi"}},"version":{"number":1,"when":"2026-12-02T10:30:00.000Z","by":{"userKey":"user-1","displayName":"Aoi"}},"metadata":{"labels":{"results":[]}},"restrictions":{"read":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}},"update":{"restrictions":{"user":{"results":[]},"group":{"results":[]}}}},"_links":{"webui":"/display/DOCS/Home"}}],"_links":{"next":"/rest/api/content/scan?cursor=1"}}},
+{"url":"/rest/api/server-information","status":404},
+{"url":"/rest/api/space/DOCS?expand=homepage","status":200,"json":{"key":"DOCS","name":"Documentation","homepage":{"id":"100"}}},
+{"url":"/rest/api/space/DOCS/permissions","status":200,"json":[{"operation":{"operationKey":"read","targetType":"space"},"subject":{"type":"group","displayName":"staff"}}]},
+{"url":"/rest/api/user?key=user-1","status":200,"json":{"displayName":"Aoi"}},
+{"url":"/rest/applinks/1.0/manifest","status":200,"json":{"id":"link-1","name":"Confluence","typeId":"confluence","version":"8.5.31","buildNumber":9200}}
+],
+"expected": {
+ "source": {
+  "version": "Confluence 8.5.31, REST API",
+  "pages": 6,
+  "files": 1,
+  "bytes": 70,
+  "findings": [
+   "info history-capped",
+   "info paging-cursor",
+   "info restricted-pages",
+   "info space-readers",
+   "warning space-permissions",
+   "warning version-old"
+  ]
+ },
+ "items": {
+  "attachment:101/diagram.png": {
+   "result": "created",
+   "issues": [
+    "attachment-versions"
+   ],
+   "title": "diagram.png"
+  },
+  "page:100": {
+   "result": "created",
+   "issues": [
+    "space-readers-unmapped"
+   ],
+   "title": "Home",
+   "path": "docs",
+   "content": "Welcome. See [Guide](/docs/guide)."
+  },
+  "page:101": {
+   "result": "created",
+   "issues": [
+    "link-restricted-source"
+   ],
+   "title": "Guide",
+   "path": "docs/guide",
+   "content": "Back [Home](/docs), ask @Aoi.\n\n![diagram.png](/assets/<id>-diagram.png)"
+  },
+  "page:102": {
+   "result": "leftOut",
+   "reason": "restricted",
+   "issues": [
+    "restriction-nobody",
+    "restriction-narrowed"
+   ],
+   "title": "Secret",
+   "path": "docs/secret",
+   "content": "Salaries."
+  },
+  "page:103": {
+   "result": "leftOut",
+   "reason": "restricted",
+   "issues": [
+    "restriction-nobody",
+    "restriction-narrowed"
+   ],
+   "title": "Inside",
+   "path": "docs/secret/inside",
+   "content": "More salaries."
+  },
+  "page:104": {
+   "result": "created",
+   "title": "Launch",
+   "path": "docs/blog/2026/12/01/launch",
+   "content": "We launched."
+  },
+  "page:107": {
+   "result": "created",
+   "title": "Boxed",
+   "path": "docs/boxed",
+   "content": "In a folder."
+  }
+ },
+ "expectations": [
+  "pages 6 6 4 short",
+  "files 1 1 1 matched",
+  "bytes 70 70 70 matched",
+  "comments 3 3 3 matched",
+  "versions 2 2 2 matched",
+  "restrictions 2 2 0 short",
+  "people 2 null 0 short",
+  "groups 2 null 0 short"
+ ],
+ "findings": [
+  "blocker space-readers-wider 1",
+  "warning drafts 4",
+  "warning restricted-left-out 2",
+  "warning simplified 1",
+  "warning source-version-old 1",
+  "warning source-space-permissions 1",
+  "info people-unconnected 2",
+  "info groups-unconnected 2"
+ ]
+}
+}
