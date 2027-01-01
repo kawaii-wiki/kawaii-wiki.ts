@@ -387,6 +387,11 @@ export const en = [
   'Enter the key of at least one space',
   'The address of Jira must start with http:// or https://',
   'Enter the address or ID of each Notion page or database, separated by commas',
+  'Enter the token of the Notion integration.',
+  'Enter the address or the ID of a page in Notion.',
+  'A Base of more than {limit} rows cannot be sent: Notion could not give them all back.',
+  'This Base is being sent to Notion already.',
+  'The Base or the page in Notion changed since the preview. Look at the preview again.',
 
   'A path is required',
   'A personal space has no restrictions',
