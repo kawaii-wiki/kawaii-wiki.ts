@@ -1,43 +1,41 @@
 <!-- i18n: language-switcher -->
 [English](DEPLOY_FREE.md) | [日本語](DEPLOY_FREE.ja.md)
 
-# 無料で公開する (Render + Neon + Tigris)
+# 無料で公開する (Render + Neon)
 
-3 つともカードの登録が要らないので、請求は発生しません。代わりに待ち時間があります。15 分アクセスがないとサーバーが休止し、次に開くときに起きるまで待たされます。
+どちらもカードの登録が要らないので、請求は発生しません。代わりに待ち時間があります。15 分アクセスがないとサーバーが休止し、次に開くときに起きるまで待たされます。
 
 | 役割 | サービス | 無料の範囲 |
 | --- | --- | --- |
 | サーバー | [Render](https://render.com/docs/free) の Free web service | 月 750 時間、512MB、ディスクなし |
-| データベース | [Neon](https://neon.com/pricing) (Postgres) | 1GB、月 100 compute 時間 |
-| 添付ファイル | [Tigris](https://www.tigrisdata.com/pricing/) (オブジェクトストレージ) | 5GB |
+| データベース | [Neon](https://neon.com/docs/introduction/plans) の Postgres | 1GB、月 100 compute 時間 |
+| 添付ファイル | [Neon のオブジェクトストレージ](https://neon.com/docs/storage/overview) | 5GB |
 
 ## 手順
 
-1. Neon で、リージョンを Singapore にしてプロジェクトを作ります (`render.yaml` のサーバーも Singapore です。読む人が別の地域なら両方変えます)。接続文字列は **Connection pooling を切って**コピーします。
-2. Tigris で、非公開のバケットと、そのバケットを読み書きできるアクセスキーを作ります。
-3. [Deploy to Render](https://render.com/deploy?repo=https://github.com/kawaii-wiki/kawaii-wiki.ts) を開き、次を入力します。
+1. Neon で、**Object storage** を有効にして非公開のバケットを 1 つ持つプロジェクトを作ります。リージョンは Singapore にします (`render.yaml` のサーバーも Singapore です。読む人が別の地域なら両方変えます。オブジェクトストレージは使えないリージョンがあります)。
+2. [Deploy to Render](https://render.com/deploy?repo=https://github.com/kawaii-wiki/kawaii-wiki.ts) を開き、次を入力します。バケット名以外は、Neon の **Connect** に表示されます。
 
-   | 名前 | 値 |
+   | 名前 | Neon のどの値か |
    | --- | --- |
-   | `DATABASE_URL` | Neon の接続文字列 |
-   | `R2_ENDPOINT` | `https://<バケット名>.t3.storage.dev` |
-   | `R2_BUCKET` | `<バケット名>` |
-   | `R2_ACCESS_KEY_ID` | Tigris のアクセスキー ID |
-   | `R2_SECRET_ACCESS_KEY` | Tigris のシークレットアクセスキー |
+   | `DATABASE_URL` | Postgres database の接続文字列。**Connection pooling を切る** |
+   | `R2_ENDPOINT` | Storage の `.env` にある `AWS_ENDPOINT_URL_S3` |
+   | `R2_ACCESS_KEY_ID` | Storage の `.env` にある `AWS_ACCESS_KEY_ID` |
+   | `R2_SECRET_ACCESS_KEY` | Storage の `.env` にある `AWS_SECRET_ACCESS_KEY` |
+   | `R2_BUCKET` | 作ったバケットの名前 |
 
-4. **サイトが開いたら、すぐに自分のアカウントを登録してください。** 最初に登録した人が、誰であっても管理者になります。
-5. Environment に `KAWAII_WIKI_PUBLIC_ORIGIN` を足し、Render に表示されたアドレス (`https://….onrender.com`) を入れます。パスキー、シングルサインオン、メール内のリンクに必要です。
+3. **サイトが開いたら、すぐに自分のアカウントを登録してください。** 最初に登録した人が、誰であっても管理者になります。
+4. Environment に `KAWAII_WIKI_PUBLIC_ORIGIN` を足し、Render に表示されたアドレス (`https://….onrender.com`) を入れます。パスキー、シングルサインオン、メール内のリンクに必要です。
 
 ## 知っておくこと
 
-- `R2_ENDPOINT` にバケット名を含めるのは、Tigris の新しいバケットがホスト名の形でしかアクセスできないためです。ファイルはバケットの中の `<バケット名>/` の下に保存されます。
 - Render か Neon の無料の範囲を使い切ると、その部分は翌月まで止まります。
 - Render の無料サービスは、ポート 25・465・587 でメールを送れません。
 - 更新するには、サービスの画面から最新のイメージをもう一度デプロイします。`:1` タグは互換性のある 1.x に追従します。
 
 ## ほかのサービスを使う
 
-Neon と Tigris の代わりに、Turso と Cloudflare R2 も使えます。R2 は支払い方法の登録が必要です。Turso への接続は libSQL の組み込みレプリカで、ここでは手元の libSQL でだけテストしていて、Turso Cloud では確かめていません。
+Neon の Postgres の代わりに Turso、Neon のオブジェクトストレージの代わりに path-style のアドレスを使える S3 互換ストレージ (Cloudflare R2 など) も使えます。R2 は支払い方法の登録が必要です。Turso への接続は libSQL の組み込みレプリカで、ここでは手元の libSQL でだけテストしていて、Turso Cloud では確かめていません。
 
 ### 現在のサポート状況
 

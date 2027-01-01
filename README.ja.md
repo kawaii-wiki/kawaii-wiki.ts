@@ -48,7 +48,7 @@ docker compose up -d
 
 ## 無料で公開する
 
-カードの登録なしで、Render・Neon・Tigris を使って公開できます: [docs/DEPLOY_FREE.ja.md](docs/DEPLOY_FREE.ja.md)
+カードの登録なしで、Render と Neon を使って公開できます: [docs/DEPLOY_FREE.ja.md](docs/DEPLOY_FREE.ja.md)
 
 ## 開発
 

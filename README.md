@@ -58,7 +58,7 @@ Their Markdown source is maintained in
 
 ## Publish for Free
 
-Without a card, on Render with Neon and Tigris: [docs/DEPLOY_FREE.md](docs/DEPLOY_FREE.md).
+Without a card, on Render with Neon: [docs/DEPLOY_FREE.md](docs/DEPLOY_FREE.md).
 
 ## Develop
 

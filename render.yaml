@@ -1,5 +1,5 @@
-# Render's free plan, with Neon (Postgres) for the database and Tigris (S3-compatible)
-# for attachments. The steps are in docs/DEPLOY_FREE.md.
+# Render's free plan, with Neon for the database (Postgres) and for attachments
+# (S3-compatible object storage). The steps are in docs/DEPLOY_FREE.md.
 services:
   - type: web
     name: kawaii-wiki
