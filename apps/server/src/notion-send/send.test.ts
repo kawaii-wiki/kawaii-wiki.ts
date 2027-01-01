@@ -10,6 +10,7 @@ import { testEnv } from '../http/test-support.ts'
 import { notionApiAdapter } from '../migration/adapters/notion-api.ts'
 import { type FakeOptions, hex, ID, notion, TOKEN, type Workspace, workspace } from '../migration/notion/test-workspace.ts'
 import { createTestProcess, createTestWiki, type TestProcess, valueOf } from '../migration/test-support.ts'
+import { markdownFor } from './send.ts'
 import { contentOf, createAccount, createSender, differences, importDatabase, seedSample, sendBase, type Connection, type Step, verifyRoundTrip } from './round-trip.ts'
 
 const TIMEOUT_MS = 60_000
@@ -45,6 +46,14 @@ const writesIn = (requests: ReadonlyArray<{ method: string; url: URL }>) =>
   requests.filter(({ method, url }) => method === 'PATCH' || (method === 'POST' && !/\/query$|\/search$/.test(url.pathname)))
 
 describe('a Base sent to Notion', () => {
+  test('reads a page of unfinished pictures once', () => {
+    const started = performance.now()
+    markdownFor('!['.repeat(150_000), '')
+    markdownFor('![]('.repeat(100_000), '')
+    expect(performance.now() - started).toBeLessThan(2_000)
+    expect(markdownFor('a ![diagram](/assets/a.png) b', '')).toBe('a (image: diagram) b')
+  }, TIMEOUT_MS)
+
   test('is told of before anything is written, arrives, and reads back as it is here', async () => {
     const { process, sender, connection, requests, space, wiki } = await setup()
     const { base } = await sample(process)
@@ -251,6 +260,12 @@ describe('a Base sent to Notion', () => {
     await done(`/api/bases/${base.id}/rows`, { title: 'One' })
 
     const input = { token: TOKEN, parent: `https://www.notion.so/Home-${hex(ID.home)}` }
+    // A request that is refused for its shape does not say the token back.
+    for (const parent of ['x'.repeat(2_001), undefined]) {
+      const refused = await call('POST', `/api/admin/bases/${base.id}/notion/preview`, admin, { ...input, parent })
+      expect(refused.status).toBe(422)
+      expect(await refused.text()).not.toContain(TOKEN)
+    }
     expect((await call('POST', `/api/admin/bases/${base.id}/notion/preview`, reader, input)).status).toBe(403)
     expect((await call('GET', `/api/admin/bases/${base.id}/notion`)).status).toBe(403)
     const preview = await (await call('POST', `/api/admin/bases/${base.id}/notion/preview`, admin, input)).json()

@@ -140,7 +140,7 @@ export const markdownFor = (content: string, origin: string): string => {
     if (marker && (!fence || marker.startsWith(fence))) fence = fence ? '' : marker
     if (fence || marker) return line
     return line
-      .replace(/!\[([^\]]*)\]\((?!https?:\/\/)[^)]*\)/g, (_, alt: string) => (alt ? `(image: ${alt})` : '(image)'))
+      .replace(/!\[([^\][]*)\]\((?!https?:\/\/)[^)[]*\)/g, (_, alt: string) => (alt ? `(image: ${alt})` : '(image)'))
       .replace(/(\]\()(\/(?!\/))/g, `$1${origin}$2`)
   }).join('\n').slice(0, MAX_MARKDOWN).toWellFormed()
 }
