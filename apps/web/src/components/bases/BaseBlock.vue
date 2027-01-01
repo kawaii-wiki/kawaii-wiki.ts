@@ -7,6 +7,7 @@ import { Api, type BaseRowView, type BaseView } from '@/lib/api'
 import { useBase } from '@/composables/useBase'
 import { useCopyUrl } from '@/composables/useCopyUrl'
 import { useDialogs } from '@/composables/useDialogs'
+import { useAuth } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import { type SaveValue, canGroupBoard, groupText, orderedColumns, valueAfterMove, viewLink } from '@/lib/bases'
 import { doneProperties, sprintProperties } from '@/lib/carryOver'
@@ -22,6 +23,7 @@ import BaseAutomationsDialog from './BaseAutomationsDialog.vue'
 import BaseCards from './BaseCards.vue'
 import BaseChart from './BaseChart.vue'
 import BaseExportDialog from './BaseExportDialog.vue'
+import BaseNotionDialog from './BaseNotionDialog.vue'
 import BaseFormView from './BaseFormView.vue'
 import BaseImportDialog from './BaseImportDialog.vue'
 import BaseAccessDialog from './BaseAccessDialog.vue'
@@ -49,6 +51,7 @@ const props = defineProps<{
 const emit = defineEmits<{ removed: [] }>()
 const { t } = useI18n()
 const dialogs = useDialogs()
+const auth = useAuth()
 const toast = useToast()
 const copyUrl = useCopyUrl()
 const router = useRouter()
@@ -152,8 +155,8 @@ const removeBase = async (): Promise<void> => {
 }
 
 // ── CSV ──────────────────────────────────────────────────────────────────────
-const transfer = ref<'import' | 'export' | null>(null)
-const openTransfer = (kind: 'import' | 'export'): void => {
+const transfer = ref<'import' | 'export' | 'notion' | null>(null)
+const openTransfer = (kind: 'import' | 'export' | 'notion'): void => {
   closeMenu()
   transfer.value = kind
 }
@@ -393,10 +396,12 @@ const goTo = (path: string): void => { void router.push(`/${path}`) }
 
       <BaseExportDialog :open="transfer === 'export'" :base="base" :properties="shownProperties" :selection="selection" @close="transfer = null" />
       <BaseImportDialog :open="transfer === 'import'" :base="base" @close="transfer = null" @changed="state.acceptBase($event)" />
+      <BaseNotionDialog v-if="auth.isAdmin" :open="transfer === 'notion'" :base="base" @close="transfer = null" />
 
       <AnchoredPanel v-if="menu?.kind === 'base'" :anchor="menu.anchor" :label="base.name" panel-class="w-64" @close="closeMenu">
         <button class="menu-item" type="button" @click="copyLink">{{ t('baseCopyViewLink') }}</button>
         <button class="menu-item" type="button" @click="openTransfer('export')">{{ t('baseExport') }}</button>
+        <button v-if="auth.isAdmin" class="menu-item" type="button" @click="openTransfer('notion')">{{ t('baseNotionSend') }}…</button>
         <template v-if="canEditView">
           <button v-if="base.canEdit" class="menu-item" type="button" @click="openTransfer('import')">{{ t('baseImport') }}</button>
           <button class="menu-item" type="button" @click="closeMenu(); templatesOpen = true">{{ t('baseTemplates') }}</button>

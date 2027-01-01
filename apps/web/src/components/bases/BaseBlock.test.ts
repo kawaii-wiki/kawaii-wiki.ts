@@ -1,5 +1,6 @@
 /** Changing several rows at once, and moving a card with its menu. */
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { BaseDetail, BaseQueryAnswer, BaseRowView, BaseView } from '@/lib/api'
 import BaseBlock from './BaseBlock.vue'
@@ -27,7 +28,7 @@ const row = (id: string, values: BaseRowView['values'] = {}): BaseRowView =>
 let rows: BaseRowView[] = []
 
 const open = async (): Promise<VueWrapper> => {
-  const wrapper = mount(BaseBlock, { attachTo: document.body, props: { base: 'b', page: 'plan' }, global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
+  const wrapper = mount(BaseBlock, { attachTo: document.body, props: { base: 'b', page: 'plan' }, global: { plugins: [createPinia()], stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
   await flushPromises()
   return wrapper
 }

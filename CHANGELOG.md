@@ -5,6 +5,15 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+### Added
+
+- An administrator can send a Base to Notion from its menu: it becomes a
+  database below a page of Notion, with a preview of what carries over before
+  anything is written, and a report checked by reading the rows back. Sending
+  again adds only what is missing. Only what the sender may read is sent, and
+  the integration token is not stored. `scripts/verify-notion.ts` checks the
+  round trip in your workspace. No real Notion was available to test it.
+
 ## [1.23.0] - 2027-01-01
 
 ### Added

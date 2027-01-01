@@ -243,6 +243,55 @@ const client = () =>
     parseDate: false,
   })
 
+export interface NotionRemark {
+  readonly code: string
+  readonly column?: string
+  readonly count?: number
+  readonly names?: readonly string[]
+}
+
+export interface NotionPreview {
+  readonly parent: { readonly title: string }
+  /** The database of this Base that is below the page already. */
+  readonly existing: { readonly url: string; readonly rows: number; readonly missing: number } | null
+  readonly rows: number
+  readonly columns: ReadonlyArray<{ readonly name: string; readonly kind: string }>
+  readonly remarks: readonly NotionRemark[]
+  /** What to send back to say that this preview is what is wanted. */
+  readonly confirm: string
+}
+
+export interface NotionReport {
+  readonly url: string
+  readonly rows: number
+  readonly added: number
+  readonly alreadyThere: number
+  readonly matching: number
+  readonly differing: ReadonlyArray<{ readonly title: string; readonly columns: readonly string[]; readonly url: string }>
+  readonly differingCount: number
+  readonly missing: readonly string[]
+  readonly missingCount: number
+  readonly extra: number
+  readonly textNotSent: readonly string[]
+  readonly textNotSentCount: number
+  readonly unlinked: number
+  readonly columnsNotSent: readonly string[]
+}
+
+export interface NotionSendStatus {
+  readonly state: 'none' | 'running' | 'done' | 'failed'
+  readonly phase?: 'reading' | 'rows' | 'links' | 'checking'
+  readonly done?: number
+  readonly total?: number
+  readonly endedAt?: number
+  /** All of these only for the one who sent. */
+  readonly report?: NotionReport
+  readonly failure?: { readonly code: string; readonly message: string }
+  readonly parent?: { readonly address: string; readonly title: string }
+  readonly remarks?: readonly NotionRemark[]
+  readonly url?: string
+}
+
 export class ApiClientError extends Error {
   constructor(
     message: string,
@@ -1610,6 +1659,15 @@ export const Api = {
       call<FoundSyncedBlocks>(client().api['synced-blocks'].search.get({ query: { q: words, ...(except ? { except } : {}) } })),
   },
   // Bases
+  /** Sending a Base to Notion. For administrators. */
+  notionSend: {
+    status: (id: string) => call<NotionSendStatus>(client().api.admin.bases({ id }).notion.get()),
+    preview: (id: string, body: { token: string; parent: string }) =>
+      call<NotionPreview>(client().api.admin.bases({ id }).notion.preview.post(body)),
+    send: (id: string, body: { token: string; parent: string; confirm: string }) =>
+      call<NotionSendStatus>(client().api.admin.bases({ id }).notion.send.post(body)),
+    stop: (id: string) => call<NotionSendStatus>(client().api.admin.bases({ id }).notion.stop.post()),
+  },
   bases: {
     list: () => call<{ bases: BaseSummary[] }>(client().api.bases.get()).then((d) => d.bases),
     get: (id: string) => call<{ base: BaseDetail }>(client().api.bases({ id }).get()).then((d) => d.base),
