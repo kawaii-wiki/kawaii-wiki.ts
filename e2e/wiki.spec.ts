@@ -484,7 +484,9 @@ test('every screen of a Base passes the accessibility checks, light and dark', a
 
   const found = new Map<string, string>()
   const scan = async (screen: string, part: string): Promise<void> => {
-    // A panel or dialog that is still fading in is not yet as it will be read.
+    // A panel or dialog that is still fading in is not yet as it will be read. On a slow machine
+    // the fade may not even have started, so its class is waited for first.
+    await expect(page.locator('[class*="-enter-active"]')).toHaveCount(0)
     await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity).map((animation) => animation.finished.catch(() => null))))
     for (const what of await violations(page, ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'], part)) {
       if (!found.has(what)) found.set(what, screen)
@@ -595,7 +597,7 @@ test('every screen of a Base passes the accessibility checks, light and dark', a
     await scan(`${theme} the page of a row`, 'main')
   }
 
-  await page.emulateMedia({ colorScheme: 'light' })
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
   await everyScreen('light')
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(page.locator('html')).toHaveClass(/\bdark\b/)
