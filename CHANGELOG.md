@@ -5,6 +5,8 @@ Versioning; API compatibility details are in `docs/API.md`.
 
 ## [Unreleased]
 
+## [1.24.0] - 2027-01-01
+
 ### Added
 
 - An administrator can send a Base to Notion from its menu: it becomes a
