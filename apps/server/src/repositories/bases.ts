@@ -211,7 +211,8 @@ export interface BaseRepository {
   changeSchema(write: BaseSchemaWrite): Promise<boolean>
 
   findSettings(baseId: string): Promise<BaseSettingsRecord | undefined>
-  saveSettings(settings: BaseSettingsRecord): Promise<void>
+  /** Writes the settings that are given, and leaves the others as they are. */
+  saveSettings(settings: Pick<BaseSettingsRecord, 'baseId'> & Partial<BaseSettingsRecord>): Promise<void>
   /** The layout of the pages of rows as it is stored, for a Base that has one. */
   findRowLayout(baseId: string): Promise<string | undefined>
   /** `null` takes it away. */
@@ -219,6 +220,7 @@ export interface BaseRepository {
   listTemplates(baseId: string): Promise<BaseTemplateRecord[]>
   /** Adds the template, or writes over the one with its id. */
   saveTemplate(template: BaseTemplateRecord): Promise<void>
+  /** Takes the template away, also as the default one of its Base. */
   removeTemplate(id: string): Promise<void>
 
   listViews(baseId: string): Promise<BaseViewRecord[]>
